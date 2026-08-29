@@ -52,7 +52,7 @@ def test_warn_prompt_restarts_progress_bar_even_if_declined(
     assert progress.calls == ["stop", "start"]
 
 
-def test_non_interactive_stdin_skips_prompt_without_touching_progress_bar(
+def test_non_interactive_stdin_pauses_output_but_skips_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     progress = _FakeProgress()
@@ -67,7 +67,28 @@ def test_non_interactive_stdin_skips_prompt_without_touching_progress_bar(
 
     run_guardrail_check(_warn_config(), progress_bar=progress)
 
-    assert progress.calls == []
+    assert progress.calls == ["stop", "start"]
+
+
+def test_progress_stops_before_guardrail_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    progress = _FakeProgress()
+    monkeypatch.setattr(progress, "stop", lambda: events.append("stop"))
+    monkeypatch.setattr(progress, "start", lambda: events.append("start"))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(
+        "trading_rl.config_guardrails_runner._console.print",
+        lambda *_args, **_kwargs: events.append("print"),
+    )
+    monkeypatch.setattr("builtins.input", lambda: "y")
+
+    run_guardrail_check(_warn_config(), progress_bar=progress)
+
+    assert events[0] == "stop"
+    assert events[-1] == "start"
+    assert "print" in events[1:-1]
 
 
 def test_no_progress_bar_is_a_safe_no_op(monkeypatch: pytest.MonkeyPatch) -> None:
