@@ -452,22 +452,19 @@ alternative features or objective are intrinsically worse.
 Contribution & conclusion
 :::
 
-::: {.takeaway}
-The agent learns under favourable assumptions.<br>
-**The observed policy cannot cover estimated spread costs.**
-:::
-
 :::: {.closing-grid}
 ::: {.closing-block}
 <h3>Contribution</h3>
 
 ::: {.closing-list}
-- An **open-source framework** that runs end to end: raw order-book data,
-  feature engineering and selection, training, evaluation.
-- A **DRL design matched to high-frequency trading**: algorithm, data
-  granularity and features chosen together, where prior work is largely
-  bar-level.
-- Every figure here rebuilds from committed artifacts.
+- **Evidence that a DRL agent can learn from order-book data** under
+  favourable assumptions, with mixed results once execution is priced
+  realistically.
+- An **open-source framework with full reproducibility at its core**, running
+  end to end: raw order-book data, feature engineering and selection,
+  training, evaluation.
+- A **DRL design matched to HFT**: algorithm, data granularity and features
+  chosen together, where prior work is largely bar-level.
 :::
 
 ::: {.repo}
@@ -501,12 +498,16 @@ Thank you · [Questions: results](#appendix-results) · [break-even fee](#execut
 ::: {.notes}
 **45 seconds · cumulative 5:00**
 
-The contribution is an open-source framework, from raw order-book data through
-feature engineering and selection, training, and evaluation. The design claim
-is that algorithm, data granularity and feature set were chosen together for
-high frequency, where most reinforcement learning work on trading sits at bar
-level with discrete actions. And the thesis draws a clear economic boundary
-around what that design currently produces.
+The headline result is that a deep reinforcement learning agent does learn
+from order-book data under favourable assumptions, and that the picture is
+mixed once execution is priced realistically. Around that sit two further
+contributions: an open-source framework with reproducibility at its core,
+running from raw order-book data through feature engineering and selection,
+training, and evaluation, where every number in this talk rebuilds from
+committed artifacts; and a
+design in which algorithm, data granularity and feature set were chosen
+together for high frequency, where most reinforcement learning work on trading
+sits at bar level with discrete actions.
 The whole thing is on GitHub, and every number in this talk rebuilds from
 committed artifacts. The agent learns a policy under favourable
 assumptions, but that policy cannot cover estimated spread-crossing costs.
