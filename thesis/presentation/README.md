@@ -46,7 +46,7 @@ These controls and export settings follow the [Quarto presentation guide](https:
 | Slide | Focus | Time | Finish at |
 |---|---|---:|---:|
 | 1 | Question and headline finding | 0:20 | 0:20 |
-| 2 | Agent, state, reward and assumptions | 0:45 | 1:05 |
+| 2 | Introduction: problem, approach, hypotheses | 0:45 | 1:05 |
 | 3 | Data and chronological split | 0:40 | 1:45 |
 | 4 | Learned policies versus random | 0:50 | 2:35 |
 | 5 | Estimated spread costs | 1:05 | 3:40 |

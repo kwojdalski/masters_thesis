@@ -93,24 +93,20 @@ $presentation-heading-line-height: 1.12;
 .reveal .columns { gap: 40px; }
 .reveal .column { min-width: 0; }
 .reveal .column > :last-child { margin-bottom: 0; }
-.reveal .flow {
-  display: grid;
-  grid-template-columns: 1fr 40px 1fr 40px 1fr;
-  align-items: center;
-  margin: 35px 0 20px;
-}
-.reveal .flow-node { border-top: 3px solid var(--wne); padding-top: 18px; }
-.reveal .flow-node h3 { font-size: 27px; color: #242424; margin: 0 0 12px; }
-.reveal .flow-node p { font-size: 23px; color: var(--grey); margin: 0; }
-.reveal .flow-arrow { color: var(--wne); text-align: center; font-size: 34px; }
-.reveal .feedback {
+.reveal .intro-list { margin: 30px 0 26px; }
+.reveal .intro-list ul { margin: 0; padding-left: 0; list-style: none; }
+.reveal .intro-list li {
   font-size: 24px;
-  text-align: center;
-  padding: 15px;
-  background: #f7f3f4;
-  color: var(--wne);
-  margin-bottom: 25px;
+  line-height: 1.32;
+  color: var(--grey);
+  // A burgundy rule replaces the bullet glyph, echoing the flow-node headers.
+  border-left: 3px solid var(--wne);
+  padding: 0 0 0 20px;
+  margin: 0 0 17px;
+  max-width: 1090px;
 }
+.reveal .intro-list li:last-child { margin-bottom: 0; }
+.reveal .intro-list li strong { color: #242424; font-weight: 700; }
 .reveal .assumptions { font-size: 21px; color: var(--grey); }
 .reveal .timeline {
   display: grid;

@@ -88,48 +88,28 @@ under frictionless execution, but estimated spread costs overturn that result.
 I will show the design, the evidence, and what this means for the next experiment.
 :::
 
-## Can order-book information become a trading edge? {#method data-timing="45"}
+## What this thesis is about {#intro data-timing="45"}
 
 ::: {.kicker}
-Research question & method
+Introduction
 :::
 
 ::: {.lead}
-Learn **how much to hold** from the state of the market.
+Can order-book information be turned into a **trading edge**?
 :::
 
-::::: {.flow}
-::: {.flow-node}
-<h3>Observe</h3>
-
-Ten microstructure features:<br>
-imbalance, depth, flow,<br>
-spread and volatility
-:::
-::: {.flow-arrow aria-hidden="true"}
-→
-:::
-::: {.flow-node}
-<h3>Learn</h3>
-
-**TD3** actor–critic<br>
-A policy proposes exposure;<br>
-two critics assess it
-:::
-::: {.flow-arrow aria-hidden="true"}
-→
-:::
-::: {.flow-node}
-<h3>Act</h3>
-
-Continuous exposure<br>
-**−1 ← 0 → +1**<br>
-short · flat · long
-:::
-:::::
-
-::: {.feedback}
-Return and risk feed back into learning through the **Differential Sharpe reward**.
+::: {.intro-list}
+- **The problem.** Limit order books carry short-lived supply and demand
+  signals. Whether those signals survive as a tradable strategy is unsettled.
+- **The approach.** A **TD3** agent reads ten microstructure features —
+  imbalance, depth, flow, spread, volatility — and sets a continuous exposure
+  from **−1 to +1**, trained on a **Differential Sharpe** reward.
+- **The evidence.** Six Nasdaq equities, four sessions of Databento MBP-10
+  order-book data, split in chronological order.
+- **What is tested.** H1 learning versus random · H2 transaction costs ·
+  H3 feature breadth · H4 reward objective.
+- **What is found.** The agent learns under frictionless execution;
+  estimated spread costs overturn that result.
 :::
 
 ::: {.assumptions}
@@ -137,7 +117,7 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 :::
 
 ::: {.source}
-Source: thesis, Chapters 4–5. TD3 = Twin Delayed Deep Deterministic Policy Gradient.
+Source: thesis, Chapters 1 and 4–5. TD3 = Twin Delayed Deep Deterministic Policy Gradient.
 :::
 
 ::: {.folio}
@@ -147,14 +127,18 @@ Source: thesis, Chapters 4–5. TD3 = Twin Delayed Deep Deterministic Policy Gra
 ::: {.notes}
 **45 seconds · cumulative 1:05**
 
-The order book records supply and demand close to the current price. I represent
-it with ten selected features, including imbalance, depth, trade flow, spread,
-and volatility. The agent chooses a continuous position between fully short
-and fully long, rather than only a buy-or-sell decision. TD3 uses a policy
-network and two value networks to learn that choice. Its Differential Sharpe
-reward makes the balance between return and risk part of training. The baseline
-is deliberately frictionless: trades are valued at the midpoint, with no fee,
-delay, or market impact. Those assumptions are central to interpreting the results.
+The order book records supply and demand close to the current price, and those
+signals live for seconds. The thesis asks whether a reinforcement learning agent
+can turn them into a trading edge. I represent the book with ten selected
+features, including imbalance, depth, trade flow, spread, and volatility. The
+agent chooses a continuous position between fully short and fully long, rather
+than only a buy-or-sell decision, and its Differential Sharpe reward makes the
+balance between return and risk part of training. The evidence base is six
+Nasdaq equities over four sessions. Four hypotheses are tested: learning against
+a random control, sensitivity to transaction costs, the value of a broader
+feature set, and the choice of reward. The baseline is deliberately
+frictionless — trades valued at the midpoint, with no fee, delay, or market
+impact — and those assumptions turn out to be central to the result.
 :::
 
 ## A chronological test across six Nasdaq equities {#data data-timing="40"}
