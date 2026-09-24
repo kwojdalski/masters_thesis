@@ -37,7 +37,9 @@ format:
 
 ```{python}
 #| include: false
+import pandas as pd
 from IPython.display import Markdown, display
+
 from figures import BURGUNDY, H1, bar_chart, load_h1, read_result
 
 h1 = load_h1()
@@ -45,6 +47,14 @@ spread = read_result(f"{H1}/peek/bid_ask_repricing.json")
 splits = {r["split"]: r for r in read_result(f"{H1}/peek/splits.json")}
 ratios = [r["cost_to_profit_ratio"] for r in spread]
 negative_count = sum(r["net_pnl"] < 0 for r in spread)
+
+
+def span_hours(split: str) -> float:
+    """Wall-clock hours a split covers, which the 50/50 event split does not equalise."""
+    record = splits[split]
+    start = pd.Timestamp(record["first_timestamp"]).tz_localize(None)
+    end = pd.Timestamp(record["last_timestamp"]).tz_localize(None)
+    return (end - start).total_seconds() / 3600
 ```
 
 ## Master's thesis defence {#opening .cover data-timing="20"}
@@ -84,7 +94,7 @@ University of Warsaw · Faculty of Economic Sciences
 
 My thesis asks whether reinforcement learning can turn information in the order
 book into a trading strategy. The central finding has two parts: the agent learns
-under frictionless execution, but estimated spread costs overturn that result.
+under unconstrained execution, but estimated spread costs overturn that result.
 I will show the design, the evidence, and what this means for the next experiment.
 :::
 
@@ -109,7 +119,7 @@ Can order-book information be turned into a **trading edge** with DRL agents?
   order-book data, split in chronological order.
 - **What is tested.** H1 learning versus random · H2 transaction costs ·
   H3 feature breadth · H4 reward objective.
-- **What is found.** The agent learns under frictionless execution;
+- **What is found.** The agent learns under unconstrained execution;
   estimated spread costs overturn that result.
 :::
 
@@ -138,69 +148,79 @@ balance between return and risk part of training. DDPG and PPO are trained on
 the same data as reference points. The evidence base is six Nasdaq equities over
 four sessions. Four hypotheses are tested: learning against a random control,
 sensitivity to transaction costs, the value of a broader feature set, and the
-choice of reward. The baseline is deliberately frictionless. Trades are valued
+choice of reward. The baseline is deliberately unconstrained. Trades are valued
 at the midpoint, with no fee, delay, or market impact, and those assumptions
 turn out to be central to the result.
 :::
 
-## A chronological test across six Nasdaq equities {#data data-timing="40"}
+## Data {#data data-timing="40"}
 
 ::: {.kicker}
 Data & evaluation
 :::
 
-::: {.lead}
-One pooled policy, evaluated **one instrument at a time**.
+:::: {.columns}
+::: {.column width="53%"}
+::: {.data-points}
+- **Source.** Databento Nasdaq **MBP-10**, ten price levels per side,
+  filtered to book-level events.
+- **Universe.** Six liquid equities:
+  [AAPL · AMZN · AVGO · META · MSFT · TSLA]{.tickers-inline}
+- **Split.** Three sessions train; the fourth is held out and cut **50/50 by
+  event count**, per symbol, in time order.
+- **Normalization.** Past observations only, fitted per symbol, reset at
+  session boundaries.
+- **Evaluation.** One pooled policy, scored **one instrument at a time**.
+  Not a six-asset portfolio.
 :::
 
-::: {.tickers}
-AAPL · AMZN · AVGO · META · MSFT · TSLA
+::: {.caveat}
+Only **one session is held out**. Events cluster after the open, so the
+validation half is about `{python} f"{span_hours('val'):.1f}"` hours of a
+6.5-hour session, not half a day.
 :::
-
-::::: {.timeline}
-::: {.phase}
-<h3>Train</h3>
-
-25–27 February 2026
-
-::: {.count}
-`{python} f"{splits['train']['rows'] / 1e6:.2f}M"`
 :::
-
-order-book events
+::: {.column width="43%"}
+::: {.split-stack}
+::: {.split-row}
+::: {.split-label}
+**Train** · 25–27 Feb 2026
 :::
-::: {.phase}
-<h3>Validate</h3>
-
-2 March · first half
-
-::: {.count}
+::: {.split-count}
+`{python} f"{splits['train']['rows'] / 1e6:.1f}M"`
+:::
+::: {.split-note}
+events · three full sessions
+:::
+:::
+::: {.split-row}
+::: {.split-label}
+**Validate** · 2 Mar, first half
+:::
+::: {.split-count}
 `{python} f"{splits['val']['rows'] / 1e6:.2f}M"`
 :::
-
-order-book events
+::: {.split-note}
+events · ≈ `{python} f"{span_hours('val'):.1f}"` h from the open
 :::
-::: {.phase .test}
-<h3>Test</h3>
-
-2 March · second half
-
-::: {.count .accent}
+:::
+::: {.split-row .test}
+::: {.split-label}
+**Test** · 2 Mar, second half
+:::
+::: {.split-count .accent}
 `{python} f"{splits['test']['rows'] / 1e6:.2f}M"`
 :::
-
-order-book events
+::: {.split-note}
+events · ≈ `{python} f"{span_hours('test'):.1f}"` h to the close
 :::
-:::::
-
-::: {.small}
-**Data:** Databento Nasdaq MBP-10, with ten price levels.<br>
-**Normalization:** past observations only, with state reset at session boundaries.<br>
-**Scope:** four sessions; each held-out symbol is split in half by event count.
 :::
+:::
+:::
+::::
 
 ::: {.source}
-Source: thesis §5.1 and committed split inventory. Counts follow the book-level event filter. Timeline is schematic.
+Source: thesis §5.1 and the committed split inventory. Row counts are six-symbol totals; the timestamps behind the hours are the representative symbol's, and each symbol is cut at its own event midpoint (16:51 to 17:19 UTC across the six).
 :::
 
 ::: {.folio}
@@ -210,20 +230,26 @@ Source: thesis §5.1 and committed split inventory. Counts follow the book-level
 ::: {.notes}
 **40 seconds · cumulative 1:45**
 
-The data cover six liquid Nasdaq equities over four trading sessions. Training
-uses the first three sessions. Each instrument's fourth session is split
-chronologically into validation and test halves by event count. This leaves
-about three point seven million test observations. The model is pooled across
-instruments, but controls one position at a time; this is not a six-asset
-portfolio. Features use past-only running normalization. The split preserves
-time order, but millions of events should not be confused with a broad sample
-of market conditions: the test still covers only part of one session.
+The data are Databento's Nasdaq MBP-10 feed for six liquid equities across four
+trading sessions. The first three sessions train the agent. The fourth, the
+second of March, is held out and cut in two by event count, symbol by symbol,
+in time order: the first half validates, the second half tests. That leaves
+about three point seven million test observations. Features use past-only
+running normalization, fitted per symbol and reset at session boundaries. The
+policy is pooled across instruments but controls one position at a time, so
+this is not a six-asset portfolio. One caveat matters for how much weight the
+results carry. Only a single session is held out, and because order-book
+activity clusters after the open, an equal split of events is not an equal
+split of the clock: validation covers roughly two and a half hours, between
+two point four and two point eight depending on the symbol, and the test half
+covers the remaining four. Millions of events are not the same as a broad
+sample of market conditions.
 :::
 
 ## Learned policies outperform the random control {#learning data-timing="50"}
 
 ::: {.kicker}
-H1 · Frictionless, held-out performance
+H1 · Unconstrained, held-out performance
 :::
 
 :::: {.columns}
@@ -275,7 +301,7 @@ The chart shows profit factor: gross gains divided by absolute gross losses.
 One means those gains and losses balance. TD3 reaches about three point four,
 while the random policy remains close to one. DDPG and PPO also perform well.
 These are averages across the same six instrument tests, under the same
-frictionless assumptions. The useful conclusion is that learned actions differ
+unconstrained assumptions. The useful conclusion is that learned actions differ
 from random actions in this simulator. It is not proof of a deployable edge,
 and it does not identify TD3 as the best algorithm. With one seed per
 configuration and one short test window, the ranking is descriptive.
@@ -339,7 +365,7 @@ is where cost would exactly absorb the profit. Every instrument lies far beyond
 it: costs are roughly fifteen to thirty-eight times the gross profit, and all
 six results turn negative. This is an approximation using the mean spread,
 not a simulation of individual fills. Crucially, it keeps the action path fixed.
-It therefore challenges this frictionlessly trained policy, without showing
+It therefore challenges this unconstrained policy, without showing
 what a policy trained with realistic costs could achieve. That distinction
 leads directly to the next experiment.
 :::
@@ -430,7 +456,7 @@ A reproducible path from order-book data<br>
 to risk-aware learning and evaluation.
 
 An explicit economic test of the<br>
-frictionless result.
+unconstrained result.
 :::
 ::: {}
 <h3>Limits of the evidence</h3>
@@ -512,7 +538,7 @@ Use this table if asked about return, drawdown, turnover, or algorithm choice.
 These are stored thesis metrics, not newly computed results. Profit factor is
 averaged across symbols, so dividing pooled gross profit by pooled gross loss
 will not generally reproduce it. Very large gross cumulative returns are
-conditional on frictionless execution and a large number of compounded events.
+conditional on unconstrained execution and a large number of compounded events.
 :::
 
 ## Appendix · What the spread estimate measures {#appendix-costs .backup}
