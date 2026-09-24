@@ -76,7 +76,7 @@ def span_hours(split: str) -> float:
     return (end - start).total_seconds() / 3600
 ```
 
-## Master's thesis defence {#opening .cover data-timing="15"}
+## Master's thesis defence {#opening .cover data-timing="20"}
 
 ::: {.title-brand}
 ![](assets/wne-en.svg){fig-alt="University of Warsaw · Faculty of Economic Sciences"}
@@ -105,11 +105,11 @@ University of Warsaw · Faculty of Economic Sciences
 :::
 
 ::: {.folio}
-01 / 08
+01 / 07
 :::
 
 ::: {.notes}
-**15 seconds · cumulative 0:15**
+**20 seconds · cumulative 0:20**
 
 My thesis asks whether reinforcement learning can turn information in the order
 book into a trading strategy. The central finding has two parts: the agent learns
@@ -118,7 +118,7 @@ spread it would have to cross. I will show the design, the evidence, and what
 this means for the next experiment.
 :::
 
-## What this thesis is about {#intro data-timing="40"}
+## What this thesis is about {#intro data-timing="50"}
 
 ::: {.kicker}
 Introduction
@@ -147,11 +147,11 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 :::
 
 ::: {.folio}
-02 / 08
+02 / 07
 :::
 
 ::: {.notes}
-**40 seconds · cumulative 0:55**
+**50 seconds · cumulative 1:10**
 
 The order book records supply and demand close to the current price, and those
 signals live for seconds. The thesis asks whether a reinforcement learning agent
@@ -169,7 +169,7 @@ at the midpoint, with no fee, delay, or market impact, and those assumptions
 turn out to be central to the result.
 :::
 
-## How the DRL agent learns {#drl data-timing="35"}
+## How the DRL agent learns {#drl data-timing="40"}
 
 ::: {.lead}
 Nobody labels the right trade. The agent tries one, is scored, and keeps what scores well.
@@ -213,11 +213,11 @@ generalises to states it has never seen, instead of looking them up.
 :::
 
 ::: {.folio}
-03 / 08
+03 / 07
 :::
 
 ::: {.notes}
-**35 seconds · cumulative 1:30**
+**40 seconds · cumulative 1:50**
 
 One slide on the method, for anyone who does not work with these models.
 Nobody labels the right trade. The agent observes the book, chooses a
@@ -230,7 +230,7 @@ decision is how much to hold, and it carries consequences the agent must live
 with, its own inventory and the cost of changing it.
 :::
 
-## Data {#data data-timing="35"}
+## Data {#data data-timing="45"}
 
 ::: {.kicker}
 Data & evaluation
@@ -292,11 +292,11 @@ events · ≈ `{python} f"{span_hours('test'):.1f}"` h to the close
 ::::
 
 ::: {.folio}
-04 / 08
+04 / 07
 :::
 
 ::: {.notes}
-**35 seconds · cumulative 2:05**
+**45 seconds · cumulative 2:35**
 
 The data are Databento's Nasdaq MBP-10 feed for six liquid equities across four
 trading sessions. The feed carries ten price levels on each side, but every
@@ -317,7 +317,7 @@ covers the remaining four. Millions of events are not the same as a broad
 sample of market conditions.
 :::
 
-## Learned policies outperform the random control {#learning data-timing="45"}
+## Learned policies outperform the random control {#learning data-timing="50"}
 
 ::: {.kicker}
 H1 · Unconstrained, held-out performance
@@ -358,11 +358,11 @@ Dashed line: gains equal losses.
 
 
 ::: {.folio}
-05 / 08
+05 / 07
 :::
 
 ::: {.notes}
-**45 seconds · cumulative 2:50**
+**50 seconds · cumulative 3:25**
 
 I first ask whether training changes performance relative to random actions.
 The chart shows profit factor: gross gains divided by absolute gross losses.
@@ -375,72 +375,7 @@ and it does not identify TD3 as the best algorithm. With one seed per
 configuration and one short test window, the ranking is descriptive.
 :::
 
-## The break-even fee is far below the spread {#execution data-timing="60"}
-
-::: {.kicker}
-Economic test · The same TD3 action path
-:::
-
-:::: {.columns}
-::: {.column width="64%"}
-```{python}
-#| fig-width: 8
-#| fig-height: 4.6
-#| out-width: 100%
-#| fig-alt: "For each of six equities, a line joins the policy's break-even fee to the mean half-spread it must cross. The break-even fee sits near zero in every case; the half-spread is fifteen to thirty-eight times wider."
-gap_chart(
-    [r["symbol"] for r in spread],
-    [r["breakeven_fee_bp"] for r in spread],
-    [r["half_spread_bp_mean"] for r in spread],
-    ratios,
-    low_colour="#242424", high_colour=BURGUNDY,
-    axis="Basis points · both rates measured on the same test window",
-    limit=2.85, breaks=[0, 0.5, 1.0, 1.5, 2.0],
-)
-```
-:::
-::: {.column width="33%" .result-aside}
-::: {.big}
-`{python} f"{min(ratios):.0f}–{max(ratios):.0f}×"`
-:::
-
-the gap between the two rates
-
-::: {.small}
-**Break-even fee** (dark): the fee at which this action path stops making
-money. Gross return per step ÷ turnover per step.
-
-**Mean half-spread** (burgundy): what crossing the book actually costs.
-
-Fixed policy; no retraining. A cost-aware policy would not trade this path.
-:::
-:::
-::::
-
-
-::: {.folio}
-06 / 08
-:::
-
-::: {.notes}
-**60 seconds · cumulative 3:50**
-
-The economic test asks what the trading in this policy would have to cost
-before it stops paying. Two rates, both measured on the same test window. The
-first is the break-even fee: gross return per step divided by turnover per
-step, or the fee at which this action path exactly breaks even. It lands
-between about four and nine hundredths of a basis point. The second is the
-mean half-spread, what it actually costs to cross the book: between half a
-basis point and two point two. The spread the policy must cross is fifteen to
-thirty-eight times wider than the fee it can bear. I state it as two rates
-rather than as a profit and loss, because charging this path the spread after
-the fact would not produce an equity curve anyone could trade. The policy
-changes position on roughly four events in ten, and it was trained with no
-reason to economise on that. So this bounds the policy I trained; it does not
-show what a cost-aware policy would learn. That is the next experiment.
-:::
-
-## Costs affect learning {#robustness data-timing="35"}
+## Costs affect learning {#robustness data-timing="50"}
 
 ::: {.kicker}
 H2–H4 · What the robustness experiments establish
@@ -491,11 +426,11 @@ Budget: 500k training steps and a tenth of the test window, against 3M steps and
 :::
 
 ::: {.folio}
-07 / 08
+06 / 07
 :::
 
 ::: {.notes}
-**35 seconds · cumulative 4:25**
+**50 seconds · cumulative 4:15**
 
 The robustness experiments add an important qualification, and one caveat
 belongs up front: these three sweeps are trained for five hundred thousand
@@ -513,7 +448,7 @@ training stability as a problem to solve; they do not establish that the
 alternative features or objective are intrinsically worse.
 :::
 
-## Execution realism is the next test {#conclusion data-timing="35"}
+## Execution realism is the next test {#conclusion data-timing="45"}
 
 ::: {.kicker}
 Contribution & conclusion
@@ -546,16 +481,16 @@ The feature and reward comparisons remain unresolved.
 :::
 
 ::: {.appendix-link}
-Thank you · [Questions: results](#appendix-results) · [equity paths](#appendix-equity) · [cost calculation](#appendix-costs) · [method](#appendix-method)
+Thank you · [Questions: results](#appendix-results) · [equity paths](#appendix-equity) · [break-even fee](#execution) · [cost calculation](#appendix-costs) · [method](#appendix-method)
 :::
 
 
 ::: {.folio}
-08 / 08
+07 / 07
 :::
 
 ::: {.notes}
-**35 seconds · cumulative 5:00**
+**45 seconds · cumulative 5:00**
 
 The contribution is a reproducible research pipeline and a clear economic
 boundary for its current result. The agent learns a policy under favourable
@@ -644,7 +579,7 @@ Dashed line: the
 `{python} f"{equity_meta['initial_portfolio_value'] / 1000:,.0f}k"`
 starting value.
 
-**Mid-price execution, zero fees.** Slide 06 prices the spread this ignores.
+**Mid-price execution, zero fees.** The next appendix slide prices the spread this ignores.
 :::
 :::
 ::::
@@ -664,6 +599,69 @@ ranking. And the vertical axis is the product of roughly a million compounded
 events in about four hours, so a very small per-event edge produces a very
 large terminal number. That is exactly the quantity the spread-cost slide
 charges for.
+:::
+
+## Appendix · Break-even fee against the spread {#execution .backup}
+
+::: {.kicker}
+Questions only · Economic test on the same TD3 action path
+:::
+
+:::: {.columns}
+::: {.column width="64%"}
+```{python}
+#| fig-width: 8
+#| fig-height: 4.6
+#| out-width: 100%
+#| fig-alt: "For each of six equities, a line joins the policy's break-even fee to the mean half-spread it must cross. The break-even fee sits near zero in every case; the half-spread is fifteen to thirty-eight times wider."
+gap_chart(
+    [r["symbol"] for r in spread],
+    [r["breakeven_fee_bp"] for r in spread],
+    [r["half_spread_bp_mean"] for r in spread],
+    ratios,
+    low_colour="#242424", high_colour=BURGUNDY,
+    axis="Basis points · both rates measured on the same test window",
+    limit=2.85, breaks=[0, 0.5, 1.0, 1.5, 2.0],
+)
+```
+:::
+::: {.column width="33%" .result-aside}
+::: {.big}
+`{python} f"{min(ratios):.0f}–{max(ratios):.0f}×"`
+:::
+
+the gap between the two rates
+
+::: {.small}
+**Break-even fee** (dark): the fee at which this action path stops making
+money. Gross return per step ÷ turnover per step.
+
+**Mean half-spread** (burgundy): what crossing the book actually costs.
+
+Fixed policy; no retraining. A cost-aware policy would not trade this path.
+:::
+:::
+::::
+
+
+::: {.folio}
+A3
+:::
+
+::: {.notes}
+Use this when asked about transaction costs. The economic test asks what the trading in this policy would have to cost
+before it stops paying. Two rates, both measured on the same test window. The
+first is the break-even fee: gross return per step divided by turnover per
+step, or the fee at which this action path exactly breaks even. It lands
+between about four and nine hundredths of a basis point. The second is the
+mean half-spread, what it actually costs to cross the book: between half a
+basis point and two point two. The spread the policy must cross is fifteen to
+thirty-eight times wider than the fee it can bear. I state it as two rates
+rather than as a profit and loss, because charging this path the spread after
+the fact would not produce an equity curve anyone could trade. The policy
+changes position on roughly four events in ten, and it was trained with no
+reason to economise on that. So this bounds the policy I trained; it does not
+show what a cost-aware policy would learn. That is the next experiment.
 :::
 
 ## Appendix · What the spread estimate measures {#appendix-costs .backup}
@@ -691,7 +689,7 @@ Individual fills, queue position, fees, latency and impact are not modelled.
 
 
 ::: {.folio}
-A3
+A4
 :::
 
 ::: {.notes}
@@ -733,7 +731,7 @@ features; realistic execution and delay.
 
 
 ::: {.folio}
-A4
+A5
 :::
 
 ::: {.notes}

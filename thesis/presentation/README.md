@@ -1,6 +1,6 @@
 # Five-minute thesis defence
 
-Eight main slides, followed by four appendix slides for questions. The design
+Seven main slides, followed by five appendix slides for questions. The design
 uses the official WNE English identity, white backgrounds, burgundy headings,
 and a faculty footer, following the supplied lecture-slide reference.
 
@@ -16,7 +16,7 @@ uv run quarto preview thesis/presentation/defence.qmd --port 4200 --no-browser
 
 Open the preview URL in a browser. Press **F** for full screen, **S** for speaker
 view, and the arrow keys to advance. Speaker view contains a complete spoken
-script and a time budget for each main slide. Present through slide **08 / 08**;
+script and a time budget for each main slide. Present through slide **07 / 07**;
 use the links there to reach the appendix during questions.
 
 `defence.html` embeds the theme, figures, logo and Reveal.js, so the audience deck
@@ -31,13 +31,13 @@ For a PDF, with Google Chrome installed, run:
 uv run --with playwright==1.63.0 python thesis/presentation/export_pdf.py
 ```
 
-This verifies twelve slides, twelve notes, and eight timings totalling 300 seconds,
+This verifies twelve slides, twelve notes, and seven timings totalling 300 seconds,
 then exports `defence.pdf` without network access. It also runs in CI.
 
 Alternatively, open the rendered presentation with `?print-pdf` appended to the URL
 and print to PDF in Chrome/Chromium (landscape, background graphics enabled,
-no browser headers or footers). The output contains twelve pages: eight main slides
-and four appendix pages. Print pages 1–8 for the timed talk alone.
+no browser headers or footers). The output contains twelve pages: seven main slides
+and five appendix pages. Print pages 1–7 for the timed talk alone.
 
 These controls and export settings follow the [Quarto presentation guide](https://quarto.org/docs/presentations/revealjs/presenting.html).
 
@@ -55,14 +55,17 @@ These controls and export settings follow the [Quarto presentation guide](https:
 
 | Slide | Focus | Time | Finish at |
 |---|---|---:|---:|
-| 1 | Question and headline finding | 0:15 | 0:15 |
-| 2 | Introduction: problem, approach, hypotheses | 0:40 | 0:55 |
-| 3 | How deep reinforcement learning works | 0:35 | 1:30 |
-| 4 | Data and chronological split | 0:35 | 2:05 |
-| 5 | Learned policies versus random | 0:45 | 2:50 |
-| 6 | Break-even fee against the half-spread | 1:00 | 3:50 |
-| 7 | H2–H4 verdicts | 0:35 | 4:25 |
-| 8 | Contribution, limitations and next test | 0:35 | 5:00 |
+| 1 | Question and headline finding | 0:20 | 0:20 |
+| 2 | Introduction: problem, approach, hypotheses | 0:50 | 1:10 |
+| 3 | How the DRL agent learns | 0:40 | 1:50 |
+| 4 | Data and chronological split | 0:45 | 2:35 |
+| 5 | Learned policies versus random | 0:50 | 3:25 |
+| 6 | H2–H4 verdicts | 0:50 | 4:15 |
+| 7 | Contribution, limitations and next test | 0:45 | 5:00 |
+
+The break-even-fee chart is appendix slide A3, not part of the timed talk. It
+is the answer to "what about transaction costs", which is the likeliest
+question the main talk invites.
 
 The script needs to be about 680 spoken words to fit; it currently runs longer.
 Measure it before rehearsing. Rehearse at a comfortable pace, leaving

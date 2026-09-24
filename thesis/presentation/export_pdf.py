@@ -32,10 +32,10 @@ def main() -> None:
         if (
             counts["slides"] != 12
             or counts["notes"] != 12
-            or len(counts["timing"]) != 8
+            or len(counts["timing"]) != 7
             or sum(counts["timing"]) != 300
         ):
-            raise ValueError(f"Expected eight timed slides plus four backups: {counts}")
+            raise ValueError(f"Expected seven timed slides plus five backups: {counts}")
 
         page.goto(deck.as_uri() + "?print-pdf")
         page.wait_for_function("window.Reveal && Reveal.isReady()")
