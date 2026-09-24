@@ -180,7 +180,7 @@ Nobody labels the right trade. The agent tries one, is scored, and keeps what sc
 <h3>1 · Observe</h3>
 
 The state of the order book,
-reduced to ten numbers
+reduced to *n* variables
 :::
 ::: {.loop-arrow aria-hidden="true"}
 →
@@ -208,7 +208,7 @@ in return per unit of risk
 
 ::: {.deep-note}
 **Why "deep":** the book can be in more states than anyone could tabulate, so a
-neural network does the mapping from the ten numbers to the position. It
+neural network does the mapping from those *n* variables to the position. It
 generalises to states it has never seen, instead of looking them up.
 :::
 
@@ -220,12 +220,12 @@ generalises to states it has never seen, instead of looking them up.
 **40 seconds · cumulative 1:50**
 
 One slide on the method, for anyone who does not work with these models.
-Nobody labels the right trade. The agent observes the book, chooses a
-position, and is scored on what happens next. It repeats that three million
-times, shifting toward whatever scored better. Deep means the mapping from
-observation to position is a neural network, because the book has far more
-states than anyone could tabulate, so the agent has to generalise rather than
-look answers up. That is also why I do not simply forecast the price: the
+Nobody labels the right trade. The agent observes the book, reduced to a
+handful of variables, chooses a position, and is scored on what happens next.
+It repeats that three million times, shifting toward whatever scored better.
+Deep means the mapping from observation to position is a neural network,
+because the book has far more states than anyone could tabulate, so the agent
+has to generalise rather than look answers up. That is also why I do not simply forecast the price: the
 decision is how much to hold, and it carries consequences the agent must live
 with, its own inventory and the cost of changing it.
 :::
