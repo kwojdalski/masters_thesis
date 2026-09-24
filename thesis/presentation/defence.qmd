@@ -120,10 +120,6 @@ this means for the next experiment.
 
 ## What this thesis is about {#intro data-timing="50"}
 
-::: {.kicker}
-Introduction
-:::
-
 ::: {.lead}
 Can order-book information be turned into a **trading edge** with DRL agents?
 :::
