@@ -15,6 +15,8 @@ from plotnine import (
     geom_col,
     geom_hline,
     geom_line,
+    geom_point,
+    geom_segment,
     geom_text,
     ggplot,
     labs,
@@ -129,6 +131,60 @@ def equity_chart(
             axis_title_x=element_text(size=12, color="#686868", margin={"t": 10}),
             axis_title_y=element_text(size=12, color="#686868", margin={"r": 10}),
             plot_margin=0.02,
+        )
+    )
+
+
+def gap_chart(
+    labels: list[str],
+    low: list[float],
+    high: list[float],
+    multiples: list[float],
+    *,
+    low_colour: str,
+    high_colour: str,
+    axis: str,
+    limit: float,
+    breaks: list[float],
+):
+    """Two measured rates per row, joined by the gap between them.
+
+    Comparing rates avoids the net-equity framing: neither endpoint depends on
+    compounding a position that the fixed action path never actually held.
+    """
+    data = pd.DataFrame(
+        {"label": labels, "low": low, "high": high, "multiple": multiples}
+    )
+    data["label"] = pd.Categorical(data["label"], categories=labels[::-1], ordered=True)
+    data["printed"] = [f"{value:.0f}× wider" for value in multiples]
+    return (
+        ggplot(data)
+        + geom_segment(
+            aes(x="low", xend="high", y="label", yend="label"),
+            color="#D8D2D3",
+            size=2.4,
+        )
+        + geom_point(aes("low", "label"), color=low_colour, size=3.4)
+        + geom_point(aes("high", "label"), color=high_colour, size=5.2)
+        + geom_text(
+            aes("high", "label", label="printed"),
+            ha="left",
+            nudge_x=limit * 0.028,
+            size=13,
+            color="#686868",
+        )
+        + scale_x_continuous(limits=(0, limit), breaks=breaks, expand=(0, 0))
+        + labs(x=axis, y=None)
+        + theme_minimal(base_size=15, base_family="DejaVu Sans")
+        + theme(
+            axis_title_y=element_blank(),
+            panel_grid_major_y=element_blank(),
+            panel_grid_minor=element_blank(),
+            panel_grid_major_x=element_line(color="#ECE8E8", size=0.4),
+            axis_text_y=element_text(size=16, color="#242424", weight="bold"),
+            axis_text_x=element_text(size=12, color="#686868"),
+            axis_title_x=element_text(size=12, color="#686868", margin={"t": 12}),
+            plot_margin=0.025,
         )
     )
 

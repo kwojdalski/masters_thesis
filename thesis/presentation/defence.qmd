@@ -45,6 +45,7 @@ from figures import (
     H1,
     bar_chart,
     equity_chart,
+    gap_chart,
     load_equity,
     load_h1,
     read_result,
@@ -112,8 +113,9 @@ University of Warsaw · Faculty of Economic Sciences
 
 My thesis asks whether reinforcement learning can turn information in the order
 book into a trading strategy. The central finding has two parts: the agent learns
-under unconstrained execution, but estimated spread costs overturn that result.
-I will show the design, the evidence, and what this means for the next experiment.
+under unconstrained execution, but it only breaks even at a fee far below the
+spread it would have to cross. I will show the design, the evidence, and what
+this means for the next experiment.
 :::
 
 ## What this thesis is about {#intro data-timing="45"}
@@ -136,8 +138,8 @@ Can order-book information be turned into a **trading edge** with DRL agents?
 - **Evidence.** High-frequency data for six Nasdaq symbols over four sessions.
 - **What is tested.** H1 learning versus random · H2 transaction costs ·
   H3 feature breadth · H4 reward objective.
-- **What is found.** The agent learns under unconstrained execution;
-  estimated spread costs overturn that result.
+- **What is found.** The agent learns under unconstrained execution, but
+  breaks even only at a fee far below the spread it must cross.
 :::
 
 ::: {.assumptions}
@@ -312,7 +314,7 @@ and it does not identify TD3 as the best algorithm. With one seed per
 configuration and one short test window, the ranking is descriptive.
 :::
 
-## Estimated spread costs overturn the result {#execution data-timing="65"}
+## The break-even fee is far below the spread {#execution data-timing="65"}
 
 ::: {.kicker}
 Economic test · The same TD3 action path
@@ -324,12 +326,15 @@ Economic test · The same TD3 action path
 #| fig-width: 8
 #| fig-height: 4.6
 #| out-width: 100%
-#| fig-alt: "Estimated spread cost divided by gross profit for six equities. Each bar is labelled with its ratio; the dashed line marks cost equal to profit."
-bar_chart(
-    [r["symbol"] for r in spread], ratios,
-    colours=[BURGUNDY] * len(spread),
-    axis="Estimated spread cost / gross profit · times",
-    limit=44, breaks=[0, 10, 20, 30, 40], digits=1, suffix="×",
+#| fig-alt: "For each of six equities, a line joins the policy's break-even fee to the mean half-spread it must cross. The break-even fee sits near zero in every case; the half-spread is fifteen to thirty-eight times wider."
+gap_chart(
+    [r["symbol"] for r in spread],
+    [r["breakeven_fee_bp"] for r in spread],
+    [r["half_spread_bp_mean"] for r in spread],
+    ratios,
+    low_colour="#242424", high_colour=BURGUNDY,
+    axis="Basis points · both rates measured on the same test window",
+    limit=2.85, breaks=[0, 0.5, 1.0, 1.5, 2.0],
 )
 ```
 :::
@@ -338,14 +343,15 @@ bar_chart(
 `{python} f"{min(ratios):.0f}–{max(ratios):.0f}×"`
 :::
 
-spread cost relative<br>to gross profit
-
-**`{python} negative_count` of `{python} len(spread)` instruments turn negative.**
+the gap between the two rates
 
 ::: {.small}
-Estimated cost = total absolute position change × mean relative half-spread.
+**Break-even fee** (dark): the fee at which this action path stops making
+money. Gross return per step ÷ turnover per step.
 
-Fixed policy; no retraining.
+**Mean half-spread** (burgundy): what crossing the book actually costs.
+
+Fixed policy; no retraining. A cost-aware policy would not trade this path.
 :::
 :::
 ::::
@@ -358,18 +364,19 @@ Fixed policy; no retraining.
 ::: {.notes}
 **65 seconds · cumulative 3:40**
 
-The economic test is what happens when we charge for the trading that this
-policy requires. A trade at the midpoint avoids paying the spread between the
-best buy and sell prices. The thesis estimates the missing cost by multiplying
-the policy's total absolute position changes by each instrument's mean relative
-half-spread. The chart divides that cost by gross profit. The dashed line at one
-is where cost would exactly absorb the profit. Every instrument lies far beyond
-it: costs are roughly fifteen to thirty-eight times the gross profit, and all
-six results turn negative. This is an approximation using the mean spread,
-not a simulation of individual fills. Crucially, it keeps the action path fixed.
-It therefore challenges this unconstrained policy, without showing
-what a policy trained with realistic costs could achieve. That distinction
-leads directly to the next experiment.
+The economic test asks what the trading in this policy would have to cost
+before it stops paying. Two rates, both measured on the same test window. The
+first is the break-even fee: gross return per step divided by turnover per
+step, or the fee at which this action path exactly breaks even. It lands
+between about four and nine hundredths of a basis point. The second is the
+mean half-spread, what it actually costs to cross the book: between half a
+basis point and two point two. The spread the policy must cross is fifteen to
+thirty-eight times wider than the fee it can bear. I state it as two rates
+rather than as a profit and loss, because charging this path the spread after
+the fact would not produce an equity curve anyone could trade. The policy
+changes position on roughly four events in ten, and it was trained with no
+reason to economise on that. So this bounds the policy I trained; it does not
+show what a cost-aware policy would learn. That is the next experiment.
 :::
 
 ## Costs affect learning {#robustness data-timing="40"}
