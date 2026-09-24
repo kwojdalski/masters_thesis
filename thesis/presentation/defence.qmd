@@ -125,8 +125,9 @@ Can order-book information be turned into a **trading edge** with DRL agents?
 :::
 
 ::: {.intro-list}
-- **Problem.** Limit order books carry short-lived supply and demand
-  signals. Whether those signals survive as a tradable strategy is unsettled.
+- **Problem.** Limit order books carry short-lived supply and demand signals.
+  Whether a **DRL agent can learn** to trade on them, rather than a human
+  hand-coding the rule, is unsettled.
 - **Approach.** A **TD3** agent reads ten microstructure features
   (imbalance, fair value, depth slopes, order flow) and sets a continuous
   exposure from **−1 to +1**, trained on a **Differential Sharpe** reward.
@@ -150,8 +151,10 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 **50 seconds · cumulative 1:10**
 
 The order book records supply and demand close to the current price, and those
-signals live for seconds. The thesis asks whether a reinforcement learning agent
-can turn them into a trading edge. I represent the book with ten selected
+signals live for seconds. That they exist is not in question; the microstructure
+literature has measured them for decades. The open question is whether an agent
+can learn to trade on them by itself, from the data, rather than someone
+hand-coding a rule. I represent the book with ten selected
 features: three imbalance measures, two fair-value measures built on the
 queue-weighted midpoint, two depth slopes, and three order-flow measures. The
 agent chooses a continuous position between fully short and fully long, rather
