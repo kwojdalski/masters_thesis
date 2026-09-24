@@ -168,11 +168,23 @@ $presentation-heading-line-height: 1.12;
 .reveal .closing-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 50px;
+  gap: 56px;
+  margin-top: 34px;
 }
-.reveal .closing-grid h3 { font-size: 25px; color: #242424; }
-.reveal .closing-grid p { font-size: 22px; margin-bottom: 14px; }
-.reveal .next-step { border-left: 4px solid var(--wne); padding-left: 20px; margin-top: 25px; font-size: 25px; }
+// A rule above each heading gives the two blocks equal weight without a box.
+.reveal .closing-block { border-top: 3px solid var(--wne); padding-top: 18px; }
+.reveal .closing-grid h3 {
+  font-size: 26px;
+  color: #242424;
+  margin: 0 0 14px;
+}
+.reveal .closing-grid p {
+  font-size: 24px;
+  line-height: 1.42;
+  color: var(--grey);
+  margin-bottom: 0;
+}
+.reveal .next-step { border-left: 4px solid var(--wne); padding-left: 20px; margin-top: 40px; font-size: 25px; }
 .reveal .appendix-link { font-size: 16px; color: var(--grey); margin-top: 14px; }
 .reveal table { width: 100%; font-size: 24px; border-collapse: collapse; margin: 25px 0; }
 .reveal table th { color: var(--wne); border-bottom: 2px solid var(--wne); }

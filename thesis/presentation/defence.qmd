@@ -443,22 +443,19 @@ The agent learns under favourable assumptions.<br>
 :::
 
 :::: {.closing-grid}
-::: {}
+::: {.closing-block}
 <h3>Contribution</h3>
 
-A reproducible path from order-book data<br>
-to risk-aware learning and evaluation.
-
-An explicit economic test of the<br>
-unconstrained result.
+A reproducible path that runs from raw order-book data through risk-aware
+learning to out-of-sample evaluation, together with an explicit economic test
+of what the unconstrained result is worth once the spread is charged for.
 :::
-::: {}
+::: {.closing-block}
 <h3>Limits of the evidence</h3>
 
-Four sessions · one seed per configuration<br>
-Zero baseline latency and market impact
-
-Feature and reward effects remain open.
+The evidence rests on four trading sessions with a single seed per
+configuration, and the baseline assumes neither latency nor market impact.
+The feature and reward comparisons remain unresolved.
 :::
 ::::
 
