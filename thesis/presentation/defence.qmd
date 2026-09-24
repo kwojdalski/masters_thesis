@@ -172,14 +172,7 @@ Nobody labels the right trade. The agent tries one, is scored, and keeps what sc
 :::
 
 :::: {.columns}
-::: {.column width="44%"}
-![](../qmd/src/diagrams/rl-loop.svg){fig-alt="The agent-environment loop: the agent sends an action to the environment, which returns the next state and a reward." width="100%"}
-
-::: {.chart-note}
-The agent–environment loop, thesis Fig. 1.
-:::
-:::
-::: {.column width="53%"}
+::: {.column width="52%"}
 ::: {.loop-steps}
 - **1 · Observe** the state of the order book, reduced to *n* variables
 - **2 · Act** by choosing how much to hold, from fully short to fully long
@@ -188,6 +181,13 @@ The agent–environment loop, thesis Fig. 1.
 
 ::: {.loop-back}
 ↺ Repeat three million times, nudging the policy toward whatever scored better.
+:::
+:::
+::: {.column width="45%"}
+![](../qmd/src/diagrams/rl-loop.svg){fig-alt="The agent-environment loop: the agent sends an action to the environment, which returns the next state and a reward." width="100%"}
+
+::: {.chart-note}
+The agent–environment loop, thesis Fig. 1.
 :::
 :::
 ::::
