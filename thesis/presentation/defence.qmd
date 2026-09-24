@@ -239,9 +239,9 @@ Data & evaluation
 :::: {.columns}
 ::: {.column width="53%"}
 ::: {.data-points}
-- **Source.** Databento Nasdaq **MBP-10**. The feed carries ten price levels
-  per side; every feature uses the **top five**, so events touching only
-  levels 5–9 are filtered out.
+- **Source.** Databento Nasdaq **MBP-10**: market-by-price, ten price levels
+  per side, showing the resting volume at each level rather than each
+  individual order. Every feature uses the **top five**.
 - **Universe.** Six liquid equities:
   [AAPL · AMZN · AVGO · META · MSFT · TSLA]{.tickers-inline}
 - **Split.** Three sessions train; the fourth is held out and cut **50/50 by
@@ -299,10 +299,10 @@ events · ≈ `{python} f"{span_hours('test'):.1f}"` h to the close
 **45 seconds · cumulative 2:35**
 
 The data are Databento's Nasdaq MBP-10 feed for six liquid equities across four
-trading sessions. The feed carries ten price levels on each side, but every
-feature in the state space is built from the top five, so events that move only
-the deeper levels are filtered out before training. The first three sessions
-train the agent. The fourth, the
+trading sessions. Market by price means the feed reports the resting volume
+at each price level rather than every individual order, ten levels on each
+side of the book. Every feature in the state space is built from the top five.
+The first three sessions train the agent. The fourth, the
 second of March, is held out and cut in two by event count, symbol by symbol,
 in time order: the first half validates, the second half tests. That leaves
 about three point seven million test observations. Features use past-only
