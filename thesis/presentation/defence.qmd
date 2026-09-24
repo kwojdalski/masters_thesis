@@ -175,36 +175,26 @@ turn out to be central to the result.
 Nobody labels the right trade. The agent tries one, is scored, and keeps what scores well.
 :::
 
-::::: {.loop}
-::: {.loop-node}
-<h3>1 · Observe</h3>
+:::: {.columns}
+::: {.column width="44%"}
+![](../qmd/src/diagrams/rl-loop.svg){fig-alt="The agent-environment loop: the agent sends an action to the environment, which returns the next state and a reward." width="100%"}
 
-The state of the order book,
-reduced to *n* variables
+::: {.chart-note}
+The agent–environment loop, thesis Fig. 1.
 :::
-::: {.loop-arrow aria-hidden="true"}
-→
 :::
-::: {.loop-node}
-<h3>2 · Act</h3>
-
-Choose how much to hold,
-from fully short to fully long
+::: {.column width="53%"}
+::: {.loop-steps}
+- **1 · Observe** the state of the order book, reduced to *n* variables
+- **2 · Act** by choosing how much to hold, from fully short to fully long
+- **3 · Score** the outcome with a reward, in return per unit of risk
 :::
-::: {.loop-arrow aria-hidden="true"}
-→
-:::
-::: {.loop-node}
-<h3>3 · Score</h3>
-
-A reward measures the outcome
-in return per unit of risk
-:::
-:::::
 
 ::: {.loop-back}
 ↺ Repeat three million times, nudging the policy toward whatever scored better.
 :::
+:::
+::::
 
 ::: {.deep-note}
 **Why "deep":** the book can be in more states than anyone could tabulate, so a
@@ -475,16 +465,21 @@ The agent learns under favourable assumptions.<br>
 ::: {.closing-block}
 <h3>Contribution</h3>
 
-A reproducible path that runs from raw order-book data through risk-aware
-learning to out-of-sample evaluation, together with an explicit economic test
-of what the unconstrained result is worth once the spread is charged for.
+::: {.closing-list}
+- A reproducible path from raw order-book data through risk-aware learning to
+  out-of-sample evaluation.
+- An explicit economic test of what the unconstrained result is worth once the
+  spread is charged for.
+:::
 :::
 ::: {.closing-block}
 <h3>Limits of the evidence</h3>
 
-The evidence rests on four trading sessions with a single seed per
-configuration, and the baseline assumes neither latency nor market impact.
-The feature and reward comparisons remain unresolved.
+::: {.closing-list}
+- Four trading sessions, one seed per configuration.
+- A baseline that assumes neither latency nor market impact.
+- Feature and reward comparisons still unresolved.
+:::
 :::
 ::::
 
