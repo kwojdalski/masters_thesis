@@ -382,7 +382,8 @@ Costs<br>Partial support
 :::
 ::: {}
 Active at 0 and 0.01 bp; static positions at 0.1 and 1 bp.<br>
-**A change in learned behaviour, not a precise break-even fee.**
+**Each fee level trains its own policy**, so this is a change in learned
+behaviour, not a precise break-even fee.
 :::
 ::::
 
