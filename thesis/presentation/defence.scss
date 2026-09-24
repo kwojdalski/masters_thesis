@@ -242,6 +242,13 @@ $presentation-heading-line-height: 1.12;
   height: 2px;
   background: var(--wne);
 }
+.reveal .repo {
+  margin-top: 16px;
+  font-size: 21px;
+  font-weight: 700;
+}
+.reveal .repo p { margin: 0; }
+.reveal .repo a { color: var(--wne); }
 .reveal .next-step { border-left: 4px solid var(--wne); padding-left: 20px; margin-top: 40px; font-size: 25px; }
 .reveal .appendix-link { font-size: 16px; color: var(--grey); margin-top: 14px; }
 .reveal table { width: 100%; font-size: 24px; border-collapse: collapse; margin: 25px 0; }

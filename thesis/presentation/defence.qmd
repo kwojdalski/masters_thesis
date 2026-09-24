@@ -462,10 +462,15 @@ The agent learns under favourable assumptions.<br>
 <h3>Contribution</h3>
 
 ::: {.closing-list}
-- A reproducible path from raw order-book data through risk-aware learning to
-  out-of-sample evaluation.
-- An explicit economic test of what the unconstrained result is worth once the
-  spread is charged for.
+- An **open-source framework** that runs end to end: raw order-book data,
+  features, training, evaluation.
+- An **economic test** of the result, charging the spread the mid-price
+  baseline does not.
+- Every figure here rebuilds from committed artifacts.
+:::
+
+::: {.repo}
+[github.com/kwojdalski/masters_thesis](https://github.com/kwojdalski/masters_thesis)
 :::
 :::
 ::: {.closing-block}
@@ -495,8 +500,10 @@ Thank you · [Questions: results](#appendix-results) · [break-even fee](#execut
 ::: {.notes}
 **45 seconds · cumulative 5:00**
 
-The contribution is a reproducible research pipeline and a clear economic
-boundary for its current result. The agent learns a policy under favourable
+The contribution is an open-source framework, from raw order-book data through
+to evaluation, and a clear economic boundary for what it currently produces.
+The whole thing is on GitHub, and every number in this talk rebuilds from
+committed artifacts. The agent learns a policy under favourable
 assumptions, but that policy cannot cover estimated spread-crossing costs.
 The study does not establish live profitability or reliable performance across
 market regimes. The next step is to retrain with explicit bid and ask execution,
