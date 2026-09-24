@@ -130,8 +130,8 @@ Can order-book information be turned into a **trading edge** with DRL agents?
 - **Problem.** Limit order books carry short-lived supply and demand
   signals. Whether those signals survive as a tradable strategy is unsettled.
 - **Approach.** A **TD3** agent reads ten microstructure features
-  (imbalance, depth, flow, spread, volatility) and sets a continuous exposure
-  from **−1 to +1**, trained on a **Differential Sharpe** reward.
+  (imbalance, fair value, depth slopes, order flow) and sets a continuous
+  exposure from **−1 to +1**, trained on a **Differential Sharpe** reward.
   [DDPG and PPO are compared alongside it.]{.aside-note}
 - **Evidence.** High-frequency data for six Nasdaq symbols over four sessions.
 - **What is tested.** H1 learning versus random · H2 transaction costs ·
@@ -154,7 +154,8 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 The order book records supply and demand close to the current price, and those
 signals live for seconds. The thesis asks whether a reinforcement learning agent
 can turn them into a trading edge. I represent the book with ten selected
-features, including imbalance, depth, trade flow, spread, and volatility. The
+features: three imbalance measures, two fair-value measures built on the
+queue-weighted midpoint, two depth slopes, and three order-flow measures. The
 agent chooses a continuous position between fully short and fully long, rather
 than only a buy-or-sell decision, and its Differential Sharpe reward makes the
 balance between return and risk part of training. DDPG and PPO are trained on
@@ -175,8 +176,9 @@ Data & evaluation
 :::: {.columns}
 ::: {.column width="53%"}
 ::: {.data-points}
-- **Source.** Databento Nasdaq **MBP-10**, ten price levels per side,
-  filtered to book-level events.
+- **Source.** Databento Nasdaq **MBP-10**. The feed carries ten price levels
+  per side; every feature uses the **top five**, so events touching only
+  levels 5–9 are filtered out.
 - **Universe.** Six liquid equities:
   [AAPL · AMZN · AVGO · META · MSFT · TSLA]{.tickers-inline}
 - **Split.** Three sessions train; the fourth is held out and cut **50/50 by
@@ -234,7 +236,10 @@ events · ≈ `{python} f"{span_hours('test'):.1f}"` h to the close
 **40 seconds · cumulative 1:45**
 
 The data are Databento's Nasdaq MBP-10 feed for six liquid equities across four
-trading sessions. The first three sessions train the agent. The fourth, the
+trading sessions. The feed carries ten price levels on each side, but every
+feature in the state space is built from the top five, so events that move only
+the deeper levels are filtered out before training. The first three sessions
+train the agent. The fourth, the
 second of March, is held out and cut in two by event count, symbol by symbol,
 in time order: the first half validates, the second half tests. That leaves
 about three point seven million test observations. Features use past-only
@@ -413,6 +418,9 @@ Training failure prevents a clean objective comparison.
 :::
 ::::
 
+::: {.assumptions}
+Budget: 500k training steps and a tenth of the test window, against 3M steps and the full window on slide 04. These three are matched to each other, not to H1.
+:::
 
 ::: {.folio}
 06 / 07
@@ -421,7 +429,12 @@ Training failure prevents a clean objective comparison.
 ::: {.notes}
 **40 seconds · cumulative 4:20**
 
-The robustness experiments add an important qualification. When agents are
+The robustness experiments add an important qualification, and one caveat
+belongs up front: these three sweeps are trained for five hundred thousand
+steps against three million for the algorithm comparison, and evaluated on a
+tenth of the test window. They are matched to one another, which is what a
+single-factor comparison needs, but their absolute numbers should not be set
+against the previous slide. When agents are
 trained separately at different fees, the two lowest-fee runs trade actively,
 while the higher-fee runs settle into static positions. This shows cost
 sensitivity, but does not locate the break-even fee of a functioning strategy.
