@@ -207,7 +207,7 @@ $presentation-heading-line-height: 1.12;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 56px;
-  margin-top: 34px;
+  margin-top: 26px;
 }
 // A rule above each heading gives the two blocks equal weight without a box.
 .reveal .closing-block { border-top: 3px solid var(--wne); padding-top: 18px; }
@@ -243,13 +243,13 @@ $presentation-heading-line-height: 1.12;
   background: var(--wne);
 }
 .reveal .repo {
-  margin-top: 16px;
+  margin-top: 12px;
   font-size: 21px;
   font-weight: 700;
 }
 .reveal .repo p { margin: 0; }
 .reveal .repo a { color: var(--wne); }
-.reveal .next-step { border-left: 4px solid var(--wne); padding-left: 20px; margin-top: 40px; font-size: 25px; }
+.reveal .next-step { border-left: 4px solid var(--wne); padding-left: 20px; margin-top: 24px; font-size: 25px; }
 .reveal .appendix-link { font-size: 16px; color: var(--grey); margin-top: 14px; }
 .reveal table { width: 100%; font-size: 24px; border-collapse: collapse; margin: 25px 0; }
 .reveal table th { color: var(--wne); border-bottom: 2px solid var(--wne); }

@@ -463,7 +463,7 @@ The agent learns under favourable assumptions.<br>
 
 ::: {.closing-list}
 - An **open-source framework** that runs end to end: raw order-book data,
-  features, training, evaluation.
+  feature engineering and selection, training, evaluation.
 - An **economic test** of the result, charging the spread the mid-price
   baseline does not.
 - Every figure here rebuilds from committed artifacts.
@@ -501,7 +501,8 @@ Thank you · [Questions: results](#appendix-results) · [break-even fee](#execut
 **45 seconds · cumulative 5:00**
 
 The contribution is an open-source framework, from raw order-book data through
-to evaluation, and a clear economic boundary for what it currently produces.
+feature engineering and selection, training, and evaluation, and a clear
+economic boundary for what it currently produces.
 The whole thing is on GitHub, and every number in this talk rebuilds from
 committed artifacts. The agent learns a policy under favourable
 assumptions, but that policy cannot cover estimated spread-crossing costs.
