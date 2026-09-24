@@ -169,11 +169,7 @@ at the midpoint, with no fee, delay, or market impact, and those assumptions
 turn out to be central to the result.
 :::
 
-## How the agent learns {#drl data-timing="35"}
-
-::: {.kicker}
-Deep reinforcement learning in one slide
-:::
+## How the DRL agent learns {#drl data-timing="35"}
 
 ::: {.lead}
 Nobody labels the right trade. The agent tries one, is scored, and keeps what scores well.
