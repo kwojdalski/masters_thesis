@@ -110,6 +110,33 @@ $presentation-heading-line-height: 1.12;
 // A secondary clause that belongs on the slide but should not compete with it.
 .reveal .aside-note { font-size: 19px; color: #8a8a8a; }
 .reveal .assumptions { font-size: 21px; color: var(--grey); }
+.reveal .loop {
+  display: grid;
+  grid-template-columns: 1fr 44px 1fr 44px 1fr;
+  align-items: start;
+  margin: 32px 0 0;
+}
+.reveal .loop-node { border-top: 3px solid var(--wne); padding-top: 16px; }
+.reveal .loop-node h3 { font-size: 25px; color: #242424; margin: 0 0 10px; }
+.reveal .loop-node p { font-size: 22px; color: var(--grey); margin: 0; line-height: 1.3; }
+.reveal .loop-arrow { color: var(--wne); text-align: center; font-size: 30px; padding-top: 30px; }
+.reveal .loop-back {
+  font-size: 22px;
+  color: var(--wne);
+  background: #f7f3f4;
+  padding: 13px 16px;
+  margin-top: 24px;
+}
+.reveal .loop-back p { margin: 0; }
+.reveal .deep-note {
+  font-size: 21px;
+  color: var(--grey);
+  line-height: 1.35;
+  margin-top: 22px;
+  max-width: 1120px;
+}
+.reveal .deep-note p { margin: 0; }
+.reveal .deep-note strong { color: #242424; }
 .reveal .data-points { margin: 4px 0 0; }
 .reveal .data-points ul { margin: 0; padding-left: 0; list-style: none; }
 .reveal .data-points li {

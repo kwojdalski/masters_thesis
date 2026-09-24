@@ -76,7 +76,7 @@ def span_hours(split: str) -> float:
     return (end - start).total_seconds() / 3600
 ```
 
-## Master's thesis defence {#opening .cover data-timing="20"}
+## Master's thesis defence {#opening .cover data-timing="15"}
 
 ::: {.title-brand}
 ![](assets/wne-en.svg){fig-alt="University of Warsaw · Faculty of Economic Sciences"}
@@ -105,11 +105,11 @@ University of Warsaw · Faculty of Economic Sciences
 :::
 
 ::: {.folio}
-01 / 07
+01 / 08
 :::
 
 ::: {.notes}
-**20 seconds · cumulative 0:20**
+**15 seconds · cumulative 0:15**
 
 My thesis asks whether reinforcement learning can turn information in the order
 book into a trading strategy. The central finding has two parts: the agent learns
@@ -118,7 +118,7 @@ spread it would have to cross. I will show the design, the evidence, and what
 this means for the next experiment.
 :::
 
-## What this thesis is about {#intro data-timing="45"}
+## What this thesis is about {#intro data-timing="40"}
 
 ::: {.kicker}
 Introduction
@@ -147,11 +147,11 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 :::
 
 ::: {.folio}
-02 / 07
+02 / 08
 :::
 
 ::: {.notes}
-**45 seconds · cumulative 1:05**
+**40 seconds · cumulative 0:55**
 
 The order book records supply and demand close to the current price, and those
 signals live for seconds. The thesis asks whether a reinforcement learning agent
@@ -169,7 +169,72 @@ at the midpoint, with no fee, delay, or market impact, and those assumptions
 turn out to be central to the result.
 :::
 
-## Data {#data data-timing="40"}
+## How the agent learns {#drl data-timing="35"}
+
+::: {.kicker}
+Deep reinforcement learning in one slide
+:::
+
+::: {.lead}
+Nobody labels the right trade. The agent tries one, is scored, and keeps what scores well.
+:::
+
+::::: {.loop}
+::: {.loop-node}
+<h3>1 · Observe</h3>
+
+The state of the order book,
+reduced to ten numbers
+:::
+::: {.loop-arrow aria-hidden="true"}
+→
+:::
+::: {.loop-node}
+<h3>2 · Act</h3>
+
+Choose how much to hold,
+from fully short to fully long
+:::
+::: {.loop-arrow aria-hidden="true"}
+→
+:::
+::: {.loop-node}
+<h3>3 · Score</h3>
+
+A reward measures the outcome
+in return per unit of risk
+:::
+:::::
+
+::: {.loop-back}
+↺ Repeat three million times, nudging the policy toward whatever scored better.
+:::
+
+::: {.deep-note}
+**Why "deep":** the book can be in more states than anyone could tabulate, so a
+neural network does the mapping from the ten numbers to the position. It
+generalises to states it has never seen, instead of looking them up.
+:::
+
+::: {.folio}
+03 / 08
+:::
+
+::: {.notes}
+**35 seconds · cumulative 1:30**
+
+One slide on the method, for anyone who does not work with these models.
+Nobody labels the right trade. The agent observes the book, chooses a
+position, and is scored on what happens next. It repeats that three million
+times, shifting toward whatever scored better. Deep means the mapping from
+observation to position is a neural network, because the book has far more
+states than anyone could tabulate, so the agent has to generalise rather than
+look answers up. That is also why I do not simply forecast the price: the
+decision is how much to hold, and it carries consequences the agent must live
+with, its own inventory and the cost of changing it.
+:::
+
+## Data {#data data-timing="35"}
 
 ::: {.kicker}
 Data & evaluation
@@ -231,11 +296,11 @@ events · ≈ `{python} f"{span_hours('test'):.1f}"` h to the close
 ::::
 
 ::: {.folio}
-03 / 07
+04 / 08
 :::
 
 ::: {.notes}
-**40 seconds · cumulative 1:45**
+**35 seconds · cumulative 2:05**
 
 The data are Databento's Nasdaq MBP-10 feed for six liquid equities across four
 trading sessions. The feed carries ten price levels on each side, but every
@@ -256,7 +321,7 @@ covers the remaining four. Millions of events are not the same as a broad
 sample of market conditions.
 :::
 
-## Learned policies outperform the random control {#learning data-timing="50"}
+## Learned policies outperform the random control {#learning data-timing="45"}
 
 ::: {.kicker}
 H1 · Unconstrained, held-out performance
@@ -297,11 +362,11 @@ Dashed line: gains equal losses.
 
 
 ::: {.folio}
-04 / 07
+05 / 08
 :::
 
 ::: {.notes}
-**50 seconds · cumulative 2:35**
+**45 seconds · cumulative 2:50**
 
 I first ask whether training changes performance relative to random actions.
 The chart shows profit factor: gross gains divided by absolute gross losses.
@@ -314,7 +379,7 @@ and it does not identify TD3 as the best algorithm. With one seed per
 configuration and one short test window, the ranking is descriptive.
 :::
 
-## The break-even fee is far below the spread {#execution data-timing="65"}
+## The break-even fee is far below the spread {#execution data-timing="60"}
 
 ::: {.kicker}
 Economic test · The same TD3 action path
@@ -358,11 +423,11 @@ Fixed policy; no retraining. A cost-aware policy would not trade this path.
 
 
 ::: {.folio}
-05 / 07
+06 / 08
 :::
 
 ::: {.notes}
-**65 seconds · cumulative 3:40**
+**60 seconds · cumulative 3:50**
 
 The economic test asks what the trading in this policy would have to cost
 before it stops paying. Two rates, both measured on the same test window. The
@@ -379,7 +444,7 @@ reason to economise on that. So this bounds the policy I trained; it does not
 show what a cost-aware policy would learn. That is the next experiment.
 :::
 
-## Costs affect learning {#robustness data-timing="40"}
+## Costs affect learning {#robustness data-timing="35"}
 
 ::: {.kicker}
 H2–H4 · What the robustness experiments establish
@@ -426,15 +491,15 @@ Training failure prevents a clean objective comparison.
 ::::
 
 ::: {.assumptions}
-Budget: 500k training steps and a tenth of the test window, against 3M steps and the full window on slide 04. These three are matched to each other, not to H1.
+Budget: 500k training steps and a tenth of the test window, against 3M steps and the full window on slide 05. These three are matched to each other, not to H1.
 :::
 
 ::: {.folio}
-06 / 07
+07 / 08
 :::
 
 ::: {.notes}
-**40 seconds · cumulative 4:20**
+**35 seconds · cumulative 4:25**
 
 The robustness experiments add an important qualification, and one caveat
 belongs up front: these three sweeps are trained for five hundred thousand
@@ -452,7 +517,7 @@ training stability as a problem to solve; they do not establish that the
 alternative features or objective are intrinsically worse.
 :::
 
-## Execution realism is the next test {#conclusion data-timing="40"}
+## Execution realism is the next test {#conclusion data-timing="35"}
 
 ::: {.kicker}
 Contribution & conclusion
@@ -490,11 +555,11 @@ Thank you · [Questions: results](#appendix-results) · [equity paths](#appendix
 
 
 ::: {.folio}
-07 / 07
+08 / 08
 :::
 
 ::: {.notes}
-**40 seconds · cumulative 5:00**
+**35 seconds · cumulative 5:00**
 
 The contribution is a reproducible research pipeline and a clear economic
 boundary for its current result. The agent learns a policy under favourable
@@ -583,7 +648,7 @@ Dashed line: the
 `{python} f"{equity_meta['initial_portfolio_value'] / 1000:,.0f}k"`
 starting value.
 
-**Mid-price execution, zero fees.** Slide 05 prices the spread this ignores.
+**Mid-price execution, zero fees.** Slide 06 prices the spread this ignores.
 :::
 :::
 ::::

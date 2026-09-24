@@ -30,12 +30,12 @@ def main() -> None:
             notes: document.querySelectorAll('.slides aside.notes').length
         })""")
         if (
-            counts["slides"] != 11
-            or counts["notes"] != 11
-            or len(counts["timing"]) != 7
+            counts["slides"] != 12
+            or counts["notes"] != 12
+            or len(counts["timing"]) != 8
             or sum(counts["timing"]) != 300
         ):
-            raise ValueError(f"Expected seven timed slides plus four backups: {counts}")
+            raise ValueError(f"Expected eight timed slides plus four backups: {counts}")
 
         page.goto(deck.as_uri() + "?print-pdf")
         page.wait_for_function("window.Reveal && Reveal.isReady()")
@@ -43,14 +43,14 @@ def main() -> None:
         page.evaluate("document.fonts.ready")
         page.wait_for_function("""() => [...document.images].every(
             image => image.complete && image.naturalWidth > 0)""")
-        if page.locator(".pdf-page").count() != 11 or errors:
+        if page.locator(".pdf-page").count() != 12 or errors:
             raise ValueError(f"PDF layout or JavaScript error: {errors}")
         page.pdf(
             path=str(destination), print_background=True, prefer_css_page_size=True
         )
         browser.close()
     print(  # noqa: T201 -- command-line export confirmation
-        f"Checked 11 slides, 11 speaker notes, 300 seconds. Exported {destination}"
+        f"Checked 12 slides, 12 speaker notes, 300 seconds. Exported {destination}"
     )
 
 
