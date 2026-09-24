@@ -41,6 +41,16 @@ and three appendix pages. Print pages 1–7 for the timed talk alone.
 
 These controls and export settings follow the [Quarto presentation guide](https://quarto.org/docs/presentations/revealjs/presenting.html).
 
+## Style notes
+
+- **No em-dashes anywhere in the deck.** Neither on slides nor in speaker notes.
+  Split the sentence, use parentheses, or use a middot separator (`·`) as the
+  slide furniture already does. En-dashes stay in numeric and label ranges
+  (`4–5`, `25–27 February`, `H2–H4`), where they are correct typography.
+- TD3 is the subject of the thesis; DDPG and PPO are reference points. Keep them
+  present but visually secondary on the framing slides.
+- No emojis.
+
 ## Rehearsal
 
 | Slide | Focus | Time | Finish at |

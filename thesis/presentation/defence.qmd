@@ -1,6 +1,6 @@
 ---
 title: "Microstructure-Aware Deep Reinforcement Learning for High-Frequency Trading"
-pagetitle: "Krzysztof Wojdalski — Master's thesis defence"
+pagetitle: "Krzysztof Wojdalski · Master's thesis defence"
 lang: en
 jupyter: python3
 execute:
@@ -95,15 +95,16 @@ Introduction
 :::
 
 ::: {.lead}
-Can order-book information be turned into a **trading edge**?
+Can order-book information be turned into a **trading edge** with DRL agents?
 :::
 
 ::: {.intro-list}
 - **The problem.** Limit order books carry short-lived supply and demand
   signals. Whether those signals survive as a tradable strategy is unsettled.
-- **The approach.** A **TD3** agent reads ten microstructure features —
-  imbalance, depth, flow, spread, volatility — and sets a continuous exposure
+- **The approach.** A **TD3** agent reads ten microstructure features
+  (imbalance, depth, flow, spread, volatility) and sets a continuous exposure
   from **−1 to +1**, trained on a **Differential Sharpe** reward.
+  [DDPG and PPO are compared alongside it.]{.aside-note}
 - **The evidence.** Six Nasdaq equities, four sessions of Databento MBP-10
   order-book data, split in chronological order.
 - **What is tested.** H1 learning versus random · H2 transaction costs ·
@@ -117,7 +118,7 @@ Baseline assumptions: mid-price execution · zero fees · zero latency · no mar
 :::
 
 ::: {.source}
-Source: thesis, Chapters 1 and 4–5. TD3 = Twin Delayed Deep Deterministic Policy Gradient.
+Source: thesis, Chapters 1 and 4–5. DRL = deep reinforcement learning. TD3 = Twin Delayed Deep Deterministic Policy Gradient.
 :::
 
 ::: {.folio}
@@ -133,12 +134,13 @@ can turn them into a trading edge. I represent the book with ten selected
 features, including imbalance, depth, trade flow, spread, and volatility. The
 agent chooses a continuous position between fully short and fully long, rather
 than only a buy-or-sell decision, and its Differential Sharpe reward makes the
-balance between return and risk part of training. The evidence base is six
-Nasdaq equities over four sessions. Four hypotheses are tested: learning against
-a random control, sensitivity to transaction costs, the value of a broader
-feature set, and the choice of reward. The baseline is deliberately
-frictionless — trades valued at the midpoint, with no fee, delay, or market
-impact — and those assumptions turn out to be central to the result.
+balance between return and risk part of training. DDPG and PPO are trained on
+the same data as reference points. The evidence base is six Nasdaq equities over
+four sessions. Four hypotheses are tested: learning against a random control,
+sensitivity to transaction costs, the value of a broader feature set, and the
+choice of reward. The baseline is deliberately frictionless. Trades are valued
+at the midpoint, with no fee, delay, or market impact, and those assumptions
+turn out to be central to the result.
 :::
 
 ## A chronological test across six Nasdaq equities {#data data-timing="40"}
