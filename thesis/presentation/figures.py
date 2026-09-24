@@ -14,10 +14,13 @@ from plotnine import (
     element_text,
     geom_col,
     geom_hline,
+    geom_line,
     geom_text,
     ggplot,
     labs,
+    scale_color_identity,
     scale_fill_identity,
+    scale_x_continuous,
     scale_y_continuous,
     theme,
     theme_minimal,
@@ -49,6 +52,85 @@ def load_h1() -> dict[str, dict]:
     if any(window != windows[0] for window in windows[1:]):
         raise ValueError("The H1 algorithms have different test windows")
     return reports
+
+
+def load_equity() -> tuple[pd.DataFrame, dict]:
+    """The committed equity paths behind the thesis H1 algorithm-comparison figure."""
+    base = RESULTS / H1 / "evaluation_plots_comparison" / "test"
+    metas = sorted(base.glob("*_plot_meta.json"))
+    if len(metas) != 1:
+        raise ValueError(
+            f"Expected one comparison export in {base}, found {len(metas)}"
+        )
+    meta = json.loads(metas[0].read_text())
+    stamp = metas[0].name.removesuffix("_plot_meta.json")
+    return pd.read_parquet(base / f"{stamp}_equity_data.parquet"), meta
+
+
+def _label_positions(values: list[float], span: float) -> list[float]:
+    """Nudge end-of-line labels apart so near-identical finishes stay readable."""
+    gap = span * 0.055
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    placed = list(values)
+    for rank, index in enumerate(order):
+        if rank and placed[index] - placed[order[rank - 1]] < gap:
+            placed[index] = placed[order[rank - 1]] + gap
+    return placed
+
+
+def equity_chart(
+    frame: pd.DataFrame,
+    runs: dict[str, str],
+    *,
+    initial: float,
+    axis_x: str,
+    axis_y: str,
+):
+    """Equity paths with the series named at the line end rather than in a legend."""
+    data = frame[frame["Run"].isin(runs)].copy()
+    data["colour"] = data["Run"].map(runs)
+    data["events"] = data["Steps"] / 1e6
+
+    finals = data.sort_values("Steps").groupby("Run", sort=False).last().reset_index()
+    finals = finals.set_index("Run").loc[list(runs)].reset_index()
+    top = float(data["Portfolio_Value"].max())
+    finals["y"] = _label_positions(
+        list(finals["Portfolio_Value"]), top - float(data["Portfolio_Value"].min())
+    )
+    finals["printed"] = [
+        f"{run}  {value / initial - 1:+.0%}"
+        for run, value in zip(finals["Run"], finals["Portfolio_Value"], strict=True)
+    ]
+    end = float(data["events"].max())
+
+    return (
+        ggplot(data, aes("events", "Portfolio_Value", color="colour", group="Run"))
+        + geom_line(size=0.9)
+        + geom_hline(yintercept=initial, linetype="dashed", color="#686868", size=0.5)
+        + geom_text(
+            aes("events", "y", label="printed", color="colour"),
+            data=finals,
+            ha="left",
+            nudge_x=end * 0.02,
+            size=13,
+            fontweight="bold",
+        )
+        + scale_color_identity()
+        + scale_x_continuous(limits=(0, end * 1.34), expand=(0, 0))
+        + scale_y_continuous(
+            labels=lambda values: [f"{v / 1000:,.0f}k" for v in values]
+        )
+        + labs(x=axis_x, y=axis_y)
+        + theme_minimal(base_size=15, base_family="DejaVu Sans")
+        + theme(
+            panel_grid_minor=element_blank(),
+            panel_grid_major=element_line(color="#ECE8E8", size=0.4),
+            axis_text=element_text(size=12, color="#686868"),
+            axis_title_x=element_text(size=12, color="#686868", margin={"t": 10}),
+            axis_title_y=element_text(size=12, color="#686868", margin={"r": 10}),
+            plot_margin=0.02,
+        )
+    )
 
 
 def bar_chart(
