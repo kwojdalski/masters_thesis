@@ -324,34 +324,44 @@ H1 · Unconstrained, held-out performance
 :::
 
 :::: {.columns}
-::: {.column width="64%"}
+::: {.column width="60%"}
 ```{python}
-#| fig-width: 8
-#| fig-height: 4.6
+#| fig-width: 7.0
+#| fig-height: 3.9
+#| out-width: 100%
+#| fig-alt: "Portfolio value over the test split for TD3, DDPG, PPO, Random and Buy-and-Hold on AAPL. The three learned policies rise steeply and are labelled with their final return; Random and Buy-and-Hold stay flat at the starting line."
+equity_chart(
+    equity, equity_runs,
+    initial=equity_meta["initial_portfolio_value"],
+    axis_x="Test-split events · millions",
+    axis_y="Portfolio value",
+)
+```
+
+::: {.chart-note}
+One instrument (`{python} ", ".join(equity_meta["symbols"])`), compounded over
+`{python} f"{equity_meta['n_obs'] / 1e6:.2f}M"` events, so a small per-event
+edge scales steeply.
+:::
+:::
+::: {.column width="37%"}
+```{python}
+#| fig-width: 4.4
+#| fig-height: 2.9
 #| out-width: 100%
 #| fig-alt: "Profit factor averaged across six instruments for TD3, DDPG, PPO and Random. Each bar is labelled with its value; the dashed reference is one."
 bar_chart(
     list(h1), [m["profit_factor"] for m in h1.values()],
     colours=[BURGUNDY, "#777777", "#777777", "#B7B7B7"],
-    axis="Profit factor · gross gains / absolute gross losses",
+    axis="Profit factor · mean of six",
     limit=5.4, breaks=[0, 1, 2, 3, 4, 5], digits=2,
 )
 ```
-:::
-::: {.column width="33%" .result-aside}
-::: {.big}
-`{python} f"{h1['TD3']['profit_factor']:.2f}"`
-:::
 
-TD3 profit factor
+::: {.chart-note}
+Gross gains / absolute gross losses; dashed line is where they balance.
 
-**Evidence of learning within this simulator.**
-
-::: {.small}
-DDPG and PPO also learn.<br>
-No clear TD3 advantage is established.
-
-Dashed line: gains equal losses.
+**DDPG and PPO also learn. No clear TD3 advantage is established.**
 :::
 :::
 ::::
@@ -365,14 +375,16 @@ Dashed line: gains equal losses.
 **50 seconds · cumulative 3:25**
 
 I first ask whether training changes performance relative to random actions.
-The chart shows profit factor: gross gains divided by absolute gross losses.
-One means those gains and losses balance. TD3 reaches about three point four,
-while the random policy remains close to one. DDPG and PPO also perform well.
-These are averages across the same six instrument tests, under the same
-unconstrained assumptions. The useful conclusion is that learned actions differ
-from random actions in this simulator. It is not proof of a deployable edge,
-and it does not identify TD3 as the best algorithm. With one seed per
-configuration and one short test window, the ranking is descriptive.
+On the left, portfolio value across the test window. The three learned
+policies pull away from the random control and from buy-and-hold within the
+first minutes and never converge back. On the right, profit factor: gross
+gains divided by absolute gross losses, where one means they balance. TD3
+reaches about three point four, the random policy stays at one. Note the two
+panels differ in scope: the curve is one instrument, the bars are averages
+across all six. The useful conclusion is that learned actions differ from
+random actions in this simulator. It is not proof of a deployable edge, and it
+does not identify TD3 as the best algorithm. With one seed per configuration
+and one short test window, the ranking is descriptive.
 :::
 
 ## Costs affect learning {#robustness data-timing="50"}
@@ -481,7 +493,7 @@ The feature and reward comparisons remain unresolved.
 :::
 
 ::: {.appendix-link}
-Thank you · [Questions: results](#appendix-results) · [equity paths](#appendix-equity) · [break-even fee](#execution) · [cost calculation](#appendix-costs) · [method](#appendix-method)
+Thank you · [Questions: results](#appendix-results) · [break-even fee](#execution) · [cost calculation](#appendix-costs) · [method](#appendix-method)
 :::
 
 
@@ -543,64 +555,6 @@ will not generally reproduce it. Very large gross cumulative returns are
 conditional on unconstrained execution and a large number of compounded events.
 :::
 
-## Appendix · H1 equity paths {#appendix-equity .backup}
-
-::: {.kicker}
-Questions only · Unconstrained execution, test split
-:::
-
-:::: {.columns}
-::: {.column width="70%"}
-```{python}
-#| fig-width: 8.4
-#| fig-height: 4.3
-#| out-width: 100%
-#| fig-alt: "Portfolio value over the test split for TD3, DDPG, PPO, Random and Buy-and-Hold. The three learned policies rise steeply and are labelled with their final return; Random and Buy-and-Hold stay flat at the ten thousand starting line."
-equity_chart(
-    equity, equity_runs,
-    initial=equity_meta["initial_portfolio_value"],
-    axis_x="Test-split order-book events · millions",
-    axis_y="Portfolio value",
-)
-```
-:::
-::: {.column width="27%" .result-aside}
-The learners separate from **Random** and **Buy-and-Hold** from the first
-minutes and never re-converge.
-
-::: {.small}
-Compounded over
-`{python} f"{equity_meta['n_obs'] / 1e6:.2f}M"`
-events in about
-`{python} f"{span_hours('test'):.1f}"`
-hours, so a small per-event edge scales steeply.
-
-Dashed line: the
-`{python} f"{equity_meta['initial_portfolio_value'] / 1000:,.0f}k"`
-starting value.
-
-**Mid-price execution, zero fees.** The next appendix slide prices the spread this ignores.
-:::
-:::
-::::
-
-
-::: {.folio}
-A2
-:::
-
-::: {.notes}
-Use this if asked what the learning actually looks like over time, or why the
-gross returns in the previous table are so large. All three learned policies
-pull away from the random control and from buy-and-hold within the first
-minutes of the test window and never converge back. Two cautions. This is one
-symbol, AAPL, and one seed, so the ordering of TD3, DDPG and PPO here is not a
-ranking. And the vertical axis is the product of roughly a million compounded
-events in about four hours, so a very small per-event edge produces a very
-large terminal number. That is exactly the quantity the spread-cost slide
-charges for.
-:::
-
 ## Appendix · Break-even fee against the spread {#execution .backup}
 
 ::: {.kicker}
@@ -645,7 +599,7 @@ Fixed policy; no retraining. A cost-aware policy would not trade this path.
 
 
 ::: {.folio}
-A3
+A2
 :::
 
 ::: {.notes}
@@ -689,7 +643,7 @@ Individual fills, queue position, fees, latency and impact are not modelled.
 
 
 ::: {.folio}
-A4
+A3
 :::
 
 ::: {.notes}
@@ -731,7 +685,7 @@ features; realistic execution and delay.
 
 
 ::: {.folio}
-A5
+A4
 :::
 
 ::: {.notes}

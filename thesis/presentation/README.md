@@ -1,6 +1,6 @@
 # Five-minute thesis defence
 
-Seven main slides, followed by five appendix slides for questions. The design
+Seven main slides, followed by four appendix slides for questions. The design
 uses the official WNE English identity, white backgrounds, burgundy headings,
 and a faculty footer, following the supplied lecture-slide reference.
 
@@ -31,13 +31,13 @@ For a PDF, with Google Chrome installed, run:
 uv run --with playwright==1.63.0 python thesis/presentation/export_pdf.py
 ```
 
-This verifies twelve slides, twelve notes, and seven timings totalling 300 seconds,
+This verifies eleven slides, eleven notes, and seven timings totalling 300 seconds,
 then exports `defence.pdf` without network access. It also runs in CI.
 
 Alternatively, open the rendered presentation with `?print-pdf` appended to the URL
 and print to PDF in Chrome/Chromium (landscape, background graphics enabled,
-no browser headers or footers). The output contains twelve pages: seven main slides
-and five appendix pages. Print pages 1–7 for the timed talk alone.
+no browser headers or footers). The output contains eleven pages: seven main slides
+and four appendix pages. Print pages 1–7 for the timed talk alone.
 
 These controls and export settings follow the [Quarto presentation guide](https://quarto.org/docs/presentations/revealjs/presenting.html).
 
@@ -59,11 +59,11 @@ These controls and export settings follow the [Quarto presentation guide](https:
 | 2 | Introduction: problem, approach, hypotheses | 0:50 | 1:10 |
 | 3 | How the DRL agent learns | 0:40 | 1:50 |
 | 4 | Data and chronological split | 0:45 | 2:35 |
-| 5 | Learned policies versus random | 0:50 | 3:25 |
+| 5 | Equity paths and profit factor versus random | 0:50 | 3:25 |
 | 6 | H2–H4 verdicts | 0:50 | 4:15 |
 | 7 | Contribution, limitations and next test | 0:45 | 5:00 |
 
-The break-even-fee chart is appendix slide A3, not part of the timed talk. It
+The break-even-fee chart is appendix slide A2, not part of the timed talk. It
 is the answer to "what about transaction costs", which is the likeliest
 question the main talk invites.
 
@@ -86,7 +86,7 @@ All input paths below are relative to `thesis/qmd/results/`:
 | Display | Committed source |
 |---|---|
 | Data counts | `pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr/peek/splits.json` |
-| Profit-factor chart and H1 table | `pooled_{td3,ddpg,ppo,random}_hft_lob_state_space_pooled_streaming_selected_dsr/latest_finished/evaluation_report.json` |
+| Profit-factor chart, equity paths and H1 table | `pooled_{td3,ddpg,ppo,random}_hft_lob_state_space_pooled_streaming_selected_dsr/latest_finished/evaluation_report.json` |
 | Spread chart and cost table | `pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr/peek/bid_ask_repricing.json` |
 | H2–H4 interpretation | Thesis §§6.2–6.4 and §7.1 |
 | Method and limitations | Thesis Chapters 3–5 and 7 |
