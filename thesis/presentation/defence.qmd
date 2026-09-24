@@ -115,8 +115,7 @@ Can order-book information be turned into a **trading edge** with DRL agents?
   (imbalance, depth, flow, spread, volatility) and sets a continuous exposure
   from **−1 to +1**, trained on a **Differential Sharpe** reward.
   [DDPG and PPO are compared alongside it.]{.aside-note}
-- **The evidence.** Six Nasdaq equities, four sessions of Databento MBP-10
-  order-book data, split in chronological order.
+- **The evidence.** Six Nasdaq equities over four trading sessions.
 - **What is tested.** H1 learning versus random · H2 transaction costs ·
   H3 feature breadth · H4 reward objective.
 - **What is found.** The agent learns under unconstrained execution;
