@@ -234,9 +234,8 @@ Data & evaluation
 - **Universe.** Six liquid equities:
   [AAPL · AMZN · AVGO · META · MSFT · TSLA]{.tickers-inline}
 - **Split.** Three sessions train; the fourth is held out and cut **50/50 by
-  event count**, per symbol, in time order.
-- **Normalization.** Past observations only, fitted per symbol, reset at
-  session boundaries.
+  event count**.
+- **Normalization.** Past observations only, fitted per symbol.
 - **Evaluation.** One pooled policy, scored **one instrument at a time**.
   Not a six-asset portfolio.
 :::
