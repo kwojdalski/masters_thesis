@@ -24,6 +24,7 @@ from trading_rl.evaluation.benchmark_table import (
     save_benchmark_table_artifact,
 )
 from trading_rl.evaluation.returns import is_broker_backend
+from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 from .base_command import BaseCommand
 
@@ -145,6 +146,9 @@ class EvaluateCommand(BaseCommand):
             with out_json.open("w", encoding="utf-8") as f:
                 json.dump(all_results, f, indent=2, default=_json_default)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
+            record_evaluated_checkpoint(
+                params.output_dir, checkpoint_path, meta.get("total_count")
+            )
             self.console.print(f"[green]Results written to {out_json}[/green]")
 
             if mlflow_run_id:

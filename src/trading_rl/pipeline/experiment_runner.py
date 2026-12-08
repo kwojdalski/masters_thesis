@@ -35,6 +35,7 @@ from trading_rl.pipeline.training import (
     setup_mlflow_experiment,
 )
 from trading_rl.profiler import init_profiler
+from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 _logger = _get_logger(__name__)
 
@@ -112,6 +113,9 @@ def save_training_results_json(
             encoding="utf-8",
         )
         write_asset_meta(out_path, generator="pipeline/experiment_runner.py")
+        record_evaluated_checkpoint(
+            out_path.parent, None, final_metrics.get("total_env_steps")
+        )
         _logger.info("results.json written path={}", out_path)
         return out_path
     except Exception:
@@ -441,8 +445,9 @@ def execute_single_experiment(
                 final_metrics=final_metrics,
                 mlflow_callback=runtime.training_bundle.mlflow_callback,
             )
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as interrupt:
         _tag_interrupted(True)
+        split_results = getattr(interrupt, "split_results", split_results)
         logger.warning(
             "Post-training phase interrupted by user (Ctrl-C). "
             "Saving partial results and exiting cleanly..."

@@ -166,6 +166,31 @@ def test_interrupting_the_final_evaluation_stops_the_sweep(
     assert run.data.tags["interrupted"] == "true"
 
 
+def test_interrupting_the_statistical_tests_keeps_the_split_and_stops_the_sweep(
+    make_config, monkeypatch, tmp_path: Path
+) -> None:
+    from trading_rl.pipeline import evaluation
+
+    calls: list[int] = []
+
+    def _interrupt(**_):
+        calls.append(1)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(evaluation, "run_statistical_tests_for_split", _interrupt)
+    config = make_config()
+    config.evaluation.skip_final_eval = False
+    config.statistical_testing.enabled = True
+
+    agent.run_multiple_experiments(
+        n_trials=2, base_seed=1, custom_config=config, show_progress=False
+    )
+
+    assert len(calls) == 1
+    (results,) = (tmp_path / "runs").rglob("results.json")
+    assert "train" in results.read_text()
+
+
 def test_training_runs_outside_the_main_thread(make_config) -> None:
     """The MCP server starts jobs in a worker thread."""
     outcome: list = []

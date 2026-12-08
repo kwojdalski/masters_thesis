@@ -95,28 +95,28 @@ class TrainingConfigService:
             raise ValueError(
                 "Use only one of --from-checkpoint or --from-last-checkpoint."
             )
-        if request.checkpoint_path:
-            return request.checkpoint_path
-        if request.from_checkpoint:
-            return request.from_checkpoint
-        if not request.from_last_checkpoint:
+        chosen = request.checkpoint_path or request.from_checkpoint
+        if chosen is None and not request.from_last_checkpoint:
             return None
 
         log_dir = Path(config.logging.log_dir)
-        from trading_rl.trainers.checkpointing import (
-            checkpoint_progress,
-            experiment_checkpoints,
-        )
-
-        matches = experiment_checkpoints(log_dir, config.experiment_name)
-        if not matches:
-            raise FileNotFoundError(
-                f"No checkpoints found for {config.experiment_name} in {log_dir}"
+        if chosen is None:
+            from trading_rl.trainers.checkpointing import (
+                experiment_checkpoints,
+                latest_run_checkpoint,
             )
-        chosen = max(matches, key=checkpoint_progress)
+
+            matches = experiment_checkpoints(log_dir, config.experiment_name)
+            if not matches:
+                raise FileNotFoundError(
+                    f"No checkpoints found for {config.experiment_name} in {log_dir}"
+                )
+            chosen = latest_run_checkpoint(matches)
+
         # One trial of a sweep: continue in its directory and with its seed.
-        seed = chosen.parent.name.removeprefix("seed_")
-        if chosen.parent != log_dir and seed.isdigit():
-            config.logging.log_dir = str(chosen.parent)
+        trial_dir = Path(chosen).parent
+        seed = trial_dir.name.removeprefix("seed_")
+        if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
+            config.logging.log_dir = str(trial_dir)
             config.seed = int(seed)
         return chosen

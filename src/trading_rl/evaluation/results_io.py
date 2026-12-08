@@ -123,13 +123,24 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
 
 
 def seed_result_files(log_dir: Path) -> list[Path]:
-    """Results files of a run directory: one per ``seed_<N>``, else its own.
+    """Results files of the latest evaluation of a scenario.
 
-    Multi-trial training writes one sub-directory per seed. They take priority
-    over a results.json beside them, which is from an earlier single run.
+    Multi-trial training writes one ``seed_<N>`` directory per seed beside a
+    single run's results.json, and plain ``cli.py train`` prefixes the directory
+    with the scenario group. Whichever set was written last is returned whole.
     """
-    per_seed = sorted(log_dir.glob("seed_*/results.json"))
-    return per_seed or [log_dir / "results.json"]
+    groups = [
+        files
+        for directory in (log_dir, log_dir.with_name(f"pooled_{log_dir.name}"))
+        for files in (
+            sorted(directory.glob("seed_*/results.json")),
+            sorted(directory.glob("results.json")),
+        )
+        if files
+    ]
+    if not groups:
+        return []
+    return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
 
 
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:

@@ -22,7 +22,7 @@ from cli.services.training_config_service import (
 )
 from masters_thesis import experiments
 from scripts import export_eval_to_thesis
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR, ExperimentConfig
 from trading_rl.config_guardrails_checks import Severity, check_config_guardrails
 from trading_rl.constants import BenchmarkName
 from trading_rl.continuous_action_wrapper import executed_positions
@@ -44,7 +44,11 @@ from trading_rl.features.base import FeatureConfig
 from trading_rl.features.groups import FeatureGroupResolver
 from trading_rl.features.selector import FeatureSelector
 from trading_rl.signals import sigint_as_keyboard_interrupt
-from trading_rl.trainers.checkpointing import experiment_checkpoints
+from trading_rl.trainers.checkpointing import (
+    CheckpointManager,
+    experiment_checkpoints,
+    record_evaluated_checkpoint,
+)
 
 _SCENARIOS = Path(__file__).resolve().parents[1] / "src" / "configs" / "scenarios"
 
@@ -182,10 +186,10 @@ def test_memmap_writes_leave_no_partial_files(tmp_path: Path) -> None:
     assert not [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
 
 
-def test_reports_average_over_seeds_and_ignore_an_older_single_run(
+def test_reports_average_over_seeds(
     tmp_path: Path,
 ) -> None:
-    for name, sharpe in (("seed_42", 1.0), ("seed_43", 3.0), (".", -9.0)):
+    for name, sharpe in (("seed_42", 1.0), ("seed_43", 3.0)):
         (tmp_path / name).mkdir(exist_ok=True)
         (tmp_path / name / "results.json").write_text(
             json.dumps({"test": {"metrics": {"sharpe_ratio": sharpe}}})
@@ -320,3 +324,98 @@ def test_resuming_a_sweep_continues_that_trial(tmp_path: Path) -> None:
 
     assert config.logging.log_dir == str(trial)
     assert config.seed == 11
+
+
+def _save_checkpoint(path: Path, run_id: str, steps: int, mtime: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "mlflow_run_id": run_id,
+            "total_count": steps,
+            "mlflow_experiment_name": "run",
+        },
+        path,
+    )
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_resume_continues_the_interrupted_run_not_a_longer_finished_one(
+    tmp_path: Path,
+) -> None:
+    _save_checkpoint(tmp_path / "seed_10" / "trial_0_checkpoint.pt", "a", 600, 100)
+    expected = _save_checkpoint(
+        tmp_path / "seed_11" / "run_checkpoint_interrupt_step_300_x.pt", "b", 300, 200
+    )
+    _save_checkpoint(tmp_path / "seed_11" / "run_checkpoint_step_200.pt", "b", 200, 150)
+    config = ExperimentConfig()
+    config.experiment_name = "run"
+    config.logging.log_dir = str(tmp_path)
+
+    for request in (
+        TrainingConfigRequest(scenario="x", from_last_checkpoint=True),
+        TrainingConfigRequest(scenario="x", from_checkpoint=expected),
+    ):
+        config.logging.log_dir, config.seed = str(tmp_path), 10
+        assert TrainingConfigService._resolve_checkpoint(config, request) == expected
+        assert (config.logging.log_dir, config.seed) == (str(expected.parent), 11)
+
+
+def test_reports_use_whichever_evaluation_is_newer(tmp_path: Path) -> None:
+    run = tmp_path / "td3"
+
+    def _write(directory: Path, sharpe: float, mtime: int) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "results.json"
+        path.write_text(json.dumps({"test": {"metrics": {"sharpe_ratio": sharpe}}}))
+        os.utime(path, (mtime, mtime))
+
+    def _sharpe() -> float:
+        return load_run_entry(run, "test").entry["metrics"]["sharpe_ratio"]
+
+    _write(run / "seed_1", 1.0, 100)
+    _write(run / "seed_2", 3.0, 100)
+    assert _sharpe() == 2.0
+    _write(run, -9.0, 200)
+    assert _sharpe() == -9.0
+    _write(tmp_path / "pooled_td3" / "seed_1", 5.0, 300)  # plain `cli.py train`
+    assert _sharpe() == 5.0
+
+
+def test_export_reports_the_steps_of_the_evaluated_policy(
+    tmp_path: Path, monkeypatch
+) -> None:
+    run = tmp_path / EXPERIMENT_OUTPUT_DIR / "short"
+    run.mkdir(parents=True)
+    (run / "old_checkpoint_step_1024.pt").touch()
+    (run / "results.json").write_text('{"test": {"metrics": {"total_return": 0.1}}}')
+    record_evaluated_checkpoint(run, run / "new_checkpoint.pt", 512)
+    scenario = tmp_path / "src/configs/scenarios/pooled/short"
+    scenario.mkdir(parents=True)
+    (scenario / "train.yaml").write_text("training: {algorithm: TD3, max_steps: 9000}")
+    out = tmp_path / "out"
+    argv = ["x", "--scenario", "pooled/short", "--thesis-results-root", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
+
+    assert export_eval_to_thesis.main() == 0
+
+    (path,) = out.rglob("hyperparams.json")
+    assert json.loads(path.read_text())["max_steps"] == 512
+
+
+def test_resuming_from_a_final_checkpoint_still_drops_the_old_buffer(
+    tmp_path: Path,
+) -> None:
+    periodic = _save_checkpoint(tmp_path / "run_checkpoint_step_600.pt", "a", 600, 1)
+    other = _save_checkpoint(tmp_path / "run_checkpoint_step_900.pt", "b", 900, 1)
+    final = _save_checkpoint(tmp_path / "amber-fox_checkpoint.pt", "a", 600, 2)
+    manager = CheckpointManager(tmp_path, "run", interval=100)
+    for path in (periodic, other):
+        manager.buffer_dir(path).mkdir()
+
+    manager.continue_from(final)
+    manager.maybe_save(1_000, lambda _path: None)
+
+    assert not manager.buffer_dir(periodic).exists()
+    assert manager.buffer_dir(other).exists()  # belongs to another run

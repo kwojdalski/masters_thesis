@@ -36,6 +36,7 @@ import yaml
 
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.trainers.checkpointing import evaluated_steps
 
 logger = get_logger(__name__)
 
@@ -706,7 +707,10 @@ def main() -> int:
         # max_steps from the YAML is the requested budget; a launch-time
         # override leaves no trace there. Record what the run actually reached
         # so the snapshot cannot contradict the prose (#797).
-        trained_steps = _trained_steps_from_checkpoints(eval_dir)
+        # The directory may also hold a longer run than the evaluated one.
+        trained_steps = evaluated_steps(eval_dir)
+        if trained_steps is None:
+            trained_steps = _trained_steps_from_checkpoints(eval_dir)
         hyperparams["max_steps_configured"] = hyperparams.get("max_steps")
         hyperparams["trained_steps"] = trained_steps
         if trained_steps is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import shutil
 from collections.abc import Callable
@@ -43,6 +44,44 @@ def experiment_checkpoints(directory: Path, experiment_name: str) -> list[Path]:
         if path.name.startswith(f"{experiment_name}_checkpoint")
         or _read_checkpoint(path).get("mlflow_experiment_name") == experiment_name
     ]
+
+
+def latest_run_checkpoint(candidates: list[Path]) -> Path:
+    """The most-trained checkpoint of the run that was active last.
+
+    Step counts are only comparable within a run. A directory may also hold an
+    older finished run, or other seeds of a sweep, with more steps than the run
+    that was just interrupted.
+    """
+    newest = max(candidates, key=lambda path: path.stat().st_mtime)
+    run_id = _read_checkpoint(newest).get("mlflow_run_id")
+    same_run = [
+        path
+        for path in candidates
+        if path.parent == newest.parent
+        and (run_id is None or _read_checkpoint(path).get("mlflow_run_id") == run_id)
+    ]
+    return max(same_run, key=checkpoint_progress)
+
+
+_EVALUATED_FILE = "evaluated_checkpoint.json"
+
+
+def record_evaluated_checkpoint(
+    output_dir: Path, checkpoint: Path | None, trained_steps: int | None
+) -> None:
+    """Note which policy the results.json in *output_dir* describes."""
+    payload = {
+        "checkpoint": str(checkpoint) if checkpoint else None,
+        "trained_steps": trained_steps,
+    }
+    (output_dir / _EVALUATED_FILE).write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def evaluated_steps(output_dir: Path) -> int | None:
+    """Training steps of the evaluated policy, or None for older results."""
+    path = output_dir / _EVALUATED_FILE
+    return json.loads(path.read_text())["trained_steps"] if path.exists() else None
 
 
 def checkpoint_progress(path: Path) -> tuple[int, float]:
@@ -173,10 +212,23 @@ class CheckpointManager:
         would have been without the interruption.
         """
         path = Path(path)
-        if path.parent == self._dir and path.name.startswith(
-            f"{self._prefix}_checkpoint_step_"
-        ):
+        if path.parent != self._dir:
+            return
+        prefix = f"{self._prefix}_checkpoint_step_"
+        if path.name.startswith(prefix):
             self._last_periodic_path = path
+            return
+        # Resumed from a final or interrupt file: find its run's last periodic one.
+        run_id = _read_checkpoint(path).get("mlflow_run_id")
+        periodic = [
+            other
+            for other in path.parent.glob(f"{prefix}*.pt")
+            if self.buffer_dir(other).exists()
+            and run_id is not None
+            and _read_checkpoint(other).get("mlflow_run_id") == run_id
+        ]
+        if periodic:
+            self._last_periodic_path = max(periodic, key=checkpoint_progress)
 
     @staticmethod
     def buffer_dir(path: str | Path) -> Path:

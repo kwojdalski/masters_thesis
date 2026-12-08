@@ -39,6 +39,14 @@ from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
 
 
+class EvaluationInterrupted(KeyboardInterrupt):
+    """Ctrl-C during evaluation, carrying the splits that were finished."""
+
+    def __init__(self, split_results: dict[str, dict[str, Any]]) -> None:
+        super().__init__()
+        self.split_results = split_results
+
+
 @dataclass(frozen=True)
 class PipelineSplitResult:
     """Evaluation outputs for one data split."""
@@ -46,6 +54,8 @@ class PipelineSplitResult:
     final_reward: float
     last_positions: list[Any]
     evaluation_report: MetricReport
+    # Ctrl-C arrived during the optional statistical tests.
+    interrupted: bool = False
 
 
 def build_evaluation_context_for_split(
@@ -495,6 +505,7 @@ def evaluate_split(
             "benchmark table artifact failed split={} err={}", split, _bt_err
         )
 
+    interrupted = False
     if config.statistical_testing.enabled:
         try:
             with profiler.stage(f"eval_statistical_tests_{split}"):
@@ -506,6 +517,7 @@ def evaluate_split(
                     strategy_simple_returns=strategy_simple_returns,
                 )
         except KeyboardInterrupt:
+            interrupted = True
             logger.warning(
                 "Statistical tests interrupted for {} split. "
                 "Returning main evaluation results without statistical tests...",
@@ -521,6 +533,7 @@ def evaluate_split(
             final_reward=split_final_reward,
             last_positions=split_last_positions,
             evaluation_report=split_evaluation_report,
+            interrupted=interrupted,
         )
     finally:
         try:
@@ -690,6 +703,8 @@ def evaluate_all_splits(
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
         }
+        if result.interrupted:
+            raise EvaluationInterrupted(split_results)
 
     return split_results
 
