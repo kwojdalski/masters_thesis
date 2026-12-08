@@ -73,7 +73,7 @@ scenario config and a published result.
     skip val/test and report the **train** split as the result. Verify every
     eval call site passes `--per-symbol` for pooled scenarios.
   - `run_hypothesis` (~line 488): order is guardrails → train → evaluate →
-    report → export. `--dev` and `--skip-guardrails` both set
+    report → export. `--dev` and `--no-guardrails` both set
     `skip_guardrails`; `--max-train-seconds N` forwards
     `training.max_train_seconds=N` (a wall-clock cap → training stops early and
     saves an interrupt checkpoint, so `max_steps` is not reached). Flag when a
@@ -91,7 +91,7 @@ scenario config and a published result.
   unintended divergence (e.g. `benchmarks.enabled`, `trading_fees`).
 - `src/trading_rl/config_guardrails_checks.py` — the FATAL/WARN catalogue
   (`check_config_guardrails(cfg)`), reachable as
-  `uv run python src/cli.py validate guardrails --all` (or `-c <scenario>`). Run
+  `uv run python src/cli.py guardrail check --all` (or a scenario). Run
   it first and treat its output as the floor, not the ceiling — it covers
   `sample_size` vs `buffer_size`, `init_rand_steps` vs `buffer_size` (issue
   #356: `init_rand_steps > buffer_size` → zero gradient updates), `reward_scale=0`,
@@ -123,14 +123,14 @@ scenario config and a published result.
    feature specification, h4 = reward design.
 
 2. **Run the built-in guardrails** read-only and record findings:
-   `uv run python src/cli.py validate guardrails --all` (or per scenario). Do not
+   `uv run python src/cli.py guardrail check --all` (or per scenario). Do not
    re-report what it already catches — cite it and move on.
 
 3. **Cross-scenario diff.** For each hypothesis, load every scenario's merged
    config for the relevant command and diff the fields that must match. Practical
    approach: `git`-style diff the raw `train.yaml` / `observation.yaml` files
    pairwise, then for anything non-obvious confirm against the merged result
-   (`uv run python src/cli.py validate config -c <scenario>` prints the resolved
+   (`uv run python src/cli.py config check <scenario>` prints the resolved
    config; or read `from_scenario`'s merge order). The invariant:
    - **h1**: `data.*`, `env.*` (reward, fees, episode length, latency, obs_clip),
      `observation.*` (feature set + `feature_columns`), `seed`, `network.*`,
@@ -150,7 +150,7 @@ scenario config and a published result.
      train dates < val dates for every symbol.
    - `train_size` vs the actual row count the data would yield (if a prepared
      cache exists under `data.prepared_data_dir` / `data.memmap_dir`, check its
-     size; otherwise flag as "unverified, needs prepare-data").
+     size; otherwise flag as "unverified, needs data prepare").
    - `filter_lob_levels` consistent with the `feature_columns` depth actually
      referenced (e.g. `order_book_imbalance_3l` needs ≥3 levels).
    - Every entry in `env.feature_columns` is produced by the feature set named in
@@ -188,7 +188,7 @@ scenario config and a published result.
    - Report as a table: `# | Severity | Issue | Where (file:line / config path) |
      Why it corrupts the result | Command to verify or fix`.
    - Cite exact commands and verify each before citing (this CLI is Typer command
-     groups — `validate guardrails -c ...`, not `validate -c ...`).
+     groups — `guardrail check ...`, not `guardrail ...`).
 
 8. **Persist the audit.** Write the run to
    `docs/masters_thesis/experiment-audits/YYYY-MM-DD-<scope-slug>.md`
@@ -216,8 +216,8 @@ scenario config and a published result.
 ## Rules
 
 - Read-only on the codebase. Never edit configs or scripts, never run
-  `thesis-experiments`, `train`, `evaluate`, or an export script. `validate
-  config` / `validate guardrails` / `peek` / `sqlite3 mode=ro` / `--help` are
+  `thesis-experiments`, `train`, `evaluate`, or an export script. `config
+  check` / `guardrail check` / `data preview` / `sqlite3 mode=ro` / `--help` are
   allowed and expected. The sole exception to no-writes: your audit log and its
   index under `docs/masters_thesis/experiment-audits/`. If a write there is
   refused or the path is unavailable, still report the findings inline and say

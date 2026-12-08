@@ -237,14 +237,14 @@ flowchart TD
 ### Basic
 
 ```bash
-uv run python src/cli.py <command> --scenario <group/name>
+uv run python src/cli.py <command> <group/name>
 ```
 
 ### With overrides
 
 ```bash
 uv run python src/cli.py <command> \
-  --scenario <group/name> \
+  <group/name> \
   --config-override training.max_steps=50000
 ```
 
@@ -252,7 +252,7 @@ uv run python src/cli.py <command> \
 
 | Flag | Purpose |
 |---|---|
-| `--scenario` | scenario shorthand or directory path |
+| `SCENARIO` | scenario shorthand or directory path |
 | `--config-override` | OmegaConf dotlist override (repeatable) |
 | `--verbose / -v` | debug-level logging |
 

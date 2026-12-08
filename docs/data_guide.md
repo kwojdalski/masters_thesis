@@ -244,7 +244,7 @@ uv run python scripts/fetch_crypto.py download-crypto \
 #   data_path: "./data/raw/crypto/binance-BTCUSDT-1h.parquet"
 
 # 3. Train agent
-uv run python src/cli.py train --config your_scenario
+uv run python src/cli.py train your_scenario
 ```
 
 ### Download stock data and train
@@ -265,7 +265,7 @@ uv run python scripts/fetch_stocks.py download-stocks \
 #   data_path: "./data/raw/stocks/AAPL_2024-01-01_2024-12-31_1h.parquet"
 
 # 4. Train agent
-uv run python src/cli.py train --config your_scenario
+uv run python src/cli.py train your_scenario
 ```
 
 ### Generate synthetic data for testing

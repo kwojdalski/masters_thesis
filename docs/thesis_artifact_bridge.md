@@ -9,13 +9,13 @@ This document describes how experiment artifacts (metrics, benchmark tables, plo
 ```mermaid
 flowchart TD
     subgraph TRAIN["Training"]
-        T["cli.py train\n--scenario <name>"]
+        T["cli.py train <name>"]
         CKPT["logs/pooled_<exp>/\n<exp>_checkpoint_step_N.pt"]
         T --> CKPT
     end
 
     subgraph EVAL["Stage 1 — Evaluate CLI"]
-        E["cli.py evaluate\n-c <scenario>\n--output-dir logs/<log_name>\n--only metrics --only benchmarks --only plots"]
+        E["cli.py evaluate <scenario>\n--output logs/<log_name>\n--only metrics --only benchmarks --only plots"]
         RJ["logs/<log_name>/results.json\n(per-symbol, per-split metrics)"]
         BT["logs/<log_name>/benchmark_tables/\ntest_benchmark_table.json"]
         PL["logs/<log_name>/\n<split>_<symbol>_reward_plot.png\n<split>_<symbol>_action_plot.png"]
@@ -25,7 +25,7 @@ flowchart TD
     end
 
     subgraph EXPORT["Stage 2 — Export Script"]
-        EX["scripts/export_eval_to_thesis.py\n--scenario <name>\n\nOR\n\nscripts/export_all_to_thesis.py\n--hypothesis h1 h2 h3"]
+        EX["scripts/export_eval_to_thesis.py <name>\n\nOR\n\nscripts/export_all_to_thesis.py\n--hypothesis h1 h2 h3"]
         ER["thesis/qmd/results/<exp>/\nlatest_finished/evaluation_report.json\n(aggregated flat metrics)"]
         ST["thesis/qmd/results/<exp>/\nlatest_finished/statistical_tests.json\n(benchmark_comparison_table list)"]
         RUN["thesis/qmd/results/<exp>/\nlatest_finished/run.json + plots/"]
@@ -97,14 +97,14 @@ Run `cli.py evaluate` to produce the raw artifacts for a scenario:
 
 ```bash
 uv run python src/cli.py evaluate \
-  -c pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
-  --output-dir logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
+  pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
+  --output logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
   --only metrics \
   --only benchmarks \
   --only plots
 ```
 
-This writes into `--output-dir`:
+This writes into `--output`:
 
 | File | Content |
 |---|---|
@@ -115,7 +115,7 @@ This writes into `--output-dir`:
 | `<split>_<symbol>_reward_plot.png` | Reward curve per symbol |
 | `<split>_<symbol>_action_plot.png` | Position/action curve per symbol |
 
-The run scripts (H1/H2/H3) set `--output-dir` automatically based on the scenario name. The directory name is always the last path component of the scenario (e.g. `pooled/td3_hft_lob...` → `logs/td3_hft_lob.../`).
+The run scripts (H1/H2/H3) set `--output` automatically based on the scenario name. The directory name is always the last path component of the scenario (e.g. `pooled/td3_hft_lob...` → `logs/td3_hft_lob.../`).
 
 ---
 
@@ -125,7 +125,7 @@ The run scripts (H1/H2/H3) set `--output-dir` automatically based on the scenari
 
 ```bash
 uv run python scripts/export_eval_to_thesis.py \
-  --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+  pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
 ```
 
 What it does:
@@ -286,8 +286,8 @@ After any new training or evaluation run, the update sequence is:
 
 ```bash
 # 1. Evaluate (if not done by the run script)
-uv run python src/cli.py evaluate -c <scenario> \
-  --output-dir logs/<log_name> \
+uv run python src/cli.py evaluate <scenario> \
+  --output logs/<log_name> \
   --only metrics --only benchmarks --only plots
 
 # 2. Export to thesis snapshot
@@ -324,7 +324,7 @@ The rule: scenario path with `/` replaced by `_` = experiment name = thesis snap
 
 **Tables show `—` (all dashes) in QMD**
 - Run `uv run python scripts/export_all_to_thesis.py --dry-run` to check which scenarios are missing `results.json`.
-- Check that `--output-dir` in the evaluate call matches the expected log dir name.
+- Check that `--output` in the evaluate call matches the expected log dir name.
 
 **Benchmark comparison table is empty**
 - The `--only benchmarks` flag must be included in the evaluate call. Without it, `benchmark_tables/` is not written and `statistical_tests.json` is not exported.
@@ -335,7 +335,7 @@ The rule: scenario path with `/` replaced by `_` = experiment name = thesis snap
 **MLflow raises "Cannot set a deleted experiment as active"**
 - The experiment was soft-deleted. Permanently remove it so the name can be reused:
   ```bash
-  uv run python src/cli.py experiments --purge --delete "<name_regex>"
+  uv run python src/cli.py experiment prune "<name_regex>"
   ```
 
 **`load_scenario_metrics` returns empty dict**

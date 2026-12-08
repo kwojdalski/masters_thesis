@@ -40,7 +40,7 @@ belong to this good run or only some.
 
 If nothing under `thesis/qmd/results/` changed, tell the user there are no
 exported results to commit — they likely still need to run
-`scripts/export_eval_to_thesis.py --scenario <scenario>` (or
+`scripts/export_eval_to_thesis.py <scenario>` (or
 `uv run thesis-experiments <h1|h2|h3|h4>`) first. Then stop.
 
 ### 2. Pull headline numbers for the commit body

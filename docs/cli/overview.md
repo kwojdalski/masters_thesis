@@ -14,19 +14,19 @@ uv run python src/cli.py <command> --help
 uv run python src/cli.py <subcommand> --help
 
 # Enable verbose logging
-uv run python src/cli.py <command> --verbose
+uv run python src/cli.py --verbose <command>
 
 # Override config parameters (OmegaConf dotlist)
-uv run python src/cli.py train -c my_scenario -o training.max_steps=50000 -o env.batch_size=64
+uv run python src/cli.py train my_scenario --config-override training.max_steps=50000 --config-override env.batch_size=64
 ```
 
 ## Command Categories
 
 | Category | Commands | Purpose |
 |---|---|---|
-| **Workflow** | `train`, `evaluate`, `prepare-data`, `data generate`, `feature-research`, `dashboard`, `collect-results` | Core ML workflow: data, training, evaluation, experimentation |
-| **Inspection & Validation** | `peek dataset`, `peek configs`, `validate config`, `validate data`, `validate guardrails`, `scenarios` | Inspect datasets, configs, run guardrails, and validate data quality |
-| **MLflow Management** | `checkpoints`, `experiments`, `artifacts` | Manage MLflow experiments, runs, checkpoints, and artifacts |
+| **Workflow** | `train`, `evaluate`, `data prepare`, `data generate`, `feature select`, `dashboard`, `result collect` | Core ML workflow: data, training, evaluation, experimentation |
+| **Inspection & Validation** | `data preview`, `config list`, `config check`, `data check`, `guardrail check`, `scenario list` | Inspect datasets, configs, run guardrails, and data check quality |
+| **MLflow Management** | `checkpoint`, `experiment`, `artifact` (each with `list` and `remove`), `run list`, `run status` | Manage MLflow experiments, runs, checkpoints, and artifacts |
 
 ## Category Links
 
@@ -41,31 +41,41 @@ uv run python src/cli.py train -c my_scenario -o training.max_steps=50000 -o env
 | `--verbose` | `-v` | Enable DEBUG level logging |
 | `--log-regex <pattern>` | | Only show log lines matching this regex |
 
-## Scenario Shorthand
+## Scenarios
 
-Many commands accept scenarios using shorthand syntax:
+Commands that need a scenario take it as an argument:
 ```bash
-# Full path
---config src/configs/scenarios/pooled/td3_hft_lob.yaml
+# Name under src/configs/scenarios/
+uv run python src/cli.py train pooled/td3_h2_fees_0_dsr
 
-# Scenario shorthand (looks in src/configs/scenarios/)
---scenario pooled/td3_hft_lob
---scenario td3_hft_lob  # also works if unique
-
-# Config file without extension
---config pooled/td3_hft_lob
+# Path to a scenario directory or config file
+uv run python src/cli.py train src/configs/scenarios/pooled/td3_h2_fees_0_dsr
 ```
 
 ## Config Overrides
 
-Use `--config-override` (or `-o`) with OmegaConf dotlist syntax:
+Use `--config-override` with OmegaConf dotlist syntax (repeatable):
 ```bash
-# Single override
--o training.max_steps=50000
-
-# Multiple overrides (repeatable)
--o training.max_steps=50000 -o env.batch_size=64 -o training.learning_rate=1e-4
+--config-override training.max_steps=50000 --config-override training.actor_lr=1e-4
 ```
+
+## Naming Conventions
+
+| What | Name |
+|---|---|
+| Commands | Singular noun, then verb: `checkpoint list`, `data check` |
+| The thing to act on | An argument, not an option |
+| Where to write / read | `--output` (`-o`) / `--input` |
+| Print and also save a copy | `--export` |
+| Whole days, end included | `--start-date`, `--end-date` |
+| How many rows | `--limit` (`-n`) |
+| Turn a step off | `--no-<step>` |
+| Pass over items | `--skip-existing`, `--skip N` |
+| Do not ask | `--yes` (`-y`); `--force` overrides a safety check |
+
+Names used before December 2026 still work and print the new one. `-o` as a short form
+of `--config-override` does too, and will go before `-o` can mean `--output` there. The
+old names are listed in `src/cli/legacy.py`.
 
 ## Related Documentation
 

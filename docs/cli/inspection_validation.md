@@ -1,37 +1,36 @@
 # Inspection & Validation Commands
 
-These commands help you inspect datasets, list configurations, and validate data quality before training.
+These commands help you inspect datasets, list configurations, and data check quality before training.
 
 ## Table of Contents
 
-- [peek dataset](#peek-dataset)
-- [peek configs](#peek-configs)
-- [validate config](#validate-config)
-- [validate data](#validate-data)
-- [validate guardrails](#validate-guardrails)
-- [scenarios](#scenarios)
+- [data preview](#data-preview)
+- [config list](#config-list)
+- [config check](#config-check)
+- [data check](#data-check)
+- [guardrail check](#guardrail-check)
+- [scenario](#scenario)
 
 ---
 
-## peek dataset
+## data preview
 
 Show a summary of the prepared dataset for a scenario. Displays split sizes, date ranges, per-feature statistics, correlations, and raw file inventory.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py peek dataset --scenario <name>
-uv run python src/cli.py peek dataset --config <path>
+uv run python src/cli.py data preview <name>
+uv run python src/cli.py data preview <path>
 ```
 
 ### Options
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--scenario` | `-s` | | Scenario name or path under `src/configs/scenarios` |
-| `--config` | `-c` | | Path to experiment config YAML |
-| `--config-override` | `-o` | | OmegaConf dotlist override (repeatable) |
-| `--top` | `-n` | `20` | Max feature rows to show in stats table |
+| `SCENARIO` | | | Scenario name or path under `src/configs/scenarios` |
+| `--config-override` | | | OmegaConf dotlist override (repeatable) |
+| `--limit` | `-n` | `20` | Max feature rows to show in stats table |
 | `--skip` | `0` | | Skip first N rows before computing feature stats (excludes indicator warm-up) |
 | `--corr` | | `false` | Show feature-reward correlation table (Pearson + Spearman) |
 | `--export` | | `false` | Export tables as CSV files to `reports/peek/<scenario>/` |
@@ -48,22 +47,22 @@ uv run python src/cli.py peek dataset --config <path>
 
 ```bash
 # Basic peek at a scenario
-uv run python src/cli.py peek dataset -s pooled/td3_hft_lob_state_space_pooled_streaming_selected
+uv run python src/cli.py data preview pooled/td3_hft_lob_state_space_pooled_streaming_selected
 
 # Show all features
-uv run python src/cli.py peek dataset -s td3_hft_lob --top 100
+uv run python src/cli.py data preview td3_hft_lob --limit 100
 
 # Show correlations
-uv run python src/cli.py peek dataset -s sine_wave/ppo_no_trend --corr
+uv run python src/cli.py data preview sine_wave/ppo_no_trend --corr
 
 # Export to CSV
-uv run python src/cli.py peek dataset -s sine_wave/ppo_no_trend --export
+uv run python src/cli.py data preview sine_wave/ppo_no_trend --export
 
 # Skip warmup rows manually
-uv run python src/cli.py peek dataset -s td3_hft_lob --skip 100
+uv run python src/cli.py data preview td3_hft_lob --skip 100
 
 # Override config parameters
-uv run python src/cli.py peek dataset -s sine_wave/ppo_no_trend -o data.train_size=10000
+uv run python src/cli.py data preview sine_wave/ppo_no_trend --config-override data.train_size=10000
 ```
 
 ### Warmup Detection
@@ -83,23 +82,23 @@ reports/peek/<scenario>/
 
 ---
 
-## peek configs
+## config list
 
 List config YAML files sorted by most recently modified. Shows algorithm, reward type, and other key fields.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py peek configs
+uv run python src/cli.py config list
 ```
 
 ### Options
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--top` | `-n` | `20` | Number of configs to show |
+| `--limit` | `-n` | `20` | Number of configs to show |
 | `--dir` | `-d` | `src/configs` | Directory to search |
-| `--filter` | `-f` | | Filter by substring in path |
+| `--filter` | | | Filter by substring in path |
 
 ### Output Columns
 
@@ -115,21 +114,21 @@ uv run python src/cli.py peek configs
 
 ```bash
 # Show recent configs
-uv run python src/cli.py peek configs
+uv run python src/cli.py config list
 
 # Filter to TD3 scenarios
-uv run python src/cli.py peek configs --filter td3
+uv run python src/cli.py config list --filter td3
 
 # Show more results
-uv run python src/cli.py peek configs --top 50
+uv run python src/cli.py config list --limit 50
 
 # Search specific directory
-uv run python src/cli.py peek configs --dir src/configs/scenarios/pooled
+uv run python src/cli.py config list --dir src/configs/scenarios/pooled
 ```
 
 ---
 
-## validate config
+## config check
 
 Validate experiment config, data dependencies, and feature wiring. Checks that:
 - Config file loads correctly
@@ -140,58 +139,56 @@ Validate experiment config, data dependencies, and feature wiring. Checks that:
 ### Usage
 
 ```bash
-uv run python src/cli.py validate config --scenario <name>
-uv run python src/cli.py validate config --config <path>
+uv run python src/cli.py config check <name>
+uv run python src/cli.py config check <path>
 ```
 
 ### Options
 
 | Option | Short | Description |
 |---|---|---|
-| `--scenario` | `-s` | Scenario name or path to scenario file |
-| `--config` | `-c` | Path to config file |
-| `--config-override` | `-o` | OmegaConf override in dotlist format |
+| `SCENARIO` | | Scenario name or path to scenario file |
+| `--config-override` | | OmegaConf override in dotlist format |
 
 ### Examples
 
 ```bash
 # Validate a scenario
-uv run python src/cli.py validate config -s sine_wave/ppo_no_trend
+uv run python src/cli.py config check sine_wave/ppo_no_trend
 
 # Validate a specific config file
-uv run python src/cli.py validate config -c src/configs/scenarios/pooled/td3_hft_lob.yaml
+uv run python src/cli.py config check src/configs/scenarios/pooled/td3_hft_lob.yaml
 ```
 
 ---
 
-## validate data
+## data check
 
 Validate the prepared dataset for a scenario using DataValidator. Checks data quality issues including NaNs, infinities, duplicates, zero variance, LOB deltas, temporal ordering, and data leakage.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py validate data --scenario <name>
-uv run python src/cli.py validate data --config <path>
+uv run python src/cli.py data check <name>
+uv run python src/cli.py data check <path>
 ```
 
 ### Options
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--scenario` | `-s` | | Scenario name or path |
-| `--config` | `-c` | | Path to config file |
-| `--config-override` | `-o` | | OmegaConf override |
-| `--no-nan` | | `false` | Skip NaN check |
-| `--no-inf` | | `false` | Skip infinity check |
-| `--no-duplicates` | | `false` | Skip duplicate index check |
-| `--no-zero-variance` | | `false` | Skip zero-variance feature check |
-| `--no-lob-deltas` | | `false` | Skip LOB delta check |
-| `--no-temporal-order` | | `false` | Skip temporal ordering check |
-| `--no-overlap` | | `false` | Skip index overlap / data-leakage check |
-| `--no-sizes` | | `false` | Skip split-size vs config check |
+| `SCENARIO` | | | Scenario name or path |
+| `--config-override` | | | OmegaConf override |
+| `--no-nan-check` | | `false` | Skip NaN check |
+| `--no-inf-check` | | `false` | Skip infinity check |
+| `--no-duplicate-check` | | `false` | Skip duplicate index check |
+| `--no-zero-variance-check` | | `false` | Skip zero-variance feature check |
+| `--no-lob-delta-check` | | `false` | Skip LOB delta check |
+| `--no-temporal-order-check` | | `false` | Skip temporal ordering check |
+| `--no-overlap-check` | | `false` | Skip index overlap / data-leakage check |
+| `--no-size-check` | | `false` | Skip split-size vs config check |
 | `--lob-levels` | | `5` | Number of LOB levels to check for deltas |
-| `--verbose` | `-v` | `false` | Show description for each check |
+| `--details` | | `false` | Show description for each check |
 | `--transpose` | `-t` | `false` | Transpose data glimpse table (shows all columns) |
 
 ### Checks Performed
@@ -211,38 +208,37 @@ uv run python src/cli.py validate data --config <path>
 
 ```bash
 # Full validation
-uv run python src/cli.py validate data -s pooled/td3_hft_lob
+uv run python src/cli.py data check pooled/td3_hft_lob
 
 # Skip specific checks
-uv run python src/cli.py validate data -s sine_wave/ppo_no_trend --no-lob-deltas --no-overlap
+uv run python src/cli.py data check sine_wave/ppo_no_trend --no-lob-delta-check --no-overlap-check
 
-# Verbose mode with descriptions
-uv run python src/cli.py validate data -s td3_hft_lob --verbose
+# With a description of each check
+uv run python src/cli.py data check td3_hft_lob --details
 
 # Show all columns in glimpse
-uv run python src/cli.py validate data -s sine_wave/ppo_no_trend --transpose
+uv run python src/cli.py data check sine_wave/ppo_no_trend --transpose
 ```
 
 ---
 
-## validate guardrails
+## guardrail check
 
 Run pre-flight config guardrails (parameter consistency checks). Checks training parameter relationships like sample_size vs buffer_size, sample_size vs init_rand_steps, and algorithm-specific constraints. Reports FATAL and WARN findings without running training.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py validate guardrails --scenario <name>
-uv run python src/cli.py validate guardrails --config <path>
+uv run python src/cli.py guardrail check <name>
+uv run python src/cli.py guardrail check <path>
 ```
 
 ### Options
 
 | Option | Short | Description |
 |---|---|---|
-| `--scenario` | `-s` | Scenario name or path to scenario file |
-| `--config` | `-c` | Path to config file |
-| `--config-override` | `-o` | OmegaConf override in dotlist format (repeatable) |
+| `SCENARIO` | | Scenario name or path to scenario file |
+| `--config-override` | | OmegaConf override in dotlist format (repeatable) |
 
 ### Checks Performed
 
@@ -266,50 +262,50 @@ uv run python src/cli.py validate guardrails --config <path>
 
 ```bash
 # Run guardrails on a scenario
-uv run python src/cli.py validate guardrails -s sine_wave/td3_no_trend
+uv run python src/cli.py guardrail check sine_wave/td3_no_trend
 
 # Use a specific config file
-uv run python src/cli.py validate guardrails -c src/configs/scenarios/pooled/td3_hft_lob.yaml
+uv run python src/cli.py guardrail check src/configs/scenarios/pooled/td3_hft_lob.yaml
 
 # Override config parameters before checking
-uv run python src/cli.py validate guardrails -s sine_wave/td3_no_trend -o training.sample_size=256
+uv run python src/cli.py guardrail check sine_wave/td3_no_trend --config-override training.sample_size=256
 ```
 
 ---
 
-## scenarios
+## scenario
 
 List available scenario configurations. Supports deletion with confirmation.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py scenarios
+uv run python src/cli.py scenario list
 ```
 
 ### Options
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--delete` | | | Delete scenarios matching regex |
-| `--delete-all` | | `false` | Delete all scenarios |
-| `--force` | | `false` | Delete without confirmation |
-| `--dry-run` | | `false` | Show what would be deleted |
+| `PATTERN` | | | `remove`: delete what matches this regex |
+| `--all` | | `false` | `remove`: delete everything instead of a `PATTERN` |
+| `--yes` | `-y` | `false` | `remove`: do not ask for confirmation |
+| `--dry-run` | | `false` | `remove`: show what would be deleted |
 
 ### Examples
 
 ```bash
 # List all scenarios
-uv run python src/cli.py scenarios
+uv run python src/cli.py scenario list
 
 # Dry run deletion
-uv run python src/cli.py scenarios --delete "sine_wave" --dry-run
+uv run python src/cli.py scenario remove "sine_wave" --dry-run
 
 # Delete with confirmation
-uv run python src/cli.py scenarios --delete "sine_wave"
+uv run python src/cli.py scenario remove "sine_wave"
 
 # Force delete without confirmation
-uv run python src/cli.py scenarios --delete-all --force
+uv run python src/cli.py scenario remove --all --yes
 ```
 
 ## Related Commands

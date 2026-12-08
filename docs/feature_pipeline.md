@@ -141,7 +141,7 @@ data:
 
 When `automated_selection: false` (the default), `env.feature_columns` from `observation.yaml` is used unchanged.
 
-The `feature-research` CLI command writes `feature_selection.yaml` directly into the scenario directory when `--scenario` is provided.
+The `feature select` CLI command writes `feature_selection.yaml` directly into the scenario directory when a `SCENARIO` is given.
 
 ### In Scenario Config
 
@@ -159,7 +159,7 @@ env:
     # full manually-curated list
 ```
 
-For **research-based selection**, run the offline IC scoring step (`feature-research`) to populate `feature_selection.yaml`, then set `data.automated_selection: true` in `train.yaml`.
+For **research-based selection**, run the offline IC scoring step (`feature select`) to populate `feature_selection.yaml`, then set `data.automated_selection: true` in `train.yaml`.
 
 ## Data Flow
 

@@ -95,7 +95,7 @@ set of scenarios (see `src/masters_thesis/experiments.py`):
 <!--pytest.mark.skip-->
 ```bash
 uv run thesis-experiments h1              # train + evaluate + report + export
-uv run thesis-experiments h1 --skip-train # re-evaluate an already-trained agent
+uv run thesis-experiments h1 --no-train   # re-evaluate an already-trained agent
 uv run thesis-experiments h3 --parallel   # run this hypothesis's scenarios concurrently
 uv run thesis-experiments all --dev       # every hypothesis, capped training steps, for a smoke test
 ```
@@ -109,20 +109,20 @@ Common commands:
 
 | Command | Purpose |
 | --- | --- |
-| `uv run python src/cli.py scenarios` | List available scenario configs |
-| `uv run python src/cli.py data generate --sine-wave --n-periods 8 --samples-per-period 250 --output-file data/raw/synthetic/sine_wave.parquet` | Generate synthetic sine-wave data |
-| `uv run python src/cli.py train --scenario sine_wave/ppo_no_trend` | Train a single agent |
-| `uv run python src/cli.py train --scenario sine_wave/ppo_no_trend --trials 3` | Run multiple trials |
-| `uv run python src/cli.py train --config sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000` | Resume from last checkpoint |
-| `uv run python src/cli.py evaluate --scenario <name>` | Evaluate a trained checkpoint: metrics, benchmarks, plots, statistical tests |
-| `uv run python src/cli.py validate guardrails --scenario <name>` | Pre-flight sanity checks before a training run (also `--all` for every scenario) |
-| `uv run python src/cli.py validate config --scenario <name>` | Validate scenario config and data dependencies |
-| `uv run python src/cli.py validate data --scenario <name>` | Validate prepared dataset (NaN, inf, duplicate index, zero-variance features, LOB delta checks) |
-| `uv run python src/cli.py feature-research --scenario sine_wave/ppo_no_trend` | Run offline feature scoring |
+| `uv run python src/cli.py scenario list` | List available scenario configs |
+| `uv run python src/cli.py data generate --kind sine-wave --n-periods 8 --samples-per-period 250 --output data/raw/synthetic/sine_wave.parquet` | Generate synthetic sine-wave data |
+| `uv run python src/cli.py train sine_wave/ppo_no_trend` | Train a single agent |
+| `uv run python src/cli.py train sine_wave/ppo_no_trend --trials 3` | Run multiple trials |
+| `uv run python src/cli.py train sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000` | Resume from last checkpoint |
+| `uv run python src/cli.py evaluate <name>` | Evaluate a trained checkpoint: metrics, benchmarks, plots, statistical tests |
+| `uv run python src/cli.py guardrail check <name>` | Pre-flight sanity checks before a training run (also `--all` for every scenario) |
+| `uv run python src/cli.py config check <name>` | Validate scenario config and data dependencies |
+| `uv run python src/cli.py data check <name>` | Validate prepared dataset (NaN, inf, duplicate index, zero-variance features, LOB delta checks) |
+| `uv run python src/cli.py feature select sine_wave/ppo_no_trend` | Run offline feature scoring |
 | `uv run python src/cli.py dashboard` | Launch the MLflow UI |
-| `uv run python src/cli.py checkpoints` | List checkpoints; supports `--delete <regex>`, `--delete-all`, `--dry-run` |
-| `uv run python src/cli.py experiments` | List MLflow experiments; supports `--delete <regex>`, `--delete-all`, `--dry-run` |
-| `uv run python src/cli.py artifacts --experiment <regex>` | List artifacts per run; supports `--delete`, `--run-id`, `--prefix` |
+| `uv run python src/cli.py checkpoint list` | List checkpoints; `checkpoint remove <regex>` deletes (`--all`, `--dry-run`, `--yes`) |
+| `uv run python src/cli.py experiment list` | List MLflow experiments; also `experiment remove <regex>` and `experiment prune` |
+| `uv run python src/cli.py artifact list --experiment <regex>` | List artifacts per run (or of one `RUN_ID`); `artifact remove <regex>` deletes |
 
 Global options available on all commands:
 
@@ -186,11 +186,11 @@ Reference a scenario by its directory path or `group/name` shorthand:
 <!--pytest.mark.skip-->
 ```bash
 # By shorthand (resolves to src/configs/scenarios/sine_wave/ppo_no_trend/)
-uv run python src/cli.py train --scenario sine_wave/ppo_no_trend
+uv run python src/cli.py train sine_wave/ppo_no_trend
 
 # Override individual values at run time
 uv run python src/cli.py train \
-  --scenario sine_wave/ppo_no_trend \
+  sine_wave/ppo_no_trend \
   --config-override training.max_steps=50000 \
   --config-override training.actor_lr=3e-5
 ```
