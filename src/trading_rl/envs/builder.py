@@ -331,6 +331,11 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """
         reward_type = str(params.common.reward_type)
         if reward_type == RewardType.LOG_RETURN:
+            if params.common.reward_scale != 1.0:
+                raise ValueError(
+                    "env.reward_scale is not supported for gym_trading_env backends. "
+                    "Use the tradingenv backend to scale rewards."
+                )
             from trading_rl.rewards import reward_function
 
             return reward_function
@@ -441,7 +446,10 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         backend: str,
     ) -> TransformedEnv:
         """Create a gym-anytrading (forex-v0 / stocks-v0) environment from params."""
-        from trading_rl.envs.trading_envs import DiscreteActionWrapper
+        from trading_rl.envs.trading_envs import (
+            DiscreteActionWrapper,
+            anytrading_frame,
+        )
 
         rename_map = {
             "open": "Open",
@@ -451,26 +459,17 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             "volume": "Volume",
         }
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
-        base_env = gym.make(self._ANYTRADING_ENV_IDS[backend], df=df)
+        from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
-        reward_type = str(params.common.reward_type)
-        from trading_rl.constants import RewardType
-
-        if reward_type != RewardType.LOG_RETURN:
-            from trading_rl.rewards.dsr_wrapper import (
-                DifferentialSharpeRatioAnyTrading,
-                StatefulRewardWrapper,
-            )
-            from trading_rl.rewards.registry import RewardRegistry
-
-            # Validate early — without this, any unknown string (e.g. a typo
-            # like "log-return") silently trains with the DSR wrapper.
-            RewardRegistry.create(reward_type)
-
-            dsr = DifferentialSharpeRatioAnyTrading(
-                eta=params.common.reward_eta, scale=params.common.reward_scale
-            )
-            base_env = StatefulRewardWrapper(base_env, reward_fn=dsr)
+        env_id = self._ANYTRADING_ENV_IDS[backend]
+        base_env = gym.make(env_id, df=df, frame_bound=anytrading_frame(env_id, df))
+        base_env = apply_anytrading_reward(
+            base_env,
+            str(params.common.reward_type),
+            eta=params.common.reward_eta,
+            scale=params.common.reward_scale,
+            trading_fees=params.common.trading_fees,
+        )
 
         base_env = DiscreteActionWrapper(base_env)
         env = GymWrapper(base_env)

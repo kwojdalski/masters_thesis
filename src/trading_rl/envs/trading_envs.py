@@ -247,6 +247,18 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
         return self._build_env(df, config, continuous=continuous)
 
 
+def anytrading_frame(
+    env_id: str, df: pd.DataFrame, window_size: int | None = None
+) -> tuple[int, int]:
+    """Frame covering all of *df*.
+
+    The registered default ends at the length of the library's bundled dataset,
+    which silently cut longer inputs to 6,225 (forex) or 2,335 (stocks) rows.
+    """
+    window = window_size or gym.spec(env_id).kwargs["window_size"]
+    return window, len(df)
+
+
 class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
     """Shared factory for gym-anytrading environments (forex-v0, stocks-v0).
 
@@ -275,34 +287,24 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             }
             df = df.rename(columns=rename_map)
             env_kwargs["df"] = df
+            env_kwargs.setdefault(
+                "frame_bound",
+                anytrading_frame(self._env_id, df, env_kwargs.get("window_size")),
+            )
 
         base_env = gym.make(self._env_id, **env_kwargs)
 
-        # Apply DSR wrapper if configured (log_return needs no wrapper)
         if self.config is not None:
-            reward_type = getattr(self.config.env, "reward_type", RewardType.LOG_RETURN)
-            if reward_type != RewardType.LOG_RETURN:
-                from trading_rl.rewards.dsr_wrapper import (
-                    DifferentialSharpeRatioAnyTrading,
-                    StatefulRewardWrapper,
-                )
-                from trading_rl.rewards.registry import RewardRegistry
+            from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
-                RewardRegistry.create(
-                    reward_type
-                )  # validates early; raises on unknown type
-                reward_eta = getattr(self.config.env, "reward_eta", 0.01)
-                reward_scale = getattr(self.config.env, "reward_scale", 1.0)
-                dsr = DifferentialSharpeRatioAnyTrading(
-                    eta=reward_eta, scale=reward_scale
-                )
-                base_env = StatefulRewardWrapper(base_env, reward_fn=dsr)
-                logger.info(
-                    "applied dsr reward to {} environment eta={} scale={}",
-                    self._env_id,
-                    reward_eta,
-                    reward_scale,
-                )
+            env_config = self.config.env
+            base_env = apply_anytrading_reward(
+                base_env,
+                str(getattr(env_config, "reward_type", RewardType.LOG_RETURN)),
+                eta=getattr(env_config, "reward_eta", 0.01),
+                scale=getattr(env_config, "reward_scale", 1.0),
+                trading_fees=getattr(env_config, "trading_fees", 0.0),
+            )
 
         base_env = DiscreteActionWrapper(base_env)
         env = GymWrapper(base_env)

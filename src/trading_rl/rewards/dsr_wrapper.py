@@ -4,6 +4,74 @@ import gymnasium as gym
 import numpy as np
 
 
+class AnyTradingLogReturnWrapper(gym.Wrapper):
+    """Mark a gym_anytrading position to market at every step.
+
+    The library pays its own reward only when the position flips, as a price
+    difference times 10,000, and its ``total_profit`` ignores one side of the
+    market on forex. Neither is a return, yet evaluation compounds log_return
+    rewards as if they were. This wrapper returns the per-step log return of a
+    portfolio that is fully long or fully short, and publishes its value as
+    ``info["portfolio_valuation"]`` for stateful rewards.
+
+    An action is filled at the price it is followed by, as in the library, so
+    the position held before the action earns the step's price move.
+    """
+
+    def __init__(self, env: gym.Env, trading_fees: float = 0.0):
+        super().__init__(env)
+        self.trading_fees = float(trading_fees)
+        self._value = 1.0
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        self._value = 1.0
+        return obs, {**info, "portfolio_valuation": self._value}
+
+    def step(self, action):
+        base = self.env.unwrapped
+        held = 1.0 if base._position.value == 1 else -1.0
+        previous_price = float(base.prices[base._current_tick])
+
+        obs, _reward, terminated, truncated, info = self.env.step(action)
+
+        price = float(base.prices[base._current_tick])
+        growth = 1.0 + held * (price / previous_price - 1.0)
+        if (1.0 if base._position.value == 1 else -1.0) != held:
+            growth -= 2.0 * self.trading_fees  # a flip trades twice the portfolio
+        growth = max(growth, 1e-12)
+        self._value *= growth
+        info = {**info, "portfolio_valuation": self._value}
+        return obs, float(np.log(growth)), terminated, truncated, info
+
+
+def apply_anytrading_reward(
+    base_env: gym.Env,
+    reward_type: str,
+    *,
+    eta: float,
+    scale: float,
+    trading_fees: float = 0.0,
+) -> gym.Env:
+    """Give a gym_anytrading env the configured reward instead of its own."""
+    from trading_rl.constants import RewardType
+    from trading_rl.rewards.registry import RewardRegistry
+
+    # Validate early: without this a typo like "log-return" would train on DSR.
+    RewardRegistry.create(reward_type)
+    env = AnyTradingLogReturnWrapper(base_env, trading_fees=trading_fees)
+    if reward_type == RewardType.LOG_RETURN:
+        if scale != 1.0:
+            raise ValueError(
+                "env.reward_scale is not supported with reward_type='log_return' on "
+                "gym_anytrading backends. Use the tradingenv backend to scale rewards."
+            )
+        return env
+    return StatefulRewardWrapper(
+        env, reward_fn=DifferentialSharpeRatioAnyTrading(eta=eta, scale=scale)
+    )
+
+
 class StatefulRewardWrapper(gym.Wrapper):
     """Wrapper that manages stateful reward functions and calls reset() on env reset.
 
@@ -57,7 +125,11 @@ class StatefulRewardWrapper(gym.Wrapper):
 
         # Replace reward with custom reward function
         # gym_anytrading exposes _get_info() method
-        if hasattr(self.env.unwrapped, "_get_info"):
+        if isinstance(self.env, AnyTradingLogReturnWrapper):
+            custom_reward = float(
+                self.reward_fn({"portfolio_valuation": [info["portfolio_valuation"]]})
+            )
+        elif hasattr(self.env.unwrapped, "_get_info"):
             # gym_anytrading pattern
             history = self.env.unwrapped._get_info()
             custom_reward = float(self.reward_fn(history))
