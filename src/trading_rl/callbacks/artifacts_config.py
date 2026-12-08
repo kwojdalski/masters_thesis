@@ -29,29 +29,29 @@ def log_config_artifact(config) -> None:
     """Log effective runtime config as an MLflow artifact.
 
     Always serializes the in-memory config (including any CLI overrides) to
-    ``config/effective_config.yaml``.  If the originating scenario YAML can be
-    identified it is also logged to ``config/source_scenario.yaml`` for
+    ``config/effective_config_<random>.yaml``. If the originating scenario
+    YAML can be identified it is also logged under ``config/source/`` for
     reference, but it never replaces the effective config.
     """
     import yaml
 
-    # Log source YAML as reference only — do not return early.
+    from trading_rl.config import _derive_experiment_name
+
+    # Log source YAML as reference only -- do not return early. Names are
+    # derived exactly as the config loader derives experiment_name, which
+    # drops the train/observation/evaluate file stem; building the name from
+    # the full path gave "pooled_<s>_train", which never matched. A scenario
+    # dir holds several YAMLs with the same derived name, so train.yaml is
+    # preferred as the one that defines the run.
     config_dir = Path("src/configs/scenarios")
-    for candidate in config_dir.rglob("*.yaml"):
-        cparts = candidate.parts
-        try:
-            idx = list(cparts).index("scenarios")
-            rel_parts = cparts[idx + 1 :]
-            candidate_name = (
-                "_".join(Path(*rel_parts).with_suffix("").parts)
-                if rel_parts
-                else candidate.stem
-            )
-        except ValueError:
-            candidate_name = candidate.stem
-        if candidate_name == config.experiment_name and candidate.exists():
-            mlflow.log_artifact(str(candidate), "config/source")
-            break
+    matches = [
+        candidate
+        for candidate in sorted(config_dir.rglob("*.yaml"))
+        if _derive_experiment_name(candidate) == config.experiment_name
+    ]
+    if matches:
+        source = next((m for m in matches if m.name == "train.yaml"), matches[0])
+        mlflow.log_artifact(str(source), "config/source")
 
     # Always log the effective in-memory config (captures overrides).
     config_dict = _to_yaml_serializable(config.to_dict())
