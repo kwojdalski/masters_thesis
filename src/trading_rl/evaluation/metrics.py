@@ -537,11 +537,14 @@ def build_metric_report(
     # resolution the denominator averages over a handful of losing bars
     # (downside_bars is ~2 of ~237 on the H1 policies) and the ratio degenerates,
     # the same failure the _r_finite switch was made to avoid. Generalises
-    # profit_factor, and equals it exactly when rf_per_period == 0 -- which only
-    # holds if both are measured on the same series (#811).
+    # profit_factor, and equals it when the risk-free rate is zero -- which only
+    # holds if both are measured on the same series (#811). The threshold must be
+    # per raw step too: rf_per_period is per reporting bar, thousands of steps
+    # long on tick data (#895).
     if _r_finite.size:
-        _gains = float(np.mean(np.maximum(_r_finite - rf_per_period, 0.0)))
-        _losses_omega = float(np.mean(np.maximum(rf_per_period - _r_finite, 0.0)))
+        rf_per_step = risk_free_rate_annual / max(_orig_ppy, 1)
+        _gains = float(np.mean(np.maximum(_r_finite - rf_per_step, 0.0)))
+        _losses_omega = float(np.mean(np.maximum(rf_per_step - _r_finite, 0.0)))
         omega_ratio = _safe_div(_gains, _losses_omega)
     else:
         omega_ratio = np.nan

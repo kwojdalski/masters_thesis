@@ -246,3 +246,18 @@ def test_benchmark_summary_keeps_ratio_metrics_on_the_aggregated_bars():
     assert summary["total_return"] == pytest.approx(
         float(np.prod(1.0 + r) - 1.0), rel=1e-6
     )
+
+
+def test_omega_threshold_is_per_step_not_per_bar() -> None:
+    """The risk-free threshold must match the raw steps omega is measured on (#895)."""
+    rng = np.random.default_rng(0)
+    r = rng.normal(1e-8, 1e-6, size=200_000)
+    rf_annual = 0.05
+    rep = build_metric_report(
+        r, None, None, periods_per_year=_HFT_PPY, risk_free_rate_annual=rf_annual
+    )
+
+    rf_step = rf_annual / _HFT_PPY
+    expected = np.maximum(r - rf_step, 0.0).sum() / np.maximum(rf_step - r, 0.0).sum()
+    assert rep.n_bars < rep.n_periods  # the two frequencies really differ here
+    assert rep.omega_ratio == pytest.approx(expected)
