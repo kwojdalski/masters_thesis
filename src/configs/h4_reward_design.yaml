@@ -16,8 +16,8 @@ axes:
     label: "Reward Function Design"
     scenarios:
       - label: "Log Return"
-        log_dir: logs/td3_h4_reward_logreturn
+        log_dir: output/experiments/td3_h4_reward_logreturn
         baseline: true
       - label: "Differential Sharpe (DSR)"
-        log_dir: logs/td3_h4_reward_dsr
+        log_dir: output/experiments/td3_h4_reward_dsr
         baseline: false

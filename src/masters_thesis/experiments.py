@@ -430,6 +430,11 @@ def _run_parallel_jobs(
 # ---------------------------------------------------------------------------
 
 
+def _cli(args: RunArgs) -> list[str]:
+    """Base CLI command. --verbose is global, so it precedes the subcommand."""
+    return [*_CLI, "--verbose"] if args.verbose else list(_CLI)
+
+
 def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
     _con.print(
         f"\n[bold]Pre-flight:[/bold] checking guardrails for [cyan]{len(scenarios)}[/cyan] scenario(s)"
@@ -441,9 +446,15 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
         log = _log_file(scenario, "guardrails", args)
         log.parent.mkdir(parents=True, exist_ok=True)
         _con.print(f"  Checking [cyan]{escape(scenario)}[/cyan]...")
-        cmd = [*_CLI, "validate", "guardrails", "-c", scenario]
-        if args.verbose:
-            cmd.append("--verbose")
+        cmd = [
+            *_cli(args),
+            "validate",
+            "guardrails",
+            "-c",
+            scenario,
+            # Check the config that will be trained, not the bare scenario.
+            *_override_flags(list(args.overrides)),
+        ]
         with log.open("w") as fh:
             result = subprocess.run(  # noqa: S603 — cmd built internally from _CLI + scenario names, not external input
                 cmd, cwd=_REPO_ROOT, stdout=fh, stderr=fh, check=False
@@ -487,10 +498,13 @@ def _train_all(
             f"logging.log_dir={args.experiment_set.output_root / _scenario_name(scenario)}",
             *overrides,
         ]
-        cmd = [*_CLI, "train", "-c", scenario, *_override_flags(scenario_overrides)]
-        if args.verbose:
-            cmd.append("--verbose")
-        return cmd
+        return [
+            *_cli(args),
+            "train",
+            "-c",
+            scenario,
+            *_override_flags(scenario_overrides),
+        ]
 
     if args.parallel:
         _run_parallel_jobs(
@@ -512,8 +526,8 @@ def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> 
     def _cmd(scenario: str) -> list[str]:
         output_dir = str(args.experiment_set.output_root / _scenario_name(scenario))
         scenario_overrides = [f"logging.log_dir={output_dir}", *overrides]
-        cmd = [
-            *_CLI,
+        return [
+            *_cli(args),
             "evaluate",
             "-c",
             scenario,
@@ -533,9 +547,6 @@ def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> 
             *[flag for only in eval_only for flag in ("--only", only)],
             *_override_flags(scenario_overrides),
         ]
-        if args.verbose:
-            cmd.append("--verbose")
-        return cmd
 
     if args.parallel:
         _run_parallel_jobs(

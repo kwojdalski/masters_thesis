@@ -19,18 +19,18 @@ axes:
     label: "Transaction Costs"
     scenarios:
       - label: "0 bp"
-        log_dir: logs/td3_h2_fees_0_dsr
+        log_dir: output/experiments/td3_h2_fees_0_dsr
         fees: 0.0
         baseline: true
       - label: "0.01 bp"
-        log_dir: logs/td3_h2_fees_1e6_dsr
+        log_dir: output/experiments/td3_h2_fees_1e6_dsr
         fees: 0.000001
         baseline: false
       - label: "0.1 bp"
-        log_dir: logs/td3_h2_fees_1e5_dsr
+        log_dir: output/experiments/td3_h2_fees_1e5_dsr
         fees: 0.00001
         baseline: false
       - label: "1 bp"
-        log_dir: logs/td3_h2_fees_1e4_dsr
+        log_dir: output/experiments/td3_h2_fees_1e4_dsr
         fees: 0.0001
         baseline: false

@@ -1,5 +1,7 @@
 description: Canonical thesis experiments using the complete pooled dataset.
-output_root: logs
+# output_root defaults to EXPERIMENT_OUTPUT_DIR (output/experiments), where the
+# exporter and the checkpoints command look. Runs from before #821 are in logs/:
+# set EXPERIMENT_OUTPUT_DIR=logs to work with them.
 # TEMPORARILY DISABLED: a run's auto-export was overwriting thesis/qmd/results/
 # snapshots with un-rescaled aggregates while 06-00-results.qmd's h1_algo_comparison
 # cell was mid-review, producing two disagreeing "Return" figures for the same

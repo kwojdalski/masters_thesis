@@ -60,14 +60,19 @@ def _jsonable(value: Any) -> Any:
 
 
 def require_force_for_delete(
-    delete: str | None, delete_all: bool, force: bool, dry_run: bool
+    delete: str | None,
+    delete_all: bool,
+    force: bool,
+    dry_run: bool,
+    *,
+    purge: bool = False,
 ) -> None:
     """Refuse delete requests that would hit an interactive `typer.confirm()` prompt.
 
     MCP tool calls run non-interactively, so without this guard a delete request
     made with `force=False` would block on stdin indefinitely.
     """
-    if (delete or delete_all) and not force and not dry_run:
+    if (delete or delete_all or purge) and not force and not dry_run:
         raise ValueError(
             "Deletion requires force=True in a non-interactive MCP session "
             "(or dry_run=True to preview the targets first)."

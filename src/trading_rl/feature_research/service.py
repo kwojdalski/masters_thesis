@@ -17,6 +17,7 @@ import yaml
 from sklearn.linear_model import LinearRegression
 
 from logger import get_logger
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.data_utils import load_trading_data
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.feature_research.config import FeatureResearchConfig, TargetType
@@ -621,7 +622,7 @@ def run_feature_research(
     generalizable shortlist than single-symbol scoring.
     """
     output_dir = config.research.output_dir or (
-        Path("logs") / config.experiment_name / "feature_research"
+        EXPERIMENT_OUTPUT_DIR / config.experiment_name / "feature_research"
     )
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)

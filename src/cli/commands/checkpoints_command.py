@@ -16,7 +16,7 @@ from .base_command import BaseCommand
 
 @dataclass
 class CheckpointsParams:
-    log_dir: Path = Path("logs")
+    log_dir: Path
     delete: str | None = None
     delete_all: bool = False
     force: bool = False
