@@ -1,5 +1,6 @@
 """Configuration for trading RL experiments."""
 
+import dataclasses
 import datetime
 import os
 from dataclasses import dataclass, field, is_dataclass
@@ -591,10 +592,24 @@ class StatisticalTestingConfig:
     n_bootstrap_samples: int = 10000
     n_permutations: int = 10000
     confidence_level: float = 0.95
+    # Seed of the bootstrap and permutation resampling, so that reported p-values
+    # reproduce. None draws a fresh one on every run.
+    random_seed: int | None = 42
 
 
-def _validate_experiment_config(cfg: "ExperimentConfig") -> None:
-    """Collect all validation errors for an ExperimentConfig and raise on failure."""
+# Top-level scenario sections read by other tools, not by ExperimentConfig.
+_NON_CONFIG_SECTIONS = frozenset({"data_generator", "environment"})
+
+
+def _validate_experiment_config(
+    cfg: "ExperimentConfig", *, check_run_length: bool = True
+) -> None:
+    """Collect all validation errors for an ExperimentConfig and raise on failure.
+
+    ``check_run_length`` also compares run length with warmup and batch size.
+    Loading a scenario skips that: a smoke run with a small step or row count is
+    short on purpose, and the guardrails report the same problems for real runs.
+    """
     errors: list[str] = []
 
     # Training hyperparameters
@@ -608,7 +623,11 @@ def _validate_experiment_config(cfg: "ExperimentConfig") -> None:
         errors.append(
             f"training.init_rand_steps must be >= 0, got {cfg.training.init_rand_steps}"
         )
-    if cfg.training.max_steps <= cfg.training.init_rand_steps:
+    if (
+        check_run_length
+        and cfg.training.algorithm.upper() != Algorithm.RANDOM
+        and cfg.training.max_steps <= cfg.training.init_rand_steps
+    ):
         errors.append(
             f"training.max_steps ({cfg.training.max_steps}) must be > "
             f"init_rand_steps ({cfg.training.init_rand_steps})"
@@ -671,13 +690,18 @@ def _validate_experiment_config(cfg: "ExperimentConfig") -> None:
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
 
     # Data
-    if cfg.data.train_size <= 0:
+    # None means "use the whole file" in per-day scenarios.
+    if cfg.data.train_size is not None and cfg.data.train_size <= 0:
         errors.append(f"data.train_size must be > 0, got {cfg.data.train_size}")
     if cfg.data.validation_size is not None and cfg.data.validation_size < 0:
         errors.append(
             f"data.validation_size must be >= 0 when provided, got {cfg.data.validation_size}"
         )
-    if cfg.data.train_size < cfg.training.frames_per_batch:
+    if (
+        check_run_length
+        and cfg.data.train_size is not None
+        and cfg.data.train_size < cfg.training.frames_per_batch
+    ):
         errors.append(
             f"data.train_size ({cfg.data.train_size}) must be >= "
             f"frames_per_batch ({cfg.training.frames_per_batch})"
@@ -1090,12 +1114,12 @@ class ExperimentConfig:
                 enabled, key=lambda b: list(BenchmarkName).index(b)
             )
         for key, value in bench_dict.items():
-            if (
-                key not in _BOOL_TO_BENCHMARK
-                and key != "enabled"
-                and hasattr(config.benchmarks, key)
-            ):
+            if key in _BOOL_TO_BENCHMARK or key == "enabled":
+                continue
+            if key in {f.name for f in dataclasses.fields(config.benchmarks)}:
                 setattr(config.benchmarks, key, value)
+            else:
+                unknown_keys.append(f"benchmarks.{key}")
 
         # Metrics — enabled list needs MetricName enum conversion
         if "metrics" in config_dict:
@@ -1105,6 +1129,9 @@ class ExperimentConfig:
                     MetricName(v) for v in metrics_dict["enabled"]
                 ]
 
+        known = {f.name for f in dataclasses.fields(cls)} | _NON_CONFIG_SECTIONS
+        unknown_keys.extend(str(key) for key in config_dict if key not in known)
+
         if unknown_keys:
             raise ValueError(
                 "Unknown configuration key(s) in scenario YAML (check for "
@@ -1112,6 +1139,8 @@ class ExperimentConfig:
                 + ", ".join(sorted(unknown_keys))
             )
 
+        # __post_init__ only saw the defaults; check the values just applied.
+        _validate_experiment_config(config, check_run_length=False)
         return config
 
     def to_yaml(self, yaml_path: str | Path) -> None:
