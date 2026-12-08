@@ -80,6 +80,11 @@ def _load_results_json(path: Path) -> dict:
     return json.loads(_nonfinite_to_null(path.read_text(encoding="utf-8")))
 
 
+# Exit status for "nothing to export yet" (no results.json). Distinct from 1 so
+# export_all_to_thesis.py can tell a scenario that was never evaluated (a skip)
+# from one whose export was refused or failed (an error).
+EXIT_NO_RESULTS = 3
+
 # Split preference, most-preferred first.  Anything other than "test" is a
 # fallback that must be reported, never silently published as an out-of-sample
 # result.
@@ -542,7 +547,7 @@ def main() -> int:
             args.scenario or args.output_dir,
             primary_dir,
         )
-        return 1
+        return EXIT_NO_RESULTS
 
     logger.info("reading results from {}", results_file)
 

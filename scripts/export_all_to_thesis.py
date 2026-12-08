@@ -62,14 +62,19 @@ SCENARIOS: dict[str, list[str]] = {
 _EXPORT_SCRIPT = _REPO_ROOT / "scripts" / "export_eval_to_thesis.py"
 
 
-def _export_scenario(scenario: str) -> bool:
-    """Run export_eval_to_thesis.py for one scenario. Returns True on success."""
+# Mirrors export_eval_to_thesis.EXIT_NO_RESULTS; not imported because that
+# script is run as a subprocess and importing it would pull in its heavy deps.
+_EXIT_NO_RESULTS = 3
+
+
+def _export_scenario(scenario: str) -> int:
+    """Run export_eval_to_thesis.py for one scenario and return its exit code."""
     result = subprocess.run(  # noqa: S603 -- fixed interpreter path + repo-local script, no untrusted input
         [sys.executable, str(_EXPORT_SCRIPT), "--scenario", scenario],
         cwd=_REPO_ROOT,
         env=os.environ,
     )
-    return result.returncode == 0
+    return result.returncode
 
 
 def main() -> int:
@@ -115,24 +120,32 @@ def main() -> int:
 
     ok: list[str] = []
     skipped: list[str] = []
+    failed: list[str] = []
 
     for hyp, scenario in scenarios:
         logger.info("[{}] {}", hyp.upper(), scenario)
-        if _export_scenario(scenario):
+        code = _export_scenario(scenario)
+        if code == 0:
             ok.append(scenario)
-        else:
+        elif code == _EXIT_NO_RESULTS:
             skipped.append(scenario)
-            logger.warning("[{}] export failed or skipped: {}", hyp.upper(), scenario)
+            logger.warning("[{}] skipped (no results.json): {}", hyp.upper(), scenario)
+        else:
+            failed.append(scenario)
+            logger.error(
+                "[{}] export failed (exit {}): {}", hyp.upper(), code, scenario
+            )
 
     logger.info(
-        "export complete  exported={}  skipped/failed={}",
+        "export complete  exported={}  skipped={}  failed={}",
         len(ok),
         len(skipped),
+        len(failed),
     )
 
     if skipped:
         logger.warning(
-            "skipped scenarios (results.json missing or evaluate not yet run):"
+            "skipped scenarios (results.json missing, evaluate not yet run):"
         )
         for s in skipped:
             logger.warning("  {}", s)
@@ -142,6 +155,14 @@ def main() -> int:
             "--output-dir logs/<log-name> --only metrics --only benchmarks --only plots"
         )
 
+    # A refused or crashed export (stale results, split fallback) must not be
+    # reported as success: the thesis-export stage would print "ok" over an
+    # unchanged or stale snapshot.
+    if failed:
+        logger.error("failed scenarios:")
+        for s in failed:
+            logger.error("  {}", s)
+        return 1
     return 0
 
 
