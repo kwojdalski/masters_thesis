@@ -167,23 +167,42 @@ def _load_latest_json_artifact(
     *,
     preferred_splits: tuple[str, ...] = ("test", "val", "train"),
 ) -> dict[str, Any] | None:
+    data, _ = _load_latest_json_artifact_with_split(
+        artifact_uri, artifact_subdir, preferred_splits=preferred_splits
+    )
+    return data
+
+
+def _load_latest_json_artifact_with_split(
+    artifact_uri: str | None,
+    artifact_subdir: str,
+    *,
+    preferred_splits: tuple[str, ...] = ("test", "val", "train"),
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Like ``_load_latest_json_artifact`` but also return the source split.
+
+    The split is the one whose directory supplied the file, or None when the
+    file came from an unsplit location and its split cannot be told.
+    """
     artifact_dir = _artifact_dir_from_uri(artifact_uri)
     if artifact_dir is None:
-        return None
+        return None, None
 
     root = artifact_dir / artifact_subdir
     if not root.exists():
-        return None
+        return None, None
 
     # The first split (in preference order) that has any file wins; the newest
     # file is chosen only within that split. Pooling every split and taking
     # the newest overall returned a val or train report whenever it happened
     # to be written last.
     candidate_paths: list[Path] = []
+    source_split: str | None = None
     for split in preferred_splits:
         for split_dir in _split_dirs(root, split):
             candidate_paths.extend(split_dir.glob("*.json"))
         if candidate_paths:
+            source_split = split
             break
     if not candidate_paths:
         candidate_paths.extend(root.glob("*.json"))
@@ -192,16 +211,31 @@ def _load_latest_json_artifact(
 
     path = _latest_file(sorted(candidate_paths))
     if path is None:
-        return None
-    return json.loads(path.read_text())
+        return None, None
+    return json.loads(path.read_text()), source_split
 
 
-def load_latest_evaluation_report(artifact_uri: str | None) -> dict[str, Any] | None:
-    result = _load_latest_json_artifact(artifact_uri, "evaluation_data")
-    if result is None:
-        # Fall back to old path for runs logged before the rename.
-        result = _load_latest_json_artifact(artifact_uri, "evaluation_metrics")
-    return result
+def load_latest_evaluation_report(
+    artifact_uri: str | None,
+    *,
+    preferred_splits: tuple[str, ...] = ("test", "val", "train"),
+) -> dict[str, Any] | None:
+    """Load the newest evaluation report, preferring splits in the given order.
+
+    The split the report came from is stamped as ``__source_split__``, the
+    same key export_eval_to_thesis.py writes into snapshots, so the MLflow
+    tier of ``load_scenario_metrics`` can warn on a split mismatch too.
+    """
+    for subdir in ("evaluation_data", "evaluation_metrics"):
+        # evaluation_metrics is the old path for runs logged before the rename.
+        result, source_split = _load_latest_json_artifact_with_split(
+            artifact_uri, subdir, preferred_splits=preferred_splits
+        )
+        if result is not None:
+            if isinstance(result, dict) and source_split is not None:
+                result.setdefault("__source_split__", source_split)
+            return result
+    return None
 
 
 def load_latest_statistical_tests(artifact_uri: str | None) -> dict[str, Any] | None:
@@ -1171,8 +1205,15 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     try:
         live = _load_experiment_snapshot_from_mlflow(scenario_name)
         if live.latest_finished is not None:
-            report = live.latest_finished.get("evaluation_report")
+            # Re-resolve with the requested split first: the snapshot's
+            # evaluation_report is always test-first, which ignored ``split``.
+            others = tuple(s for s in ("test", "val", "train") if s != split)
+            report = load_latest_evaluation_report(
+                live.latest_finished.get("artifact_uri"),
+                preferred_splits=(split, *others),
+            ) or live.latest_finished.get("evaluation_report")
             if isinstance(report, dict) and report:
+                _warn_on_split_mismatch(scenario_name, report, split, "MLflow")
                 return report
     except Exception as exc:
         _log_fallback(
