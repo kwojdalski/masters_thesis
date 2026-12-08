@@ -452,8 +452,8 @@ def _parse_args() -> argparse.Namespace:
         type=Path,
         metavar="DIR",
         help=(
-            "Additional directory to scan for plots. "
-            "Checked before the default eval_results/ fallback."
+            "Additional directory to scan for plots, checked before the "
+            "scenario's own output (and its per_symbol/ subdirectories)."
         ),
     )
     p.add_argument(
@@ -647,10 +647,14 @@ def main() -> int:
     # --------------------------------------------------------------------------
     # Find plots
     # --------------------------------------------------------------------------
-    plot_search_dirs: list[Path] = [eval_dir]
+    # Only this scenario's own output is searched by default. Per-symbol
+    # evaluate writes plots under per_symbol/<SYMBOL>/, so those are included.
+    # The repo-global eval_results/ is shared by every scenario, so falling
+    # back to it implicitly copied whichever scenario last wrote there into
+    # this snapshot; it is used only when named with --plots-dir.
+    plot_search_dirs: list[Path] = [eval_dir, *sorted(eval_dir.glob("per_symbol/*/"))]
     if args.plots_dir:
         plot_search_dirs.insert(0, args.plots_dir.resolve())
-    plot_search_dirs.append(repo_root / "eval_results")
 
     plots = _find_plots(plot_search_dirs)
     if plots:
