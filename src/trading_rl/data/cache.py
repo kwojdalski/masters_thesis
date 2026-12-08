@@ -12,7 +12,7 @@ import pandas as pd
 import yaml
 
 from logger import get_logger
-from trading_rl.constants import SplitName
+from trading_rl.constants import EvalSymbolSelection, SplitName
 from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 from trading_rl.features.base import NormalizationMethod
 
@@ -63,6 +63,22 @@ def _data_source_signature(config: Any) -> list[dict[str, Any]]:
     return signature
 
 
+def _eval_symbol_signature(config: Any) -> dict[str, str]:
+    """Which symbol val/test hold, where that cannot be changed after loading.
+
+    Per-day caches keep a file per symbol and are switched on load. Empty for the
+    default selection, so existing caches stay valid.
+    """
+    selection = getattr(config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST)
+    if (
+        getattr(config.data, "val_data_paths", None)
+        or not getattr(config.data, "data_paths", None)
+        or selection == EvalSymbolSelection.FIRST
+    ):
+        return {}
+    return {"eval_symbol": f"{selection}:{getattr(config, 'seed', None)}"}
+
+
 def _config_cache_signature(config: Any) -> dict[str, Any]:
     feature_config = getattr(config.data, "feature_config", None)
     feature_groups = getattr(config.data, "feature_groups", None)
@@ -99,6 +115,7 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
             else {}
         ),
         "warmup_rows": getattr(config.data, "warmup_rows", None),
+        **_eval_symbol_signature(config),
         "max_rows_per_file": getattr(config.data, "max_rows_per_file", None),
         # env.feature_columns and include_position_feature are selection settings
         # applied at env build time — they do not affect how data is prepared, so

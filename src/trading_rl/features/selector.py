@@ -331,6 +331,9 @@ def _select_features_conditional_ic(
     def _candidate_score(candidate: str) -> float:
         if not selected:
             return float(original_scores.get(candidate, 0.0))
+        # Nothing but round-off left once the selected features are removed.
+        if residual_data[candidate].std() <= 1e-8 * feature_data[candidate].std():
+            return 0.0
         ic_series = _compute_ic_series(
             residual_data[candidate], target, window_size=None
         )
@@ -362,7 +365,8 @@ def _select_features_conditional_ic(
 
         if remaining_features:
             selected_matrix = feature_data[selected].values
-            regressor = LinearRegression(fit_intercept=False)
+            # With an intercept: features that differ by a constant are redundant.
+            regressor = LinearRegression()
             regressor.fit(selected_matrix, residual_data[remaining_features].values)
             predicted = regressor.predict(selected_matrix)
             residual_data[remaining_features] = (

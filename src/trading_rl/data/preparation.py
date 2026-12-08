@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from trading_rl.data.loading import (
     dump_pipeline_state,
     load_trading_data,
     restore_pipeline_state,
+    with_symbol_states,
 )
 from trading_rl.data.validation import validate_prepared_data
 from trading_rl.data_loading import (
@@ -161,7 +162,7 @@ class PrepareDataConfig:
         )
 
 
-def _resolve_feature_pipeline(config: Any, logger: Any) -> Any:
+def resolve_feature_pipeline(config: Any, logger: Any) -> Any:
     """Return a FeaturePipeline built from feature_groups or feature_config
     YAML, or None if neither is set.
 
@@ -207,7 +208,7 @@ def _config_needs_feature_pipeline_state(config: Any, logger: Any) -> bool:
     checks for a scaler on any feature, mirroring dump_pipeline_state's own
     "does this pipeline have serialisable state" check.
     """
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     return dump_pipeline_state(pipeline) is not None
 
 
@@ -288,7 +289,7 @@ def _build_single_symbol_splits(
     config: Any, logger: Any
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict | None]:
     """Load and process one symbol through the full feature engineering pipeline."""
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     prep_cfg = PrepareDataConfig.from_config(config.data)
     train_df, val_df, test_df = prepare_data(config.data.data_path, prep_cfg, pipeline)
     pipeline_state = dump_pipeline_state(pipeline)
@@ -306,6 +307,7 @@ class _WorkerArgs:
     val_path: str | None
     val_index: int | None
     feature_config: str | None
+    feature_configs: list[dict[str, Any]]
     mode: str
     backend: str
     filter_lob_levels: int | None
@@ -374,7 +376,7 @@ def _per_symbol_worker(
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
     from trading_rl.features import FeaturePipeline
-    from trading_rl.features.base import NormalizationMethod
+    from trading_rl.features.base import FeatureConfig, NormalizationMethod
 
     memmap_dir = _Path(memmap_dir_str) if memmap_dir_str else None
     tmp_dir = _Path(tmp_dir_str)
@@ -413,7 +415,7 @@ def _per_symbol_worker(
         return _Path(feature_cache_dir_str) / key / "full.parquet"
 
     # ── 1. Fit pipeline ───────────────────────────────────────────────────────
-    pipeline = FeaturePipeline.from_yaml(feature_config)
+    pipeline = FeaturePipeline([FeatureConfig(**cfg) for cfg in args.feature_configs])
     needs_full_concat = any(
         fc.normalize
         and (
@@ -561,7 +563,17 @@ def _build_per_day_splits(
     """
     from collections import defaultdict
 
-    feature_config = getattr(config.data, "feature_config", None)
+    from trading_rl.features import create_default_pipeline
+
+    # Groups take precedence, as in resolve_feature_pipeline; the path also keys
+    # the per-file feature cache.
+    feature_config = getattr(config.data, "feature_groups", None) or getattr(
+        config.data, "feature_config", None
+    )
+    resolved_pipeline = (
+        resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    )
+    feature_configs = [asdict(fc) for fc in resolved_pipeline.feature_configs]
     mode = getattr(config.env, "mode", EnvMode.MFT)
     backend = str(getattr(config.env, "backend", "")).lower().strip()
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
@@ -646,6 +658,7 @@ def _build_per_day_splits(
                 val_path=val_p,
                 val_index=val_j,
                 feature_config=feature_config,
+                feature_configs=feature_configs,
                 mode=mode,
                 backend=backend,
                 filter_lob_levels=filter_lob_levels,
@@ -669,6 +682,7 @@ def _build_per_day_splits(
     train_memmap_by_idx: dict[int, Any] = {}
     val_entries_by_idx: dict[int, dict[str, str]] = {}
     pipeline_states_by_val_idx: dict[int, dict | None] = {}
+    pipeline_states_by_symbol: dict[str, dict | None] = {}
 
     with ProcessPoolExecutor(
         max_workers=n_workers,
@@ -691,6 +705,7 @@ def _build_per_day_splits(
             if val_entry is not None and val_idx is not None:
                 val_entries_by_idx[val_idx] = val_entry
                 pipeline_states_by_val_idx[val_idx] = worker_pipeline_state
+            pipeline_states_by_symbol[sym] = worker_pipeline_state
             if progress_callback:
                 progress_callback(f"done {sym}")
 
@@ -798,7 +813,9 @@ def _build_per_day_splits(
     )
     validate_prepared_data(first_train_df, val_df, test_df, config)
 
-    eval_pipeline_state = pipeline_states_by_val_idx.get(target_val_idx)
+    eval_pipeline_state = with_symbol_states(
+        pipeline_states_by_val_idx.get(target_val_idx), pipeline_states_by_symbol
+    )
     return (
         first_train_df,
         val_df,
@@ -847,7 +864,7 @@ def _build_pooled_splits(
             prepared_dir,
         )
 
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     prep_cfg = PrepareDataConfig.from_config(config.data)
 
     logger.info("pooled training n_symbols={}", len(data_paths))
@@ -856,6 +873,7 @@ def _build_pooled_splits(
     collected_memmap_paths: list[MemmapPaths] = []
     target_si = min(symbol_index, len(data_paths) - 1)
     eval_pipeline_state: dict | None = None
+    pipeline_states_by_symbol: dict[str, dict | None] = {}
 
     for i, data_path in enumerate(data_paths):
         logger.info(
@@ -867,8 +885,10 @@ def _build_pooled_splits(
         if pipeline is not None:
             pipeline.reset(symbol_id=str(data_path))
         train_i, val_i, test_i = prepare_data(data_path, prep_cfg, pipeline)
+        symbol_state = dump_pipeline_state(pipeline)
+        pipeline_states_by_symbol[Path(data_path).stem.split("_")[0]] = symbol_state
         if i == target_si:
-            eval_pipeline_state = dump_pipeline_state(pipeline)
+            eval_pipeline_state = symbol_state
         # Apply close-column derivation per-symbol so each memmap is self-contained.
         train_i, val_i, test_i = ensure_close_column_for_hft(
             train_i, val_i, test_i, config, logger
@@ -953,7 +973,7 @@ def _build_pooled_splits(
         val_df,
         test_df,
         collected_memmap_paths or None,
-        eval_pipeline_state,
+        with_symbol_states(eval_pipeline_state, pipeline_states_by_symbol),
     )
 
 
@@ -1021,12 +1041,9 @@ def build_prepared_dataset(
         _strategy = getattr(
             config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
         )
-        if (
-            _val_paths_cfg
-            and _strategy != EvalSymbolSelection.FIRST
-            and memmap_dir
-            and prepared_dir
-        ):
+        # Also for "first": the shared cache holds whichever symbol was selected by
+        # the run that built it.
+        if _val_paths_cfg and memmap_dir and prepared_dir:
             _syms = [Path(p).parent.name for p in _val_paths_cfg]
             _per_sym_val = [prepared_dir / f"val_{s}_prepared.parquet" for s in _syms]
             if all(p.exists() for p in _per_sym_val):

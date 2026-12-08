@@ -13,7 +13,16 @@ import torch
 from logger import log_banner
 from trading_rl.callbacks import ArtifactPaths, MLflowTrainingCallback
 from trading_rl.config import ExperimentConfig
-from trading_rl.constants import EnvBackend, EvalSymbolSelection, RewardType, SplitName
+from trading_rl.constants import (
+    EnvBackend,
+    EnvMode,
+    EvalSymbolSelection,
+    RewardType,
+    SplitName,
+)
+from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
+from trading_rl.data.loading import build_feature_pipeline_with_state
+from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.evaluation import (
     EvaluationContext,
@@ -32,7 +41,10 @@ from trading_rl.evaluation.benchmarks import BenchmarkEngine
 from trading_rl.evaluation.evaluator import StrategyEvaluatorConfig
 from trading_rl.evaluation.report import _periods_per_year_from_index
 from trading_rl.evaluation.returns import (
+    extract_anytrading_return_series,
     extract_tradingenv_return_series,
+    first_traded_row,
+    is_anytrading_backend,
     is_broker_backend,
 )
 from trading_rl.pipeline.explainability import run_explainability_analysis
@@ -74,6 +86,8 @@ def build_evaluation_context_for_split(
     eval_env = AlgorithmicEnvironmentBuilder().create(
         df, EnvBuildParams.from_config(config), use_memmap=False
     )
+    if start := first_traded_row(eval_env):
+        df = df.iloc[start:]
     eval_max_steps = min(config.evaluation.resolve_eval_steps(len(df)), len(df) - 1)
     return EvaluationContext(
         split=split,
@@ -103,6 +117,13 @@ def compute_strategy_simple_returns_for_split(
         return_series = extract_tradingenv_return_series(
             split_ctx.env,
             split_ctx.max_steps,
+        )
+        if return_series is not None:
+            return return_series.to_simple().values
+
+    if is_anytrading_backend(backend):
+        return_series = extract_anytrading_return_series(
+            split_ctx.env, split_ctx.max_steps
         )
         if return_series is not None:
             return return_series.to_simple().values
@@ -573,38 +594,10 @@ def evaluate_per_symbol(
         logger.warning("per_symbol_eval=True but val_data_paths is empty — skipping")
         return {}
 
-    feature_config = getattr(config.data, "feature_config", None)
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
     filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
+    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     mode = str(getattr(config.env, "mode", "")).lower().strip()
-
-    pipeline = None
-    pipeline_state_restored = False
-    if feature_config:
-        try:
-            from trading_rl.data.loading import build_feature_pipeline_with_state
-
-            restore_result = build_feature_pipeline_with_state(
-                feature_config,
-                feature_pipeline_state=feature_pipeline_state,
-            )
-            pipeline = restore_result.pipeline
-            pipeline_state_restored = restore_result.restored
-            if restore_result.restored:
-                logger.info(
-                    "per-symbol eval: restored pooled pipeline state n_features={}",
-                    restore_result.state_size,
-                )
-            else:
-                logger.warning(
-                    "per-symbol eval: no pipeline state available — all symbols will be skipped "
-                    "to avoid fitting normalization stats on validation data"
-                )
-        except Exception:
-            logger.opt(exception=True).error(
-                "per-symbol eval: failed to build/restore feature pipeline — skipping"
-            )
-            return {}
 
     results: dict[str, dict[str, Any]] = {}
     for raw_path in val_data_paths:
@@ -613,7 +606,10 @@ def evaluate_per_symbol(
         split_key = f"val__{symbol}"
         logger.info("per-symbol eval symbol={} path={}", symbol, data_path)
         try:
-            df = pd.read_parquet(data_path).dropna()
+            df = pd.read_parquet(data_path)
+            if max_rows_per_file is not None:
+                df = df.iloc[:max_rows_per_file]
+            df = df.dropna()
 
             if filter_lob_levels is not None:
                 from trading_rl.data.lob_filters import filter_unchanged_lob
@@ -622,20 +618,25 @@ def evaluate_per_symbol(
                     df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
                 )
 
+            pipeline = resolve_feature_pipeline(config, logger)
             if pipeline is not None:
-                if not pipeline_state_restored:
+                restored = build_feature_pipeline_with_state(
+                    pipeline,
+                    feature_pipeline_state=feature_pipeline_state,
+                    symbol=symbol,
+                )
+                if not restored.restored:
                     raise RuntimeError(
                         "pooled feature pipeline state unavailable — refusing to "
                         "fit a fresh pipeline on validation data (would leak "
                         "eval-set statistics into GLOBAL-normalized features)"
                     )
-                features = pipeline.transform(df)
-                df = pd.concat([df, features], axis=1)
+                df = pd.concat([df, pipeline.transform(df)], axis=1)
 
-            if mode == "hft":
-                from trading_rl.data.hft import _derive_close_hft_single
-
+            if mode == EnvMode.HFT:
                 df = _derive_close_hft_single(df, data_path.stem, logger)
+                if is_broker_backend(config.env.backend):
+                    df = _deduplicate_hft_index_single(df, data_path.stem, logger)
 
             result = evaluate_split(
                 split=split_key,

@@ -151,6 +151,21 @@ def ensure_unique_index_for_hft_tradingenv(
     backend = str(getattr(config.env, "backend", "")).lower().strip()
     if mode != EnvMode.HFT or backend != EnvBackend.TRADINGENV:
         return train_df, val_df, test_df
+    frames = (train_df, val_df, test_df)
+    if all(isinstance(df.index, pd.DatetimeIndex) for df in frames):
+        # A split can fall inside a burst of equal timestamps. Spreading them per
+        # split would push the end of one split past the start of the next.
+        index = train_df.index.append([val_df.index, test_df.index])
+        if index.is_monotonic_increasing:
+            joint = _deduplicate_hft_index_single(
+                pd.DataFrame(index=index), "all", logger
+            ).index
+            bounds = np.cumsum([0, *(len(df) for df in frames)])
+            train_df, val_df, test_df = (
+                df.set_axis(joint[begin:end], axis=0)
+                for df, begin, end in zip(frames, bounds, bounds[1:], strict=False)
+            )
+            return train_df, val_df, test_df
     return (
         _deduplicate_hft_index_single(train_df, SplitName.TRAIN, logger),
         _deduplicate_hft_index_single(val_df, SplitName.VAL, logger),

@@ -390,6 +390,9 @@ class DataValidator:
                 train_df,
                 val_df,
                 test_df,
+                levels=getattr(
+                    getattr(config, "data", None), "filter_lob_levels", None
+                ),
                 trades_kept=getattr(
                     getattr(config, "data", None), "filter_lob_keep_trades", False
                 ),

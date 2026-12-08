@@ -352,7 +352,8 @@ class TimeWeightedRunningMeanStd:
 
         self.mean = float(new_mean)
         self.var = float(new_var)
-        self.total_weight = total_weight_new
+        # Plain float: numpy scalars make a checkpoint unreadable (weights_only).
+        self.total_weight = float(total_weight_new)
         self._fitted = True
 
         return self
