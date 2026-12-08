@@ -535,12 +535,20 @@ class EvaluateCommand(BaseCommand):
             ckpt_id = ""
             if checkpoint_path is not None and checkpoint_path.exists():
                 ckpt_id = str(checkpoint_path.stat().st_mtime_ns)
-            # Suffix only when set, so existing cache entries keep their names.
+            # Content, not path: an edited feature file must not hit old entries.
+            feature_file = Path(feature_config)
+            feature_hash = (
+                hashlib.md5(
+                    feature_file.read_bytes(), usedforsecurity=False
+                ).hexdigest()
+                if feature_file.exists()
+                else feature_config
+            )
             trades_sig = ":trades" if filter_lob_keep_trades else ""
             if max_rows_per_file is not None:
                 trades_sig += f":rows{max_rows_per_file}"
             sig = hashlib.md5(
-                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_config}:{mode}:{backend}:{ckpt_id}{trades_sig}".encode(),
+                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}".encode(),
                 usedforsecurity=False,
             ).hexdigest()
             cache_path = Path(feature_cache_dir) / f"eval_{sig}.parquet"

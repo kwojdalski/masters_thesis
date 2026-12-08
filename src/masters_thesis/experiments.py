@@ -31,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -274,6 +275,8 @@ class RunArgs:
     # a DataFrame for the pooled data) on top of its replay buffer and torch
     # runtime, so running all of them at once (4 for H2) exhausts memory (#517).
     max_parallel: int = 2
+    # When this invocation started training; None if it did not train.
+    trained_since: float | None = None
     experiment_set: ExperimentSet = field(
         default_factory=lambda: _load_experiment_set("full")
     )
@@ -520,6 +523,25 @@ def _train_all(
             _con.print("  [green]done.[/green]")
 
 
+def _checkpoint_flags(output_dir: Path, args: RunArgs) -> list[str]:
+    """Name the checkpoint this invocation just trained.
+
+    The directory is reused between runs and ``evaluate`` picks the most-trained
+    file in it, which after a shorter run is an older policy.
+    """
+    if args.trained_since is None:
+        return []
+    fresh = [
+        path
+        for path in output_dir.rglob("*_checkpoint*.pt")
+        if path.stat().st_mtime >= args.trained_since
+    ]
+    if not fresh:
+        raise typer.BadParameter(f"Training left no checkpoint in {output_dir}")
+    newest = max(fresh, key=lambda path: path.stat().st_mtime)
+    return ["--checkpoint", str(newest)]
+
+
 def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> None:
     overrides = list(args.overrides)
 
@@ -533,6 +555,7 @@ def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> 
             scenario,
             "--output-dir",
             output_dir,
+            *_checkpoint_flags(Path(output_dir), args),
             # Every pooled scenario sets data.val_data_paths, and without this
             # flag `evaluate` skips val/test entirely and reports the TRAIN
             # split instead -- silently turning in-sample numbers into the
@@ -630,6 +653,7 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             extra.append(f"training.max_steps={args.dev_steps}")
         if skip_guardrails:
             extra.append("training.skip_guardrails=true")
+        args.trained_since = time.time()
         _train_all(scenarios, args, extra_overrides=extra)
         _con.print()
 

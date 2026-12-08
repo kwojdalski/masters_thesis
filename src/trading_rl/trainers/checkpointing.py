@@ -21,6 +21,30 @@ logger = get_logger(__name__)
 _STEP_IN_NAME = re.compile(r"_step_(\d+)")
 
 
+def _read_checkpoint(path: Path) -> dict[str, Any]:
+    """Load a checkpoint for inspection; an unreadable file counts as empty."""
+    try:
+        return torch.load(path, weights_only=True, map_location="cpu")
+    except Exception as exc:
+        logger.warning("cannot read checkpoint path={} err={}", path, exc)
+        return {}
+
+
+def experiment_checkpoints(directory: Path, experiment_name: str) -> list[Path]:
+    """Checkpoints of one experiment under *directory*.
+
+    Periodic files carry the experiment name. Final ones are named after the
+    MLflow run, so the experiment is read from inside them; the directory may be
+    shared with other experiments.
+    """
+    return [
+        path
+        for path in directory.rglob("*_checkpoint*.pt")
+        if path.name.startswith(f"{experiment_name}_checkpoint")
+        or _read_checkpoint(path).get("mlflow_experiment_name") == experiment_name
+    ]
+
+
 def checkpoint_progress(path: Path) -> tuple[int, float]:
     """Sort key placing the most-trained checkpoint last.
 
@@ -32,8 +56,7 @@ def checkpoint_progress(path: Path) -> tuple[int, float]:
     if match:
         step = int(match.group(1))
     else:
-        raw = torch.load(path, weights_only=True, map_location="cpu")
-        step = int(raw.get("total_count") or 0)
+        step = int(_read_checkpoint(path).get("total_count") or 0)
     return step, path.stat().st_mtime
 
 
