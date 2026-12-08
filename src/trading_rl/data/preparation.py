@@ -355,10 +355,8 @@ def _per_symbol_worker(
 
     import gc as _gc
     import hashlib as _hashlib
-    import json as _json
     from pathlib import Path as _Path
 
-    import numpy as _np
     import pandas as _pd
 
     from logger import get_logger as _get_logger
@@ -479,48 +477,20 @@ def _per_symbol_worker(
 
         memmap_entry = None
         if memmap_dir:
-            prefix = str(orig_idx)
-            memmap_marker = memmap_dir / f"{prefix}_train_data.npy"
-            expected_cols = list(train_df_i.select_dtypes(include=[_np.number]).columns)
-            if memmap_marker.exists():
-                cached_data = _np.load(memmap_marker, mmap_mode="r")
-                cached_cols = _json.loads(
-                    (memmap_dir / f"{prefix}_columns.json").read_text()
-                )
-                symbol_file = memmap_dir / f"{prefix}_symbol.txt"
-                if not symbol_file.exists() and symbol:
-                    symbol_file.write_text(symbol)
-                if (
-                    cached_data.shape[0] == len(train_df_i)
-                    and cached_cols == expected_cols
-                ):
-                    memmap_entry = {
-                        "data_path": str(memmap_marker),
-                        "index_path": str(memmap_dir / f"{prefix}_train_index.npy"),
-                        "n_rows": cached_data.shape[0],
-                        "columns": cached_cols,
-                        "symbol": symbol,
-                    }
-                else:
-                    mp = save_symbol_memmap(
-                        train_df_i, memmap_dir, prefix, symbol=symbol
-                    )
-                    memmap_entry = {
-                        "data_path": str(mp.data_path),
-                        "index_path": str(mp.index_path),
-                        "n_rows": mp.n_rows,
-                        "columns": mp.columns,
-                        "symbol": mp.symbol,
-                    }
-            else:
-                mp = save_symbol_memmap(train_df_i, memmap_dir, prefix, symbol=symbol)
-                memmap_entry = {
-                    "data_path": str(mp.data_path),
-                    "index_path": str(mp.index_path),
-                    "n_rows": mp.n_rows,
-                    "columns": mp.columns,
-                    "symbol": mp.symbol,
-                }
+            # Always rewritten. Matching row count and column names does not mean
+            # matching values: after a change of feature parameters the old file
+            # passed that check, and training used stale features while val/test
+            # got the new ones. The features are computed by now either way.
+            mp = save_symbol_memmap(
+                train_df_i, memmap_dir, str(orig_idx), symbol=symbol
+            )
+            memmap_entry = {
+                "data_path": str(mp.data_path),
+                "index_path": str(mp.index_path),
+                "n_rows": mp.n_rows,
+                "columns": mp.columns,
+                "symbol": mp.symbol,
+            }
         train_results.append((orig_idx, memmap_entry))
         del train_df_i
         _gc.collect()
@@ -1219,6 +1189,42 @@ def build_prepared_dataset(
     )
 
 
+# Not "full.parquet": files of that name may be cut at an earlier config's test_end.
+_ALL_ROWS_FILE = "all_rows.parquet"
+
+
+def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
+    """Return the validated (train, val, test) end positions for *n_rows* rows."""
+    if cfg.train_size >= n_rows:
+        raise ValueError(
+            f"train_size ({cfg.train_size}) must be smaller than dataset length "
+            f"({n_rows})"
+        )
+    remaining = n_rows - cfg.train_size
+    validation_size = cfg.validation_size
+    if validation_size is None:
+        validation_size = (
+            remaining // 2
+            if cfg.test_size is None
+            else max(0, remaining - cfg.test_size)
+        )
+    if validation_size < 0:
+        raise ValueError(f"validation_size must be >= 0, got {validation_size}")
+    if validation_size >= remaining:
+        raise ValueError(
+            f"validation_size ({validation_size}) must be smaller than remaining "
+            f"data after train split ({remaining})"
+        )
+    val_end = cfg.train_size + validation_size
+    test_end = n_rows if cfg.test_size is None else val_end + cfg.test_size
+    if test_end > n_rows:
+        raise ValueError(
+            f"train_size + validation_size + test_size ({test_end}) exceeds "
+            f"dataset length ({n_rows})"
+        )
+    return cfg.train_size, val_end, test_end
+
+
 def prepare_data(
     data_path: str,
     cfg: PrepareDataConfig,
@@ -1262,7 +1268,7 @@ def prepare_data(
             filter_lob_keep_trades=cfg.filter_lob_keep_trades,
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
-        _full_cache = _cache_entry / "full.parquet"
+        _full_cache = _cache_entry / _ALL_ROWS_FILE
         if _full_cache.exists():
             logger.info(
                 "feature cache hit key={} path={}", _cache_key[:8], _cache_entry
@@ -1306,34 +1312,11 @@ def prepare_data(
                         f"Feature cache pipeline state at {_state_path} is corrupted. "
                         "Delete the cache directory to rebuild."
                     ) from _exc
-            # Resolve split sizes against the cached row count
-            _n = len(full_df)
-            _train = min(cfg.train_size, _n)
-            _remaining = _n - _train
-            _val = (
-                cfg.validation_size
-                if cfg.validation_size is not None
-                else (
-                    _remaining // 2
-                    if cfg.test_size is None
-                    else max(0, _remaining - cfg.test_size)
-                )
-            )
-            _val_end = _train + _val
-            _test_end = (_val_end + cfg.test_size) if cfg.test_size is not None else _n
-            logger.trace(
-                "cache slice key={} train=0:{} val={}:{} test={}:{}",
-                _cache_key[:8],
-                _train,
-                _train,
-                _val_end,
-                _val_end,
-                _test_end,
-            )
+            train_end, val_end, test_end = _split_bounds(cfg, len(full_df))
             return (
-                full_df.iloc[:_train],
-                full_df.iloc[_train:_val_end],
-                full_df.iloc[_val_end:_test_end],
+                full_df.iloc[:train_end],
+                full_df.iloc[train_end:val_end],
+                full_df.iloc[val_end:test_end],
             )
         logger.info("feature cache miss key={}", _cache_key[:8])
 
@@ -1366,35 +1349,7 @@ def prepare_data(
     logger.info("load raw data n_rows={} n_cols={}", len(df), len(df.columns))
 
     # Split data BEFORE feature engineering (critical for preventing leakage!)
-    train_size = cfg.train_size
-    validation_size = cfg.validation_size
-    test_size = cfg.test_size
-    if train_size >= len(df):
-        raise ValueError(
-            f"train_size ({train_size}) must be smaller than dataset length ({len(df)})"
-        )
-    remaining = len(df) - train_size
-    if validation_size is None:
-        validation_size = (
-            remaining // 2 if test_size is None else max(0, remaining - test_size)
-        )
-    if validation_size < 0:
-        raise ValueError(f"validation_size must be >= 0, got {validation_size}")
-    if validation_size >= remaining:
-        raise ValueError(
-            f"validation_size ({validation_size}) must be smaller than remaining "
-            f"data after train split ({remaining})"
-        )
-    val_end = train_size + validation_size
-    if test_size is not None:
-        test_end = val_end + test_size
-        if test_end > len(df):
-            raise ValueError(
-                f"train_size + validation_size + test_size ({test_end}) exceeds "
-                f"dataset length ({len(df)})"
-            )
-    else:
-        test_end = len(df)
+    train_size, val_end, test_end = _split_bounds(cfg, len(df))
 
     train_df_raw = df[:train_size].copy()
     val_df_raw = df[train_size:val_end].copy()
@@ -1432,7 +1387,9 @@ def prepare_data(
     # the feature value at tick t depends only on prior ticks in the same
     # session — not on where the train/val/test boundary falls. Transforming
     # the full array lets us cache once and slice for any split configuration.
-    full_df_raw = df.iloc[:test_end].copy()
+    # All rows, not only those up to test_end: the cache key has no split sizes,
+    # so a truncated frame would be served to configs asking for more.
+    full_df_raw = df.copy()
     logger.info("transform full dataset n_rows={}", len(full_df_raw))
     full_features = pipeline.transform(full_df_raw)
     full_df = pd.concat([full_df_raw, full_features], axis=1)
@@ -1456,7 +1413,7 @@ def prepare_data(
 
     if _cache_entry is not None:
         _cache_entry.mkdir(parents=True, exist_ok=True)
-        full_df.to_parquet(_cache_entry / "full.parquet")
+        full_df.to_parquet(_cache_entry / _ALL_ROWS_FILE)
         _pstate = dump_pipeline_state(pipeline)
         if _pstate:
             import pickle
