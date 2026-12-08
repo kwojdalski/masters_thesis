@@ -18,6 +18,7 @@ from trading_rl.constants import (
     TradePosition,
 )
 from trading_rl.continuous_action_wrapper import executed_positions
+from trading_rl.envs.latency import held_actions
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
@@ -260,6 +261,10 @@ def build_evaluation_report_for_trainer(
         is_portfolio=is_portfolio,
         positions=positions,
     )
+    if is_portfolio:
+        actions = held_actions(
+            actions, getattr(config.env, "action_every_n_steps", 1) or 1
+        )
     if backend == EnvBackend.GYM_TRADING_CONTINUOUS:
         actions = executed_positions(
             actions,

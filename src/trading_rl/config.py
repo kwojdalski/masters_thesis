@@ -1313,6 +1313,7 @@ class EvaluationRunParams:
     borrow_interest_rate: float
     initial_portfolio_value: float
     continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
+    action_every_n_steps: int = 1
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "EvaluationRunParams":
@@ -1339,4 +1340,5 @@ class EvaluationRunParams:
             continuous_action_thresholds=tuple(
                 getattr(config.env, "continuous_action_thresholds", (-0.33, 0.33))
             ),
+            action_every_n_steps=getattr(config.env, "action_every_n_steps", 1),
         )

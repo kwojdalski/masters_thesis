@@ -111,6 +111,7 @@ class TrainingCheckpoint:
     network_state: dict
     n_obs: int | None = None
     n_act: int | None = None
+    obs_ndim: int | None = None  # dims of one observation; 2 for [window, feature]
     actor_hidden_dims: list[int] | None = None
     value_hidden_dims: list[int] | None = None
     action_low: list | None = None

@@ -22,10 +22,13 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
         super().__init__(env)
         self.trading_fees = float(trading_fees)
         self._value = 1.0
+        # Value path of the current episode, read by the evaluation.
+        self.portfolio_values = [self._value]
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         self._value = 1.0
+        self.portfolio_values = [self._value]
         return obs, {**info, "portfolio_valuation": self._value}
 
     def step(self, action):
@@ -41,6 +44,7 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
             growth -= 2.0 * self.trading_fees  # a flip trades twice the portfolio
         growth = max(growth, 1e-12)
         self._value *= growth
+        self.portfolio_values.append(self._value)
         info = {**info, "portfolio_valuation": self._value}
         return obs, float(np.log(growth)), terminated, truncated, info
 

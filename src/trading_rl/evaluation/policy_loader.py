@@ -34,12 +34,16 @@ class PolicyLoader:
     """
 
     @staticmethod
-    def from_checkpoint(path: str, device: str = "cpu") -> Any:
+    def from_checkpoint(
+        path: str, device: str = "cpu", obs_ndim: int | None = None
+    ) -> Any:
         """Load and return an actor network ready for inference.
 
         Args:
             path: Path to a ``.pt`` checkpoint file.
             device: Torch device string (``"cpu"``, ``"cuda"``, etc.).
+            obs_ndim: Dimensions of one observation, for checkpoints that do not
+                record it (2 for gym_anytrading's [window, feature]).
 
         Returns:
             Actor module with weights loaded, set to ``eval()`` mode.
@@ -51,6 +55,8 @@ class PolicyLoader:
         import torch
 
         checkpoint = torch.load(path, map_location=device, weights_only=True)
+        if checkpoint.get("obs_ndim") is None:
+            checkpoint["obs_ndim"] = obs_ndim or 1
         return PolicyLoader._build_actor(checkpoint, device)
 
     @staticmethod
@@ -82,7 +88,12 @@ class PolicyLoader:
 
         if algorithm == "ppo":
             actor = PolicyLoader._build_ppo_actor(
-                n_obs, n_act, hidden_dims, state_dict, spec
+                n_obs,
+                n_act,
+                hidden_dims,
+                state_dict,
+                spec,
+                obs_ndim=checkpoint.get("obs_ndim") or 1,
             )
         elif algorithm == "sac":
             from trading_rl.models import create_sac_actor
@@ -133,6 +144,7 @@ class PolicyLoader:
         hidden_dims: list[int] | None,
         state_dict: dict,
         spec: Any | None = None,
+        obs_ndim: int = 1,
     ) -> Any:
         if PolicyLoader._is_continuous_ppo(state_dict):
             from trading_rl.models import create_continuous_ppo_actor
@@ -142,7 +154,9 @@ class PolicyLoader:
             )
         from trading_rl.models import create_ppo_actor
 
-        return create_ppo_actor(n_obs, n_act, hidden_dims=hidden_dims, spec=None)
+        return create_ppo_actor(
+            n_obs, n_act, hidden_dims=hidden_dims, spec=None, obs_ndim=obs_ndim
+        )
 
     @staticmethod
     def _build_continuous_actor(

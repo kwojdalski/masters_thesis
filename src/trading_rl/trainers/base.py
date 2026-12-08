@@ -154,6 +154,14 @@ class _LocalTrajectoryPool:
 logger = get_logger(__name__)
 
 
+def _observation_ndim(env: Any) -> int | None:
+    """Dimensions of a single observation, or None without an environment spec."""
+    try:
+        return len(env.observation_spec["observation"].shape)
+    except (AttributeError, KeyError, TypeError):
+        return None
+
+
 def _collect_mlflow_meta() -> dict:
     """Collect MLflow metadata; always includes tracking_uri when mlflow is available."""
     try:
@@ -261,6 +269,7 @@ def _run_evaluation(
                 initial_portfolio_value=params.initial_portfolio_value,
                 price_column=params.price_column,
                 continuous_action_thresholds=params.continuous_action_thresholds,
+                action_every_n_steps=params.action_every_n_steps,
             ),
         }
 
@@ -811,6 +820,7 @@ class BaseTrainer(ABC):
             algorithm=self._algo_label,
             n_obs=self.n_obs,
             n_act=self.n_act,
+            obs_ndim=_observation_ndim(_env),
             actor_hidden_dims=self.actor_hidden_dims,
             value_hidden_dims=self.value_hidden_dims,
             action_low=_bounds[0].tolist() if _bounds is not None else None,

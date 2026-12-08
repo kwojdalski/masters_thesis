@@ -18,12 +18,13 @@ from trading_rl.callbacks.artifacts import (
     save_observation_sample_artifact,
 )
 from trading_rl.data.cache import prepared_splits_match_config
+from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
     build_bench_out,
     save_benchmark_table_artifact,
 )
-from trading_rl.evaluation.returns import is_broker_backend
+from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backend
 from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 from .base_command import BaseCommand
@@ -92,7 +93,10 @@ class EvaluateCommand(BaseCommand):
             checkpoint_path = self._resolve_checkpoint(config, params)
             self.console.print(f"[blue]Checkpoint: {checkpoint_path}[/blue]")
             self.console.print("[dim]Loading policy...[/dim]")
-            policy = PolicyLoader.from_checkpoint(str(checkpoint_path))
+            policy = PolicyLoader.from_checkpoint(
+                str(checkpoint_path),
+                obs_ndim=2 if is_anytrading_backend(config.env.backend) else 1,
+            )
             meta = PolicyLoader.inspect(str(checkpoint_path))
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
@@ -309,6 +313,8 @@ class EvaluateCommand(BaseCommand):
             df=split_df,
             config=config,
         )
+        # Without the rows the environment only uses as its first observation.
+        split_df = split_ctx.df
         sample_path = save_observation_sample_artifact(
             split=split,
             df=split_ctx.df,
@@ -349,13 +355,17 @@ class EvaluateCommand(BaseCommand):
                 continuous_action_thresholds=tuple(
                     config.env.continuous_action_thresholds
                 ),
+                action_every_n_steps=config.env.action_every_n_steps,
             ),
         )
 
         if is_random:
+            import torch
             from torchrl.envs.utils import RandomPolicy
 
             split_policy = RandomPolicy(split_ctx.env.action_spec)
+            if config.seed is not None:
+                torch.manual_seed(config.seed)
         else:
             split_policy = policy
         evaluator = StrategyEvaluator(
@@ -536,7 +546,10 @@ class EvaluateCommand(BaseCommand):
         filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
         filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
         max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
-        feature_config = getattr(config.data, "feature_config", None)
+        # Groups take precedence over a feature file, as in data preparation.
+        feature_config = getattr(config.data, "feature_groups", None) or getattr(
+            config.data, "feature_config", None
+        )
         feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
         mode = str(getattr(config.env, "mode", "mft")).lower().strip()
         backend = str(getattr(config.env, "backend", "")).lower().strip()
@@ -594,8 +607,9 @@ class EvaluateCommand(BaseCommand):
             from trading_rl.data.loading import build_feature_pipeline_with_state
 
             restore_result = build_feature_pipeline_with_state(
-                feature_config,
+                resolve_feature_pipeline(config, self.logger),
                 checkpoint_path=checkpoint_path,
+                symbol=stem.split("_")[0],
             )
             pipeline = restore_result.pipeline
 
