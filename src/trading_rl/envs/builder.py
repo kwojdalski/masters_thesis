@@ -18,7 +18,7 @@ from torchrl.envs.transforms import StepCounter
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import Algorithm, EnvBackend, RewardType
-from trading_rl.data_loading import MemmapPaths, load_memmap_paths
+from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 from trading_rl.envs.latency import resolve_total_latency_ticks
 
 
@@ -94,6 +94,9 @@ class StreamingEnvParams:
     """Parameters specific to streaming (memmap) environments."""
 
     memmap_dir: str | None = None
+    # Part of memmap_dir that belongs to this config; see memmap_limits().
+    memmap_files: int | None = None
+    memmap_rows: int | None = None
     streaming_episode_length: int = 10_000
     obs_latency_ticks: int = 0
     exec_latency_ticks: int = 0
@@ -156,8 +159,11 @@ class EnvBuildParams:
             ),
             device=getattr(config.training, "device", "cpu"),
         )
+        memmap_files, memmap_rows = memmap_limits(getattr(config, "data", None))
         streaming = StreamingEnvParams(
             memmap_dir=getattr(getattr(config, "data", None), "memmap_dir", None),
+            memmap_files=memmap_files,
+            memmap_rows=memmap_rows,
             streaming_episode_length=getattr(env, "streaming_episode_length", 10_000),
             obs_latency_ticks=getattr(env, "obs_latency_ticks", 0),
             exec_latency_ticks=getattr(env, "exec_latency_ticks", 0),
@@ -352,7 +358,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         p = Path(params.streaming.memmap_dir)
         if not p.exists():
             return None
-        paths = load_memmap_paths(p)
+        paths = load_memmap_paths(
+            p, params.streaming.memmap_files, params.streaming.memmap_rows
+        )
         return paths if paths else None
 
     def _create_non_streaming_env(

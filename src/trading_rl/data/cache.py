@@ -13,7 +13,7 @@ import yaml
 
 from logger import get_logger
 from trading_rl.constants import SplitName
-from trading_rl.data_loading import MemmapPaths, load_memmap_paths
+from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 from trading_rl.features.base import NormalizationMethod
 
 logger = get_logger(__name__)
@@ -155,7 +155,7 @@ def _memmap_cache_compatible(
         return True
     if not memmap_dir.exists():
         return False
-    paths = load_memmap_paths(memmap_dir)
+    paths = load_memmap_paths(memmap_dir, memmap_limits(config.data)[0])
     if not paths:
         return False
 
@@ -341,16 +341,28 @@ def _load_prepared_pipeline_state(prepared_dir: Path, logger: Any) -> dict | Non
         ) from exc
 
 
+def _depends_on_train_rows(method: str, reset_on_session_break: bool) -> bool:
+    """Whether transformed values depend on which rows the scaler was fitted on.
+
+    Running statistics do unless they restart at every session: they carry the
+    training rows into the transform.
+    """
+    return method == NormalizationMethod.GLOBAL or (
+        method == NormalizationMethod.RUNNING and not reset_on_session_break
+    )
+
+
 def _pipeline_uses_global(feature_pipeline: Any) -> bool:
-    """Return True if any normalised feature in the pipeline uses GLOBAL normalization."""
+    """Return True if any normalised feature depends on the training rows."""
     return any(
-        fc.normalize and fc.normalization_method == NormalizationMethod.GLOBAL
+        fc.normalize
+        and _depends_on_train_rows(fc.normalization_method, fc.reset_on_session_break)
         for fc in feature_pipeline.feature_configs
     )
 
 
 def _yaml_uses_global(feature_config_path: str) -> bool:
-    """Return True if any normalised feature in the yaml config uses GLOBAL normalization."""
+    """Return True if any normalised feature in the yaml depends on the training rows."""
     try:
         with open(feature_config_path) as f:
             cfg = yaml.safe_load(f)
@@ -367,7 +379,7 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
                 if global_default
                 else NormalizationMethod.RUNNING,
             )
-            if method == NormalizationMethod.GLOBAL:
+            if _depends_on_train_rows(method, fc.get("reset_on_session_break", True)):
                 return True
     except Exception as exc:
         logger.warning(
@@ -377,44 +389,6 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
         )
         return True
     return False
-
-
-def _memmap_feature_hash(
-    feature_pipeline: Any | None, feature_config_path: str | None
-) -> str:
-    """Stable hash of the feature pipeline config for memmap cache invalidation.
-
-    Covers only the pipeline structure, not per-file data, so the same hash
-    applies to all symbols processed under the same config.  The hash changes
-    whenever any feature parameter changes, which is the condition under which
-    cached memmaps must be regenerated.
-    """
-    if feature_pipeline is not None:
-        pipeline_repr = [
-            {
-                "name": fc.name,
-                "feature_type": fc.feature_type,
-                "params": fc.params,
-                "normalize": fc.normalize,
-                "normalization_method": fc.normalization_method,
-                "rolling_window": fc.rolling_window,
-                "reset_on_session_break": fc.reset_on_session_break,
-                "session_break_threshold_hours": fc.session_break_threshold_hours,
-                "use_time_weights": fc.use_time_weights,
-                "output_name": fc.output_name,
-                "domain": str(fc.domain),
-                **_epsilon_signature(fc),
-            }
-            for fc in feature_pipeline.feature_configs
-        ]
-        return hashlib.md5(
-            json.dumps(pipeline_repr, sort_keys=True).encode(), usedforsecurity=False
-        ).hexdigest()[:16]
-    if feature_config_path and Path(feature_config_path).exists():
-        return hashlib.md5(
-            Path(feature_config_path).read_bytes(), usedforsecurity=False
-        ).hexdigest()[:16]
-    return "no_features"
 
 
 def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:

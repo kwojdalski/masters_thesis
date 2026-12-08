@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import hashlib
-import json
 import os
 import shutil
 import tempfile
@@ -22,7 +21,6 @@ from trading_rl.constants import EnvBackend, EnvMode, EvalSymbolSelection
 from trading_rl.data.cache import (
     _feature_cache_key,
     _load_prepared_pipeline_state,
-    _memmap_feature_hash,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
     _write_prepared_pipeline_state,
@@ -46,6 +44,7 @@ from trading_rl.data_loading import (
     MemmapPaths,
     load_memmap_paths,
     load_prepared_splits,
+    memmap_limits,
     save_prepared_splits,
     save_symbol_memmap,
 )
@@ -850,11 +849,8 @@ def _build_pooled_splits(
 
     pipeline = _resolve_feature_pipeline(config, logger)
     prep_cfg = PrepareDataConfig.from_config(config.data)
-    feature_hash = _memmap_feature_hash(pipeline, prep_cfg.feature_config_path)
 
-    logger.info(
-        "pooled training n_symbols={} feature_hash={}", len(data_paths), feature_hash
-    )
+    logger.info("pooled training n_symbols={}", len(data_paths))
     tmp_dir = Path(tempfile.mkdtemp(prefix="pooled_splits_"))
     tmp_paths: list[dict[str, Path]] = []
     collected_memmap_paths: list[MemmapPaths] = []
@@ -889,54 +885,11 @@ def _build_pooled_splits(
 
         sym_name = Path(data_path).stem.split("_")[0]
         if memmap_dir:
-            memmap_marker = memmap_dir / f"{i}_train_data.npy"
-            expected_columns = list(train_i.select_dtypes(include=[np.number]).columns)
-            if memmap_marker.exists():
-                prefix = str(i)
-                cols = json.loads((memmap_dir / f"{prefix}_columns.json").read_text())
-                data = np.load(memmap_marker, mmap_mode="r")
-                symbol_file = memmap_dir / f"{prefix}_symbol.txt"
-                cached_symbol = (
-                    symbol_file.read_text().strip() if symbol_file.exists() else ""
-                )
-                hash_file = memmap_dir / f"{prefix}_feature_hash.txt"
-                cached_hash = (
-                    hash_file.read_text().strip() if hash_file.exists() else ""
-                )
-                if (
-                    data.shape[0] >= len(train_i)
-                    and cols == expected_columns
-                    and cached_hash == feature_hash
-                ):
-                    collected_memmap_paths.append(
-                        MemmapPaths(
-                            data_path=memmap_marker,
-                            index_path=memmap_dir / f"{prefix}_train_index.npy",
-                            n_rows=len(train_i),  # cap to requested size
-                            columns=cols,
-                            symbol=cached_symbol or sym_name,
-                        )
-                    )
-                else:
-                    logger.info(
-                        "memmap cache mismatch prefix={} expected_rows={} actual_rows={} hash_match={}",
-                        prefix,
-                        len(train_i),
-                        data.shape[0],
-                        cached_hash == feature_hash,
-                    )
-                    mp = save_symbol_memmap(
-                        train_i, memmap_dir, prefix=prefix, symbol=sym_name
-                    )
-                    (memmap_dir / f"{prefix}_feature_hash.txt").write_text(feature_hash)
-                    collected_memmap_paths.append(mp)
-            else:
-                prefix = str(i)
-                mp = save_symbol_memmap(
-                    train_i, memmap_dir, prefix=prefix, symbol=sym_name
-                )
-                (memmap_dir / f"{prefix}_feature_hash.txt").write_text(feature_hash)
-                collected_memmap_paths.append(mp)
+            # Always rewritten, as in per-day mode: an existing file can match in
+            # shape and features yet come from another source file or row filter.
+            collected_memmap_paths.append(
+                save_symbol_memmap(train_i, memmap_dir, prefix=str(i), symbol=sym_name)
+            )
 
         sym: dict[str, Path] = {}
         for split, df in [("train", train_i), ("val", val_i), ("test", test_i)]:
@@ -1044,29 +997,10 @@ def build_prepared_dataset(
         logger.info("load prepared splits cache_dir={}", prepared_dir)
         lazy_splits = load_prepared_splits(prepared_dir)
         memmap_paths = (
-            load_memmap_paths(memmap_dir)
+            load_memmap_paths(memmap_dir, *memmap_limits(config.data))
             if memmap_dir and memmap_dir.exists()
             else None
         )
-
-        # In non-per-day mode the cache may have more rows than requested.
-        # Cap n_rows so the streaming env only sees the configured train_size.
-        if memmap_paths and not getattr(config.data, "val_data_paths", None):
-            req = getattr(config.data, "train_size", None)
-            if req is not None:
-                req = int(req)
-                memmap_paths = [
-                    MemmapPaths(
-                        mp.data_path,
-                        mp.index_path,
-                        min(mp.n_rows, req),
-                        mp.columns,
-                        mp.symbol,
-                    )
-                    if mp.n_rows > req
-                    else mp
-                    for mp in memmap_paths
-                ]
 
         # Re-apply size slicing: a larger cache must not leak extra rows.
         train_df = lazy_splits["train"]

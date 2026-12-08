@@ -52,7 +52,10 @@ def test_streamed_rows_take_gaps_and_span_from_the_streamed_files(
             )
     config = SimpleNamespace(
         data=SimpleNamespace(
-            memmap_dir=str(memmap_dir), prepared_data_dir=str(prepared), data_paths=None
+            memmap_dir=str(memmap_dir),
+            prepared_data_dir=str(prepared),
+            data_paths=["day1", "day2"],
+            val_data_paths=["day3"],
         )
     )
 

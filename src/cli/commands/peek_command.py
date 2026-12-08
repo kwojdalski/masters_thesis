@@ -358,7 +358,7 @@ class PeekCommand(BaseCommand):
         Returns {} when the scenario is not streaming, leaving the DataFrame
         lengths as the source of truth.
         """
-        from trading_rl.data_loading import load_memmap_paths
+        from trading_rl.data_loading import load_memmap_paths, memmap_limits
 
         data_cfg = getattr(config, "data", None)
         memmap_dir = getattr(data_cfg, "memmap_dir", None)
@@ -367,7 +367,7 @@ class PeekCommand(BaseCommand):
 
         counts: dict[str, Any] = {}
         try:
-            paths = load_memmap_paths(memmap_dir)
+            paths = load_memmap_paths(memmap_dir, *memmap_limits(data_cfg))
         except Exception as exc:  # diagnostic tool: never fatal
             self.console.print(f"[yellow]memmap row counts unavailable: {exc}[/yellow]")
             return {}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -239,6 +240,21 @@ class MemmapPaths:
     symbol: str = ""  # human-readable ticker, e.g. "AAPL"; empty for legacy caches
 
 
+def _replace_array(path: Path, array: np.ndarray) -> None:
+    """Write an array so that concurrent readers see the old or the new file.
+
+    Parallel runs share memmap directories, and an environment opens its file at
+    every episode; overwriting in place could hand it a truncated one.
+    """
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            np.save(handle, array)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def save_symbol_memmap(
     df: pd.DataFrame,
     output_dir: Path,
@@ -274,14 +290,14 @@ def save_symbol_memmap(
 
     columns = list(numeric_df.columns)
     data_path = output_dir / f"{prefix}_train_data.npy"
-    np.save(data_path, numeric_df.to_numpy(dtype=np.float32))
+    _replace_array(data_path, numeric_df.to_numpy(dtype=np.float32))
 
     try:
         index_ns = df.index.astype(np.int64).to_numpy()
     except (TypeError, AttributeError):
         index_ns = np.arange(len(df), dtype=np.int64)
     index_path = output_dir / f"{prefix}_train_index.npy"
-    np.save(index_path, index_ns)
+    _replace_array(index_path, index_ns)
 
     (output_dir / f"{prefix}_columns.json").write_text(json.dumps(columns) + "\n")
     if symbol:
@@ -303,13 +319,36 @@ def save_symbol_memmap(
     )
 
 
-def load_memmap_paths(output_dir: str | Path) -> list[MemmapPaths]:
+def memmap_limits(data_config: object) -> tuple[int | None, int | None]:
+    """Return (files, rows per file) of a memmap directory that belong to a config.
+
+    Scenarios share directories. Files beyond the configured ones are left over
+    from a larger run, and rows beyond the training split are another config's
+    training data, which here may be validation data. Rows are None in per-day
+    mode, where every training file is used in full.
+    """
+    data_paths = getattr(data_config, "data_paths", None)
+    n_files = len(data_paths) if data_paths else 1
+    train_size = getattr(data_config, "train_size", None)
+    if getattr(data_config, "val_data_paths", None) or train_size is None:
+        return n_files, None
+    warmup_rows = getattr(data_config, "warmup_rows", 0) or 0
+    return n_files, max(0, int(train_size) - warmup_rows)
+
+
+def load_memmap_paths(
+    output_dir: str | Path,
+    n_files: int | None = None,
+    max_rows: int | None = None,
+) -> list[MemmapPaths]:
     """Discover and load all per-symbol memmap metadata from a directory.
 
     Scans for ``*_train_data.npy`` files written by :func:`save_symbol_memmap`.
 
     Args:
         output_dir: Directory previously written by :func:`save_symbol_memmap`.
+        n_files: Only return files numbered below this (see :func:`memmap_limits`).
+        max_rows: Expose at most this many leading rows per file.
 
     Returns:
         List of :class:`MemmapPaths`, one per symbol, sorted by prefix.
@@ -326,6 +365,8 @@ def load_memmap_paths(output_dir: str | Path) -> list[MemmapPaths]:
 
     for data_file in sorted(output_dir.glob("*_train_data.npy"), key=_by_number):
         prefix = data_file.name[: -len("_train_data.npy")]
+        if n_files is not None and prefix.isdigit() and int(prefix) >= n_files:
+            continue
         index_file = output_dir / f"{prefix}_train_index.npy"
         cols_file = output_dir / f"{prefix}_columns.json"
         if not index_file.exists() or not cols_file.exists():
@@ -333,6 +374,8 @@ def load_memmap_paths(output_dir: str | Path) -> list[MemmapPaths]:
             continue
         _data = np.load(data_file, mmap_mode="r")
         n_rows = _data.shape[0]
+        if max_rows is not None:
+            n_rows = min(n_rows, max_rows)
         del _data
         columns = json.loads(cols_file.read_text())
         symbol_file = output_dir / f"{prefix}_symbol.txt"
