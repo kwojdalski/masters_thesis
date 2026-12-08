@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,6 +16,25 @@ import torch
 from logger import get_logger
 
 logger = get_logger(__name__)
+
+
+_STEP_IN_NAME = re.compile(r"_step_(\d+)")
+
+
+def checkpoint_progress(path: Path) -> tuple[int, float]:
+    """Sort key placing the most-trained checkpoint last.
+
+    Modification time is only a tiebreak: copying, restoring or resuming can make
+    an early checkpoint the newest file. Final checkpoints carry no step in their
+    name, so theirs is read from the file.
+    """
+    match = _STEP_IN_NAME.search(path.name)
+    if match:
+        step = int(match.group(1))
+    else:
+        raw = torch.load(path, weights_only=True, map_location="cpu")
+        step = int(raw.get("total_count") or 0)
+    return step, path.stat().st_mtime
 
 
 @dataclass
