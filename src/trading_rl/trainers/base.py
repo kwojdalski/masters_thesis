@@ -28,7 +28,7 @@ from trading_rl.trainers.episode_stats import EpisodeStatsTracker
 from trading_rl.trainers.health_monitor import TrainingHealthMonitor
 from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
 from trading_rl.trainers.training_loop import TrainingLoop
-from trading_rl.trainers.warmup import WarmupController
+from trading_rl.trainers.warmup import SwitchablePolicy, WarmupController
 
 _MIN_BATCH_SUCCESS_RATE = (
     70.0  # Warn if fewer than this % of optimization batches succeed
@@ -341,7 +341,12 @@ def _build_sync_data_collector(
     actor: Any,
     config: TrainingConfig,
 ) -> SyncDataCollector:
-    """Construct TorchRL's collector while suppressing its current deprecation noise."""
+    """Construct TorchRL's collector while suppressing its current deprecation noise.
+
+    ``actor`` should be a :class:`SwitchablePolicy` when the collection policy
+    has to change during training (off-policy warmup): the collector fixes the
+    policy it runs at construction time.
+    """
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
@@ -418,9 +423,12 @@ class BaseTrainer(ABC):
             if use_replay_buffer
             else None
         )
+        # The collector runs this switch; WarmupController retargets it from
+        # the random warmup policy to the exploration policy.
+        self.collection_policy = SwitchablePolicy(actor)
         self.collector = _build_sync_data_collector(
             env=env,
-            actor=actor,
+            actor=self.collection_policy,
             config=config,
         )
 
@@ -452,7 +460,7 @@ class BaseTrainer(ABC):
             health_monitor=self.health_monitor,
         )
         self.warmup_controller = WarmupController(
-            collector=self.collector,
+            policy_switch=self.collection_policy,
             init_rand_steps=int(getattr(config, "init_rand_steps", 0)),
             frames_per_batch=int(getattr(config, "frames_per_batch", 0)),
             replay_buffer=self.replay_buffer,

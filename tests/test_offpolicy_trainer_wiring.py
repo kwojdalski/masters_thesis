@@ -7,17 +7,24 @@ from types import SimpleNamespace
 import pytest
 import torch
 from tensordict import TensorDict
+from tensordict.nn import TensorDictModule
 from torchrl.data import Bounded
 
 from trading_rl.constants import LossFunction
 from trading_rl.trainers import base as base_module
 from trading_rl.trainers.ddpg import DDPGTrainer
 from trading_rl.trainers.td3 import TD3Trainer
-from trading_rl.trainers.warmup import WarmupController
+from trading_rl.trainers.warmup import SwitchablePolicy, WarmupController
 
 
 def _action_spec(n_act: int = 1) -> Bounded:
     return Bounded(low=-0.5, high=0.5, shape=(n_act,), dtype=torch.float32)
+
+
+def _switch() -> SwitchablePolicy:
+    return SwitchablePolicy(
+        TensorDictModule(lambda obs: obs, in_keys=["observation"], out_keys=["action"])
+    )
 
 
 def _network_cfg() -> SimpleNamespace:
@@ -96,12 +103,12 @@ def _sample_for_loss(actor, n_obs: int, batch_size: int = 4) -> TensorDict:
 
 
 def test_offpolicy_warmup_switches_only_after_threshold() -> None:
-    collector = SimpleNamespace(policy=None)
+    switch = _switch()
     replay_buffer = [object(), object(), object()]
     exploration_policy = object()
 
     wc = WarmupController(
-        collector=collector,
+        policy_switch=switch,
         init_rand_steps=5,
         replay_buffer=replay_buffer,
         use_replay_buffer=True,
@@ -111,44 +118,44 @@ def test_offpolicy_warmup_switches_only_after_threshold() -> None:
     )
 
     assert wc.random_exploration_done is False
-    assert collector.policy is not exploration_policy
+    assert switch.active is not exploration_policy
 
     wc.maybe_switch(4, algorithm_label="DDPG")
-    assert collector.policy is not exploration_policy
+    assert switch.active is not exploration_policy
     assert wc.random_exploration_done is False
 
     wc.maybe_switch(5, algorithm_label="DDPG")
-    assert collector.policy is exploration_policy
+    assert switch.active is exploration_policy
     assert wc.random_exploration_done is True
 
 
 def test_offpolicy_warmup_quantizes_init_rand_steps_up_to_batch_boundary() -> None:
-    collector = SimpleNamespace(policy=None)
+    switch = _switch()
     exploration_policy = object()
 
     # 1000 is not a multiple of 512 -- without quantization the random phase
     # would overshoot by up to frames_per_batch - 1 steps once the crossing
     # batch (513-1024) finishes collecting under the random policy.
     wc = WarmupController(
-        collector=collector, init_rand_steps=1000, frames_per_batch=512
+        policy_switch=switch, init_rand_steps=1000, frames_per_batch=512
     )
     wc.initialize(
         exploration_policy, _action_spec(), total_count=0, algorithm_label="TD3"
     )
 
     wc.maybe_switch(1000, algorithm_label="TD3")
-    assert collector.policy is not exploration_policy
+    assert switch.active is not exploration_policy
     assert wc.random_exploration_done is False
 
     wc.maybe_switch(1024, algorithm_label="TD3")
-    assert collector.policy is exploration_policy
+    assert switch.active is exploration_policy
     assert wc.random_exploration_done is True
 
 
 def test_offpolicy_warmup_leaves_exact_multiple_unchanged() -> None:
-    collector = SimpleNamespace(policy=None)
+    switch = _switch()
     wc = WarmupController(
-        collector=collector, init_rand_steps=1024, frames_per_batch=512
+        policy_switch=switch, init_rand_steps=1024, frames_per_batch=512
     )
     assert wc._init_rand_steps == 1024
 
@@ -156,15 +163,15 @@ def test_offpolicy_warmup_leaves_exact_multiple_unchanged() -> None:
 def test_offpolicy_warmup_starts_with_exploration_policy_when_already_complete() -> (
     None
 ):
-    collector = SimpleNamespace(policy=None)
+    switch = _switch()
     exploration_policy = object()
 
-    wc = WarmupController(collector=collector, init_rand_steps=5)
+    wc = WarmupController(policy_switch=switch, init_rand_steps=5)
     wc.initialize(
         exploration_policy, _action_spec(), total_count=5, algorithm_label="TD3"
     )
 
-    assert collector.policy is exploration_policy
+    assert switch.active is exploration_policy
     assert wc.random_exploration_done is True
 
 
@@ -253,3 +260,37 @@ def test_ddpg_build_models_and_real_loss_accept_expected_tensordict(
     assert torch.isfinite(losses["loss_actor"])
     assert torch.isfinite(losses["loss_value"])
     assert losses["pred_value"].shape == torch.Size([4])
+
+
+def test_switchable_policy_retargets_a_real_collector() -> None:
+    # Regression: assigning collector.policy after construction had no effect,
+    # because SyncDataCollector runs the policy it wrapped at construction.
+    # TD3/DDPG/SAC therefore never collected a random warmup or exploration
+    # noise. Drive a real collector through the warmup controller instead.
+    import warnings
+
+    from torchrl.collectors import SyncDataCollector
+    from torchrl.envs import GymEnv
+
+    torch.manual_seed(0)
+    env = GymEnv("Pendulum-v1")
+    zero_actor = TensorDictModule(
+        lambda obs: torch.zeros(*obs.shape[:-1], 1),
+        in_keys=["observation"],
+        out_keys=["action"],
+    )
+    switch = SwitchablePolicy(zero_actor)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        collector = SyncDataCollector(env, switch, frames_per_batch=32, total_frames=64)
+    wc = WarmupController(policy_switch=switch, init_rand_steps=32)
+    wc.initialize(zero_actor, env.action_spec, total_count=0, algorithm_label="TD3")
+
+    batches = iter(collector)
+    warmup_batch = next(batches)
+    assert warmup_batch["action"].abs().max() > 0  # random warmup actions
+
+    wc.maybe_switch(32, algorithm_label="TD3")
+    policy_batch = next(batches)
+    assert policy_batch["action"].abs().max() == 0  # back on the actor
+    collector.shutdown()

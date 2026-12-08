@@ -4,9 +4,46 @@ from __future__ import annotations
 
 from typing import Any
 
+from tensordict import TensorDictBase
+from tensordict.nn import TensorDictModuleBase
+
 from logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class SwitchablePolicy(TensorDictModuleBase):
+    """Collection policy whose target can be swapped after the collector exists.
+
+    TorchRL's SyncDataCollector wraps the policy it is constructed with into
+    ``_wrapped_policy`` and runs that on every step; assigning
+    ``collector.policy`` later changes an attribute the rollout never reads.
+    Swapping that way left TD3/DDPG collecting with the bare deterministic
+    actor for the whole run (no random warmup, no exploration noise) and SAC
+    without its warmup. The collector is therefore built with this module
+    once, and the warmup controller changes what it delegates to.
+
+    The initial policy stays registered as a submodule so the collector still
+    sees the actor's parameters (device placement, weight sync). The active
+    target is kept out of the module tree: RandomPolicy is not an nn.Module.
+    """
+
+    def __init__(self, policy: Any) -> None:
+        super().__init__()
+        self.in_keys = list(policy.in_keys)
+        self.out_keys = list(policy.out_keys)
+        self.base_policy = policy
+        self.__dict__["_active"] = policy
+
+    @property
+    def active(self) -> Any:
+        return self.__dict__["_active"]
+
+    def set_active(self, policy: Any) -> None:
+        self.__dict__["_active"] = policy
+
+    def forward(self, tensordict: TensorDictBase) -> TensorDictBase:
+        return self.active(tensordict)
 
 
 class WarmupController:
@@ -20,13 +57,13 @@ class WarmupController:
     def __init__(
         self,
         *,
-        collector: Any,
+        policy_switch: SwitchablePolicy,
         init_rand_steps: int,
         frames_per_batch: int = 0,
         replay_buffer: Any | None = None,
         use_replay_buffer: bool = True,
     ) -> None:
-        self._collector = collector
+        self._policy_switch = policy_switch
         self._init_rand_steps = self._quantize_to_batch(
             init_rand_steps, frames_per_batch
         )
@@ -75,7 +112,7 @@ class WarmupController:
         self._exploration_policy = exploration_policy
 
         if total_count >= self._init_rand_steps:
-            self._collector.policy = exploration_policy
+            self._policy_switch.set_active(exploration_policy)
             self.random_exploration_done = True
             logger.info(
                 "{} random warmup already complete at {} steps; starting with exploration policy.",
@@ -86,7 +123,7 @@ class WarmupController:
 
         from torchrl.envs.utils import RandomPolicy
 
-        self._collector.policy = RandomPolicy(action_spec)
+        self._policy_switch.set_active(RandomPolicy(action_spec))
         self.random_exploration_done = False
         logger.info(
             "{} using random policy for first {} steps",
@@ -120,5 +157,5 @@ class WarmupController:
             total_count,
         )
         logger.trace("  Buffer now contains {} transitions", buffer_len)
-        self._collector.policy = self._exploration_policy
+        self._policy_switch.set_active(self._exploration_policy)
         self.random_exploration_done = True
