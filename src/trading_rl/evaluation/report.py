@@ -11,7 +11,13 @@ from tensordict.nn import InteractionType
 from torchrl.envs.utils import set_exploration_type
 
 from logger import get_logger
-from trading_rl.constants import EnvBackend, ReportingFrequency, RewardType
+from trading_rl.constants import (
+    EnvBackend,
+    ReportingFrequency,
+    RewardType,
+    TradePosition,
+)
+from trading_rl.continuous_action_wrapper import executed_positions
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
@@ -254,6 +260,12 @@ def build_evaluation_report_for_trainer(
         is_portfolio=is_portfolio,
         positions=positions,
     )
+    if backend == EnvBackend.GYM_TRADING_CONTINUOUS:
+        actions = executed_positions(
+            actions,
+            positions or list(TradePosition),
+            getattr(config.env, "continuous_action_thresholds", [-0.33, 0.33]),
+        )
     timeframe = getattr(getattr(config, "data", None), "timeframe", "1d")
     timeframe_periods_per_year = periods_per_year_from_timeframe(timeframe)
     index_periods_per_year = _periods_per_year_from_index(df_prices)

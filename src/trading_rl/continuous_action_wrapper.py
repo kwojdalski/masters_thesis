@@ -1,5 +1,6 @@
 """Wrapper to convert continuous actions to discrete trading actions."""
 
+import numpy as np
 import torch
 from tensordict import TensorDict
 from torchrl.data import Bounded
@@ -9,6 +10,19 @@ from logger import get_logger
 from trading_rl.constants import TradePosition
 
 logger = get_logger(__name__)
+
+
+def executed_positions(
+    actions: np.ndarray, positions: list[int], thresholds: list[float]
+) -> np.ndarray:
+    """Positions the gym_trading_env.continuous backend takes for raw actions.
+
+    Rollouts record the policy's continuous action, not what was executed.
+    """
+    transform = ContinuousToDiscreteAction(positions, thresholds)
+    raw = torch.as_tensor(np.asarray(actions, dtype=np.float32).reshape(-1, 1))
+    index = transform._continuous_to_discrete(raw).numpy()
+    return np.asarray(positions, dtype=float)[index]
 
 
 class ContinuousToDiscreteAction(Transform):

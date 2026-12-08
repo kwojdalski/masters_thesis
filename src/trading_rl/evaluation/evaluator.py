@@ -22,7 +22,14 @@ import pandas as pd
 import torch
 
 from logger import get_logger
-from trading_rl.constants import BenchmarkName, EnvBackend, EnvMode, RewardType
+from trading_rl.constants import (
+    BenchmarkName,
+    EnvBackend,
+    EnvMode,
+    RewardType,
+    TradePosition,
+)
+from trading_rl.continuous_action_wrapper import executed_positions
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.plots import (
     build_equity_plot_data,
@@ -54,6 +61,7 @@ class EvaluatorEnvConfig:
     borrow_interest_rate: float = 0.0
     initial_portfolio_value: float = 10000.0
     price_column: str = "close"  # Price column for environment
+    continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
 
 
 @dataclass(frozen=True)
@@ -127,6 +135,9 @@ class StrategyEvaluatorConfig:
             borrow_interest_rate=getattr(env, "borrow_interest_rate", 0.0),
             initial_portfolio_value=getattr(env, "initial_portfolio_value", 10_000.0),
             price_column=price_column,
+            continuous_action_thresholds=tuple(
+                getattr(env, "continuous_action_thresholds", (-0.33, 0.33))
+            ),
         )
 
         return cls(
@@ -652,6 +663,13 @@ class StrategyEvaluator:
             if actions_array.ndim > 1 and actions_array.shape[-1] > 1:
                 return actions_array[:max_steps].tolist()
             return actions_array.reshape(-1)[:max_steps].tolist()
+
+        if self.config.backend == EnvBackend.GYM_TRADING_CONTINUOUS:
+            return executed_positions(
+                np.asarray(action_tensor)[:max_steps],
+                self.config.env.positions or list(TradePosition),
+                list(self.config.env.continuous_action_thresholds),
+            ).tolist()
 
         if action_tensor.ndim > 1 and action_tensor.shape[-1] > 1:
             action_tensor = action_tensor.argmax(dim=-1)

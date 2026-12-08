@@ -260,6 +260,7 @@ def _run_evaluation(
                 borrow_interest_rate=params.borrow_interest_rate,
                 initial_portfolio_value=params.initial_portfolio_value,
                 price_column=params.price_column,
+                continuous_action_thresholds=params.continuous_action_thresholds,
             ),
         }
 
@@ -900,6 +901,7 @@ class BaseTrainer(ABC):
         from pathlib import Path
 
         checkpoint = self.checkpoint_manager.load(path)
+        self.checkpoint_manager.continue_from(path)
 
         if is_level_enabled("TRACE"):
             logger.trace(
