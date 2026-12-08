@@ -10,6 +10,8 @@ from loguru import logger
 
 from trading_rl.constants import RewardType
 from trading_rl.evaluation.metrics import (
+    _drawdown_series,
+    _equity_curve,
     aggregate_to_reporting_frequency,
     sharpe_raw,
     sortino_raw,
@@ -183,10 +185,7 @@ def _max_drawdown(simple_returns: np.ndarray) -> float:
     """Compute max drawdown from simple returns."""
     if simple_returns.size == 0:
         return np.nan
-    equity = np.r_[1.0, np.cumprod(1.0 + simple_returns)]
-    running_max = np.maximum.accumulate(equity)
-    drawdown = equity / running_max - 1.0
-    return float(np.min(drawdown))
+    return float(np.min(_drawdown_series(_equity_curve(simple_returns))))
 
 
 def _performance_summary(
