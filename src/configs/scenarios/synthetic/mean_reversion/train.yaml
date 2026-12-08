@@ -18,7 +18,8 @@ env:
   - 1
   trading_fees: 0.0
   borrow_interest_rate: 0.0
-  backend: gym_anytrading.forex
+  backend: tradingenv
+  price_column: close
   reward_type: log_return
   reward_eta: 0.01
 network:
