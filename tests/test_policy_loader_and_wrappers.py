@@ -64,7 +64,7 @@ def test_policy_loader_build_actor_rejects_missing_n_obs() -> None:
 
 
 def test_policy_loader_build_actor_rejects_unsupported_algorithm() -> None:
-    checkpoint = _checkpoint(algorithm="SAC")
+    checkpoint = _checkpoint(algorithm="A2C")
 
     with pytest.raises(ValueError, match="Unsupported algorithm"):
         PolicyLoader._build_actor(checkpoint, "cpu")
@@ -74,7 +74,7 @@ def test_policy_loader_build_actor_uses_ppo_builder(monkeypatch) -> None:
     actor = FakeActor()
     calls = []
 
-    def fake_builder(n_obs, n_act, hidden_dims, state_dict):
+    def fake_builder(n_obs, n_act, hidden_dims, state_dict, spec=None):
         calls.append((n_obs, n_act, hidden_dims))
         return actor
 
