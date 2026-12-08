@@ -376,15 +376,22 @@ def _resolve_eval_dir(
 
     Primary:  logs/{last_component_of_scenario}  (evaluate CLI --output-dir)
     Fallback: logs/{scenario_with_slashes_as_underscores}  (training log dir)
+
+    An explicit ``output_dir`` always wins, also when ``scenario`` is given
+    (the scenario then only names the snapshot and its train.yaml). Callers
+    such as the thesis-experiments runner write to a non-default output root,
+    and deriving the directory from the scenario there exported whatever
+    stale results sat under the default root instead.
     """
-    if scenario:
+    if output_dir is not None:
+        primary = output_dir.resolve()
+        fallback = primary
+    elif scenario:
         log_name = scenario.split("/")[-1]
         primary = repo_root / EXPERIMENT_OUTPUT_DIR / log_name
         fallback = repo_root / EXPERIMENT_OUTPUT_DIR / scenario.replace("/", "_")
     else:
-        assert output_dir is not None
-        primary = output_dir.resolve()
-        fallback = primary
+        raise ValueError("either scenario or output_dir is required")
     return primary, fallback
 
 
