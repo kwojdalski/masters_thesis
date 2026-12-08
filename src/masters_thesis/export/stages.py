@@ -9,7 +9,8 @@ Order groups:
 
 * **10 -- run artifacts.** Needs the MLflow store. Writes the
   ``latest_finished/`` snapshot every results table reads.
-* **20 -- dataset artifacts.** Needs the prepared parquet data. Writes
+* **20 -- dataset artifacts.** Each stage needs the data tree it reads
+  (memmap shards, raw MBP files, or an evaluate observation sample). Writes
   ``peek/*``: split sizes, the raw file inventory, feature statistics and
   correlations, the tick break-even table, the observation sample.
 * **30 -- figures.** Needs the MLflow store, because the rollout parquets
@@ -30,7 +31,12 @@ macro stage exists to remove, and already superseded by the wired
 
 from __future__ import annotations
 
-from masters_thesis.export.registry import Requirement, Stage, ThesisExportRegistry
+from masters_thesis.export.registry import (
+    OBSERVATION_SAMPLE_SOURCE,
+    Requirement,
+    Stage,
+    ThesisExportRegistry,
+)
 
 _UV = ("uv", "run", "python")
 
@@ -84,7 +90,7 @@ ThesisExportRegistry.register(
         name="feature-stats",
         description="Per-feature distribution statistics",
         command=_script("export_streaming_feature_stats_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.MEMMAP_DATA}),
         order=20,
     )
 )
@@ -94,7 +100,7 @@ ThesisExportRegistry.register(
         name="feature-correlations",
         description="Feature-return correlations",
         command=_script("export_streaming_feature_correlations_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.MEMMAP_DATA}),
         order=20,
     )
 )
@@ -104,7 +110,7 @@ ThesisExportRegistry.register(
         name="tick-breakeven",
         description="Tick-size break-even fee per instrument",
         command=_script("export_tick_breakeven_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.RAW_DATA}),
         order=20,
     )
 )
@@ -113,8 +119,18 @@ ThesisExportRegistry.register(
     Stage(
         name="observation-sample",
         description="Worked observation sample behind the transformed-features table",
-        command=_script("export_observation_sample_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        # --source and --split are required by the script; without them this
+        # stage always exited 2.
+        command=_script(
+            "export_observation_sample_to_thesis.py",
+            "--source",
+            OBSERVATION_SAMPLE_SOURCE,
+            "--split",
+            "test",
+            "--symbol",
+            "AAPL",
+        ),
+        requires=frozenset({Requirement.OBSERVATION_SAMPLE}),
         order=20,
     )
 )

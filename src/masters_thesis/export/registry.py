@@ -37,6 +37,14 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+# Relative path of the per-symbol evaluate output the observation-sample stage
+# trims (the file named in export_observation_sample_to_thesis.py's usage).
+OBSERVATION_SAMPLE_SOURCE = (
+    "eval_results/per_symbol/AAPL/evaluation_data/"
+    "test_AAPL_observations_head_5000.parquet"
+)
+
+
 class Requirement(Enum):
     """An input a stage needs that may legitimately be absent.
 
@@ -51,6 +59,16 @@ class Requirement(Enum):
     # recomputing from the prepared parquet, so having the data is not enough
     # -- the peek command must actually have been run.
     PEEK_SCRATCH = "peek-scratch"
+    # data/memmap/: the streaming shards the feature-stats and correlation
+    # stages read. data/raw/stocks/daily/: the raw MBP files the tick
+    # break-even stage reads. Each is gated on what it actually opens; gating
+    # them on data/prepared/ ran them (and crashed) on machines that had the
+    # prepared parquet but not these trees.
+    MEMMAP_DATA = "memmap-data"
+    RAW_DATA = "raw-data"
+    # The evaluate observation-sample parquet the observation-sample stage
+    # trims; see OBSERVATION_SAMPLE_SOURCE in stages.py.
+    OBSERVATION_SAMPLE = "observation-sample"
     SNAPSHOT = "snapshot"
 
     def satisfied(self, repo_root: Path = _REPO_ROOT) -> bool:
@@ -62,6 +80,12 @@ class Requirement(Enum):
             return (repo_root / "data" / "prepared").is_dir()
         if self is Requirement.PEEK_SCRATCH:
             return (repo_root / "reports" / "peek").is_dir()
+        if self is Requirement.MEMMAP_DATA:
+            return (repo_root / "data" / "memmap").is_dir()
+        if self is Requirement.RAW_DATA:
+            return (repo_root / "data" / "raw" / "stocks" / "daily").is_dir()
+        if self is Requirement.OBSERVATION_SAMPLE:
+            return (repo_root / OBSERVATION_SAMPLE_SOURCE).is_file()
         return (repo_root / "thesis" / "qmd" / "results").is_dir()
 
 
