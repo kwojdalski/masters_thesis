@@ -154,7 +154,12 @@ class PPOTrainer(BaseTrainer):
             actor_network=actor,
             critic_network=value_net,
             clip_epsilon=config.ppo.clip_epsilon,
-            entropy_bonus=config.ppo.entropy_bonus,
+            # config.ppo.entropy_bonus is the entropy *coefficient*.
+            # ClipPPOLoss's entropy_bonus is only an on/off flag and its
+            # weight is entropy_coeff; passing the float to the flag left the
+            # weight at TorchRL's default 0.01 whatever was configured.
+            entropy_bonus=config.ppo.entropy_bonus > 0,
+            entropy_coeff=config.ppo.entropy_bonus,
             critic_coeff=config.ppo.vf_coef,
             loss_critic_type=getattr(config, "loss_function", LossFunction.L2),
             normalize_advantage=True,
