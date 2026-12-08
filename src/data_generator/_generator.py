@@ -87,7 +87,12 @@ class PriceDataGenerator:
         if start_date is not None:
             df = df[df.index >= start_date]
         if end_date is not None:
-            df = df[df.index <= end_date]
+            end = pd.Timestamp(end_date, tz=getattr(df.index, "tz", None))
+            if len(end_date) == len("YYYY-MM-DD"):
+                # A bare date means the whole day, as it does for downloads.
+                df = df[df.index < end + pd.Timedelta(days=1)]
+            else:
+                df = df[df.index <= end]
         if start_date or end_date:
             self.logger.debug(
                 "Filtered data to date range {} -> {} (remaining rows: {})",

@@ -23,6 +23,7 @@ from cli.commands.feature_research_command import (
     FeatureResearchCommand,
     FeatureResearchParams,
 )
+from data_generator import PriceDataGenerator
 from logger import get_logger
 from trading_rl.config import ExperimentConfig
 from trading_rl.data.hft import ensure_unique_index_for_hft_tradingenv
@@ -345,3 +346,19 @@ def test_data_generate_honours_the_config(tmp_path: Path, name: str, gap: str) -
 
     frame = pd.read_parquet(tmp_path / "sub" / "out.parquet")
     assert frame.index[1] - frame.index[0] == pd.Timedelta(gap)
+
+
+@pytest.mark.parametrize("tz", [None, "UTC"])
+def test_end_date_covers_the_whole_day(tmp_path: Path, tz: str | None) -> None:
+    index = pd.date_range("2024-03-30", "2024-04-01 23:00", freq="h", tz=tz)
+    pd.DataFrame({"close": 1.0}, index=index).to_parquet(tmp_path / "in.parquet")
+    generator = PriceDataGenerator(str(tmp_path), str(tmp_path))
+
+    def _last(end_date: str) -> str:
+        frame = generator.generate_synthetic_sample(
+            "in.parquet", "out.parquet", end_date=end_date
+        )
+        return f"{frame.index[-1]:%Y-%m-%d %H:%M}"
+
+    assert _last("2024-03-31") == "2024-03-31 23:00"
+    assert _last("2024-03-31 05:00") == "2024-03-31 05:00"
