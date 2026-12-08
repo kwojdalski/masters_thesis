@@ -91,7 +91,7 @@ def _find_rollout(algo: str, split: str, checkpoint_step: int | None):
             ):
                 continue
             if best is None or (meta.get("n_obs") or 0) > (best[1].get("n_obs") or 0):
-                best = (split_dir, meta, run.info.run_id)
+                best = (split_dir, meta, run.info.run_id, meta_path)
     return best
 
 
@@ -102,7 +102,7 @@ def main() -> int:
     ap.add_argument("--split", default="test")
     args = ap.parse_args()
 
-    found: dict[str, tuple[Path, dict, str]] = {}
+    found: dict[str, tuple[Path, dict, str, Path]] = {}
     for algo in ALGORITHMS:
         hit = _find_rollout(algo, args.split, args.checkpoint_step)
         if hit is None:
@@ -141,19 +141,28 @@ def main() -> int:
         / args.split
     )
     dest.mkdir(parents=True, exist_ok=True)
+    # Clear the previous export: the reader picks the lexically last
+    # timestamped file, so leftovers from a newer run would outrank this one.
+    for stale in [*dest.glob("*_data.parquet"), *dest.glob("*_plot_meta.json")]:
+        stale.unlink()
 
     written = 0
     for frame in FRAMES:
         parts: list[pd.DataFrame] = []
         stem = None
         for algo in ALGORITHMS:
-            split_dir = found[algo][0]
-            hits = sorted(split_dir.glob(f"*_{frame}_data.parquet"))
-            if not hits:
+            split_dir, _, _, meta_path = found[algo]
+            # Read the parquet written by the same evaluation as the matched
+            # meta (they share a timestamp prefix). The newest parquet in the
+            # dir can belong to another evaluation, e.g. a 200k-step
+            # checkpoint beside the matched 3M one.
+            prefix = meta_path.name[: -len("_plot_meta.json")]
+            data_path = split_dir / f"{prefix}_{frame}_data.parquet"
+            if not data_path.exists():
                 continue
             if algo == REFERENCE:
-                stem = hits[-1].name
-            df = pd.read_parquet(hits[-1])
+                stem = data_path.name
+            df = pd.read_parquet(data_path)
             if "Run" not in df.columns:
                 continue
             policy = df[df["Run"] == POLICY_LABEL].copy()
@@ -176,8 +185,8 @@ def main() -> int:
         )
 
     # The figures read axis labels and the symbol list from this sidecar.
-    for meta in found[REFERENCE][0].glob("*_plot_meta.json"):
-        shutil.copy2(meta, dest / meta.name)
+    reference_meta = found[REFERENCE][3]
+    shutil.copy2(reference_meta, dest / reference_meta.name)
 
     (dest.parent / "provenance.json").write_text(
         json.dumps(
