@@ -1,0 +1,176 @@
+"""Train, checkpoint, resume and interrupt a small but real experiment."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import mlflow
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from trading_rl import train_trading_agent as agent
+from trading_rl.config import ExperimentConfig
+
+_FEATURES = """
+features:
+  - name: lag1
+    feature_type: return_lag
+    normalize: true
+    params: {column: close, lag: 1}
+  - name: trend
+    feature_type: trend
+    normalize: false
+"""
+
+
+@pytest.fixture
+def make_config(tmp_path: Path):
+    rng = np.random.default_rng(42)
+    index = pd.date_range("2024-01-01", periods=400, freq="h")
+    close = pd.Series(100 + rng.normal(0, 0.4, 400).cumsum(), index=index)
+    data = pd.DataFrame(
+        dict.fromkeys(("open", "high", "low", "close"), close) | {"volume": 1000.0}
+    )
+    data.to_parquet(tmp_path / "data.parquet")
+    (tmp_path / "features.yaml").write_text(_FEATURES)
+
+    def _make(algorithm: str = "TD3", **training) -> ExperimentConfig:
+        return ExperimentConfig.from_dict(
+            {
+                "experiment_name": "lifecycle",
+                "seed": 3,
+                "data": {
+                    "data_path": str(tmp_path / "data.parquet"),
+                    "train_size": 200,
+                    "validation_size": 100,
+                    "download_data": False,
+                    "feature_config": str(tmp_path / "features.yaml"),
+                    "warmup_rows": 0,
+                    "feature_cache_dir": None,
+                },
+                "env": {
+                    "backend": "tradingenv",
+                    "price_column": "close",
+                    "feature_columns": ["feature_lag1", "feature_trend"],
+                    "reward_type": "differential_sharpe",
+                },
+                "training": {
+                    "algorithm": algorithm,
+                    "max_steps": 600,
+                    "frames_per_batch": 100,
+                    "sample_size": 32,
+                    "init_rand_steps": 200,
+                    "optim_steps_per_batch": 1,
+                    "log_interval": 100_000,
+                    "eval_interval": 0,
+                    "buffer_size": 1_000,
+                    "skip_guardrails": True,
+                    "skip_guardrail_prompts": True,
+                    "ipc_enabled": False,
+                    **training,
+                },
+                "evaluation": {"eval_steps": 20, "skip_final_eval": True},
+                "logging": {
+                    "log_dir": str(tmp_path / "runs"),
+                    "log_level": "WARNING",
+                    "save_plots": False,
+                },
+                "tracking": {"tracking_uri": f"sqlite:///{tmp_path / 'mlflow.db'}"},
+            }
+        )
+
+    yield _make
+    while mlflow.active_run():
+        mlflow.end_run()
+
+
+def _checkpoint(root: Path, pattern: str) -> tuple[Path, dict]:
+    (path,) = root.rglob(pattern)
+    return path, torch.load(path, weights_only=True)
+
+
+def test_periodic_checkpoint_is_complete_and_resumes_past_max_steps(
+    make_config, tmp_path: Path
+) -> None:
+    options = {"checkpoint_interval": 300, "save_buffer": True}
+    agent.run_single_experiment(make_config(**options))
+    mlflow.end_run()
+
+    path, saved = _checkpoint(tmp_path, "*_step_600.pt")
+    assert saved["feature_pipeline_state"]
+    assert Path(saved["replay_buffer_path"]).exists()
+
+    result = agent.run_single_experiment(
+        make_config(**options), checkpoint_path=str(path), additional_steps=1_000
+    )
+
+    trainer = result["trainer"]
+    assert trainer.total_count == 1_600  # more than config.max_steps on top
+    assert len(trainer.replay_buffer) == 1_000  # capacity; started from 600
+    assert trainer.logs["episode_log_count"][-1] == trainer.callback._episode_count
+    values = trainer.callback.training_stats["portfolio_valuations"]
+    assert values and np.allclose(values, 10_000, rtol=0.2)
+
+
+def test_trials_do_not_share_an_output_directory(make_config, tmp_path: Path) -> None:
+    agent.run_multiple_experiments(
+        n_trials=2,
+        base_seed=10,
+        custom_config=make_config(checkpoint_interval=300),
+        show_progress=False,
+    )
+
+    for seed in (10, 11):
+        assert list((tmp_path / "runs" / f"seed_{seed}").glob("*_step_300.pt"))
+
+
+def test_interrupting_a_trial_stops_the_sweep(make_config, monkeypatch) -> None:
+    seeds: list[int] = []
+
+    def interrupted(*, custom_config, progress_bar):
+        seeds.append(custom_config.seed)
+        return {"interrupted": True}
+
+    monkeypatch.setattr(agent, "run_single_experiment", interrupted)
+    agent.run_multiple_experiments(
+        n_trials=3, base_seed=1, custom_config=make_config(), show_progress=False
+    )
+
+    assert seeds == [1]
+
+
+def test_training_runs_outside_the_main_thread(make_config) -> None:
+    """The MCP server starts jobs in a worker thread."""
+    outcome: list = []
+
+    def _run() -> None:
+        try:
+            outcome.append(agent.run_single_experiment(make_config()))
+        except BaseException as exc:
+            outcome.append(exc)
+        finally:
+            mlflow.end_run()
+
+    thread = threading.Thread(target=_run)
+    thread.start()
+    thread.join()
+
+    assert isinstance(outcome[0], dict), outcome[0]
+    assert outcome[0]["trainer"].total_count == 600
+
+
+def test_ppo_uses_the_configured_entropy_weight_and_plots_its_policy(
+    make_config,
+) -> None:
+    config = make_config("PPO")
+    config.training.ppo.entropy_bonus = 0.15
+    context = agent.build_training_context(config, create_mlflow_callback=False)
+    trainer = context["trainer"]
+
+    assert float(trainer.ppo_loss.entropy_coeff) == pytest.approx(0.15)
+    plot = trainer._build_action_probabilities_plot(trainer.env, trainer.actor, 30)
+    assert len(plot.data) == 30
+    assert (plot.data["Upper"] > plot.data["Lower"]).all()

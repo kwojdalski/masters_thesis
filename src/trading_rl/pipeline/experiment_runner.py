@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import mlflow
+
 from logger import get_logger as _get_logger
 from trading_rl.config_guardrails import run_guardrail_check
 from trading_rl.evaluation.asset_meta import write_asset_meta
@@ -276,12 +278,19 @@ def _run_training_phase(
     trainer = runtime.training_bundle.trainer
     mlflow_callback = runtime.training_bundle.mlflow_callback
 
+    trainer.feature_pipeline_state = getattr(
+        runtime.prepared_dataset, "feature_pipeline_state", None
+    )
+
     logger.info("start training")
     interrupted = False
     try:
         logs = trainer.train(callback=mlflow_callback)
     except KeyboardInterrupt:
         interrupted = True
+        if mlflow.active_run() is not None:
+            # The run still ends as FINISHED once the final evaluation is done.
+            mlflow.set_tag("interrupted", "true")
         logger.warning(
             "Training interrupted by user (Ctrl-C). "
             "Running final evaluation on current model state..."

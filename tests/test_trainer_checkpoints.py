@@ -81,6 +81,7 @@ def test_ppo_checkpoint_round_trip_restores_module_optimizer_and_counters(
     monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
 
     trainer = PPOTrainer.__new__(PPOTrainer)
+    trainer.feature_pipeline_state = None
     trainer.checkpoint_manager = _no_op_manager()
     trainer.actor = _linear(0.5)
     trainer.value_net = _linear(1.5)
@@ -104,6 +105,8 @@ def test_ppo_checkpoint_round_trip_restores_module_optimizer_and_counters(
     )
 
     restored = PPOTrainer.__new__(PPOTrainer)
+    restored.feature_pipeline_state = None
+    restored.logs = defaultdict(list)
     restored.checkpoint_manager = _no_op_manager()
     restored.actor = _linear(0.0)
     restored.value_net = _linear(0.0)
@@ -133,6 +136,7 @@ def test_ddpg_checkpoint_round_trip_restores_functional_params_and_syncs_modules
     monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
 
     trainer = DDPGTrainer.__new__(DDPGTrainer)
+    trainer.feature_pipeline_state = None
     trainer.checkpoint_manager = _no_op_manager()
     trainer.actor = _linear(0.1)
     trainer.value_net = _linear(0.2)
@@ -157,6 +161,8 @@ def test_ddpg_checkpoint_round_trip_restores_functional_params_and_syncs_modules
     )
 
     restored = DDPGTrainer.__new__(DDPGTrainer)
+    restored.feature_pipeline_state = None
+    restored.logs = defaultdict(list)
     restored.checkpoint_manager = _no_op_manager()
     restored.actor = _linear(0.0)
     restored.value_net = _linear(0.0)
@@ -196,6 +202,7 @@ def test_td3_checkpoint_round_trip_restores_functional_params_and_syncs_modules(
     monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
 
     trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.feature_pipeline_state = None
     trainer.checkpoint_manager = _no_op_manager()
     trainer.actor = _linear(0.3)
     trainer.value_net = _linear(0.4)
@@ -220,6 +227,8 @@ def test_td3_checkpoint_round_trip_restores_functional_params_and_syncs_modules(
     )
 
     restored = TD3Trainer.__new__(TD3Trainer)
+    restored.feature_pipeline_state = None
+    restored.logs = defaultdict(list)
     restored.checkpoint_manager = _no_op_manager()
     restored.actor = _linear(0.0)
     restored.value_net = _linear(0.0)

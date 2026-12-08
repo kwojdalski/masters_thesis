@@ -109,6 +109,12 @@ def _create_resumption_callback(
         tracking_uri=tracking_uri or fallback_uri,
         price_series=price_series,
         start_run=False,
+        # Without these the callback assumes an unscaled log-return reward and
+        # reports exp(sum of DSR rewards) as the portfolio value.
+        initial_portfolio_value=config.env.initial_portfolio_value,
+        reward_type=config.env.reward_type,
+        reward_scale=config.env.reward_scale,
+        action_positions=config.env.positions,
     )
     mlflow_callback._episode_count = _get_episode_count_from_trainer(trainer)
     return mlflow_callback
@@ -160,7 +166,10 @@ def setup_checkpoint_resumption(
     effective_experiment_name = _resolve_experiment_name_from_checkpoint(
         trainer, config, effective_experiment_name, logger
     )
-    setup_mlflow_experiment_fn(effective_experiment_name, config.tracking.tracking_uri)
+    # The run to continue lives in the store the checkpoint came from.
+    setup_mlflow_experiment_fn(
+        effective_experiment_name, tracking_uri or config.tracking.tracking_uri
+    )
     _start_mlflow_run_for_resumption(trainer, original_steps, logger)
 
     mlflow_callback = _create_resumption_callback(

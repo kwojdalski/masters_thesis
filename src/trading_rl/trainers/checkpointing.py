@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -69,6 +70,7 @@ class CheckpointManager:
         self._interval = interval
         self.save_buffer = save_buffer
         self._last_checkpoint_step = 0
+        self._last_periodic_path: Path | None = None
 
     # --- I/O -----------------------------------------------------------------
 
@@ -121,24 +123,30 @@ class CheckpointManager:
 
     # --- Policy --------------------------------------------------------------
 
-    def maybe_save(
-        self, step: int, snapshot_fn: Callable[[], TrainingCheckpoint]
-    ) -> None:
+    @staticmethod
+    def buffer_dir(path: str | Path) -> Path:
+        """Directory holding the replay buffer of the checkpoint at *path*."""
+        path = Path(path)
+        return path.with_name(f"{path.stem}_buffer")
+
+    def maybe_save(self, step: int, save_fn: Callable[[str], None]) -> None:
         """Save a periodic checkpoint when the configured interval is reached.
 
-        snapshot_fn is called lazily — only when the interval condition is met,
-        so no snapshot is assembled on skipped steps.
+        ``save_fn`` writes a complete checkpoint to the path it is given. Only
+        the newest periodic checkpoint keeps its replay buffer: one buffer per
+        interval would fill the disk, and resuming starts from the newest.
         """
         if not self._should_save(step):
             return
         path = self._build_path(f"step_{step}")
-        self.save(path, snapshot_fn())
+        save_fn(path)
+        if self._last_periodic_path is not None:
+            shutil.rmtree(self.buffer_dir(self._last_periodic_path), ignore_errors=True)
+        self._last_periodic_path = Path(path)
         self._last_checkpoint_step = step
         logger.trace("checkpoint saved path={} step={}", path, step)
 
-    def save_interrupt(
-        self, step: int, snapshot_fn: Callable[[], TrainingCheckpoint]
-    ) -> str | None:
+    def save_interrupt(self, step: int, save_fn: Callable[[str], None]) -> str | None:
         """Save an emergency checkpoint when training is interrupted."""
         if self._dir is None or self._prefix is None:
             logger.warning(
@@ -147,7 +155,7 @@ class CheckpointManager:
             return None
         ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         path = self._build_path(f"interrupt_step_{step}_{ts}")
-        self.save(path, snapshot_fn())
+        save_fn(path)
         logger.trace("interrupt checkpoint saved path={} step={}", path, step)
         return path
 

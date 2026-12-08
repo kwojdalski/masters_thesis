@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import signal
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -16,7 +17,15 @@ logger = get_logger(__name__)
 
 @contextlib.contextmanager
 def _signal_guard():
-    """Install a clean SIGINT handler and restore the original on exit."""
+    """Install a clean SIGINT handler and restore the original on exit.
+
+    Python only allows that in the main thread. Jobs started by the MCP server
+    run in a worker thread, where Ctrl-C is not delivered anyway.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
     original = signal.getsignal(signal.SIGINT)
 
     def _handler(sig, frame):
@@ -127,7 +136,7 @@ class TrainingLoop:
 
                     with _profiler.stage("checkpoint", 2):
                         trainer.checkpoint_manager.maybe_save(
-                            trainer.total_count, trainer._snapshot
+                            trainer.total_count, trainer.save_checkpoint
                         )
 
                     with _profiler.stage("periodic_hooks", 2):
@@ -176,7 +185,7 @@ class TrainingLoop:
             except KeyboardInterrupt:
                 logger.warning("training interrupted by user saving checkpoint")
                 checkpoint_path = trainer.checkpoint_manager.save_interrupt(
-                    trainer.total_count, trainer._snapshot
+                    trainer.total_count, trainer.save_checkpoint
                 )
                 if checkpoint_path:
                     logger.info("interrupt checkpoint saved path={}", checkpoint_path)

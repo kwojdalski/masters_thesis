@@ -13,7 +13,7 @@ from trading_rl.pipeline.checkpoint import (
     _resolve_experiment_name_from_checkpoint,
     _setup_mlflow_tracking_from_checkpoint,
 )
-from trading_rl.trainers.checkpointing import CheckpointManager, TrainingCheckpoint
+from trading_rl.trainers.checkpointing import CheckpointManager
 
 
 def _manager(tmp_path, *, interval: int = 10) -> CheckpointManager:
@@ -24,19 +24,9 @@ def _manager(tmp_path, *, interval: int = 10) -> CheckpointManager:
     )
 
 
-def _snapshot() -> TrainingCheckpoint:
-    return TrainingCheckpoint(
-        algorithm="test",
-        total_count=0,
-        total_episodes=0,
-        logs={},
-        network_state={"actor_params_state": {}, "value_params_state": {}},
-    )
-
-
 def test_checkpoint_manager_does_not_save_before_interval(tmp_path) -> None:
     manager = _manager(tmp_path, interval=10)
-    manager.maybe_save(9, _snapshot)
+    manager.maybe_save(9, lambda path: None)
     assert (
         not list((tmp_path / "checkpoints").glob("*.pt"))
         if (tmp_path / "checkpoints").exists()
@@ -44,54 +34,43 @@ def test_checkpoint_manager_does_not_save_before_interval(tmp_path) -> None:
     )
 
 
-def test_checkpoint_manager_saves_when_interval_reached(tmp_path, monkeypatch) -> None:
+def test_checkpoint_manager_saves_when_interval_reached(tmp_path) -> None:
     manager = _manager(tmp_path, interval=10)
     saved: list[str] = []
-    monkeypatch.setattr(
-        "trading_rl.trainers.checkpointing.torch.save",
-        lambda obj, path: saved.append(str(path)),
-    )
-    monkeypatch.setattr(
-        "trading_rl.trainers.checkpointing.CheckpointManager.save",
-        lambda self, path, cp: saved.append(path),
-    )
 
-    manager.maybe_save(10, _snapshot)
+    manager.maybe_save(10, saved.append)
+    manager.maybe_save(15, saved.append)
 
     assert len(saved) == 1
     assert saved[0].endswith("experiment_checkpoint_step_10.pt")
 
 
-def test_checkpoint_manager_updates_last_saved_step(tmp_path, monkeypatch) -> None:
+def test_only_the_newest_periodic_checkpoint_keeps_its_buffer(tmp_path) -> None:
     manager = _manager(tmp_path, interval=10)
     saved: list[str] = []
-    monkeypatch.setattr(
-        "trading_rl.trainers.checkpointing.CheckpointManager.save",
-        lambda self, path, cp: saved.append(path),
-    )
 
-    manager.maybe_save(10, _snapshot)
-    manager.maybe_save(15, _snapshot)
+    def save(path: str) -> None:
+        saved.append(path)
+        manager.buffer_dir(path).mkdir(parents=True)
 
-    assert len(saved) == 1
+    manager.maybe_save(10, save)
+    manager.maybe_save(20, save)
+
+    assert [manager.buffer_dir(path).exists() for path in saved] == [False, True]
 
 
 def test_interrupt_checkpoint_returns_none_without_checkpoint_config(tmp_path) -> None:
     manager = CheckpointManager(
         checkpoint_dir=None, checkpoint_prefix=None, interval=10
     )
-    assert manager.save_interrupt(42, _snapshot) is None
+    assert manager.save_interrupt(42, lambda path: None) is None
 
 
-def test_interrupt_checkpoint_saves_timestamped_file(tmp_path, monkeypatch) -> None:
+def test_interrupt_checkpoint_saves_timestamped_file(tmp_path) -> None:
     manager = _manager(tmp_path)
     saved: list[str] = []
-    monkeypatch.setattr(
-        "trading_rl.trainers.checkpointing.CheckpointManager.save",
-        lambda self, path, cp: saved.append(path),
-    )
 
-    path = manager.save_interrupt(42, _snapshot)
+    path = manager.save_interrupt(42, saved.append)
 
     assert path is not None
     assert "experiment_checkpoint_interrupt_step_42_" in path
@@ -153,7 +132,10 @@ def test_create_resumption_callback_prefers_configured_price_column(
     captured = {}
 
     class CallbackProbe:
-        def __init__(self, experiment_name, *, tracking_uri, price_series, start_run):
+        def __init__(
+            self, experiment_name, *, tracking_uri, price_series, start_run, **reward
+        ):
+            captured.update(reward)
             captured["experiment_name"] = experiment_name
             captured["tracking_uri"] = tracking_uri
             captured["price_series"] = price_series
@@ -164,7 +146,13 @@ def test_create_resumption_callback_prefers_configured_price_column(
     )
     train_df = pd.DataFrame({"mid": [10.0, 11.0], "close": [100.0, 101.0]})
     config = SimpleNamespace(
-        env=SimpleNamespace(price_column="mid"),
+        env=SimpleNamespace(
+            price_column="mid",
+            initial_portfolio_value=500.0,
+            reward_type="differential_sharpe",
+            reward_scale=3.0,
+            positions=[-1, 1],
+        ),
         tracking=SimpleNamespace(tracking_uri="sqlite:///fallback.db"),
     )
     trainer = SimpleNamespace(logs={"episode_log_count": [2]}, total_episodes=0)
@@ -181,6 +169,10 @@ def test_create_resumption_callback_prefers_configured_price_column(
     assert captured["tracking_uri"] == "sqlite:///fallback.db"
     pd.testing.assert_series_equal(captured["price_series"], train_df["mid"])
     assert callback._episode_count == 2
+    assert captured["reward_type"] == "differential_sharpe"
+    assert captured["reward_scale"] == 3.0
+    assert captured["initial_portfolio_value"] == 500.0
+    assert captured["action_positions"] == [-1, 1]
 
 
 def test_get_cache_info_for_missing_dir(tmp_path) -> None:

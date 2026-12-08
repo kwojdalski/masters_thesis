@@ -352,7 +352,9 @@ def _build_sync_data_collector(
             create_env_fn=lambda: env,
             policy=actor,
             frames_per_batch=config.frames_per_batch,
-            total_frames=config.max_steps,
+            # Unbounded: the training loop stops on config.max_steps, which a
+            # resume with --additional-steps raises after this is built.
+            total_frames=-1,
         )
 
 
@@ -404,6 +406,9 @@ class BaseTrainer(ABC):
         self.callback = None  # coerced to _NULL_CALLBACK by the setter
         self.checkpoint_dir = checkpoint_dir
         self.checkpoint_prefix = checkpoint_prefix
+        # Scaler state of the training features. Set before training so periodic
+        # and interrupt checkpoints can be evaluated like the final one.
+        self.feature_pipeline_state: dict[str, dict[str, float]] | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -845,7 +850,9 @@ class BaseTrainer(ABC):
         self._replay_buffer_max_step_count = checkpoint.replay_buffer_max_step_count
         self._last_optimization_step = checkpoint.last_optimization_step
         self.checkpoint_manager._last_checkpoint_step = checkpoint.total_count
-        self.logs = defaultdict(list, checkpoint.logs)
+        # In place: the episode tracker holds a reference to this dict.
+        self.logs.clear()
+        self.logs.update(checkpoint.logs)
         self.mlflow_run_id = checkpoint.mlflow_run_id
         self.mlflow_run_name = checkpoint.mlflow_run_name
         self.mlflow_tracking_uri = checkpoint.mlflow_tracking_uri
@@ -859,16 +866,15 @@ class BaseTrainer(ABC):
         mlflow_meta: dict | None = None,
     ) -> None:
         """Save a training checkpoint."""
-        from pathlib import Path
-
+        if feature_pipeline_state is None:
+            feature_pipeline_state = self.feature_pipeline_state
         snapshot = self._snapshot(feature_pipeline_state, mlflow_meta)
 
         if (
             getattr(self, "replay_buffer", None) is not None
             and self.checkpoint_manager.save_buffer
         ):
-            path_obj = Path(path)
-            buffer_dir = path_obj.with_suffix("").with_name(f"{path_obj.stem}_buffer")
+            buffer_dir = self.checkpoint_manager.buffer_dir(path)
             try:
                 self.replay_buffer.dumps(buffer_dir)
             except Exception:
