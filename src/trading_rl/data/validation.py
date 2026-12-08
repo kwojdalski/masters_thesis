@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from logger import get_logger
+from trading_rl.constants import MBOAction
 
 logger = get_logger(__name__)
 
@@ -288,13 +289,19 @@ class DataValidator:
         ask_px_prefix: str = "ask_px_",
         bid_sz_prefix: str = "bid_sz_",
         ask_sz_prefix: str = "ask_sz_",
+        trades_kept: bool = False,
     ) -> None:
         """Raise ValueError if any consecutive LOB rows are identical across all tracked levels.
 
         Checks that every row has at least one change (delta) in price or size
         across the first ``levels`` LOB levels compared to the previous row.
         A fully unchanged book between consecutive ticks indicates stale/duplicated
-        data that should have been filtered by filter_unchanged_lob.
+        data that should have been filtered by filter_unchanged_lob.  Trade prints
+        are exempt: they carry information even when the book does not move, and
+        ``filter_lob_keep_trades`` retains them on purpose.  Pass that setting as
+        ``trades_kept``: memmap splits hold numeric columns only, so without the
+        ``action`` column a kept trade looks the same as a stale row and the
+        split cannot be checked.
         """
         n_levels = levels if levels is not None else self.lob_levels
         for split_name, split_df in [
@@ -318,9 +325,18 @@ class DataValidator:
                 # No LOB columns present — skip silently (non-LOB dataset).
                 continue
 
+            if trades_kept and "action" not in split_df.columns:
+                logger.info(
+                    "skip lob delta check split={} reason=trades kept, no action column",
+                    split_name,
+                )
+                continue
+
             lob = split_df[lob_cols]
             # diff() is NaN for the first row; fillna(1) so the first row is never flagged.
             unchanged = (lob.diff().fillna(1) == 0).all(axis=1)
+            if "action" in split_df.columns:
+                unchanged &= split_df["action"].astype(str) != MBOAction.TRADE
             n_unchanged = int(unchanged.sum())
             if n_unchanged > 0:
                 pct = 100.0 * n_unchanged / len(split_df)
@@ -370,7 +386,14 @@ class DataValidator:
                 train_df, val_df, test_df, selected_columns
             )
         if self.check_lob_deltas:
-            self.check_lob_delta(train_df, val_df, test_df)
+            self.check_lob_delta(
+                train_df,
+                val_df,
+                test_df,
+                trades_kept=getattr(
+                    getattr(config, "data", None), "filter_lob_keep_trades", False
+                ),
+            )
         if self.check_temporal_order:
             self.check_temporal_ordering(train_df, val_df, test_df)
         if self.check_overlap:

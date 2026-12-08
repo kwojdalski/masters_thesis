@@ -11,6 +11,8 @@ from __future__ import annotations
 import pandas as pd
 from loguru import logger
 
+from trading_rl.constants import MBOAction
+
 
 def filter_unchanged_lob(
     df: pd.DataFrame,
@@ -20,6 +22,8 @@ def filter_unchanged_lob(
     bid_sz_prefix: str = "bid_sz_",
     ask_sz_prefix: str = "ask_sz_",
     keep_first: bool = True,
+    keep_trades: bool = False,
+    action_col: str = "action",
 ) -> pd.DataFrame:
     """Filter out rows where LOB hasn't changed from previous tick.
 
@@ -37,9 +41,15 @@ def filter_unchanged_lob(
         bid_sz_prefix: Column prefix for bid sizes (default: "bid_sz_")
         ask_sz_prefix: Column prefix for ask sizes (default: "ask_sz_")
         keep_first: Whether to keep the first row (default: True)
+        keep_trades: Keep trade prints even when the book is unchanged. A trade
+            is often recorded one row before the size reduction it causes, so
+            without this most prints are dropped and features built from the
+            trade tape see only a fraction of the volume (#850).
+        action_col: Column holding the event action, used by ``keep_trades``
 
     Returns:
-        Filtered DataFrame with only rows where LOB changed
+        Filtered DataFrame with only rows where LOB changed, plus all trade
+        prints when ``keep_trades`` is set
 
     Example:
         >>> df_active = filter_unchanged_lob(df, levels=5)
@@ -63,7 +73,8 @@ def filter_unchanged_lob(
         )
 
     # Verify all columns exist
-    missing_cols = [col for col in columns_to_check if col not in df.columns]
+    required_cols = [*columns_to_check, *([action_col] if keep_trades else [])]
+    missing_cols = [col for col in required_cols if col not in df.columns]
     if missing_cols:
         raise ValueError(
             f"Missing required LOB columns: {missing_cols}. "
@@ -81,6 +92,9 @@ def filter_unchanged_lob(
     # compared to NaN via != is already True, so `changed.iloc[0]` is True
     # regardless of keep_first unless explicitly overridden here.
     changed.iloc[0] = keep_first
+
+    if keep_trades:
+        changed |= df[action_col].astype(str) == MBOAction.TRADE
 
     # Filter to only changed rows
     df_filtered = df[changed].copy()

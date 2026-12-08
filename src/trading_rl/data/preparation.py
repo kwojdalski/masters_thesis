@@ -137,6 +137,7 @@ class PrepareDataConfig:
     feature_cache_dir: str | None = ".cache/feature_transformation"
     filter_lob_levels: int | None = None
     max_rows_per_file: int | None = None
+    filter_lob_keep_trades: bool = False
 
     @classmethod
     def from_config(cls, cfg: Any) -> PrepareDataConfig:
@@ -157,6 +158,7 @@ class PrepareDataConfig:
             ),
             filter_lob_levels=getattr(cfg, "filter_lob_levels", None),
             max_rows_per_file=getattr(cfg, "max_rows_per_file", None),
+            filter_lob_keep_trades=getattr(cfg, "filter_lob_keep_trades", False),
         )
 
 
@@ -315,6 +317,7 @@ class _WorkerArgs:
     worker_idx: int
     n_workers_total: int
     feature_cache_dir_str: str | None
+    filter_lob_keep_trades: bool = False
 
 
 def _per_symbol_worker(
@@ -341,6 +344,7 @@ def _per_symbol_worker(
     mode = args.mode
     backend = args.backend
     filter_lob_levels = args.filter_lob_levels
+    filter_lob_keep_trades = args.filter_lob_keep_trades
     max_rows_per_file = args.max_rows_per_file
     warmup_rows = args.warmup_rows
     memmap_dir_str = args.memmap_dir_str
@@ -368,6 +372,7 @@ def _per_symbol_worker(
     _logger.configure(patcher=_add_worker_tag)
 
     from trading_rl.constants import EnvBackend, EnvMode
+    from trading_rl.data.cache import lob_filter_signature
     from trading_rl.data.hft import _deduplicate_hft_index_single
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
@@ -385,7 +390,9 @@ def _per_symbol_worker(
         if filter_lob_levels is not None:
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
-            df = filter_unchanged_lob(df, levels=filter_lob_levels)
+            df = filter_unchanged_lob(
+                df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+            )
         return df
 
     def _feat_cache_path(path: str) -> _Path | None:
@@ -400,7 +407,8 @@ def _per_symbol_worker(
         )
         key = _hashlib.md5(
             (
-                f"{_Path(path).name}|{mtime}|lob{filter_lob_levels}"
+                f"{_Path(path).name}|{mtime}"
+                f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
                 f"|maxrows{max_rows_per_file}|{cfg_sig}"
             ).encode(),
             usedforsecurity=False,
@@ -588,6 +596,7 @@ def _build_per_day_splits(
     mode = getattr(config.env, "mode", EnvMode.MFT)
     backend = str(getattr(config.env, "backend", "")).lower().strip()
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
@@ -671,6 +680,7 @@ def _build_per_day_splits(
                 mode=mode,
                 backend=backend,
                 filter_lob_levels=filter_lob_levels,
+                filter_lob_keep_trades=filter_lob_keep_trades,
                 max_rows_per_file=max_rows_per_file,
                 warmup_rows=warmup_rows,
                 memmap_dir_str=str(memmap_dir) if memmap_dir else None,
@@ -1249,6 +1259,7 @@ def prepare_data(
             cfg.filter_lob_levels,
             train_size=cfg.train_size,
             max_rows_per_file=cfg.max_rows_per_file,
+            filter_lob_keep_trades=cfg.filter_lob_keep_trades,
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
         _full_cache = _cache_entry / "full.parquet"
@@ -1346,7 +1357,11 @@ def prepare_data(
     if cfg.filter_lob_levels is not None:
         from trading_rl.data.lob_filters import filter_unchanged_lob
 
-        df = filter_unchanged_lob(df, levels=cfg.filter_lob_levels)
+        df = filter_unchanged_lob(
+            df,
+            levels=cfg.filter_lob_levels,
+            keep_trades=cfg.filter_lob_keep_trades,
+        )
 
     logger.info("load raw data n_rows={} n_cols={}", len(df), len(df.columns))
 

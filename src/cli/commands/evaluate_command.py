@@ -545,6 +545,7 @@ class EvaluateCommand(BaseCommand):
         from trading_rl.data.loading import load_trading_data
 
         filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+        filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
         feature_config = getattr(config.data, "feature_config", None)
         feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
         mode = str(getattr(config.env, "mode", "mft")).lower().strip()
@@ -557,8 +558,10 @@ class EvaluateCommand(BaseCommand):
             ckpt_id = ""
             if checkpoint_path is not None and checkpoint_path.exists():
                 ckpt_id = str(checkpoint_path.stat().st_mtime_ns)
+            # Suffix only when set, so existing cache entries keep their names.
+            trades_sig = ":trades" if filter_lob_keep_trades else ""
             sig = hashlib.md5(
-                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_config}:{mode}:{backend}:{ckpt_id}".encode(),
+                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_config}:{mode}:{backend}:{ckpt_id}{trades_sig}".encode(),
                 usedforsecurity=False,
             ).hexdigest()
             cache_path = Path(feature_cache_dir) / f"eval_{sig}.parquet"
@@ -577,7 +580,9 @@ class EvaluateCommand(BaseCommand):
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
             before = len(df)
-            df = filter_unchanged_lob(df, levels=filter_lob_levels)
+            df = filter_unchanged_lob(
+                df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+            )
             self.console.print(
                 f"[dim]  LOB filter: {before:,} → {len(df):,} rows[/dim]"
             )

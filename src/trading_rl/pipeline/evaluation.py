@@ -559,6 +559,7 @@ def evaluate_per_symbol(
 
     feature_config = getattr(config.data, "feature_config", None)
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
     mode = str(getattr(config.env, "mode", "")).lower().strip()
 
     pipeline = None
@@ -601,7 +602,9 @@ def evaluate_per_symbol(
             if filter_lob_levels is not None:
                 from trading_rl.data.lob_filters import filter_unchanged_lob
 
-                df = filter_unchanged_lob(df, levels=filter_lob_levels)
+                df = filter_unchanged_lob(
+                    df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+                )
 
             if pipeline is not None:
                 if not pipeline_state_restored:

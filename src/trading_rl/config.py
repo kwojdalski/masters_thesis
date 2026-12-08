@@ -160,6 +160,12 @@ class DataConfig:
     # MBP-10 data when features only consume levels 0-4, eliminating deep-book-only
     # update events that carry no signal for the configured feature set.
     filter_lob_levels: int | None = None
+    # Exempt trade prints from filter_lob_levels. Without it the filter drops most
+    # of the tape, because a trade is often recorded before the book update it
+    # causes (#850). Off by default: it changes the rows a policy is trained and
+    # evaluated on, so existing checkpoints must keep the setting they were
+    # trained with. Turn it on for new runs that use trade-flow features.
+    filter_lob_keep_trades: bool = False
     # When True, feature_selection.yaml in the scenario dir overrides feature_columns.
     automated_selection: bool = False
     # Which symbol to use as the representative sample in streaming/memmap mode.

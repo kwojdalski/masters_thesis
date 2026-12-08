@@ -85,6 +85,13 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
         # signature (unlike env.feature_columns/include_position_feature below,
         # which are selection settings applied at env build time).
         "filter_lob_levels": getattr(config.data, "filter_lob_levels", None),
+        # Only present when set, so caches written before the option existed
+        # stay valid for the configs that built them.
+        **(
+            {"filter_lob_keep_trades": True}
+            if getattr(config.data, "filter_lob_keep_trades", False)
+            else {}
+        ),
         "warmup_rows": getattr(config.data, "warmup_rows", None),
         "max_rows_per_file": getattr(config.data, "max_rows_per_file", None),
         # env.feature_columns and include_position_feature are selection settings
@@ -386,6 +393,11 @@ def _memmap_feature_hash(
     return "no_features"
 
 
+def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
+    """Cache-key fragment for the LOB filter; unchanged when keep_trades is off."""
+    return f"lob{levels}" + ("+trades" if keep_trades else "")
+
+
 def _feature_cache_key(
     data_path: str,
     feature_config_path: str | None,
@@ -393,6 +405,7 @@ def _feature_cache_key(
     filter_lob_levels: int | None = None,
     train_size: int | None = None,
     max_rows_per_file: int | None = None,
+    filter_lob_keep_trades: bool = False,
 ) -> str:
     """Compute a cache key that changes whenever feature inputs change.
 
@@ -406,8 +419,8 @@ def _feature_cache_key(
     boundary moves — omitting it would cause stale cached features to be returned
     after a train_size change, encoding lookahead bias into val/test rows.
 
-    filter_lob_levels is included because it changes the raw row set before
-    feature computation.
+    filter_lob_levels and filter_lob_keep_trades are included because they change
+    the raw row set before feature computation.
     """
     file_mtime = Path(data_path).stat().st_mtime_ns
     uses_global = False
@@ -445,7 +458,8 @@ def _feature_cache_key(
         f"|train{train_size}" if (uses_global and train_size is not None) else ""
     )
     raw = (
-        f"{Path(data_path).name}|{file_mtime}|lob{filter_lob_levels}"
+        f"{Path(data_path).name}|{file_mtime}"
+        f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
         f"|maxrows{max_rows_per_file}|{config_sig}{train_suffix}"
     )
     key = hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
