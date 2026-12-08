@@ -10,6 +10,7 @@ from torchrl.data import Bounded
 
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 from trading_rl.constants import RewardType
+from trading_rl.rewards.registry import RewardRegistry
 from trading_rl.trainers.base import BaseTrainer
 from trading_rl.trainers.episode_stats import EpisodeStatsTracker
 
@@ -283,15 +284,16 @@ def test_episode_stats_carry_incomplete_episode_across_batches() -> None:
 
 
 def test_log_return_portfolio_valuation_undoes_reward_scale() -> None:
-    """tradingenv's LogReturn divides the reward by reward_scale, so the
-    collected episode_reward must be multiplied back by reward_scale before
-    exponentiating to recover the true cumulative log return (see
-    episode_stats.py's LOG_RETURN branch)."""
+    """env.reward_scale multiplies the reward, so the collected episode_reward
+    must be divided by it before exponentiating to recover the true cumulative
+    log return. The reward comes from the registry the envs use, so the two
+    cannot disagree about the direction of the scaling again."""
     trainer = _trainer()
     reward_scale = 4.0
     callback = _Callback(reward_scale=reward_scale)
     raw_cumulative_log_return = 0.02
-    scaled_episode_reward = raw_cumulative_log_return / reward_scale
+    reward = RewardRegistry.create("log_return", scale=reward_scale)
+    scaled_episode_reward = raw_cumulative_log_return / reward.scale
 
     data = _batch(
         rewards=[scaled_episode_reward],
