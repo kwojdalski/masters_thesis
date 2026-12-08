@@ -69,7 +69,7 @@ EXIT_NO_RESULTS = 3
 def _export_scenario(scenario: str) -> int:
     """Run export_eval_to_thesis.py for one scenario and return its exit code."""
     result = subprocess.run(  # noqa: S603 -- fixed interpreter path + repo-local script, no untrusted input
-        [sys.executable, str(_EXPORT_SCRIPT), "--scenario", scenario],
+        [sys.executable, str(_EXPORT_SCRIPT), scenario],
         cwd=_REPO_ROOT,
         env=os.environ,
     )
@@ -148,8 +148,8 @@ def main() -> int:
             logger.warning("  {}", s)
         logger.warning(
             "to evaluate a missing scenario: "
-            "uv run python src/cli.py evaluate -c <scenario> "
-            "--output-dir output/experiments/<scenario-name> --only metrics --only benchmarks --only plots"
+            "uv run python src/cli.py evaluate <scenario> "
+            "--output output/experiments/<scenario-name> --only metrics --only benchmarks --only plots"
         )
 
     return 1 if failed else 0

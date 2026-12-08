@@ -12,10 +12,10 @@
 # The microsecond ladder carries that claim.
 #
 # Run order to reproduce:
-#   uv run python src/cli.py train --scenario pooled/td3_h5_events_k1_dsr
-#   uv run python src/cli.py train --scenario pooled/td3_h5_events_k2_dsr
-#   uv run python src/cli.py train --scenario pooled/td3_h5_events_k4_dsr
-#   uv run python src/cli.py train --scenario pooled/td3_h5_events_k8_dsr
+#   uv run python src/cli.py train pooled/td3_h5_events_k1_dsr
+#   uv run python src/cli.py train pooled/td3_h5_events_k2_dsr
+#   uv run python src/cli.py train pooled/td3_h5_events_k4_dsr
+#   uv run python src/cli.py train pooled/td3_h5_events_k8_dsr
 
 axes:
   - name: event_offset

@@ -88,7 +88,7 @@ class DataGeneratorCommand(BaseCommand):
                 sine_wave.enabled, upward_drift.enabled, defaults.pattern_type
             )
 
-            # A path in --output-file names the directory as well.
+            # A path in output_file names the directory as well.
             if params.output_file and Path(params.output_file).parent != Path():
                 target = Path(params.output_file)
                 params.output_dir = params.output_dir or str(target.parent)
@@ -181,14 +181,14 @@ class DataGeneratorCommand(BaseCommand):
         if pattern_type == PatternType.SINE_WAVE:
             if upward_drift and not sine_wave:
                 raise typer.BadParameter(
-                    "Scenario requires sine wave generation but --upward-drift was provided."
+                    "Scenario requires sine wave generation but --kind upward-drift was given."
                 )
             sine_wave = True
             upward_drift = False
         elif pattern_type == PatternType.UPWARD_DRIFT:
             if sine_wave and not upward_drift:
                 raise typer.BadParameter(
-                    "Scenario requires upward drift generation but --sine-wave was provided."
+                    "Scenario requires upward drift generation but --kind sine-wave was given."
                 )
             upward_drift = True
             sine_wave = False
@@ -377,7 +377,7 @@ class DataGeneratorCommand(BaseCommand):
     def _copy_data(self, generator, params: DataGenerationParams) -> None:
         """Copy data without modifications."""
         if not params.source_file:
-            raise typer.BadParameter("--source-file is required for copy operation")
+            raise typer.BadParameter("data copy needs --input FILE")
         generator.copy_data(params.source_file, params.output_file)
 
     def _generate_synthetic_sample(
@@ -386,7 +386,7 @@ class DataGeneratorCommand(BaseCommand):
         """Generate synthetic data sample."""
         if not params.source_file:
             self.logger.error(
-                "Error: --source-file is required (or use --list to see available files, or provide a scenario/pattern flag)"
+                "Give --input FILE (see `data list`), a SCENARIO or --kind"
             )
             raise typer.Exit(1)
 

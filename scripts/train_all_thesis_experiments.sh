@@ -4,7 +4,7 @@
 #
 # Usage:
 #   bash scripts/train_all_thesis_experiments.sh
-#   bash scripts/train_all_thesis_experiments.sh --skip-guardrails
+#   bash scripts/train_all_thesis_experiments.sh --no-guardrails
 #
 # To override config values for all runs (e.g. shorter training):
 #   EXTRA_ARGS="training.max_steps=100000" bash scripts/train_all_thesis_experiments.sh
@@ -18,7 +18,7 @@ mkdir -p "$LOG_DIR"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 SKIP_GUARDRAILS=0
 for arg in "$@"; do
-    [[ "$arg" == "--skip-guardrails" ]] && SKIP_GUARDRAILS=1
+    [[ "$arg" == "--no-guardrails" || "$arg" == "--skip-guardrails" ]] && SKIP_GUARDRAILS=1
 done
 
 PID_FILE="$LOG_DIR/train_pids"
@@ -51,8 +51,8 @@ if [[ $SKIP_GUARDRAILS -eq 0 ]]; then
         esac
         LOG_FILE="$LOG_DIR/${ALGO}_guardrails.log"
         echo "  Checking $SCENARIO..."
-        if uv run python "$REPO_ROOT/src/cli.py" validate guardrails \
-            -c "$SCENARIO" \
+        if uv run python "$REPO_ROOT/src/cli.py" guardrail check \
+            "$SCENARIO" \
             >"$LOG_FILE" 2>&1; then
             echo "    [PASS] $SCENARIO"
         else
@@ -63,7 +63,7 @@ if [[ $SKIP_GUARDRAILS -eq 0 ]]; then
 
     if [[ $FAILED -eq 1 ]]; then
         echo ""
-        echo "Guardrails check failed. Fix the issues or run with --skip-guardrails to proceed anyway."
+        echo "Guardrails check failed. Fix the issues or run with --no-guardrails to proceed anyway."
         exit 1
     fi
     echo ""
@@ -86,7 +86,7 @@ for ALGO in td3 ddpg ppo; do
     FULL_OVERRIDE="${DB_OVERRIDE}${EXTRA_ARGS:+ $EXTRA_ARGS}"
 
     uv run python "$REPO_ROOT/src/cli.py" train \
-        -c "$SCENARIO" \
+        "$SCENARIO" \
         --config-override "$FULL_OVERRIDE" \
         > "$LOG_FILE" 2>&1 &
 

@@ -8,7 +8,7 @@ description: Canonical thesis experiments using the complete pooled dataset.
 # agent (13.87% in the frozen snapshot vs the cell's own 328.69% rescale). Flip
 # back to `true` once the H1 table content is finalized and any re-run's export
 # is expected to match it. Export manually in the meantime with:
-#   uv run python scripts/export_eval_to_thesis.py --scenario <scenario>
+#   uv run python scripts/export_eval_to_thesis.py <scenario>
 export_to_thesis: false
 
 hypotheses:

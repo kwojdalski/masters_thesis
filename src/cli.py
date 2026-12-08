@@ -5,7 +5,9 @@ Refactored command-line interface using command classes.
 
 import os
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -16,6 +18,14 @@ from rich.text import Text
 # Command classes and `trading_rl` are imported lazily inside each callback, so
 # a lightweight subcommand (dashboard, checkpoints, scenarios, ...) does not load
 # the training/evaluation stack (torch, torchrl, the statistical-test registry).
+from cli.legacy import (
+    OVERRIDE,
+    POSITIONAL,
+    SCENARIO,
+    RenamedGroup,
+    renamed,
+    warn_deprecated,
+)
 from logger import setup_logging as _setup_root_logging
 
 # Ensure matplotlib can cache fonts to a writable directory
@@ -30,12 +40,95 @@ else:
 app = typer.Typer(
     help="CLI tools for trading data science project",
     add_completion=True,
+    cls=RenamedGroup,
 )
-data_app = typer.Typer(help="Data generation utilities")
-app.add_typer(data_app, name="data")
 
-validate_app = typer.Typer(help="Validation utilities")
-app.add_typer(validate_app, name="validate")
+
+def _group(name: str, help_text: str) -> typer.Typer:
+    group = typer.Typer(help=help_text, no_args_is_help=True)
+    app.add_typer(group, name=name)
+    return group
+
+
+# Commands are a singular noun followed by a verb.
+data_app = _group("data", "Generate, prepare, check and preview data")
+config_app = _group("config", "List and check configuration files")
+guardrail_app = _group("guardrail", "Check training parameters before a run")
+scenario_app = _group("scenario", "List and remove scenarios")
+feature_app = _group("feature", "Score and select features")
+run_app = _group("run", "Inspect live training runs")
+checkpoint_app = _group("checkpoint", "List and remove checkpoints")
+experiment_app = _group("experiment", "List, remove and prune MLflow experiments")
+artifact_app = _group("artifact", "List and remove MLflow artifacts")
+result_app = _group("result", "Collect evaluation results")
+
+# -s was the scenario everywhere except in evaluate, where it is the split.
+_SCENARIO = {**SCENARIO, "-s": POSITIONAL}
+_REMOVE = {"--delete": POSITIONAL, "--delete-all": "--all", "--force": "--yes"}
+
+PatternArgument = Annotated[
+    str | None,
+    typer.Argument(metavar="[PATTERN]", help="Regex selecting what to remove"),
+]
+AllOption = Annotated[
+    bool, typer.Option("--all", help="Select everything instead of a PATTERN")
+]
+YesOption = Annotated[
+    bool, typer.Option("--yes", "-y", help="Do not ask for confirmation")
+]
+DryRunOption = Annotated[
+    bool, typer.Option("--dry-run", help="Show what would be removed")
+]
+TrackingUriOption = Annotated[
+    str | None,
+    typer.Option(
+        "--tracking-uri",
+        help="MLflow tracking URI (default sqlite:///mlflow.db)",
+        show_default=False,
+    ),
+]
+LogDirOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--log-dir",
+        help="Root directory to scan for checkpoints "
+        "(default: EXPERIMENT_OUTPUT_DIR, where runs are written)",
+    ),
+]
+ScenarioArgument = Annotated[
+    str | None,
+    typer.Argument(
+        metavar="SCENARIO",
+        help="Scenario name under src/configs/scenarios, or a path to a config",
+        show_default=False,
+    ),
+]
+OverrideOption = Annotated[
+    list[str] | None,
+    typer.Option("--config-override", help="OmegaConf override key=value (repeatable)"),
+]
+
+
+def _require_selection(pattern: str | None, everything: bool) -> None:
+    """Removing needs exactly one of PATTERN and --all."""
+    if bool(pattern) == everything:
+        raise typer.BadParameter("Give either a PATTERN or --all.")
+
+
+def _find_scenario(scenario: str) -> Path:
+    """Return the config a scenario name or path refers to."""
+    root = Path("src/configs/scenarios")
+    candidates = [Path(scenario), root / scenario, root / f"{scenario}.yaml"]
+    found = next((path for path in candidates if path.exists()), None)
+    if found is None:
+        raise typer.BadParameter(f"Scenario '{scenario}' not found.")
+    return found
+
+
+def _require_scenario(scenario: str | None) -> str:
+    if not scenario:
+        raise typer.BadParameter("Give a SCENARIO.")
+    return scenario
 
 
 class _HHMMSSElapsedColumn(ProgressColumn):
@@ -93,55 +186,50 @@ def main(
 console = Console()
 
 
-@app.command(name="checkpoints")
-def checkpoints(
-    log_dir: Path | None = typer.Option(  # noqa: B008
-        None,
-        "--log-dir",
-        help="Root directory to scan for checkpoints "
-        "(default: EXPERIMENT_OUTPUT_DIR, where runs are written)",
-    ),
-    delete: str | None = typer.Option(
-        None, "--delete", help="Delete checkpoints matching regex"
-    ),
-    delete_all: bool = typer.Option(
-        False, "--delete-all", help="Delete all checkpoints"
-    ),
-    force: bool = typer.Option(False, "--force", help="Delete without confirmation"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be deleted"),
-):
-    """List checkpoints grouped by experiment with size, mtime, and step."""
+def _checkpoints(log_dir: Path | None, **options) -> None:
     from cli.commands import CheckpointsCommand, CheckpointsParams
 
     if log_dir is None:
         # Read here rather than copied to module level: a copy kept pointing at
-        # logs/ after #821 moved runs, so --delete-all targeted the old ones.
+        # logs/ after #821 moved runs, so removing everything hit the old ones.
         from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
         log_dir = EXPERIMENT_OUTPUT_DIR
+    CheckpointsCommand(console).execute(CheckpointsParams(log_dir=log_dir, **options))
 
-    CheckpointsCommand(console).execute(
-        CheckpointsParams(
-            log_dir=log_dir,
-            delete=delete,
-            delete_all=delete_all,
-            force=force,
-            dry_run=dry_run,
-        )
+
+@checkpoint_app.command("list")
+def checkpoint_list(log_dir: LogDirOption = None):
+    """List checkpoints grouped by experiment with size, mtime, and step."""
+    _checkpoints(log_dir)
+
+
+@checkpoint_app.command("remove", cls=renamed(_REMOVE))
+def checkpoint_remove(
+    pattern: PatternArgument = None,
+    everything: AllOption = False,
+    log_dir: LogDirOption = None,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
+):
+    """Delete checkpoints whose file name matches PATTERN."""
+    _require_selection(pattern, everything)
+    _checkpoints(
+        log_dir, delete=pattern, delete_all=everything, force=yes, dry_run=dry_run
     )
 
 
-@app.command(name="ps")
-def ps():
-    """List live trainer processes started with -o training.ipc_enabled=true."""
+@run_app.command("list")
+def run_list():
+    """List live trainer processes started with training.ipc_enabled=true."""
     from cli.commands import PsCommand, PsParams
 
     PsCommand(console).execute(PsParams())
 
 
-@app.command(name="attach")
-def attach(
-    run_id: str = typer.Argument(..., help="run_id from `ps` (prefix accepted)"),
+@run_app.command("status")
+def run_status(
+    run_id: str = typer.Argument(..., help="run_id from `run list` (prefix accepted)"),
     watch: bool = typer.Option(
         False, "--watch", help="Live-refresh instead of printing once"
     ),
@@ -160,50 +248,156 @@ def attach(
     )
 
 
-@data_app.command(name="generate")
-def generate_data(
-    scenario: str | None = typer.Option(
-        None,
-        "--scenario",
-        "-s",
-        help="Scenario config name (e.g., 'sine_wave') or path to YAML file defining defaults",
+_GENERATE = {
+    "--scenario": POSITIONAL,
+    "-s": POSITIONAL,
+    "--sine-wave": ("--kind", "sine-wave"),
+    "--upward-drift": ("--kind", "upward-drift"),
+    "--samples-per_period": "--samples-per-period",
+}
+
+InputOption = Annotated[
+    Path | None,
+    typer.Option("--input", help="Source parquet file", show_default=False),
+]
+OutputOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--output",
+        "-o",
+        help="File (*.parquet) or directory to write to",
         show_default=False,
     ),
-    source_dir: str | None = typer.Option(
-        None,
-        "--source-dir",
-        help="Source directory containing parquet files",
-        show_default=False,
-    ),
-    output_dir: str | None = typer.Option(
-        None,
-        "--output-dir",
-        help="Output directory for synthetic data",
-        show_default=False,
-    ),
-    list_files: bool = typer.Option(
-        False, "--list", help="List available source files"
-    ),
-    source_file: str | None = typer.Option(
-        None, "--source-file", help="Source parquet file name"
-    ),
-    output_file: str | None = typer.Option(
-        None, "--output-file", help="Output file name"
-    ),
+]
+
+
+def _old_path_option(name: str, use: str):
+    """An option replaced by --input or --output, which take a whole path."""
+    return typer.Option(None, name, hidden=True, help=f"Deprecated, use {use}")
+
+
+def _split_file(path: Path | None) -> tuple[str | None, str | None]:
+    """Return (directory, file name); a path without a suffix is a directory."""
+    if path is None:
+        return None, None
+    if path.suffix:
+        return str(path.parent), path.name
+    return str(path), None
+
+
+def _data_locations(
+    input_path: Path | None,
+    output_path: Path | None,
+    source_dir: str | None,
+    source_file: str | None,
+    output_dir: str | None,
+    output_file: str | None,
+) -> dict[str, str | None]:
+    """Combine --input and --output with the options they replaced."""
+    old = {
+        "--source-dir": source_dir,
+        "--source-file": source_file,
+        "--output-dir": output_dir,
+        "--output-file": output_file,
+    }
+    for name, value in old.items():
+        if value is None:
+            continue
+        new = "--input" if name.startswith("--source") else "--output"
+        if (input_path if new == "--input" else output_path) is not None:
+            raise typer.BadParameter(f"Use {new} instead of {name}, not both.")
+        warn_deprecated(name, new)
+    input_dir, input_file = _split_file(input_path)
+    new_output_dir, new_output_file = _split_file(output_path)
+    return {
+        "source_dir": input_dir or source_dir,
+        "source_file": input_file or source_file,
+        "output_dir": new_output_dir or output_dir,
+        "output_file": new_output_file or output_file,
+    }
+
+
+def _generate(params, sine_wave=None, upward_drift=None) -> None:
+    from cli.commands import DataGeneratorCommand, SineWaveParams, UpwardDriftParams
+
+    DataGeneratorCommand(console).execute(
+        params,
+        sine_wave or SineWaveParams(),
+        upward_drift or UpwardDriftParams(),
+        params.start_date,
+    )
+
+
+@data_app.command("list", cls=renamed({"--list": (), "--source-dir": "--input"}))
+def data_list(
+    input_dir: Annotated[
+        Path | None,
+        typer.Option("--input", help="Directory to list", show_default=False),
+    ] = None,
+):
+    """List the parquet files that `data generate` can sample from."""
+    from cli.commands import DataGenerationParams
+
+    _generate(
+        DataGenerationParams(
+            source_dir=str(input_dir) if input_dir else None, list_files=True
+        )
+    )
+
+
+@data_app.command("copy", cls=renamed({"--copy": ()}))
+def data_copy(
+    input_path: InputOption = None,
+    output_path: OutputOption = None,
+    source_dir: str | None = _old_path_option("--source-dir", "--input"),
+    source_file: str | None = _old_path_option("--source-file", "--input"),
+    output_dir: str | None = _old_path_option("--output-dir", "--output"),
+    output_file: str | None = _old_path_option("--output-file", "--output"),
+):
+    """Copy a parquet file without changing it."""
+    from cli.commands import DataGenerationParams
+
+    locations = _data_locations(
+        input_path, output_path, source_dir, source_file, output_dir, output_file
+    )
+    _generate(DataGenerationParams(copy=True, **locations))
+
+
+class SyntheticKind(StrEnum):
+    """Patterns that can be generated without a config file."""
+
+    SINE_WAVE = "sine-wave"
+    UPWARD_DRIFT = "upward-drift"
+
+
+@data_app.command("generate", cls=renamed(_GENERATE))
+def data_generate(
+    scenario: Annotated[
+        str | None,
+        typer.Argument(
+            metavar="[SCENARIO]",
+            help="Scenario or generator config (name or path) defining defaults",
+            show_default=False,
+        ),
+    ] = None,
+    kind: Annotated[
+        SyntheticKind | None,
+        typer.Option("--kind", help="Pattern to generate", show_default=False),
+    ] = None,
+    input_path: InputOption = None,
+    output_path: OutputOption = None,
+    source_dir: str | None = _old_path_option("--source-dir", "--input"),
+    source_file: str | None = _old_path_option("--source-file", "--input"),
+    output_dir: str | None = _old_path_option("--output-dir", "--output"),
+    output_file: str | None = _old_path_option("--output-file", "--output"),
     start_date: str | None = typer.Option(
-        None, "--start-date", help="Start date for filtering (YYYY-MM-DD)"
+        None, "--start-date", help="First day to keep (YYYY-MM-DD)"
     ),
     end_date: str | None = typer.Option(
-        None, "--end-date", help="End date for filtering (YYYY-MM-DD)"
+        None, "--end-date", help="Last day to keep, included (YYYY-MM-DD)"
     ),
     sample_size: int | None = typer.Option(
         None, "--sample-size", help="Number of rows to sample randomly"
-    ),
-    copy: bool = typer.Option(
-        False, "--copy", help="Copy source file without modifications"
-    ),
-    sine_wave: bool = typer.Option(
-        False, "--sine-wave", help="Generate sine wave pattern with trend"
     ),
     n_periods: int | None = typer.Option(
         None, "--n-periods", help="Number of sine wave periods", show_default=False
@@ -211,7 +405,6 @@ def generate_data(
     samples_per_period: int | None = typer.Option(
         None,
         "--samples-per-period",
-        "--samples-per_period",
         help="Samples per sine wave period",
         show_default=False,
     ),
@@ -226,9 +419,6 @@ def generate_data(
     ),
     volatility: float | None = typer.Option(
         None, "--volatility", help="Random noise factor", show_default=False
-    ),
-    upward_drift: bool = typer.Option(
-        False, "--upward-drift", help="Generate upward drift pattern"
     ),
     drift_samples: int | None = typer.Option(
         None,
@@ -253,29 +443,21 @@ def generate_data(
     ),
 ):
     """Generate synthetic price data from existing parquet files."""
-    from cli.commands import (
-        DataGenerationParams,
-        DataGeneratorCommand,
-        SineWaveParams,
-        UpwardDriftParams,
-    )
+    from cli.commands import DataGenerationParams, SineWaveParams, UpwardDriftParams
 
     # Create parameter objects
     params = DataGenerationParams(
         scenario=scenario,
-        source_dir=source_dir,
-        output_dir=output_dir,
-        source_file=source_file,
-        output_file=output_file,
+        **_data_locations(
+            input_path, output_path, source_dir, source_file, output_dir, output_file
+        ),
         start_date=start_date,
         end_date=end_date,
         sample_size=sample_size,
-        copy=copy,
-        list_files=list_files,
     )
 
     sine_wave_params = SineWaveParams(
-        enabled=sine_wave,
+        enabled=kind == SyntheticKind.SINE_WAVE,
         n_periods=n_periods,
         samples_per_period=samples_per_period,
         base_price=base_price,
@@ -285,39 +467,28 @@ def generate_data(
     )
 
     upward_drift_params = UpwardDriftParams(
-        enabled=upward_drift,
+        enabled=kind == SyntheticKind.UPWARD_DRIFT,
         drift_samples=drift_samples,
         drift_rate=drift_rate,
         drift_volatility=drift_volatility,
         drift_floor=drift_floor,
     )
 
-    # Execute command
-    DataGeneratorCommand(console).execute(
-        params, sine_wave_params, upward_drift_params, start_date
-    )
+    _generate(params, sine_wave_params, upward_drift_params)
 
 
-@app.command()
+@app.command(cls=renamed(SCENARIO, OVERRIDE, {"-n": "--name"}))
 def train(
+    config_file: ScenarioArgument = None,
     trials: int = typer.Option(
         1, "--trials", "-t", help="Number of trials to run (1 = single run)"
     ),
     experiment_name: str | None = typer.Option(
         None,
         "--name",
-        "-n",
         help="MLflow experiment name (defaults to config's experiment_name)",
     ),
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to custom config file"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        "-o",
-        help="OmegaConf override in dotlist format (repeatable)",
-    ),
+    config_override: OverrideOption = None,
     clear_cache: bool = typer.Option(
         False,
         "--clear-cache",
@@ -336,15 +507,16 @@ def train(
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
-        help="Additional steps to train when resuming (requires --checkpoint)",
+        help="Additional steps to train when resuming (requires --from-checkpoint)",
     ),
     verbose: bool = typer.Option(
-        False, "--verbose", "-v", help="Enable verbose logging"
+        False, "--verbose", "-v", hidden=True, help="Use the global option instead"
     ),
     log_regex: str | None = typer.Option(
         None,
         "--log-regex",
-        help="Only show log lines that match this regex",
+        hidden=True,
+        help="Use the global option instead",
     ),
     interactive: bool = typer.Option(
         False, "--interactive", "-i", help="Ask setup questions before training starts"
@@ -361,30 +533,30 @@ def train(
         python src/cli.py train
 
         # With custom config (full path or group/name shorthand)
-        python src/cli.py train --config src/configs/scenarios/sine_wave/ppo_no_trend.yaml
-        python src/cli.py train --config sine_wave/ppo_no_trend
+        python src/cli.py train src/configs/scenarios/sine_wave/ppo_no_trend.yaml
+        python src/cli.py train sine_wave/ppo_no_trend
 
         # Override config parameters
-        python src/cli.py train -c sine_wave/ppo_no_trend -o training.max_steps=10000
+        python src/cli.py train sine_wave/ppo_no_trend --config-override training.max_steps=10000
 
         # Custom experiment name
-        python src/cli.py train -c sine_wave/ppo_no_trend --name my_experiment
+        python src/cli.py train sine_wave/ppo_no_trend --name my_experiment
 
         # Multiple trials
-        python src/cli.py train -c sine_wave/ppo_no_trend --trials 5
+        python src/cli.py train sine_wave/ppo_no_trend --trials 5
 
         # Resume from last checkpoint
-        python src/cli.py train -c sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000
+        python src/cli.py train sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000
 
         # Resume from specific checkpoint
         python src/cli.py train --from-checkpoint logs/my_exp/my_exp_checkpoint_step_1000.pt --additional-steps 10000
 
         # Verbose logging
-        python src/cli.py train --from-last-checkpoint --additional-steps 5000 --verbose
+        python src/cli.py --verbose train sine_wave/ppo_no_trend
 
         # Interactive setup (guided prompts)
         python src/cli.py train --interactive
-        python src/cli.py train -c sine_wave/ppo_no_trend --interactive
+        python src/cli.py train sine_wave/ppo_no_trend --interactive
     """
 
     if verbose or log_regex:
@@ -400,7 +572,7 @@ def train(
         params = ExperimentParams(
             experiment_name=experiment_name,
             n_trials=trials,
-            config_file=config_file,
+            config_file=Path(config_file) if config_file else None,
             clear_cache=clear_cache,
             config_overrides=config_override,
         )
@@ -416,7 +588,7 @@ def train(
         console.print("[green]Caches cleared.[/green]")
 
     params = TrainingParams(
-        config_file=config_file,
+        config_file=Path(config_file) if config_file else None,
         config_overrides=config_override,
         experiment_name=experiment_name,
         from_checkpoint=from_checkpoint,
@@ -428,14 +600,13 @@ def train(
     TrainingCommand(console).execute(params)
 
 
-@app.command()
+@app.command(
+    cls=renamed(
+        SCENARIO, OVERRIDE, {"--output-dir": "--output", "--data-path": "--input"}
+    )
+)
 def evaluate(
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None,
-        "--config",
-        "-c",
-        help="Path or scenario shorthand for the experiment config YAML",
-    ),
+    config_file: ScenarioArgument = None,
     checkpoint: Path | None = typer.Option(  # noqa: B008
         None,
         "--checkpoint",
@@ -460,15 +631,10 @@ def evaluate(
     ),
     output_dir: Path = typer.Option(  # noqa: B008
         Path("./eval_results"),
-        "--output-dir",
+        "--output",
         help="Directory to write results.json and plot PNGs",
     ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        "-o",
-        help="OmegaConf dotlist override (repeatable)",
-    ),
+    config_override: OverrideOption = None,
     tracking_uri: str = typer.Option(
         "sqlite:///mlflow.db",
         "--tracking-uri",
@@ -477,11 +643,11 @@ def evaluate(
     no_mlflow: bool = typer.Option(
         False,
         "--no-mlflow",
-        help="Skip MLflow logging entirely (results only written to --output-dir)",
+        help="Skip MLflow logging entirely (results only written to --output)",
     ),
     data_path: Path | None = typer.Option(  # noqa: B008
         None,
-        "--data-path",
+        "--input",
         help=(
             "Path to an arbitrary raw parquet file to evaluate on. "
             "When provided, --split is ignored and the feature pipeline from "
@@ -493,7 +659,7 @@ def evaluate(
         "--save-rollout",
         help=(
             "Save per-step rollout data (action, simple_return, cumulative_log_return) "
-            "to <output-dir>/<split>_rollout.csv for offline plotting or analysis."
+            "to <output>/<split>_rollout.csv for offline plotting or analysis."
         ),
     ),
     save_trades: bool = typer.Option(
@@ -501,7 +667,7 @@ def evaluate(
         "--save-trades",
         help=(
             "Export the broker trade log (one row per trade) to "
-            "<output-dir>/<split>_trades.csv. Useful for debugging execution quality."
+            "<output>/<split>_trades.csv. Useful for debugging execution quality."
         ),
     ),
     per_symbol: bool = typer.Option(
@@ -509,7 +675,7 @@ def evaluate(
         "--per-symbol",
         help=(
             "For multi-symbol scenarios: evaluate each symbol independently and write "
-            "artifacts to <output-dir>/per_symbol/<SYMBOL>/. "
+            "artifacts to <output>/per_symbol/<SYMBOL>/. "
             "Without this flag, val/test evaluation is skipped for multi-symbol configs."
         ),
     ),
@@ -520,45 +686,45 @@ def evaluate(
     environment, then loads the actor from a checkpoint (auto-discovered
     from the config's log directory when --checkpoint is omitted).
 
-    Results are written to --output-dir as results.json + plot PNGs and are
+    Results are written to --output as results.json + plot PNGs and are
     also logged to MLflow under the same experiment as the training run.
     Use --no-mlflow to skip MLflow logging.
 
     Examples:
         # Evaluate the latest checkpoint on val and test splits (default)
-        python src/cli.py evaluate --config sine_wave/ppo_no_trend
+        python src/cli.py evaluate sine_wave/ppo_no_trend
 
         # Evaluate only one split
-        python src/cli.py evaluate -c sine_wave/ppo_no_trend --split test
+        python src/cli.py evaluate sine_wave/ppo_no_trend --split test
 
         # Only compute metrics and plots, skip benchmarks and stats
-        python src/cli.py evaluate -c sine_wave/ppo_no_trend --only metrics --only plots
+        python src/cli.py evaluate sine_wave/ppo_no_trend --only metrics --only plots
 
         # Use a specific checkpoint
-        python src/cli.py evaluate -c sine_wave/ppo_no_trend \\
+        python src/cli.py evaluate sine_wave/ppo_no_trend \\
             --checkpoint logs/my_exp/my_exp_checkpoint_step_5000.pt
 
         # Skip MLflow, write results locally only
-        python src/cli.py evaluate -c sine_wave/ppo_no_trend --no-mlflow
+        python src/cli.py evaluate sine_wave/ppo_no_trend --no-mlflow
 
         # Use a remote MLflow server
-        python src/cli.py evaluate -c sine_wave/ppo_no_trend \\
+        python src/cli.py evaluate sine_wave/ppo_no_trend \\
             --tracking-uri http://localhost:5000
 
         # Evaluate on an arbitrary parquet file (feature pipeline applied automatically)
-        python src/cli.py evaluate -c pooled/td3_hft_lob_state_space_pooled_streaming_selected \\
+        python src/cli.py evaluate pooled/td3_hft_lob_state_space_pooled_streaming_selected \\
             --checkpoint logs/my_exp/checkpoint.pt \\
-            --data-path data/raw/stocks/daily/AAPL/AAPL_2026-03-10_raw_mbp-10_us_hours.parquet \\
+            --input data/raw/stocks/daily/AAPL/AAPL_2026-03-10_raw_mbp-10_us_hours.parquet \\
             --no-mlflow
 
         # Evaluate each symbol independently (results in eval_results/per_symbol/<SYMBOL>/)
-        python src/cli.py evaluate -c pooled/td3_hft_lob_state_space_pooled_streaming_selected \\
+        python src/cli.py evaluate pooled/td3_hft_lob_state_space_pooled_streaming_selected \\
             --per-symbol --split test --no-mlflow
     """
     from cli.commands import EvaluateCommand, EvaluateParams
 
     params = EvaluateParams(
-        config_file=config_file,
+        config_file=Path(_require_scenario(config_file)),
         checkpoint=checkpoint,
         split=split,
         only=only or None,
@@ -574,8 +740,8 @@ def evaluate(
     EvaluateCommand(console).execute(params)
 
 
-@app.command(name="collect-results")
-def collect_results(
+@result_app.command("collect", cls=renamed({"--output-dir": "--output"}))
+def result_collect(
     algorithms: list[str] = typer.Option(  # noqa: B008
         ...,
         "--algorithm",
@@ -590,7 +756,7 @@ def collect_results(
     ),
     output_dir: Path = typer.Option(  # noqa: B008
         Path("masters_thesis_results"),
-        "--output-dir",
+        "--output",
         "-o",
         help="Destination directory for aggregated thesis results",
     ),
@@ -602,7 +768,7 @@ def collect_results(
 
     Example:
 
-        python src/cli.py collect-results \\
+        python src/cli.py result collect \\
             -a TD3 -d ./eval_results/td3 \\
             -a DDPG -d ./eval_results/ddpg \\
             -a PPO -d ./eval_results/ppo \\
@@ -619,20 +785,10 @@ def collect_results(
     CollectResultsCommand(console).execute(params)
 
 
-@app.command(name="prepare-data")
-def prepare_data(
-    scenario: str | None = typer.Option(
-        None,
-        "--scenario",
-        "-s",
-        help="Scenario name or path under src/configs/scenarios",
-    ),
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to experiment config YAML"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None, "--config-override", "-o", help="OmegaConf dotlist override (repeatable)"
-    ),
+@data_app.command("prepare", cls=renamed(_SCENARIO, OVERRIDE))
+def data_prepare(
+    scenario: ScenarioArgument = None,
+    config_override: OverrideOption = None,
 ):
     """Materialise features and populate the data cache without training.
 
@@ -648,22 +804,7 @@ def prepare_data(
     _log = _get_logger(__name__)
     console = Console()
 
-    if scenario and config_file:
-        raise typer.BadParameter("Cannot specify both --config and --scenario.")
-    if not scenario and not config_file:
-        raise typer.BadParameter("Provide --scenario or --config.")
-
-    if scenario:
-        search = [
-            Path(scenario),
-            Path("src/configs/scenarios") / scenario,
-            Path("src/configs/scenarios") / f"{scenario}.yaml",
-        ]
-        config_path = next((p for p in search if p.exists()), None)
-        if config_path is None:
-            raise typer.BadParameter(f"Scenario '{scenario}' not found.")
-    else:
-        config_path = config_file
+    config_path = _find_scenario(_require_scenario(scenario))
 
     from rich.progress import (
         BarColumn,
@@ -704,26 +845,12 @@ def prepare_data(
     )
 
 
-peek_app = typer.Typer(help="Peek utilities: dataset summaries and config listings")
-app.add_typer(peek_app, name="peek")
-
-
-@peek_app.command(name="dataset")
-def peek_dataset(
-    scenario: str | None = typer.Option(
-        None,
-        "--scenario",
-        "-s",
-        help="Scenario name or path under src/configs/scenarios",
-    ),
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to experiment config YAML"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None, "--config-override", "-o", help="OmegaConf dotlist override (repeatable)"
-    ),
+@data_app.command("preview", cls=renamed(_SCENARIO, OVERRIDE, {"--top": "--limit"}))
+def data_preview(
+    scenario: ScenarioArgument = None,
+    config_override: OverrideOption = None,
     n_features: int = typer.Option(
-        20, "--top", "-n", help="Max feature rows to show in stats table"
+        20, "--limit", "-n", help="Max feature rows to show in stats table"
     ),
     skip_rows: int = typer.Option(
         0,
@@ -741,15 +868,14 @@ def peek_dataset(
 ):
     """Show a summary of the prepared dataset for a scenario.
 
-    Loads from cache when available (instant after prepare-data).  Displays
+    Loads from cache when available (instant after `data prepare`).  Displays
     split sizes, date ranges, per-feature statistics, and memmap file inventory.
     """
     from cli.commands import PeekCommand, PeekParams
 
     PeekCommand(console).execute(
         PeekParams(
-            scenario=scenario,
-            config_file=config_file,
+            scenario=_require_scenario(scenario),
             config_override=config_override,
             n_features=n_features,
             skip_rows=skip_rows,
@@ -759,14 +885,14 @@ def peek_dataset(
     )
 
 
-@peek_app.command(name="configs")
-def peek_configs(
-    n: int = typer.Option(20, "--top", "-n", help="Number of configs to show"),
+@config_app.command("list", cls=renamed({"--top": "--limit", "-f": "--filter"}))
+def config_list(
+    n: int = typer.Option(20, "--limit", "-n", help="Number of configs to show"),
     search_dir: Path | None = typer.Option(  # noqa: B008
         None, "--dir", "-d", help="Directory to search (default: src/configs)"
     ),
     pattern: str | None = typer.Option(
-        None, "--filter", "-f", help="Filter by substring in path"
+        None, "--filter", help="Filter by substring in path"
     ),
 ) -> None:
     """List config YAML files sorted by most recently modified.
@@ -822,72 +948,62 @@ def peek_configs(
     console.print(tbl)
 
 
-@validate_app.command(name="config")
-def validate_config(
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to config file"
-    ),
-    scenario: str | None = typer.Option(
-        None, "--scenario", "-s", help="Scenario name or path to scenario file"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        "-o",
-        help="OmegaConf override in dotlist format (repeatable)",
-    ),
+@config_app.command("check", cls=renamed(_SCENARIO, OVERRIDE))
+def config_check(
+    scenario: ScenarioArgument = None,
+    config_override: OverrideOption = None,
 ):
     """Validate experiment config, data dependencies, and feature wiring."""
     from cli.commands import ValidationCommand, ValidationParams
 
     ValidationCommand(console).execute(
-        ValidationParams(
-            config_file=config_file,
-            scenario=scenario,
-            config_overrides=config_override,
-        )
+        ValidationParams(scenario=scenario, config_overrides=config_override)
     )
 
 
-@validate_app.command(name="data")
-def validate_data(
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to config file"
-    ),
-    scenario: str | None = typer.Option(
-        None, "--scenario", "-s", help="Scenario name or path to scenario file"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        "-o",
-        help="OmegaConf override in dotlist format (repeatable)",
-    ),
-    no_nan: bool = typer.Option(False, "--no-nan", help="Skip NaN check"),
-    no_inf: bool = typer.Option(False, "--no-inf", help="Skip inf check"),
+_DATA_CHECK = {
+    "--no-nan": "--no-nan-check",
+    "--no-inf": "--no-inf-check",
+    "--no-duplicates": "--no-duplicate-check",
+    "--no-zero-variance": "--no-zero-variance-check",
+    "--no-lob-deltas": "--no-lob-delta-check",
+    "--no-temporal-order": "--no-temporal-order-check",
+    "--no-overlap": "--no-overlap-check",
+    "--no-sizes": "--no-size-check",
+    "--verbose": "--details",
+    "-v": "--details",
+}
+
+
+@data_app.command("check", cls=renamed(_SCENARIO, OVERRIDE, _DATA_CHECK))
+def data_check(
+    scenario: ScenarioArgument = None,
+    config_override: OverrideOption = None,
+    no_nan: bool = typer.Option(False, "--no-nan-check", help="Skip NaN check"),
+    no_inf: bool = typer.Option(False, "--no-inf-check", help="Skip inf check"),
     no_duplicates: bool = typer.Option(
-        False, "--no-duplicates", help="Skip duplicate index check"
+        False, "--no-duplicate-check", help="Skip duplicate index check"
     ),
     no_zero_variance: bool = typer.Option(
-        False, "--no-zero-variance", help="Skip zero-variance feature check"
+        False, "--no-zero-variance-check", help="Skip zero-variance feature check"
     ),
     no_lob_deltas: bool = typer.Option(
-        False, "--no-lob-deltas", help="Skip LOB delta check"
+        False, "--no-lob-delta-check", help="Skip LOB delta check"
     ),
     no_temporal_order: bool = typer.Option(
-        False, "--no-temporal-order", help="Skip temporal ordering check"
+        False, "--no-temporal-order-check", help="Skip temporal ordering check"
     ),
     no_overlap: bool = typer.Option(
-        False, "--no-overlap", help="Skip index overlap / data-leakage check"
+        False, "--no-overlap-check", help="Skip index overlap / data-leakage check"
     ),
     no_sizes: bool = typer.Option(
-        False, "--no-sizes", help="Skip split-size vs config check"
+        False, "--no-size-check", help="Skip split-size vs config check"
     ),
     lob_levels: int = typer.Option(
         5, "--lob-levels", help="Number of LOB levels to check for deltas"
     ),
-    verbose: bool = typer.Option(
-        False, "--verbose", "-v", help="Show description for each check"
+    details: bool = typer.Option(
+        False, "--details", help="Show description for each check"
     ),
     transpose: bool = typer.Option(
         False,
@@ -901,8 +1017,7 @@ def validate_data(
 
     ValidateDataCommand(console).execute(
         ValidateDataParams(
-            scenario=scenario,
-            config_file=config_file,
+            scenario=_require_scenario(scenario),
             config_override=config_override,
             check_nan=not no_nan,
             check_inf=not no_inf,
@@ -913,26 +1028,16 @@ def validate_data(
             check_overlap=not no_overlap,
             check_sizes=not no_sizes,
             lob_levels=lob_levels,
-            verbose=verbose,
+            verbose=details,
             transpose=transpose,
         )
     )
 
 
-@validate_app.command(name="guardrails")
-def validate_guardrails(
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None, "--config", "-c", help="Path to config file"
-    ),
-    scenario: str | None = typer.Option(
-        None, "--scenario", "-s", help="Scenario name or path to scenario file"
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        "-o",
-        help="OmegaConf override in dotlist format (repeatable)",
-    ),
+@guardrail_app.command("check", cls=renamed(_SCENARIO, OVERRIDE))
+def guardrail_check(
+    scenario: ScenarioArgument = None,
+    config_override: OverrideOption = None,
     all_scenarios: bool = typer.Option(
         False,
         "--all",
@@ -1036,30 +1141,9 @@ def validate_guardrails(
             raise typer.Exit(code=1)
         return
 
-    if scenario and config_file:
-        raise typer.BadParameter("Cannot specify both --config and --scenario.")
-    if not scenario and not config_file:
-        raise typer.BadParameter("Provide --scenario, --config, or --all.")
-
-    input_path = scenario if scenario else str(config_file)
-
-    path = Path(input_path)
-    if not path.exists():
-        candidate = Path("src/configs/scenarios") / input_path
-        if candidate.exists():
-            path = candidate
-
-    if not path.exists():
-        search = [
-            Path(input_path),
-            Path("src/configs/scenarios") / input_path,
-            Path("src/configs/scenarios") / f"{input_path}.yaml",
-        ]
-        config_path = next((p for p in search if p.exists()), None)
-        if config_path is None:
-            raise typer.BadParameter(f"Config '{input_path}' not found.")
-    else:
-        config_path = path
+    if not scenario:
+        raise typer.BadParameter("Give a SCENARIO or --all.")
+    config_path = _find_scenario(scenario)
 
     fatals, warns, scenario_name = _check_one(config_path)
 
@@ -1073,43 +1157,31 @@ def validate_guardrails(
         raise typer.Exit(code=1)
 
 
-@app.command(name="feature-research")
-def feature_research(
-    config_file: Path | None = typer.Option(  # noqa: B008
-        None,
-        "--config",
-        help="Path to feature research config YAML",
-        show_default=False,
-    ),
-    experiment_config_file: Path | None = typer.Option(  # noqa: B008
-        None,
-        "--experiment-config",
-        help="Path to experiment scenario YAML to derive research settings from",
-        show_default=False,
-    ),
-    scenario: str | None = typer.Option(
-        None,
-        "--scenario",
-        help="Scenario config name or path under src/configs/scenarios",
-        show_default=False,
-    ),
-    config_override: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--config-override",
-        help="OmegaConf override in dotlist format (repeatable)",
-        show_default=False,
-    ),
+@feature_app.command(
+    "select", cls=renamed({"--scenario": POSITIONAL, "--experiment-config": POSITIONAL})
+)
+def feature_select(
+    scenario: ScenarioArgument = None,
+    config_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            help="Feature research config YAML, instead of a SCENARIO",
+            show_default=False,
+        ),
+    ] = None,
+    config_override: OverrideOption = None,
 ):
-    """Run offline feature scoring and shortlist generation."""
+    """Score features offline and select a shortlist."""
     from cli.commands import FeatureResearchCommand, FeatureResearchParams
 
-    params = FeatureResearchParams(
-        config_file=config_file,
-        experiment_config_file=experiment_config_file,
-        scenario=scenario,
-        config_overrides=config_override,
+    FeatureResearchCommand(console).execute(
+        FeatureResearchParams(
+            config_file=config_file,
+            scenario=scenario,
+            config_overrides=config_override,
+        )
     )
-    FeatureResearchCommand(console).execute(params)
 
 
 @app.command()
@@ -1132,113 +1204,149 @@ def dashboard(
     )
 
 
-@app.command(name="experiments")
-def experiments(
-    tracking_uri: str | None = typer.Option(
-        None,
-        "--tracking-uri",
-        help="MLflow tracking URI (default sqlite:///mlflow.db)",
-        show_default=False,
-    ),
-    delete: str | None = typer.Option(
-        None, "--delete", help="Permanently delete experiments matching regex"
-    ),
-    delete_all: bool = typer.Option(
-        False, "--delete-all", help="Permanently delete all experiments"
-    ),
-    purge: bool = typer.Option(
-        False,
-        "--purge",
-        help=(
-            "Permanently remove soft-deleted experiments from the SQLite DB. "
-            "Combine with --delete <regex> or --delete-all to select targets. "
-            "Requires sqlite:/// tracking URI."
-        ),
-    ),
-    force: bool = typer.Option(False, "--force", help="Skip confirmation prompt"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be deleted"),
-):
-    """List available MLflow experiments or permanently delete them."""
+def _experiments(**options) -> None:
     from cli.commands import ExperimentsCommand, ExperimentsParams
 
-    ExperimentsCommand(console).execute(
-        ExperimentsParams(
-            tracking_uri=tracking_uri,
-            delete=delete,
-            delete_all=delete_all,
-            purge=purge,
-            force=force,
-            dry_run=dry_run,
-        )
+    ExperimentsCommand(console).execute(ExperimentsParams(**options))
+
+
+@experiment_app.command("list")
+def experiment_list(tracking_uri: TrackingUriOption = None):
+    """List MLflow experiments."""
+    _experiments(tracking_uri=tracking_uri)
+
+
+@experiment_app.command("remove", cls=renamed(_REMOVE))
+def experiment_remove(
+    pattern: PatternArgument = None,
+    everything: AllOption = False,
+    tracking_uri: TrackingUriOption = None,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
+):
+    """Permanently delete MLflow experiments whose name matches PATTERN."""
+    _require_selection(pattern, everything)
+    _experiments(
+        tracking_uri=tracking_uri,
+        delete=pattern,
+        delete_all=everything,
+        force=yes,
+        dry_run=dry_run,
     )
 
 
-@app.command(name="scenarios")
-def scenarios(
-    delete: str | None = typer.Option(
-        None, "--delete", help="Delete scenarios matching regex"
-    ),
-    delete_all: bool = typer.Option(False, "--delete-all", help="Delete all scenarios"),
-    force: bool = typer.Option(False, "--force", help="Delete without confirmation"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be deleted"),
+@experiment_app.command(
+    "prune", cls=renamed({**_REMOVE, "--purge": (), "--delete-all": ()})
+)
+def experiment_prune(
+    pattern: PatternArgument = None,
+    tracking_uri: TrackingUriOption = None,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
 ):
-    """List available scenario configurations."""
+    """Erase experiments already deleted in MLflow (all, or those matching PATTERN).
+
+    Requires a sqlite:/// tracking URI.
+    """
+    _experiments(
+        tracking_uri=tracking_uri,
+        delete=pattern,
+        purge=True,
+        force=yes,
+        dry_run=dry_run,
+    )
+
+
+def _scenarios(**options) -> None:
     from cli.commands import ScenariosCommand, ScenariosParams
 
-    ScenariosCommand(console).execute(
-        ScenariosParams(
-            delete=delete,
-            delete_all=delete_all,
-            force=force,
-            dry_run=dry_run,
-        )
+    ScenariosCommand(console).execute(ScenariosParams(**options))
+
+
+@scenario_app.command("list")
+def scenario_list():
+    """List available scenario configurations."""
+    _scenarios()
+
+
+@scenario_app.command("remove", cls=renamed(_REMOVE))
+def scenario_remove(
+    pattern: PatternArgument = None,
+    everything: AllOption = False,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
+):
+    """Delete scenario configurations matching PATTERN."""
+    _require_selection(pattern, everything)
+    _scenarios(delete=pattern, delete_all=everything, force=yes, dry_run=dry_run)
+
+
+ExperimentFilter = Annotated[
+    str | None, typer.Option("--experiment", help="Filter experiments by regex")
+]
+PrefixOption = Annotated[
+    str | None, typer.Option("--prefix", help="Only artifacts under this path prefix")
+]
+RunLimit = Annotated[
+    int, typer.Option("--limit", "-n", help="Maximum runs per experiment")
+]
+
+
+def _artifacts(**options) -> None:
+    from cli.commands import ArtifactsCommand, ArtifactsParams
+
+    ArtifactsCommand(console).execute(ArtifactsParams(**options))
+
+
+@artifact_app.command(
+    "list", cls=renamed({"--run-id": POSITIONAL, "--max-runs": "--limit"})
+)
+def artifact_list(
+    run_id: Annotated[
+        str | None,
+        typer.Argument(metavar="[RUN_ID]", help="Only the artifacts of this run"),
+    ] = None,
+    experiment: ExperimentFilter = None,
+    prefix: PrefixOption = None,
+    tracking_uri: TrackingUriOption = None,
+    limit: RunLimit = 50,
+):
+    """List MLflow artifacts grouped by experiment and run."""
+    _artifacts(
+        run_id=run_id,
+        experiment=experiment,
+        prefix=prefix,
+        tracking_uri=tracking_uri,
+        max_runs=limit,
     )
 
 
-@app.command(name="artifacts")
-def artifacts(
-    tracking_uri: str | None = typer.Option(
-        None,
-        "--tracking-uri",
-        help="MLflow tracking URI (default sqlite:///mlflow.db)",
-        show_default=False,
-    ),
-    experiment: str | None = typer.Option(
-        None, "--experiment", help="Filter experiments by regex"
-    ),
-    run_id: str | None = typer.Option(
-        None, "--run-id", help="List artifacts for a specific run id"
-    ),
-    prefix: str | None = typer.Option(
-        None, "--prefix", help="Only list artifacts under this path prefix"
-    ),
-    delete: str | None = typer.Option(
-        None, "--delete", help="Delete artifacts matching regex"
-    ),
-    delete_all: bool = typer.Option(
-        False, "--delete-all", help="Delete all artifacts for selected runs"
-    ),
-    force: bool = typer.Option(False, "--force", help="Delete without confirmation"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be deleted"),
-    max_runs: int = typer.Option(
-        50, "--max-runs", help="Maximum runs to show per experiment"
-    ),
+@artifact_app.command("remove", cls=renamed(_REMOVE, {"--max-runs": "--limit"}))
+def artifact_remove(
+    pattern: PatternArgument = None,
+    everything: AllOption = False,
+    run_id: Annotated[
+        str | None, typer.Option("--run-id", help="Only the artifacts of this run")
+    ] = None,
+    experiment: ExperimentFilter = None,
+    prefix: PrefixOption = None,
+    tracking_uri: TrackingUriOption = None,
+    limit: RunLimit = 50,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
 ):
-    """List MLflow artifacts grouped by experiment and run."""
-    from cli.commands import ArtifactsCommand, ArtifactsParams
-
-    ArtifactsCommand(console).execute(
-        ArtifactsParams(
-            tracking_uri=tracking_uri,
-            experiment=experiment,
-            run_id=run_id,
-            prefix=prefix,
-            delete=delete,
-            delete_all=delete_all,
-            force=force,
-            dry_run=dry_run,
-            max_runs=max_runs,
-        )
+    """Delete MLflow artifacts whose path matches PATTERN."""
+    _require_selection(pattern, everything)
+    _artifacts(
+        run_id=run_id,
+        experiment=experiment,
+        prefix=prefix,
+        tracking_uri=tracking_uri,
+        max_runs=limit,
+        delete=pattern,
+        delete_all=everything,
+        force=yes,
+        dry_run=dry_run,
     )
 
 

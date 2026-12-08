@@ -53,7 +53,7 @@ def test_prepare_loads_source_and_applies_cli_overrides() -> None:
 
 
 def test_prepare_rejects_conflicting_sources() -> None:
-    with pytest.raises(ValueError, match="both --config and --scenario"):
+    with pytest.raises(ValueError, match="not both"):
         _service().prepare(
             TrainingConfigRequest(config_file=Path("a.yaml"), scenario="demo"),
             load_config=lambda *_args: ExperimentConfig(),
@@ -62,7 +62,7 @@ def test_prepare_rejects_conflicting_sources() -> None:
 
 
 def test_prepare_rejects_overrides_without_source() -> None:
-    with pytest.raises(ValueError, match="requires --config or --scenario"):
+    with pytest.raises(ValueError, match="needs a SCENARIO"):
         _service().prepare(
             TrainingConfigRequest(config_overrides=["training.max_steps=1"]),
             load_config=lambda *_args: ExperimentConfig(),

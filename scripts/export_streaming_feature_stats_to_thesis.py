@@ -2,7 +2,7 @@
 """Recompute the engineered-feature distribution table over the streamed training set.
 
 Chapter 5's feature-statistics table (Appendix, ``@tbl-feature-stats``) previously
-read a ``feature_stats.csv`` produced by ``peek dataset``, which computes the
+read a ``feature_stats.csv`` produced by ``data preview``, which computes the
 statistics from ``dataset.train_df``. For a streaming scenario that frame is a
 small staging frame bounded by ``data.train_size`` (50,000 rows here); the policy
 is actually trained by ``StreamingTradingEnv`` reading the memmap shards under
@@ -20,7 +20,7 @@ note on the table.
 
 Usage:
     uv run python scripts/export_streaming_feature_stats_to_thesis.py \\
-        --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected
 
     git add thesis/qmd/results/pooled_td3_hft_lob_state_space_pooled_streaming_selected/peek/feature_stats.csv
 """
@@ -29,11 +29,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.stats import kurtosis, skew
+
+from cli.legacy import POSITIONAL, rename_options
+
+_RENAMED = {"--scenario": POSITIONAL}
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCHEMA = [
@@ -58,7 +64,8 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "--scenario",
+        "scenario",
+        nargs="?",
         default="pooled/td3_hft_lob_state_space_pooled_streaming_selected",
         metavar="NAME",
         help="Scenario directory under src/configs/scenarios/ (default: %(default)s).",
@@ -76,7 +83,7 @@ def _parse_args() -> argparse.Namespace:
         default=_REPO_ROOT / "thesis" / "qmd" / "results",
         metavar="DIR",
     )
-    return p.parse_args()
+    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def _load_scenario(scenario: str) -> tuple[Path, list[str]]:
@@ -118,9 +125,7 @@ def main() -> int:
     feat_cols = [c for c in columns if c.startswith("feature_hft_")]
     col_idx = {c: columns.index(c) for c in feat_cols}
 
-    mmaps = [
-        np.load(memmap_dir / f"{i}_train_data.npy", mmap_mode="r") for i in ids
-    ]
+    mmaps = [np.load(memmap_dir / f"{i}_train_data.npy", mmap_mode="r") for i in ids]
     total_rows = sum(m.shape[0] - args.skip for m in mmaps)
     print(
         f"{len(ids)} shards, {total_rows:,} events after skipping "
@@ -166,8 +171,9 @@ def main() -> int:
     for col in ("mean", "std", "skew", "kurt", "q2", "min", "max"):
         show[col] = show[col].map(lambda x: f"{x:+.3f}")
     print(
-        show[["feature", "selected", "mean", "std", "skew", "kurt", "min", "max"]]
-        .to_string(index=False)
+        show[
+            ["feature", "selected", "mean", "std", "skew", "kurt", "min", "max"]
+        ].to_string(index=False)
     )
     return 0
 

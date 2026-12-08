@@ -104,7 +104,7 @@ class ExperimentsCommand(BaseCommand):
         if uri.startswith("sqlite:///"):
             return uri[len("sqlite:///") :]
         raise typer.BadParameter(
-            f"--purge only supports sqlite:/// tracking URIs, got: {uri}"
+            f"Pruning only supports sqlite:/// tracking URIs, got: {uri}"
         )
 
     def _purge_experiments_sqlite(
@@ -131,7 +131,7 @@ class ExperimentsCommand(BaseCommand):
         if not targets:
             self.console.print(
                 "[yellow]No soft-deleted experiments matched. "
-                "Use `experiments` (without --purge) to soft-delete active ones first.[/yellow]"
+                "Use `experiment remove` for active ones.[/yellow]"
             )
             con.close()
             raise typer.Exit(0)

@@ -15,15 +15,15 @@ renders (see export_eval_to_thesis.py for the same pattern applied to
 evaluate CLI output).
 
 Usage:
-    uv run python src/cli.py peek dataset \\
-        -s pooled/td3_hft_lob_state_space_pooled_streaming_selected --export
-    uv run python src/cli.py peek dataset \\
-        -s pooled/td3_hft_lob_state_space_pooled_streaming_selected --corr --export
-    uv run python src/cli.py peek dataset \\
-        -c src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/ \\
+    uv run python src/cli.py data preview \\
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected --export
+    uv run python src/cli.py data preview \\
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected --corr --export
+    uv run python src/cli.py data preview \\
+        src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/ \\
         --skip 500 --export
     uv run python scripts/export_peek_to_thesis.py \\
-        --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected
 
     git add thesis/qmd/results/pooled_td3_hft_lob_state_space_pooled_streaming_selected/peek
 """
@@ -32,9 +32,14 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import sys
 from pathlib import Path
 
+from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
+
+_RENAMED = {"--scenario": POSITIONAL}
+
 
 logger = get_logger(__name__)
 
@@ -57,10 +62,8 @@ def _parse_args() -> argparse.Namespace:
         epilog=__doc__,
     )
     p.add_argument(
-        "--scenario",
-        required=True,
-        metavar="NAME",
-        help="Scenario passed to `peek dataset -s`, e.g. "
+        "scenario",
+        help="Scenario passed to `data preview`, e.g. "
         "pooled/td3_hft_lob_state_space_pooled_streaming_selected.",
     )
     p.add_argument(
@@ -81,7 +84,7 @@ def _parse_args() -> argparse.Namespace:
         choices=_SNAPSHOT_FILES,
         help="Copy only these files. Default: all of them.",
     )
-    return p.parse_args()
+    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def main() -> int:
@@ -100,7 +103,7 @@ def main() -> int:
 
     if not source_dir.exists():
         logger.error(
-            "source directory not found: {} — run `peek dataset -s {} --export` "
+            "source directory not found: {} — run `data preview {} --export` "
             "(and `--corr`) first",
             source_dir,
             args.scenario,

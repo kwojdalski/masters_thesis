@@ -51,10 +51,10 @@ class CollectResultsCommand(BaseCommand):
         if len(params.algorithms) != len(params.dirs):
             self.handle_error(
                 ValueError(
-                    f"--algorithms and --dirs must have equal length "
+                    f"--algorithm and --dir must have equal length "
                     f"(got {len(params.algorithms)} vs {len(params.dirs)})"
                 ),
-                "collect-results",
+                "result collect",
             )
 
         out = params.output_dir

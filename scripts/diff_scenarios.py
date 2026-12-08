@@ -27,6 +27,11 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
+from cli.legacy import rename_options
+
+_RENAMED = {"-f": "--file"}
+
+
 _SCENARIOS_ROOT = Path("src/configs/scenarios")
 
 # Keys whose values are long lists — show length instead of full value
@@ -90,11 +95,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--file",
-        "-f",
         default="train.yaml",
         help="YAML file to compare within each scenario dir (default: train.yaml)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
     console = Console()
 

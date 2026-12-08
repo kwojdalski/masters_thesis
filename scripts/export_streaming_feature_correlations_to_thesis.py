@@ -3,7 +3,7 @@
 
 Companion to ``export_streaming_feature_stats_to_thesis.py``. The appendix
 correlation table (``@tbl-feature-correlations``) previously read a
-``correlations.csv`` produced by ``peek dataset --corr``, which correlates
+``correlations.csv`` produced by ``data preview --corr``, which correlates
 ``dataset.train_df`` feature columns against a log-return series taken from a
 single raw file. For this streaming scenario that is AAPL alone, one session,
 about the first seven minutes after the open -- 50,000 rows -- and it covers only
@@ -17,7 +17,7 @@ event ``t`` is paired with ``log(mid[t+1] / mid[t])``.
 
 Usage:
     uv run python scripts/export_streaming_feature_correlations_to_thesis.py \\
-        --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected
 
     git add thesis/qmd/results/pooled_td3_hft_lob_state_space_pooled_streaming_selected/peek/correlations.csv
 """
@@ -26,11 +26,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
+
+from cli.legacy import POSITIONAL, rename_options
+
+_RENAMED = {"--scenario": POSITIONAL}
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +47,8 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "--scenario",
+        "scenario",
+        nargs="?",
         default="pooled/td3_hft_lob_state_space_pooled_streaming_selected",
         metavar="NAME",
     )
@@ -52,7 +59,7 @@ def _parse_args() -> argparse.Namespace:
         default=_REPO_ROOT / "thesis" / "qmd" / "results",
         metavar="DIR",
     )
-    return p.parse_args()
+    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def _memmap_dir(scenario: str) -> Path:
@@ -69,9 +76,7 @@ def _memmap_dir(scenario: str) -> Path:
 def main() -> int:
     args = _parse_args()
     memmap_dir = _memmap_dir(args.scenario)
-    ids = sorted(
-        int(p.stem.split("_")[0]) for p in memmap_dir.glob("*_train_data.npy")
-    )
+    ids = sorted(int(p.stem.split("_")[0]) for p in memmap_dir.glob("*_train_data.npy"))
     if not ids:
         raise SystemExit(f"no *_train_data.npy shards in {memmap_dir}")
 
@@ -96,7 +101,9 @@ def main() -> int:
 
     y = np.concatenate(ret_parts)
     finite_y = np.isfinite(y)
-    print(f"{len(ids)} shards, {finite_y.sum():,} paired events, {len(feat_cols)} features")
+    print(
+        f"{len(ids)} shards, {finite_y.sum():,} paired events, {len(feat_cols)} features"
+    )
 
     rows = []
     for c in feat_cols:
@@ -109,12 +116,12 @@ def main() -> int:
         spearman = float(np.corrcoef(rankdata(xm), rankdata(ym))[0, 1])
         rows.append({"feature": c, "pearson": pearson, "spearman": spearman})
 
-    df = pd.DataFrame(rows).sort_values("pearson", key=lambda s: s.abs(), ascending=False)
+    df = pd.DataFrame(rows).sort_values(
+        "pearson", key=lambda s: s.abs(), ascending=False
+    )
 
     experiment_name = args.scenario.replace("/", "_")
-    dest = (
-        args.thesis_results_root / experiment_name / "peek" / "correlations.csv"
-    )
+    dest = args.thesis_results_root / experiment_name / "peek" / "correlations.csv"
     dest.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(dest, index=False)
     print(f"wrote {len(df)} rows to {dest}")

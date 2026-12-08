@@ -57,7 +57,7 @@ def test_sine_wave_ppo_training_debug():
     """
     Reproduces the CLI command:
     LOG_LEVEL=DEBUG python src/cli.py train \
-      --config src/configs/scenarios/sine_wave/ppo_no_trend.yaml \
+      src/configs/scenarios/sine_wave/ppo_no_trend.yaml \
       # Edit config for max_steps/actor_lr as needed
     """
     # 1. Configure Logging (equivalent to LOG_LEVEL=DEBUG)
@@ -93,7 +93,7 @@ def test_upward_trend_td3_training_debug():
     """
     Reproduces the CLI command (shortened for test):
     LOG_LEVEL=DEBUG python src/cli.py train \
-      --config src/configs/scenarios/synthetic/upward_trend_td3_tradingenv.yaml \
+      src/configs/scenarios/synthetic/upward_trend_td3_tradingenv.yaml \
       # Edit config for max_steps/actor_lr/init_rand_steps as needed
 
     In test form we lower max_steps to keep runtime reasonable.
@@ -124,7 +124,7 @@ def test_upward_trend_ddpg_training_debug():
     Quick DDPG tradingenv uptrend repro (shortened for test runtime).
     Mirrors:
     LOG_LEVEL=DEBUG python src/cli.py train \
-      --config src/configs/scenarios/synthetic/upward_trend_ddpg_tradingenv.yaml \
+      src/configs/scenarios/synthetic/upward_trend_ddpg_tradingenv.yaml \
       # Edit config for max_steps/init_rand_steps as needed
     """
     os.environ["LOG_LEVEL"] = "DEBUG"

@@ -174,7 +174,7 @@ class EvaluateCommand(BaseCommand):
     ) -> tuple[list[str], dict[str, pd.DataFrame], list[str], list[str]]:
         """Resolve which splits to evaluate and their DataFrames.
 
-        Handles four cases: an arbitrary ``--data-path`` file, per-symbol val/test
+        Handles four cases: an arbitrary ``--input`` file, per-symbol val/test
         files (``--per-symbol``), a multi-symbol scenario without ``--per-symbol``
         (train-only fallback or skip), and the standard prepared train/val/test
         dataset. Returns ``(splits_to_eval, split_dfs, train_symbols, val_symbols)``.
@@ -199,7 +199,7 @@ class EvaluateCommand(BaseCommand):
 
         if params.data_path is not None:
             if not params.data_path.exists():
-                raise FileNotFoundError(f"--data-path not found: {params.data_path}")
+                raise FileNotFoundError(f"--input not found: {params.data_path}")
             self.console.print(
                 f"[dim]Preparing arbitrary data: {params.data_path}[/dim]"
             )
@@ -621,7 +621,7 @@ class EvaluateCommand(BaseCommand):
             else:
                 self.logger.warning(
                     "Pipeline state not available in checkpoint — normalizing eval data with eval statistics. "
-                    "Metrics may not reflect true out-of-sample performance. Use --data-path mode only for "
+                    "Metrics may not reflect true out-of-sample performance. Use --input mode only for "
                     "sanity checks; production eval should use prepared splits from training time."
                 )
                 pipeline.fit(df)
@@ -842,7 +842,7 @@ class EvaluateCommand(BaseCommand):
 
     def _load_config(self, params: EvaluateParams) -> Any:
         if params.config_file is None:
-            raise ValueError("--config is required for the evaluate command.")
+            raise ValueError("evaluate needs a SCENARIO.")
 
         config = self._load_experiment_config(
             params.config_file, command="evaluate", overrides=params.config_overrides

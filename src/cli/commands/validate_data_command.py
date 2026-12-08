@@ -57,9 +57,9 @@ class ValidateDataCommand(BaseCommand):
         _log = _get_logger(__name__)
 
         if params.scenario and params.config_file:
-            raise typer.BadParameter("Cannot specify both --config and --scenario.")
+            raise typer.BadParameter("Give a scenario or a config file, not both.")
         if not params.scenario and not params.config_file:
-            raise typer.BadParameter("Provide --scenario or --config.")
+            raise typer.BadParameter("Give a SCENARIO.")
 
         source = params.scenario or params.config_file
         config = self._load_experiment_config(source, overrides=params.config_override)

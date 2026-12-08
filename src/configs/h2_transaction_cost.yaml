@@ -5,14 +5,14 @@
 # fee (the bid-ask half-spread scale).
 #
 # One sensitivity axis: the shared 0 bp baseline plus the fee ladder. Every
-# variant points to a log_dir produced by `cli.py train --scenario <scenario>`.
+# variant points to a log_dir produced by `cli.py train <scenario>`.
 # The 0 bp arm is the H1 agent; each fee arm differs from it by env.trading_fees alone.
 #
 # Run order to reproduce:
-#   uv run python src/cli.py train --scenario pooled/td3_h2_fees_0_dsr  # 0 bp = the H1 agent
-#   uv run python src/cli.py train --scenario pooled/td3_h2_fees_1e6_dsr
-#   uv run python src/cli.py train --scenario pooled/td3_h2_fees_1e5_dsr
-#   uv run python src/cli.py train --scenario pooled/td3_h2_fees_1e4_dsr
+#   uv run python src/cli.py train pooled/td3_h2_fees_0_dsr  # 0 bp = the H1 agent
+#   uv run python src/cli.py train pooled/td3_h2_fees_1e6_dsr
+#   uv run python src/cli.py train pooled/td3_h2_fees_1e5_dsr
+#   uv run python src/cli.py train pooled/td3_h2_fees_1e4_dsr
 
 axes:
   - name: transaction_costs

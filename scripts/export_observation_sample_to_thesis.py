@@ -15,8 +15,8 @@ export_eval_to_thesis.py for the same pattern applied to other CLI output).
 
 Usage:
     uv run python src/cli.py evaluate \\
-        -c pooled/random_hft_lob_state_space_pooled_streaming_selected_dsr \\
-        --split test --output-dir eval_results --per-symbol \\
+        pooled/random_hft_lob_state_space_pooled_streaming_selected_dsr \\
+        --split test --output eval_results --per-symbol \\
         --config-override 'data.data_paths=[./data/raw/stocks/daily/AAPL/AAPL_2026-02-25_raw_mbp-10_us_hours.parquet]' \\
         --config-override 'data.val_data_paths=[./data/raw/stocks/daily/AAPL/AAPL_2026-03-02_raw_mbp-10_us_hours.parquet]'
 
@@ -30,11 +30,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import pandas as pd
 
+from cli.legacy import rename_options
 from logger import get_logger, setup_logging
+
+_RENAMED = {"--source": "--input", "--max-rows": "--limit"}
+
 
 logger = get_logger(__name__)
 
@@ -52,7 +57,7 @@ def _parse_args() -> argparse.Namespace:
         epilog=__doc__,
     )
     p.add_argument(
-        "--source",
+        "--input",
         required=True,
         type=Path,
         metavar="PATH",
@@ -70,7 +75,8 @@ def _parse_args() -> argparse.Namespace:
         help="Symbol used in the destination filename, e.g. AAPL.",
     )
     p.add_argument(
-        "--max-rows",
+        "--limit",
+        "-n",
         type=int,
         default=_DEFAULT_MAX_ROWS,
         help=f"Number of leading rows to keep (default: {_DEFAULT_MAX_ROWS}).",
@@ -81,7 +87,7 @@ def _parse_args() -> argparse.Namespace:
         metavar="DIR",
         help="Override the thesis/qmd/results root directory.",
     )
-    return p.parse_args()
+    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def main() -> int:
@@ -89,10 +95,10 @@ def main() -> int:
     args = _parse_args()
     repo_root = _repo_root()
 
-    if not args.source.exists():
+    if not args.input.exists():
         logger.error(
             "source file not found: {} — run `evaluate` first to generate it",
-            args.source,
+            args.input,
         )
         return 1
 
@@ -102,8 +108,8 @@ def main() -> int:
     dest_dir = thesis_results_root / "observation_samples"
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_parquet(args.source)
-    trimmed = df.head(args.max_rows)
+    df = pd.read_parquet(args.input)
+    trimmed = df.head(args.limit)
 
     name_parts = [args.split]
     if args.symbol:

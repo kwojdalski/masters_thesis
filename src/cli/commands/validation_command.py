@@ -38,7 +38,7 @@ class ValidationCommand(BaseCommand):
 
     def _load_validation_config(self, params: ValidationParams) -> Any:
         if params.config_file and params.scenario:
-            raise typer.BadParameter("Cannot specify both --config and --scenario.")
+            raise typer.BadParameter("Give a scenario or a config file, not both.")
 
         if params.config_file:
             return self._load_experiment_config(
@@ -51,9 +51,7 @@ class ValidationCommand(BaseCommand):
             )
 
         if params.config_overrides:
-            raise typer.BadParameter(
-                "--config-override requires --config or --scenario."
-            )
+            raise typer.BadParameter("--config-override needs a SCENARIO.")
 
         from trading_rl import ExperimentConfig
 

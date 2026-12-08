@@ -109,9 +109,7 @@ class FeatureResearchCommand(BaseCommand):
             )
         )
         if input_count > 1:
-            raise typer.BadParameter(
-                "Use only one of --config, --experiment-config, or --scenario."
-            )
+            raise typer.BadParameter("Give a SCENARIO or --config, not both.")
 
         # research.* belongs to the derived config, the rest to the scenario, whose
         # values are carried over.
@@ -140,6 +138,4 @@ class FeatureResearchCommand(BaseCommand):
             return FeatureResearchConfig.from_experiment_config(
                 experiment_config, overrides=research
             )
-        raise typer.BadParameter(
-            "Provide --config, --experiment-config, or --scenario for feature research."
-        )
+        raise typer.BadParameter("Give a SCENARIO or --config.")

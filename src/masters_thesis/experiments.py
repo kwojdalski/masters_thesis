@@ -12,9 +12,9 @@ Steps for each hypothesis
 Examples
 --------
     uv run thesis-experiments h1
-    uv run thesis-experiments h2 --skip-train
+    uv run thesis-experiments h2 --no-train
     uv run thesis-experiments h3 --parallel
-    uv run thesis-experiments h4 --skip-train
+    uv run thesis-experiments h4 --no-train
     uv run thesis-experiments h5
     uv run thesis-experiments all
     uv run thesis-experiments h2 --max-train-seconds 300
@@ -41,6 +41,7 @@ import yaml
 from rich.console import Console
 from rich.markup import escape
 
+from cli.legacy import OVERRIDE, renamed
 from logger.config import get_global_config as _get_global_logging_config
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
@@ -248,12 +249,6 @@ def _load_experiment_set(name: str) -> ExperimentSet:
     )
 
 
-def _resolve_set_name(set_name: str, debug: bool) -> str:
-    if debug and set_name != "full":
-        raise typer.BadParameter("Use either --debug or --set, not both")
-    return "debug" if debug else set_name
-
-
 # ---------------------------------------------------------------------------
 # Shared run args
 # ---------------------------------------------------------------------------
@@ -282,8 +277,8 @@ class RunArgs:
     )
 
 
-def _apply_experiment_set(args: RunArgs, set_name: str, debug: bool) -> RunArgs:
-    experiment_set = _load_experiment_set(_resolve_set_name(set_name, debug))
+def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
+    experiment_set = _load_experiment_set(set_name)
     args.experiment_set = experiment_set
     # Set defaults come first so explicit CLI overrides remain authoritative.
     args.overrides = [*experiment_set.overrides, *args.overrides]
@@ -451,9 +446,8 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
         _con.print(f"  Checking [cyan]{escape(scenario)}[/cyan]...")
         cmd = [
             *_cli(args),
-            "validate",
-            "guardrails",
-            "-c",
+            "guardrail",
+            "check",
             scenario,
             # Check the config that will be trained, not the bare scenario.
             *_override_flags(list(args.overrides)),
@@ -484,7 +478,7 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
                 f"  [dim]-[/dim] {escape(s)}  [dim](logs: {escape(str(_log_file(s, 'guardrails', args)))})[/dim]"
             )
         _err.print(
-            "\n[red]Fix the guardrail issues or run with --skip-guardrails to proceed anyway.[/red]"
+            "\n[red]Fix the guardrail issues or run with --no-guardrails to proceed anyway.[/red]"
         )
         raise typer.Exit(code=1)
 
@@ -504,7 +498,6 @@ def _train_all(
         return [
             *_cli(args),
             "train",
-            "-c",
             scenario,
             *_override_flags(scenario_overrides),
         ]
@@ -551,9 +544,8 @@ def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> 
         return [
             *_cli(args),
             "evaluate",
-            "-c",
             scenario,
-            "--output-dir",
+            "--output",
             output_dir,
             *_checkpoint_flags(Path(output_dir), args),
             # Every pooled scenario sets data.val_data_paths, and without this
@@ -609,7 +601,7 @@ def _export_all(scenarios: list[str]) -> None:
     export_script = str(_REPO_ROOT / "scripts" / "export_eval_to_thesis.py")
     for scenario in scenarios:
         _con.print(f"  Exporting [cyan]{escape(scenario)}[/cyan] ...")
-        _run_simple(["uv", "run", "python", export_script, "--scenario", scenario])
+        _run_simple(["uv", "run", "python", export_script, scenario])
     _con.print("[green]Thesis snapshots updated.[/green]")
 
 
@@ -671,7 +663,7 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             _export_all(scenarios)
     else:
         _con.print(
-            f"[dim]=== {hypothesis.upper()}: skipping evaluate, report, and export (--skip-eval) ===[/dim]"
+            f"[dim]=== {hypothesis.upper()}: skipping evaluate, report, and export (--no-evaluate) ===[/dim]"
         )
 
 
@@ -686,9 +678,11 @@ app = typer.Typer(
 )
 
 # Reusable option type aliases
-_SkipTrain = Annotated[bool, typer.Option("--skip-train", help="Skip training step.")]
+_SkipTrain = Annotated[
+    bool, typer.Option("--no-train", help="Do not train; use existing checkpoints.")
+]
 _SkipEval = Annotated[
-    bool, typer.Option("--skip-eval", help="Skip evaluate / report / export steps.")
+    bool, typer.Option("--no-evaluate", help="Do not evaluate, report or export.")
 ]
 _Parallel = Annotated[
     bool, typer.Option("--parallel", help="Run scenarios concurrently.")
@@ -707,12 +701,12 @@ _Verbose = Annotated[
     bool, typer.Option("--verbose", "-v", help="Enable debug logging in subcommands.")
 ]
 _SkipGuardrails = Annotated[
-    bool, typer.Option("--skip-guardrails", help="Skip pre-flight guardrails check.")
+    bool,
+    typer.Option("--no-guardrails", help="Do not run the pre-flight guardrail check."),
 ]
 _Overrides = Annotated[
     list[str] | None,
     typer.Option(
-        "-o",
         "--config-override",
         help="OmegaConf dotlist override forwarded to both train and evaluate. Repeatable.",
     ),
@@ -734,8 +728,8 @@ _DevSteps = Annotated[
 _MaxTrainSeconds = Annotated[
     int | None,
     typer.Option(
-        "--max-train-seconds",
-        metavar="N",
+        "--train-timeout",
+        metavar="SECONDS",
         help="Cap training wall-clock time per scenario (forwarded as training.max_train_seconds=N).",
     ),
 ]
@@ -747,16 +741,20 @@ _SetName = Annotated[
         help="Named experiment set from src/configs/experiment_sets (default: full).",
     ),
 ]
-_DebugSet = Annotated[
-    bool,
-    typer.Option(
-        "--debug",
-        help="Shorthand for --set debug (small data, budgets, and isolated outputs).",
-    ),
-]
+# Names used before the options followed one convention; see cli.legacy.
+_Renamed = renamed(
+    OVERRIDE,
+    {
+        "--skip-train": "--no-train",
+        "--skip-eval": "--no-evaluate",
+        "--skip-guardrails": "--no-guardrails",
+        "--max-train-seconds": "--train-timeout",
+        "--debug": ("--set", "debug"),
+    },
+)
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h1(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -768,7 +766,6 @@ def h1(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test whether continuous-control agents beat a random-policy baseline.
@@ -794,12 +791,11 @@ def h1(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h2(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -811,7 +807,6 @@ def h2(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test how the transaction-cost assumption affects TD3 performance.
@@ -836,12 +831,11 @@ def h2(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h3(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -853,7 +847,6 @@ def h3(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test how the observation feature set affects TD3 performance.
@@ -877,12 +870,11 @@ def h3(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h4(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -894,7 +886,6 @@ def h4(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test how the reward function changes the learned policy.
@@ -919,12 +910,11 @@ def h4(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h5(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -936,7 +926,6 @@ def h5(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test how execution latency affects TD3 performance.
@@ -961,12 +950,11 @@ def h5(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command()
+@app.command(cls=_Renamed)
 def h5e(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -978,7 +966,6 @@ def h5e(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Test how staleness measured in order-book events affects TD3.
@@ -1003,12 +990,11 @@ def h5e(
                 max_train_seconds=max_train_seconds,
             ),
             set_name,
-            debug,
         ),
     )
 
 
-@app.command(name="all")
+@app.command(name="all", cls=_Renamed)
 def run_all(
     skip_train: _SkipTrain = False,
     skip_eval: _SkipEval = False,
@@ -1020,7 +1006,6 @@ def run_all(
     dev: _Dev = False,
     dev_steps: _DevSteps = 2000,
     set_name: _SetName = "full",
-    debug: _DebugSet = False,
     max_train_seconds: _MaxTrainSeconds = None,
 ) -> None:
     """Run [bold]H1[/bold] through [bold]H5[/bold] in sequence."""
@@ -1038,7 +1023,6 @@ def run_all(
             max_train_seconds=max_train_seconds,
         ),
         set_name,
-        debug,
     )
     for hyp in ("h1", "h2", "h3", "h4", "h5"):
         run_hypothesis(hyp, args)

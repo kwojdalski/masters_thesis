@@ -19,7 +19,7 @@ def _args(
 ) -> argparse.Namespace:
     return argparse.Namespace(
         scenario=None,
-        output_dir=output_dir,
+        input=output_dir,
         experiment_name="test_experiment",
         plots_dir=None,
         thesis_results_root=results_root,
@@ -186,7 +186,7 @@ training:
 
     args = _args(eval_dir, results_root, allow_stale=False)
     args.scenario = "pooled/td3_swept"
-    args.output_dir = None
+    args.input = None
     monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
     monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
 

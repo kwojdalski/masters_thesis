@@ -2,11 +2,11 @@
 """Downsample raw MBP-10 tick parquet files to 1-second LOB bars.
 
 Usage:
-    uv run python scripts/downsample_to_1s.py [--src DIR] [--dst DIR] [--freq 1s]
+    uv run python scripts/downsample_to_1s.py [--input DIR] [--output DIR] [--freq 1s]
 
 Defaults:
-    --src  data/raw/stocks/daily
-    --dst  data/raw/stocks_1s/daily
+    --input   data/raw/stocks/daily
+    --output  data/raw/stocks_1s/daily
     --freq 1s
 
 Output files mirror the source tree:
@@ -47,10 +47,16 @@ symbol:
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
 import pandas as pd
+
+from cli.legacy import rename_options
+
+_RENAMED = {"--src": "--input", "--dst": "--output"}
+
 
 # Columns that carry LOB snapshot state — use end-of-period value.
 # fmt: off — one row per book level is the point of this layout
@@ -219,10 +225,11 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--src", default="data/raw/stocks/daily", help="Source directory tree root"
+        "--input", default="data/raw/stocks/daily", help="Source directory tree root"
     )
     parser.add_argument(
-        "--dst",
+        "--output",
+        "-o",
         default="data/raw/stocks_1s/daily",
         help="Destination directory tree root",
     )
@@ -234,10 +241,10 @@ def main() -> None:
     parser.add_argument(
         "--overwrite", action="store_true", help="Overwrite existing output files"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
-    src_root = Path(args.src)
-    dst_root = Path(args.dst)
+    src_root = Path(args.input)
+    dst_root = Path(args.output)
     freq = args.freq
 
     files = sorted(src_root.rglob("*_raw_mbp-10_us_hours.parquet"))

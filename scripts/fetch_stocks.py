@@ -24,6 +24,7 @@ import typer
 import yaml
 from dotenv import find_dotenv, load_dotenv
 
+from cli.legacy import renamed
 from logger import get_logger
 
 load_dotenv(find_dotenv())
@@ -222,7 +223,7 @@ def download_symbols_parallel(
     return results
 
 
-@app.command()
+@app.command(cls=renamed({"--output-dir": "--output"}))
 def download_stocks(
     symbols: Annotated[
         str,
@@ -267,7 +268,7 @@ def download_stocks(
     ] = True,
     output_dir: Annotated[
         str,
-        typer.Option("--output-dir", "-o", help="Output directory"),
+        typer.Option("--output", "-o", help="Output directory"),
     ] = "data/raw/stocks",
     parallel: Annotated[
         bool,

@@ -8,16 +8,16 @@ Quarto chapters can render without querying the MLflow database.
 Usage:
     # Derive eval dir from scenario name (strips the config prefix, e.g. pooled/)
     uv run python scripts/export_eval_to_thesis.py \\
-        --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
 
     # Explicit paths
     uv run python scripts/export_eval_to_thesis.py \\
-        --output-dir logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
+        --input logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
         --experiment-name pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr
 
     # Include plots from a specific directory (produced by evaluate without --only)
     uv run python scripts/export_eval_to_thesis.py \\
-        --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
         --plots-dir eval_results
 """
 
@@ -29,14 +29,19 @@ import math
 import os
 import re
 import shutil
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
+from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.trainers.checkpointing import evaluated_steps
+
+_RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
+
 
 logger = get_logger(__name__)
 
@@ -361,7 +366,7 @@ def _resolve_eval_dir(
 ) -> tuple[Path, Path]:
     """Return (primary_eval_dir, fallback_eval_dir) for locating results.json.
 
-    Primary:  logs/{last_component_of_scenario}  (evaluate CLI --output-dir)
+    Primary:  logs/{last_component_of_scenario}  (evaluate CLI --output)
     Fallback: logs/{scenario_with_slashes_as_underscores}  (training log dir)
     """
     if scenario:
@@ -418,18 +423,18 @@ def _parse_args() -> argparse.Namespace:
     )
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument(
-        "--scenario",
-        metavar="SCENARIO",
+        "scenario",
+        nargs="?",
         help=(
             "Config scenario path (e.g. pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr). "
             "The eval output dir is inferred as logs/<last-component-of-scenario>."
         ),
     )
     src.add_argument(
-        "--output-dir",
+        "--input",
         type=Path,
         metavar="DIR",
-        help="Explicit path to the evaluate CLI output directory (contains results.json).",
+        help="Explicit path to the directory written by evaluate (contains results.json).",
     )
     p.add_argument(
         "--experiment-name",
@@ -477,7 +482,7 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable DEBUG logging.",
     )
-    return p.parse_args()
+    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def main() -> int:
@@ -495,21 +500,19 @@ def main() -> int:
     # --------------------------------------------------------------------------
     # Resolve directories and experiment name
     # --------------------------------------------------------------------------
-    primary_dir, fallback_dir = _resolve_eval_dir(
-        args.scenario, args.output_dir, repo_root
-    )
+    primary_dir, fallback_dir = _resolve_eval_dir(args.scenario, args.input, repo_root)
 
     if args.experiment_name:
         experiment_name = args.experiment_name
     elif args.scenario:
         experiment_name = args.scenario.replace("/", "_")
     else:
-        assert args.output_dir is not None
+        assert args.input is not None
         experiment_name = primary_dir.name
 
     logger.info(
         "exporting scenario={} experiment={}",
-        args.scenario or args.output_dir,
+        args.scenario or args.input,
         experiment_name,
     )
 
@@ -529,9 +532,9 @@ def main() -> int:
         if fallback_dir != primary_dir:
             logger.error("  checked: {}", fallback_dir / "results.json")
         logger.error(
-            "run evaluate first:  uv run python src/cli.py evaluate -c {} "
-            "--output-dir {} --only metrics --only benchmarks --only plots",
-            args.scenario or args.output_dir,
+            "run evaluate first:  uv run python src/cli.py evaluate {} "
+            "--output {} --only metrics --only benchmarks --only plots",
+            args.scenario or args.input,
             primary_dir,
         )
         return EXIT_NO_RESULTS
@@ -600,9 +603,9 @@ def main() -> int:
                 experiment_name,
             )
             logger.error(
-                "produce a test split first:  uv run python src/cli.py evaluate -c {} "
-                "--output-dir {} --per-symbol",
-                args.scenario or args.output_dir,
+                "produce a test split first:  uv run python src/cli.py evaluate {} "
+                "--output {} --per-symbol",
+                args.scenario or args.input,
                 primary_dir,
             )
             logger.error("or pass --allow-split-fallback to publish it deliberately.")
@@ -653,8 +656,8 @@ def main() -> int:
     else:
         logger.warning(
             "no plots found — run evaluate without --only to include them: "
-            "uv run python src/cli.py evaluate -c {}",
-            args.scenario or args.output_dir,
+            "uv run python src/cli.py evaluate {}",
+            args.scenario or args.input,
         )
 
     benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)

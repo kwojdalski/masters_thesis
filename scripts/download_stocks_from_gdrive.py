@@ -9,7 +9,7 @@ Usage:
   python scripts/download_stocks_from_gdrive.py --interactive
 
 Optional:
-  python scripts/download_stocks_from_gdrive.py --url "$GDRIVE_STOCKS_URL" --dest data/raw/stocks
+  python scripts/download_stocks_from_gdrive.py --url "$GDRIVE_STOCKS_URL" --output data/raw/stocks
 
 Interactive mode authentication (same env vars as upload script):
   GDRIVE_SERVICE_ACCOUNT_FILE  — path to service-account JSON key
@@ -23,11 +23,16 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
 
+from cli.legacy import rename_options
 from logger import setup_component_logger
+
+_RENAMED = {"--dest": "--output"}
+
 
 load_dotenv(find_dotenv())
 
@@ -47,7 +52,8 @@ def parse_args() -> argparse.Namespace:
         help="Google Drive folder URL. Defaults to GDRIVE_STOCKS_URL env var.",
     )
     parser.add_argument(
-        "--dest",
+        "--output",
+        "-o",
         type=Path,
         default=Path("data/raw/stocks"),
         help="Destination directory (default: data/raw/stocks).",
@@ -62,7 +68,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Pick individual files from the Drive folder with fzf (requires fzf + Drive API credentials).",
     )
-    return parser.parse_args()
+    return parser.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
 def extract_folder_id(url: str) -> str:
@@ -199,7 +205,7 @@ def main() -> int:
         logger.error(exc)
         return 2
 
-    destination = args.dest.resolve()
+    destination = args.output.resolve()
     destination.mkdir(parents=True, exist_ok=True)
 
     if args.interactive:

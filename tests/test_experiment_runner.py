@@ -60,7 +60,7 @@ def test_each_list_hypothesis_trains_its_own_scenarios(
     runner.run_hypothesis(
         hypothesis,
         runner._apply_experiment_set(
-            runner.RunArgs(overrides=[], skip_eval=True), "full", False
+            runner.RunArgs(overrides=[], skip_eval=True), "full"
         ),
     )
 
@@ -98,7 +98,7 @@ def test_run_all_covers_every_list_hypothesis(
     seen: list[str] = []
     monkeypatch.setattr(runner, "run_hypothesis", lambda hyp, _args: seen.append(hyp))
 
-    result = CliRunner().invoke(runner.app, ["all", "--skip-train", "--skip-eval"])
+    result = CliRunner().invoke(runner.app, ["all", "--no-train", "--no-evaluate"])
 
     assert result.exit_code == 0, result.stdout
     assert seen == ["h1", "h2", "h3", "h4", "h5"]
@@ -123,7 +123,7 @@ def test_sensitivity_report_config_flag_is_spliced_into_the_command(
 
     runner._run_report(
         hypothesis,
-        runner._apply_experiment_set(runner.RunArgs(overrides=[]), "full", False),
+        runner._apply_experiment_set(runner.RunArgs(overrides=[]), "full"),
     )
 
     cmd = commands[0]
@@ -140,7 +140,7 @@ def test_h1_report_takes_no_config_flag(
     monkeypatch.setattr(runner, "_run_simple", commands.append)
 
     runner._run_report(
-        "h1", runner._apply_experiment_set(runner.RunArgs(overrides=[]), "full", False)
+        "h1", runner._apply_experiment_set(runner.RunArgs(overrides=[]), "full")
     )
 
     cmd = commands[0]
@@ -161,7 +161,7 @@ def test_max_train_seconds_is_offered_by_every_hypothesis_command(
     result = CliRunner().invoke(experiments.app, [command, "--help"])
 
     assert result.exit_code == 0
-    assert "--max-train-seconds" in result.stdout
+    assert "--train-timeout" in result.stdout
 
 
 @pytest.mark.parametrize("hypothesis", ["h1", "h2", "h3", "h4", "h5"])
@@ -183,9 +183,7 @@ def test_max_train_seconds_reaches_the_train_command(
     runner.run_hypothesis(
         hypothesis,
         runner._apply_experiment_set(
-            runner.RunArgs(overrides=[], skip_eval=True, max_train_seconds=240),
-            "full",
-            False,
+            runner.RunArgs(overrides=[], skip_eval=True, max_train_seconds=240), "full"
         ),
     )
 

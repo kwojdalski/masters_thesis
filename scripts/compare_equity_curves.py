@@ -6,8 +6,8 @@ match across scenarios — a mismatch means different underlying data.
 
 Usage:
     uv run python scripts/compare_equity_curves.py
-    uv run python scripts/compare_equity_curves.py --symbol AAPL --split test
-    uv run python scripts/compare_equity_curves.py --symbols AAPL META --split val --output out.png
+    uv run python scripts/compare_equity_curves.py --symbols AAPL --split test
+    uv run python scripts/compare_equity_curves.py --symbols AAPL META --split val --output plots
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from plotnine import (
 
 # Import thesis visual style
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+from cli.legacy import rename_options
 from trading_rl.evaluation.thesis_theme import (
     FIGURE_HEIGHT,
     FIGURE_WIDTH,
@@ -35,6 +36,9 @@ from trading_rl.evaluation.thesis_theme import (
     PALETTE,
     thesis_theme,
 )
+
+_RENAMED = {"--output-dir": "--output"}
+
 
 # ---------------------------------------------------------------------------
 # Configure scenarios here
@@ -229,14 +233,15 @@ def main() -> None:
         help="Plot every Nth step to keep file size manageable (default: 50)",
     )
     parser.add_argument(
-        "--output-dir",
+        "--output",
+        "-o",
         type=Path,
         default=Path(__file__).parent.parent / "thesis" / "qmd" / "src" / "_figures",
         help="Directory for output PNG files (default: thesis/qmd/src/_figures)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    args.output.mkdir(parents=True, exist_ok=True)
     scenario_labels = [label for _, label in SCENARIOS]
 
     for symbol in args.symbols:
@@ -246,7 +251,7 @@ def main() -> None:
 
         p = plot_equity_comparison(df, scenario_labels, symbol, args.split)
 
-        out = args.output_dir / f"compare_{args.split}_{symbol}.png"
+        out = args.output / f"compare_{args.split}_{symbol}.png"
         p.save(
             str(out), width=FIGURE_WIDTH, height=FIGURE_HEIGHT, dpi=225, verbose=False
         )
