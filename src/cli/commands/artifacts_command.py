@@ -176,13 +176,13 @@ class ArtifactsCommand(BaseCommand):
                     self.console.print(
                         "[yellow]No artifacts matched for deletion.[/yellow]"
                     )
-                    raise typer.Exit(0)
+                    continue
                 if params.dry_run:
                     self.console.print("[yellow]Dry run: artifacts to delete[/yellow]")
                     for run_id_val, _artifact_uri, entry in delete_targets:
                         path = entry["path"] if isinstance(entry, dict) else entry.path
                         self.console.print(f"  {run_id_val}:{path}")
-                    raise typer.Exit(0)
+                    continue
                 if not self._confirm_delete(
                     [
                         f"{rid}:{(e['path'] if isinstance(e, dict) else e.path)}"

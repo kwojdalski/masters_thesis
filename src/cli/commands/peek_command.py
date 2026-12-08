@@ -15,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from logger import get_logger
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import write_asset_meta
 
 from .base_command import BaseCommand
@@ -160,7 +161,7 @@ class PeekCommand(BaseCommand):
 
         # ── 2. Checkpoints ─────────────────────────────────────────────
         checkpoint_info: dict | None = None
-        log_dir = Path("logs") / experiment_name
+        log_dir = EXPERIMENT_OUTPUT_DIR / experiment_name
         if log_dir.exists():
             _step_re = re.compile(r"_checkpoint_step_(\d+)\.pt$")
             best_step, best_path, best_mtime = -1, None, 0.0
@@ -566,13 +567,11 @@ class PeekCommand(BaseCommand):
     ) -> pd.DataFrame | None:
         import numpy as np
 
-        from trading_rl.data_utils import load_trading_data
-
         price_col = getattr(config.env, "price_column", "close")
 
-        raw_df = load_trading_data(config.data.data_path).dropna()
-        train_size = len(dataset.train_df) + effective_skip
-        raw_train = raw_df.iloc[:train_size].iloc[effective_skip:]
+        # Prices come from the prepared frame the features are in. Matching the
+        # raw file by position is off by every row filtering or warmup removed.
+        raw_train = dataset.train_df.iloc[effective_skip:]
 
         if price_col not in raw_train.columns:
             if {"ask_px_00", "bid_px_00"}.issubset(raw_train.columns):
@@ -652,16 +651,14 @@ class PeekCommand(BaseCommand):
         import numpy as np
         from scipy.stats import spearmanr
 
-        from trading_rl.data_utils import load_trading_data
-
         price_col = getattr(config.env, "price_column", "close")
         feat_cols = list(
             getattr(config.env, "feature_columns", None) or dataset.feature_columns
         )
 
-        raw_df = load_trading_data(config.data.data_path).dropna()
-        train_size = len(dataset.train_df) + effective_skip
-        raw_train = raw_df.iloc[:train_size].iloc[effective_skip:]
+        # Prices come from the prepared frame the features are in. Matching the
+        # raw file by position is off by every row filtering or warmup removed.
+        raw_train = dataset.train_df.iloc[effective_skip:]
 
         if price_col not in raw_train.columns:
             if {"ask_px_00", "bid_px_00"}.issubset(raw_train.columns):

@@ -19,6 +19,16 @@ class ScenariosParams:
     dry_run: bool = False
 
 
+def _scenario_name(path: Path, root: Path) -> str:
+    """Name a config by its scenario: ``btc/td3`` for ``btc/td3/train.yaml``.
+
+    Every scenario uses the same file names, so matching on those deleted the
+    ``train.yaml`` of all scenarios or of none.
+    """
+    relative = path.relative_to(root)
+    return str(relative.parent if relative.parent != Path() else relative.stem)
+
+
 class ScenariosCommand(BaseCommand):
     """List available scenario configurations or delete them."""
 
@@ -43,7 +53,8 @@ class ScenariosCommand(BaseCommand):
             targets = [
                 f
                 for f in config_files
-                if params.delete_all or (pattern and pattern.search(f.stem))
+                if params.delete_all
+                or (pattern and pattern.search(_scenario_name(f, config_dir)))
             ]
             if not targets:
                 self.console.print(
@@ -78,7 +89,8 @@ class ScenariosCommand(BaseCommand):
                     "pattern_type", "N/A"
                 )
 
-                self.console.print(f"[green]{config_file.stem}[/green]:")
+                name = _scenario_name(config_file, config_dir)
+                self.console.print(f"[green]{name}[/green] ({config_file.name}):")
                 self.console.print(f"  Experiment: {experiment_name}")
                 self.console.print(f"  Algorithm: {algorithm}")
                 self.console.print(f"  Pattern: {pattern_type}")
@@ -89,7 +101,7 @@ class ScenariosCommand(BaseCommand):
 
             except Exception as e:
                 self.console.print(
-                    f"[red]{config_file.stem}[/red]: Error reading file ({e})"
+                    f"[red]{config_file}[/red]: Error reading file ({e})"
                 )
                 self.console.print()
 

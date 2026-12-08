@@ -139,9 +139,6 @@ class DataGeneratorCommand(BaseCommand):
         """Find the configuration file associated with a scenario string."""
         candidate_path = Path(scenario)
 
-        if candidate_path.is_dir():
-            candidate_path = candidate_path / "config.yaml"
-
         search_paths = [
             candidate_path,
             Path("src/configs/scenarios") / scenario,
@@ -149,7 +146,9 @@ class DataGeneratorCommand(BaseCommand):
         ]
 
         for path in search_paths:
-            if path.exists():
+            if path.is_dir():
+                path = path / "train.yaml"
+            if path.is_file():
                 return path.resolve()
 
         raise typer.BadParameter(
