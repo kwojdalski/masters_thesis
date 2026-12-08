@@ -98,6 +98,15 @@ _NAN = float("nan")
 # in 969k steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
 
+# Returns and drawdowns no larger than this are float round-off, not P&L. The
+# broker recomputes NLV at every rebalance, so rebalancing at an unchanged price
+# still moves it by about one ulp (1e-16 relative). Testing against exactly zero
+# counted those steps as wins and losses, at a rate set by how often the policy
+# rebalances: on AAPL the non-zero share read 21% for TD3 and 45% for PPO when
+# the price moved on 12.35% of steps for both (#855). Recorded rollouts have
+# nothing between 1e-15 and 1e-11, so the cutoff separates the two cleanly.
+_RETURN_EPS = 1e-12
+
 
 @dataclass
 class MetricReport:
@@ -310,11 +319,12 @@ def _drawdown_series(equity: np.ndarray) -> np.ndarray:
 
 def _drawdown_stats(drawdowns: np.ndarray) -> tuple[float, float, int, int]:
     max_dd = float(np.min(drawdowns)) if drawdowns.size else np.nan
-    avg_dd = float(np.mean(drawdowns[drawdowns < 0])) if np.any(drawdowns < 0) else 0.0
+    # An equity curve back at its peak up to round-off is not under water.
+    is_dd = drawdowns < -_RETURN_EPS
+    avg_dd = float(np.mean(drawdowns[is_dd])) if np.any(is_dd) else 0.0
     trough_idx = int(np.argmin(drawdowns)) if drawdowns.size else -1
 
-    if drawdowns.size and np.any(drawdowns < 0):
-        is_dd = drawdowns < 0
+    if np.any(is_dd):
         # Assign a unique id to each contiguous run by counting the number of
         # times the series is *not* in drawdown up to each point.  Elements
         # within the same drawdown run share the same group_id.
@@ -330,7 +340,7 @@ def _drawdown_stats(drawdowns: np.ndarray) -> tuple[float, float, int, int]:
     recovery_time = np.nan
     if trough_idx >= 0:
         post = drawdowns[trough_idx:]
-        recovered = np.where(post >= 0)[0]
+        recovered = np.where(post >= -_RETURN_EPS)[0]
         if recovered.size > 0:
             recovery_time = int(recovered[0])
 
@@ -504,10 +514,12 @@ def build_metric_report(
     # whatever its sign, made money that step -- the position side is already
     # baked into the strategy return series upstream.
     if _r_finite.size:
-        wins = _r_finite[_r_finite > 0]
-        losses = _r_finite[_r_finite < 0]
-        hit_rate = float(np.mean(_r_finite > 0))
-        lose_rate = float(np.mean(_r_finite < 0))
+        is_win = _r_finite > _RETURN_EPS
+        is_loss = _r_finite < -_RETURN_EPS
+        wins = _r_finite[is_win]
+        losses = _r_finite[is_loss]
+        hit_rate = float(np.mean(is_win))
+        lose_rate = float(np.mean(is_loss))
         expectancy = float(np.mean(_r_finite))
     else:
         wins = losses = np.array([])
