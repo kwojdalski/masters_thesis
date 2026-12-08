@@ -122,6 +122,13 @@ def main() -> int:
             continue
         dest = dest_root / split
         dest.mkdir(parents=True, exist_ok=True)
+        # The reader picks the lexically last timestamped file, so exporting
+        # an older run over a newer one left the newer files winning while
+        # provenance.json named the older run. Clear this split's previous
+        # export first; only generated files are removed.
+        for stale in [*dest.glob("*_data.parquet"), *dest.glob("*_plot_meta.json")]:
+            stale.unlink()
+        exported_prefixes: set[str] = set()
 
         for frame in FRAMES:
             hits = sorted(src.glob(f"*_{frame}_data.parquet"))
@@ -131,6 +138,7 @@ def main() -> int:
             small = _downsample(df, args.stride)
             out = dest / hits[-1].name
             small.to_parquet(out, index=False)
+            exported_prefixes.add(hits[-1].name[: -len(f"_{frame}_data.parquet")])
             total_in += len(df)
             total_out += len(small)
             written += 1
@@ -141,8 +149,11 @@ def main() -> int:
 
         # The figures read their axis labels, symbol list and training-step
         # count from this sidecar, so it has to travel with the parquets.
+        # Only the metadata of the exported evaluation; the others describe
+        # rollouts whose parquets were not copied.
         for meta in src.glob("*_plot_meta.json"):
-            shutil.copy2(meta, dest / meta.name)
+            if meta.name[: -len("_plot_meta.json")] in exported_prefixes:
+                shutil.copy2(meta, dest / meta.name)
 
     if not written:
         print("nothing exported", file=sys.stderr)
