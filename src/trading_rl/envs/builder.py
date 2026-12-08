@@ -7,7 +7,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, ClassVar
 
 import gymnasium as gym
 import pandas as pd
@@ -32,6 +33,19 @@ def _neutral_position(positions: list[int]) -> int:
     a HOLD-less config like `[SHORT, LONG]`.
     """
     return next((int(p) for p in positions if int(p) == 0), int(positions[0]))
+
+
+@dataclass(frozen=True)
+class BackendBuilders:
+    """Names of the builder methods that construct one backend's environments.
+
+    ``in_memory`` takes ``(df, params, backend)`` and ``streaming`` takes
+    ``(memmap_paths, episode_length, params)``. ``streaming`` is ``None`` for a
+    backend that cannot read memmaps.
+    """
+
+    in_memory: str
+    streaming: str | None = None
 
 
 @dataclass(frozen=True)
@@ -223,6 +237,30 @@ class BaseEnvironmentBuilder(ABC):
 class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
     """Backend-aware environment builder."""
 
+    # Adding a backend means adding an entry and its build methods; the dispatch
+    # in _create_non_streaming_env / _create_streaming_env does not change.
+    _BACKENDS: ClassVar[MappingProxyType[str, BackendBuilders]] = MappingProxyType(
+        {
+            EnvBackend.TRADINGENV: BackendBuilders(
+                "_create_tradingenv", "_create_streaming_tradingenv"
+            ),
+            EnvBackend.GYM_TRADING_DISCRETE: BackendBuilders(
+                "_create_gym_trading_env", "_create_streaming_gym_trading_env"
+            ),
+            EnvBackend.GYM_TRADING_CONTINUOUS: BackendBuilders(
+                "_create_gym_trading_env", "_create_streaming_gym_trading_env"
+            ),
+            EnvBackend.GYM_ANYTRADING_FOREX: BackendBuilders("_create_anytrading_env"),
+            EnvBackend.GYM_ANYTRADING_STOCKS: BackendBuilders("_create_anytrading_env"),
+        }
+    )
+    _ANYTRADING_ENV_IDS: ClassVar[MappingProxyType[str, str]] = MappingProxyType(
+        {
+            EnvBackend.GYM_ANYTRADING_FOREX: "forex-v0",
+            EnvBackend.GYM_ANYTRADING_STOCKS: "stocks-v0",
+        }
+    )
+
     def __init__(
         self,
         default_backend: str = EnvBackend.GYM_TRADING_DISCRETE,
@@ -280,8 +318,8 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """Resolve the ``(history) -> float`` reward callable for gym_trading_env backends.
 
         Single source of reward_type dispatch for this backend family, replacing
-        two previously-duplicated hardcoded ``reward_function`` imports (one in
-        ``_create_non_streaming_env``, one in ``_create_streaming_env``) that
+        two previously-duplicated hardcoded ``reward_function`` imports (one in the
+        in-memory builder, one in the streaming builder) that
         silently ignored ``reward_type`` and always used log_return.
 
         Only log_return is supported here: differential_sharpe cannot reuse the
@@ -319,51 +357,53 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         backend: str,
     ) -> TransformedEnv:
         """Create a non-streaming (in-memory DataFrame) environment from params."""
-        from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
-
-        if backend == EnvBackend.TRADINGENV:
-            from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
-
-            factory = TradingEnvXYFactory()
-            return factory.make(
-                df=df,
-                feature_columns=params.trading_env.feature_columns,
-                price_column=params.trading_env.price_column,
-                cash=params.trading_env.initial_portfolio_value,
-                fee=params.common.trading_fees,
-                reward_type=params.common.reward_type,
-                reward_eta=params.common.reward_eta,
-                reward_scale=params.common.reward_scale,
-                include_position_feature=params.trading_env.include_position_feature,
-                obs_clip=params.trading_env.obs_clip,
-                action_penalty_lambda=params.trading_env.action_penalty_lambda,
-                action_penalty_type=params.trading_env.action_penalty_type,
-                execution_price=params.trading_env.execution_price,
-                bid_column=params.trading_env.bid_column,
-                ask_column=params.trading_env.ask_column,
-                # Latency lives on params.streaming but is not streaming-only:
-                # the evaluation path is DataFrame-backed and must apply the
-                # same information-to-fill shift, or every latency scenario is
-                # silently scored at zero delay.
-                latency_ticks=resolve_total_latency_ticks(
-                    params.streaming, df.index
-                ),
-                action_every_n_steps=params.streaming.action_every_n_steps,
-            )
-
-        _ANYTRADING_ENV_IDS = {
-            EnvBackend.GYM_ANYTRADING_FOREX: "forex-v0",
-            EnvBackend.GYM_ANYTRADING_STOCKS: "stocks-v0",
-        }
-        if backend in _ANYTRADING_ENV_IDS:
-            return self._create_anytrading_env(df, params, _ANYTRADING_ENV_IDS[backend])
-
-        _GYM_TRADING_BACKENDS = {
-            EnvBackend.GYM_TRADING_DISCRETE,
-            EnvBackend.GYM_TRADING_CONTINUOUS,
-        }
-        if backend not in _GYM_TRADING_BACKENDS:
+        builders = self._BACKENDS.get(backend)
+        if builders is None:
             raise ValueError(f"Unsupported backend: '{backend}'")
+        return getattr(self, builders.in_memory)(df, params, backend)
+
+    def _create_tradingenv(
+        self,
+        df: pd.DataFrame,
+        params: EnvBuildParams,
+        _backend: str,
+    ) -> TransformedEnv:
+        """Create an in-memory TradingEnvXY environment."""
+        from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
+
+        factory = TradingEnvXYFactory()
+        return factory.make(
+            df=df,
+            feature_columns=params.trading_env.feature_columns,
+            price_column=params.trading_env.price_column,
+            cash=params.trading_env.initial_portfolio_value,
+            fee=params.common.trading_fees,
+            reward_type=params.common.reward_type,
+            reward_eta=params.common.reward_eta,
+            reward_scale=params.common.reward_scale,
+            include_position_feature=params.trading_env.include_position_feature,
+            obs_clip=params.trading_env.obs_clip,
+            action_penalty_lambda=params.trading_env.action_penalty_lambda,
+            action_penalty_type=params.trading_env.action_penalty_type,
+            execution_price=params.trading_env.execution_price,
+            bid_column=params.trading_env.bid_column,
+            ask_column=params.trading_env.ask_column,
+            # Latency lives on params.streaming but is not streaming-only:
+            # the evaluation path is DataFrame-backed and must apply the
+            # same information-to-fill shift, or every latency scenario is
+            # silently scored at zero delay.
+            latency_ticks=resolve_total_latency_ticks(params.streaming, df.index),
+            action_every_n_steps=params.streaming.action_every_n_steps,
+        )
+
+    def _create_gym_trading_env(
+        self,
+        df: pd.DataFrame,
+        params: EnvBuildParams,
+        backend: str,
+    ) -> TransformedEnv:
+        """Create an in-memory gym_trading_env environment."""
+        from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
         base_env = gym.make(
@@ -398,7 +438,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         self,
         df: pd.DataFrame,
         params: EnvBuildParams,
-        env_id: str,
+        backend: str,
     ) -> TransformedEnv:
         """Create a gym-anytrading (forex-v0 / stocks-v0) environment from params."""
         from trading_rl.envs.trading_envs import DiscreteActionWrapper
@@ -411,7 +451,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             "volume": "Volume",
         }
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
-        base_env = gym.make(env_id, df=df)
+        base_env = gym.make(self._ANYTRADING_ENV_IDS[backend], df=df)
 
         reward_type = str(params.common.reward_type)
         from trading_rl.constants import RewardType
@@ -443,28 +483,30 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         memmap_paths: list[MemmapPaths],
         params: EnvBuildParams,
     ) -> TransformedEnv:
+        """Create a memmap-backed environment from params."""
+        backend = self._resolve_backend(params)
+        builders = self._BACKENDS.get(backend)
+        if builders is None or builders.streaming is None:
+            supported = sorted(str(k) for k, b in self._BACKENDS.items() if b.streaming)
+            raise ValueError(
+                f"memmap streaming is not supported for backend '{backend}'. "
+                f"Supported: {', '.join(supported)}."
+            )
+        return getattr(self, builders.streaming)(
+            memmap_paths, params.streaming.streaming_episode_length, params
+        )
+
+    def _create_streaming_gym_trading_env(
+        self,
+        memmap_paths: list[MemmapPaths],
+        episode_length: int,
+        params: EnvBuildParams,
+    ) -> TransformedEnv:
+        """Create a memmap-backed gym_trading_env environment."""
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
         from trading_rl.envs.streaming_env import StreamingTradingEnv
 
-        backend = self._resolve_backend(params)
-        episode_length = params.streaming.streaming_episode_length
-
-        if backend == EnvBackend.TRADINGENV:
-            return self._create_streaming_tradingenv(
-                memmap_paths, episode_length, params
-            )
-
-        _GYM_TRADING_BACKENDS = {
-            EnvBackend.GYM_TRADING_DISCRETE,
-            EnvBackend.GYM_TRADING_CONTINUOUS,
-        }
-        if backend not in _GYM_TRADING_BACKENDS:
-            raise ValueError(
-                f"memmap streaming is not supported for backend '{backend}'. "
-                "Supported: gym_trading_env.discrete, gym_trading_env.continuous, tradingenv."
-            )
-
-        continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
+        continuous = self._resolve_backend(params) == EnvBackend.GYM_TRADING_CONTINUOUS
 
         # StreamingTradingEnv (gym_trading_env) has no latency support — fail
         # loudly if latency is configured instead of silently running at zero
