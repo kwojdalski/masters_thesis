@@ -105,6 +105,8 @@ def main(
         results.append(result)
         if result.status == "ok":
             _con.print(f"[green]ok      [/green] {item.name}")
+        elif result.status == "would-run":
+            _con.print(f"[cyan]would run[/cyan] {item.name}")
         elif result.status == "skipped":
             _con.print(f"[yellow]skipped [/yellow] {item.name}  ({result.detail})")
         else:
@@ -112,10 +114,12 @@ def main(
 
     failed = [r for r in results if r.status == "failed"]
     skipped = [r for r in results if r.status == "skipped"]
-    _con.print(
-        f"\n{len(results) - len(failed) - len(skipped)} ok, "
-        f"{len(skipped)} skipped, {len(failed)} failed"
-    )
+    would_run = [r for r in results if r.status == "would-run"]
+    ok = len(results) - len(failed) - len(skipped) - len(would_run)
+    summary = f"{ok} ok, {len(skipped)} skipped, {len(failed)} failed"
+    if would_run:
+        summary = f"{len(would_run)} would run, " + summary
+    _con.print("\n" + summary)
 
     if failed or (strict and skipped):
         raise typer.Exit(1)
