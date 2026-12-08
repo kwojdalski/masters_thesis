@@ -127,8 +127,8 @@ def test_windowed_ppo_policy_loads(tmp_path: Path) -> None:
 
     with torch.no_grad():
         torch.testing.assert_close(
-            loaded(observation.clone())["logits"],
-            trainer.actor(observation.clone())["logits"],
+            loaded(observation.clone())["probs"],
+            trainer.actor(observation.clone())["probs"],
         )
 
 
