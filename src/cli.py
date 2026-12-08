@@ -210,6 +210,7 @@ def generate_data(
     ),
     samples_per_period: int | None = typer.Option(
         None,
+        "--samples-per-period",
         "--samples-per_period",
         help="Samples per sine wave period",
         show_default=False,

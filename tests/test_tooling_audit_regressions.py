@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import runpy
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+import typer
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -183,3 +186,22 @@ def test_exported_plots_belong_to_the_scenario(tmp_path: Path) -> None:
     assert found["rewards"].read_bytes() == b"own"
     source = Path(export_eval_to_thesis.__file__).read_text()
     assert 'repo_root / "eval_results"' not in source
+
+
+def test_installed_commands_exist() -> None:
+    """``train-agent`` pointed at a module that does not exist."""
+    project = tomllib.loads((_ROOT / "pyproject.toml").read_text())
+    for target in project["project"]["scripts"].values():
+        module, attribute = target.split(":")
+        assert hasattr(importlib.import_module(module), attribute)
+
+
+def test_options_are_spelled_with_hyphens(app) -> None:
+    def _commands(command):
+        yield command
+        for child in getattr(command, "commands", {}).values():
+            yield from _commands(child)
+
+    for command in _commands(typer.main.get_command(app)):
+        for parameter in command.params:
+            assert "_" not in parameter.opts[0] or parameter.opts[0].isidentifier()
