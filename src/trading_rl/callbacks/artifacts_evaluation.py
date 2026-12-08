@@ -351,9 +351,9 @@ def log_statistical_tests(
     if log_to_research_artifacts:
         significant_findings: list[dict[str, Any]] = []
         for baseline_result in test_results.get("baselines", []):
-            baseline_name = baseline_result.get("baseline", "unknown")
             if not isinstance(baseline_result, dict):
                 continue
+            baseline_name = baseline_result.get("baseline", "unknown")
             for test_name, test_data in baseline_result.items():
                 if not isinstance(test_data, dict) or "p_value" not in test_data:
                     continue
