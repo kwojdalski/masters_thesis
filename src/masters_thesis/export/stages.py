@@ -93,6 +93,10 @@ ThesisExportRegistry.register(
             "export_peek_to_thesis.py",
             "--scenario",
             _H1_SCENARIO.removesuffix("_dsr"),
+            # Not the feature tables: the scratch copies are older than the ones
+            # the feature stages compute.
+            "--files",
+            "raw_file_inventory.json",
         ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,

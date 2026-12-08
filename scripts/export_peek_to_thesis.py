@@ -75,6 +75,12 @@ def _parse_args() -> argparse.Namespace:
         metavar="DIR",
         help="Override the thesis/qmd/results root directory.",
     )
+    p.add_argument(
+        "--files",
+        nargs="+",
+        choices=_SNAPSHOT_FILES,
+        help="Copy only these files. Default: all of them.",
+    )
     return p.parse_args()
 
 
@@ -105,7 +111,7 @@ def main() -> int:
 
     copied: list[str] = []
     missing: list[str] = []
-    for name in _SNAPSHOT_FILES:
+    for name in args.files or _SNAPSHOT_FILES:
         src = source_dir / name
         if not src.exists():
             missing.append(name)
