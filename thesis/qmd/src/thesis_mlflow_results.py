@@ -458,10 +458,21 @@ def find_evaluation_plots(
     if artifact_dir is not None:
         final_dir = artifact_dir / "evaluation_plots"
         if final_dir.exists():
+            # log_evaluation_plots writes to evaluation_plots/<split>/ (and
+            # <split>_<SYMBOL>/ per symbol), never to the root. Globbing only
+            # the root found nothing, so every lookup fell through to the
+            # training-time evaluation_plots_temp/ snapshots below.
+            search_dirs = [
+                d
+                for split in ("test", "val", "train")
+                for d in _split_dirs(final_dir, split)
+            ] + [final_dir]
             for key, pattern in plot_keys.items():
-                p = _latest_file(list(final_dir.glob(pattern)))
-                if p is not None:
-                    found[key] = p
+                for d in search_dirs:
+                    p = _latest_file(list(d.glob(pattern)))
+                    if p is not None:
+                        found[key] = p
+                        break
 
         if len(found) < len(plot_keys):
             temp_dir = artifact_dir / "evaluation_plots_temp"
