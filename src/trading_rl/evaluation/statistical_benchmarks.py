@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
-from trading_rl.constants import RewardType
+from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
     _drawdown_series,
     _equity_curve,
@@ -21,6 +21,7 @@ from trading_rl.evaluation.returns import (
     RewardSeries,
     extract_tradingenv_return_series,
 )
+from trading_rl.signals import sigint_as_keyboard_interrupt
 
 
 def compute_buy_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
@@ -261,8 +262,12 @@ def build_benchmark_comparison_table(
     benchmark_returns: dict[str, np.ndarray],
     periods_per_year: int = 252,
     risk_free_rate_annual: float = 0.0,
+    random_trials: list[np.ndarray] | None = None,
 ) -> list[dict[str, float | str]]:
-    """Build a cross-benchmark comparison table with core performance metrics."""
+    """Build a cross-benchmark comparison table with core performance metrics.
+
+    The random policy's row averages each metric over ``random_trials``.
+    """
     rows: list[dict[str, float | str]] = []
     rows.append(
         {
@@ -279,6 +284,19 @@ def build_benchmark_comparison_table(
                 **_performance_summary(
                     returns, periods_per_year, risk_free_rate_annual
                 ),
+            }
+        )
+    if random_trials:
+        summaries = pd.DataFrame(
+            [
+                _performance_summary(trial, periods_per_year, risk_free_rate_annual)
+                for trial in random_trials
+            ]
+        )
+        rows.append(
+            {
+                "strategy": str(BenchmarkName.RANDOM_ACTIONS),
+                **summaries.mean().to_dict(),
             }
         )
     return rows
@@ -319,8 +337,6 @@ def compute_random_baseline_returns(
     reward_type: str = RewardType.LOG_RETURN,
 ) -> list[np.ndarray]:
     """Generate random action baseline returns via Monte Carlo sampling."""
-    import signal
-
     import torch
     from tensordict.nn import InteractionType
     from torchrl.envs.utils import set_exploration_type
@@ -330,16 +346,7 @@ def compute_random_baseline_returns(
         # seeded via env.set_seed(seed + trial) so no global numpy seed is needed.
         torch.manual_seed(seed)
 
-    # Set up signal handler for interrupting long-running random baseline computation
-    original_sigint_handler = signal.getsignal(signal.SIGINT)
-
-    def signal_handler(sig, frame):
-        signal.signal(signal.SIGINT, original_sigint_handler)
-        raise KeyboardInterrupt()
-
-    signal.signal(signal.SIGINT, signal_handler)
-
-    try:
+    with sigint_as_keyboard_interrupt():
         random_returns = []
         for trial in range(n_trials):
             env.set_seed(seed + trial if seed is not None else None)
@@ -370,8 +377,6 @@ def compute_random_baseline_returns(
                 .values
             )
         return random_returns
-    finally:
-        signal.signal(signal.SIGINT, original_sigint_handler)
 
 
 def summarize_random_baseline_trials(
