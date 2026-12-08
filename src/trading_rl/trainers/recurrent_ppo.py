@@ -29,6 +29,9 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
     and the number of layers from ``config.network.gru_num_layers``.
     """
 
+    # Flip once collection and evaluation thread the hidden state (#444).
+    CARRIES_HIDDEN_STATE = False
+
     def __init__(
         self,
         actor: Any,
@@ -63,17 +66,29 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
         )
 
         logger.info(
-            "init recurrent_ppo trainer lr={} clip_epsilon={} entropy_bonus={} "
-            "gru_num_layers={}",
+            "init recurrent_ppo trainer lr={} clip_epsilon={} entropy_bonus={}",
             config.actor_lr,
             config.ppo.clip_epsilon,
             config.ppo.entropy_bonus,
-            getattr(config.network, "gru_num_layers", 1),
         )
 
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
-        """Factory for RecurrentPPO GRU actor and value network."""
+        """Factory for RecurrentPPO GRU actor and value network.
+
+        Raises:
+            NotImplementedError: Always, until hidden state is carried between
+                environment steps. The policy is called one step at a time, so
+                the GRU restarts from zero on each action, while the update runs
+                it over the whole rollout. The two disagree about the action
+                probabilities and the run would train without memory while
+                logging plausible losses (#444).
+        """
+        if not RecurrentPPOTrainer.CARRIES_HIDDEN_STATE:
+            raise NotImplementedError(
+                "RECURRENT_PPO is not usable yet: the GRU hidden state is not "
+                "carried between environment steps (#444). Use PPO instead."
+            )
         actor = create_recurrent_ppo_actor(
             n_obs,
             n_act,
