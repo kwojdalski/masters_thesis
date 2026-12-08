@@ -65,11 +65,15 @@ ThesisExportRegistry.register(
 # It also means this stage is only as fresh as the last `peek dataset
 # --export`, which is not part of the pipeline. That is the remaining
 # staleness hole a manifest would surface.
+# The scenario whose `peek dataset --export` output Chapter 5 reads. The
+# script's --scenario is required, so without it this stage always exited 2.
+_PEEK_SCENARIO = "pooled/td3_hft_lob_state_space_pooled_streaming_selected"
+
 ThesisExportRegistry.register(
     Stage(
         name="peek",
         description="Split sizes, timestamp ranges and the raw file inventory",
-        command=_script("export_peek_to_thesis.py"),
+        command=_script("export_peek_to_thesis.py", "--scenario", _PEEK_SCENARIO),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
     )
