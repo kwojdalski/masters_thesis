@@ -482,6 +482,12 @@ class FeatureConfig:
         use_time_weights: If True, weight observations by time delta between events
             (continuous-time normalization). If False, weight by event count (event-time).
             Only applies to "running" normalization. Default: False.
+        normalization_epsilon: Added to the variance before dividing (rolling and
+            running methods). The default floors the standard deviation at 0.01,
+            which flattens features whose own deviation is smaller: book slopes
+            (about 1e-4) come out near zero instead of with unit scale. Use a value
+            well below the feature's variance, e.g. 1e-12, for those. Changing it
+            changes the observations, so existing checkpoints need retraining.
         output_name: Optional custom output column name
         domain: Feature domain tag used for experiment-mode validation.
             Supported values: "shared", "mft", "hft".
@@ -498,6 +504,7 @@ class FeatureConfig:
     reset_on_session_break: bool = True  # Reset stats at overnight/weekend gaps
     session_break_threshold_hours: float = 1.0  # 1 hour gap = session break
     use_time_weights: bool = False  # Default: event-based
+    normalization_epsilon: float = 1e-4
     output_name: str | None = None
     domain: str = EnvMode.SHARED
 
@@ -552,15 +559,19 @@ class Feature(ABC):
             config.normalize
             and config.normalization_method == NormalizationMethod.ROLLING
         ):
-            self.scaler = RollingWindowScaler(window=config.rolling_window)
+            self.scaler = RollingWindowScaler(
+                window=config.rolling_window, epsilon=config.normalization_epsilon
+            )
         elif (
             config.normalize
             and config.normalization_method == NormalizationMethod.RUNNING
         ):
             if config.use_time_weights:
-                self.scaler = TimeWeightedRunningMeanStd()
+                self.scaler = TimeWeightedRunningMeanStd(
+                    epsilon=config.normalization_epsilon
+                )
             else:
-                self.scaler = RunningMeanStd()
+                self.scaler = RunningMeanStd(epsilon=config.normalization_epsilon)
 
     @abstractmethod
     def compute(self, df: pd.DataFrame) -> pd.Series:

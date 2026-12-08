@@ -26,6 +26,12 @@ _SPLIT_SIZE_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _epsilon_signature(feature_config: Any) -> dict[str, float]:
+    """Key entry for a non-default epsilon; empty otherwise, so old keys hold."""
+    epsilon = getattr(feature_config, "normalization_epsilon", 1e-4)
+    return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
+
+
 def _sig_without_sizes(sig: dict) -> dict:
     return {k: v for k, v in sig.items() if k not in _SPLIT_SIZE_KEYS}
 
@@ -397,6 +403,7 @@ def _memmap_feature_hash(
                 "use_time_weights": fc.use_time_weights,
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
+                **_epsilon_signature(fc),
             }
             for fc in feature_pipeline.feature_configs
         ]
@@ -456,6 +463,7 @@ def _feature_cache_key(
                 "use_time_weights": fc.use_time_weights,
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
+                **_epsilon_signature(fc),
             }
             for fc in feature_pipeline.feature_configs
         ]
