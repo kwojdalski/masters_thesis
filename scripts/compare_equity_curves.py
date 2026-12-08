@@ -67,7 +67,15 @@ _AGENT_COLORS: list[str] = [
 
 
 def _csv_path(log_dir: str | Path, split: str, symbol: str) -> Path:
-    return Path(log_dir) / f"{split}_{symbol}_portfolio_value_plot.csv"
+    """Locate the equity CSV, preferring the per-symbol evaluate layout.
+
+    ``evaluate --per-symbol`` (the only mode for pooled scenarios) writes
+    under ``per_symbol/<SYMBOL>/``; older runs wrote to the log dir root.
+    Looking only at the root skipped every pooled scenario.
+    """
+    name = f"{split}_{symbol}_portfolio_value_plot.csv"
+    per_symbol = Path(log_dir) / "per_symbol" / symbol / name
+    return per_symbol if per_symbol.exists() else Path(log_dir) / name
 
 
 def _load_csv(log_dir: str | Path, split: str, symbol: str) -> pd.DataFrame:
@@ -124,7 +132,10 @@ def build_merged_df(
                     f"reference={reference_bah:.2f} — scenarios may use different data"
                 )
 
-        keep_steps = set(all_steps[::stride])
+        # Always keep the final step: all_steps[::stride] drops it unless the
+        # length is a multiple of the stride, which cut off the end of every
+        # equity curve (the value the comparison is mostly read for).
+        keep_steps = set(all_steps[::stride]) | {all_steps[-1]}
 
         # Add benchmarks once (they are identical across scenarios on the same data)
         if not benchmarks_added:
