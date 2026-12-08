@@ -15,8 +15,10 @@ from trading_rl.constants import EnvBackend, ReportingFrequency, RewardType
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
+    align_benchmark_to_broker_returns,
     cross_validate_nlv,
     extract_tradingenv_return_series,
+    is_broker_backend,
 )
 
 logger = get_logger(__name__)
@@ -240,6 +242,10 @@ def build_evaluation_report_for_trainer(
     benchmark_simple_returns = (
         benchmark_window.pct_change().iloc[1:].to_numpy(dtype=float)
     )
+    if is_broker_backend(backend):
+        benchmark_simple_returns = align_benchmark_to_broker_returns(
+            benchmark_simple_returns
+        )
 
     is_portfolio = backend == EnvBackend.TRADINGENV
     positions = getattr(getattr(config, "env", None), "positions", None)

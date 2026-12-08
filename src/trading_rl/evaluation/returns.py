@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from logger import get_logger
-from trading_rl.constants import RewardType
+from trading_rl.constants import EnvBackend, RewardType
 
 logger = get_logger(__name__)
 
@@ -150,6 +150,27 @@ class RewardSeries:
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
+
+
+def is_broker_backend(backend: Any) -> bool:
+    """Whether strategy returns of this backend come from broker values."""
+    return str(backend).lower() == EnvBackend.TRADINGENV
+
+
+def align_benchmark_to_broker_returns(benchmark_returns: np.ndarray) -> np.ndarray:
+    """Shift a benchmark to the step at which the broker records the same move.
+
+    The broker's value is read when it rebalances, so the price move following
+    action ``t`` shows up in strategy return ``t + 1`` and return 0 is only the
+    entry cost. Pairing that with an unshifted benchmark compares different price
+    moves: an always-long agent got a beta near 0 on one-step bars.
+    """
+    benchmark_returns = np.asarray(benchmark_returns, dtype=float)
+    return (
+        np.r_[0.0, benchmark_returns[:-1]]
+        if benchmark_returns.size
+        else (benchmark_returns)
+    )
 
 
 def _find_broker(env, max_depth: int = 8):

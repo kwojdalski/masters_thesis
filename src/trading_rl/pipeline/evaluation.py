@@ -31,7 +31,10 @@ from trading_rl.evaluation.benchmark_table import (
 from trading_rl.evaluation.benchmarks import BenchmarkEngine
 from trading_rl.evaluation.evaluator import StrategyEvaluatorConfig
 from trading_rl.evaluation.report import _periods_per_year_from_index
-from trading_rl.evaluation.returns import extract_tradingenv_return_series
+from trading_rl.evaluation.returns import (
+    extract_tradingenv_return_series,
+    is_broker_backend,
+)
 from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
 
@@ -130,7 +133,7 @@ def _make_rollout_progress_callback(max_steps: int) -> Any:
         leave=False,
     )
 
-    def _callback(_td: Any) -> None:
+    def _callback(_env: Any, _td: Any) -> None:
         bar.update(1)
 
     return bar, _callback
@@ -271,6 +274,7 @@ def _save_benchmark_table_for_split(
     ) or periods_per_year_from_timeframe(getattr(config.data, "timeframe", "1d"))
     benchmarks, _ = BenchmarkEngine.build(split_ctx.df, config.benchmarks, price_column)
 
+    random_trials: list[np.ndarray] | None = None
     if config.benchmarks.is_random:
         try:
             logger.info(
@@ -285,10 +289,6 @@ def _save_benchmark_table_for_split(
                 n_trials=config.benchmarks.n_random_trials,
                 seed=config.benchmarks.random_seed,
             )
-            if random_trials:
-                min_len = min(len(t) for t in random_trials)
-                mean_returns = np.mean([t[:min_len] for t in random_trials], axis=0)
-                benchmarks.append(BenchmarkEngine.random_actions(mean_returns))
         except Exception as _rand_err:
             logger.warning(
                 "benchmark table: random baseline failed split={} err={}",
@@ -296,7 +296,7 @@ def _save_benchmark_table_for_split(
                 _rand_err,
             )
 
-    if not benchmarks:
+    if not benchmarks and not random_trials:
         return
 
     if strategy_simple_returns is None:
@@ -321,6 +321,8 @@ def _save_benchmark_table_for_split(
         benchmarks=benchmarks,
         max_steps=split_ctx.max_steps,
         periods_per_year=periods_per_year,
+        random_trials=random_trials,
+        broker_returns=is_broker_backend(config.env.backend),
     )
 
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"

@@ -319,6 +319,8 @@ def _drawdown_series(equity: np.ndarray) -> np.ndarray:
 
 def _drawdown_stats(drawdowns: np.ndarray) -> tuple[float, float, int, int]:
     max_dd = float(np.min(drawdowns)) if drawdowns.size else np.nan
+    if max_dd > -_RETURN_EPS:
+        max_dd = 0.0
     # An equity curve back at its peak up to round-off is not under water.
     is_dd = drawdowns < -_RETURN_EPS
     avg_dd = float(np.mean(drawdowns[is_dd])) if np.any(is_dd) else 0.0
@@ -443,6 +445,7 @@ def build_metric_report(
     if _can_annualize:
         annual_vol = sigma * np.sqrt(periods_per_year)
         downside = np.minimum(r - rf_per_period, 0.0)
+        downside[downside > -_RETURN_EPS] = 0.0
         _dd_raw = float(np.sqrt(np.mean(np.square(downside))))
         # A count, not a magnitude: _dd_raw == 0.0 with _downside_bars == 0 means
         # every bar cleared the risk-free rate, so Sortino is undefined because

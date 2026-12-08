@@ -35,7 +35,9 @@ from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
     RewardSeries,
+    align_benchmark_to_broker_returns,
     extract_tradingenv_return_series,
+    is_broker_backend,
 )
 
 logger = get_logger(__name__)
@@ -588,6 +590,11 @@ class StrategyEvaluator:
             )
         else:
             benchmark_simple_returns = np.array([])
+
+        if is_broker_backend(self.config.backend):
+            benchmark_simple_returns = align_benchmark_to_broker_returns(
+                benchmark_simple_returns
+            )
 
         actions_array = np.asarray(positions, dtype=float) if positions else None
 

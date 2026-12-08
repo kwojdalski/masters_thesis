@@ -183,6 +183,23 @@ def _memmap_cache_compatible(
     return True
 
 
+def prepared_splits_match_config(config: Any, prepared_dir: Path) -> bool:
+    """Whether prepared splits were built with this config's data settings.
+
+    Split sizes are ignored: callers slice. A directory without metadata predates
+    the check and is accepted, as it is for training.
+    """
+    metadata_path = _prepared_cache_metadata_path(prepared_dir)
+    if not metadata_path.exists():
+        return True
+    try:
+        cached = json.loads(metadata_path.read_text()).get("config_signature", {})
+    except json.JSONDecodeError:
+        return False
+    expected = _config_cache_signature(config)
+    return _sig_without_sizes(cached) == _sig_without_sizes(expected)
+
+
 def _prepared_cache_compatible(
     config: Any,
     prepared_dir: Path,
