@@ -61,7 +61,7 @@ def _write_config(
         "  validation_size: 20\n"
         f'  feature_config: "{feature_config}"\n'
         "research:\n"
-        "  horizon: 1\n"
+        "  horizons: [1]\n"
         "  top_k: 2\n"
         "  icir_threshold: 0.0\n"
         f'  output_dir: "{output_dir}"\n',
