@@ -167,7 +167,7 @@ def test_export_records_trained_steps_over_configured_max_steps(
 ) -> None:
     # With --scenario set, the eval dir is derived from the scenario's last
     # component, so it must be named to match.
-    eval_dir = tmp_path / "logs" / "td3_swept"
+    eval_dir = tmp_path / export_eval_to_thesis.EXPERIMENT_OUTPUT_DIR / "td3_swept"
     eval_dir.mkdir(parents=True)
     results_file = eval_dir / "results.json"
     results_file.write_text(json.dumps({"test": {"metrics": {"total_return": 0.1}}}))
