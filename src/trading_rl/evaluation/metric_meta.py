@@ -154,15 +154,17 @@ METRIC_META: list[MetricMeta] = [
         "Max DD Duration",
         ".1f",
         "Drawdown",
-        "Number of bars (after aggregation) from the peak before the maximum drawdown "
-        "to its subsequent trough.",
+        "Number of raw steps (not aggregated bars) the portfolio stayed below its prior "
+        "peak in the episode containing the maximum drawdown. Measured on the per-step "
+        "equity curve, like max_drawdown itself.",
     ),
     MetricMeta(
         "recovery_time_from_max_drawdown",
         "Recovery Time",
         ".1f",
         "Drawdown",
-        "Bars required to recover from the maximum drawdown back to the prior equity peak. "
+        "Raw steps (not aggregated bars) from the maximum-drawdown trough back to the prior "
+        "equity peak. "
         "NaN if the portfolio has not yet recovered by the end of the window.",
     ),
     MetricMeta(
@@ -258,7 +260,7 @@ METRIC_META: list[MetricMeta] = [
         "Win Rate",
         ".2%",
         "Trading",
-        "Fraction of bars where the portfolio return was strictly positive.",
+        "Fraction of raw steps with a positive portfolio return, ignoring float round-off.",
         is_pct=True,
     ),
     MetricMeta(
@@ -266,7 +268,7 @@ METRIC_META: list[MetricMeta] = [
         "Lose Rate",
         ".2%",
         "Trading",
-        "Fraction of bars where the portfolio return was strictly negative.",
+        "Fraction of raw steps with a negative portfolio return, ignoring float round-off.",
         is_pct=True,
     ),
     MetricMeta(
@@ -282,15 +284,15 @@ METRIC_META: list[MetricMeta] = [
         "Payoff Ratio",
         ".3f",
         "Trading",
-        "Average winning bar return divided by the average losing bar return (in absolute terms). "
-        "Measures reward-to-risk per individual bar regardless of win/lose frequency.",
+        "Average winning step return divided by the average losing step return (in absolute terms). "
+        "Measures reward-to-risk per raw step regardless of win/lose frequency.",
     ),
     MetricMeta(
         "expectancy_per_period",
-        "Expectancy / Bar",
+        "Expectancy / Step",
         ".6f",
         "Trading",
-        "Expected return per bar: win_rate × avg_win - lose_rate × avg_loss. "
+        "Expected return per raw step: win_rate × avg_win - lose_rate × avg_loss. "
         "Positive values indicate the strategy has positive edge per step on average.",
     ),
     MetricMeta(
@@ -298,7 +300,7 @@ METRIC_META: list[MetricMeta] = [
         "Gross Profit",
         ".4%",
         "Trading",
-        "Sum of all positive bar returns. Represents total upside captured over the window.",
+        "Sum of all positive raw-step returns. Represents total upside captured over the window.",
         is_pct=True,
     ),
     MetricMeta(
@@ -306,7 +308,7 @@ METRIC_META: list[MetricMeta] = [
         "Gross Loss",
         ".4%",
         "Trading",
-        "Absolute sum of all negative bar returns. Represents total downside absorbed.",
+        "Absolute sum of all negative raw-step returns. Represents total downside absorbed.",
         is_pct=True,
     ),
     MetricMeta(
@@ -322,7 +324,7 @@ METRIC_META: list[MetricMeta] = [
         "Avg Hold Period",
         ".1f",
         "Trading",
-        "Average number of consecutive bars the agent holds the same position before switching. "
+        "Average number of consecutive raw steps the agent holds the same position before switching. "
         "Longer holding periods imply lower turnover and fewer transaction costs.",
     ),
     MetricMeta(
