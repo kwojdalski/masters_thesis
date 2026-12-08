@@ -162,6 +162,15 @@ def build_evaluation_report_for_trainer(
 
     # Reward can be a shaped signal (e.g., differential Sharpe), so only interpret
     # rollout reward as log-return when reward_type explicitly says so.
+    # On tradingenv even that reward carries env.reward_scale and clipping, so the
+    # broker's value path is preferred whenever it exists.
+    if strategy_simple_returns is None and str(backend).lower() == (
+        EnvBackend.TRADINGENV
+    ):
+        broker_series = extract_tradingenv_return_series(env_to_use, max_steps)
+        if broker_series is not None and reward_type == RewardType.LOG_RETURN:
+            strategy_simple_returns = broker_series.to_simple().values
+
     if strategy_simple_returns is not None:
         strategy_simple_returns = np.asarray(strategy_simple_returns, dtype=float)
     elif reward_type == RewardType.LOG_RETURN:

@@ -84,6 +84,16 @@ def compute_strategy_simple_returns_for_split(
     reward_type = config.env.reward_type
     backend = config.env.backend
 
+    # Broker values first, as in StrategyEvaluator: a tradingenv reward carries
+    # env.reward_scale and clipping, so it is not a return even for log_return.
+    if str(backend).lower() == EnvBackend.TRADINGENV:
+        return_series = extract_tradingenv_return_series(
+            split_ctx.env,
+            split_ctx.max_steps,
+        )
+        if return_series is not None:
+            return return_series.to_simple().values
+
     if reward_type == RewardType.LOG_RETURN:
         strategy_log_returns = (
             rollout["next", "reward"]
@@ -102,16 +112,7 @@ def compute_strategy_simple_returns_for_split(
             .values
         )
 
-    strategy_simple_returns = np.array([], dtype=float)
-    if str(backend).lower() == EnvBackend.TRADINGENV:
-        return_series = extract_tradingenv_return_series(
-            split_ctx.env,
-            split_ctx.max_steps,
-        )
-        if return_series is not None:
-            strategy_simple_returns = return_series.to_simple().values
-
-    return strategy_simple_returns
+    return np.array([], dtype=float)
 
 
 def _make_rollout_progress_callback(max_steps: int) -> Any:

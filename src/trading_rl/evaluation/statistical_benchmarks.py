@@ -325,8 +325,6 @@ def compute_random_baseline_returns(
     from tensordict.nn import InteractionType
     from torchrl.envs.utils import set_exploration_type
 
-    use_nlv = reward_type != RewardType.LOG_RETURN
-
     if seed is not None:
         # torch seed for any torch ops inside rollout; each trial is independently
         # seeded via env.set_seed(seed + trial) so no global numpy seed is needed.
@@ -349,27 +347,28 @@ def compute_random_baseline_returns(
                 with set_exploration_type(InteractionType.RANDOM):
                     rollout = env.rollout(max_steps=max_steps)
 
-            if use_nlv:
-                series = extract_tradingenv_return_series(env, max_steps)
-                if series is not None:
-                    random_returns.append(series.to_simple().values)
-                else:
-                    logger.warning(
-                        "random baseline trial {}: NLV extraction failed; trial skipped",
-                        trial,
-                    )
+            # Prefer the broker's value path even for log_return: the reward is
+            # multiplied by env.reward_scale and clipped, so it is not a return.
+            series = extract_tradingenv_return_series(env, max_steps)
+            if series is not None:
+                random_returns.append(series.to_simple().values)
+                continue
+            if reward_type != RewardType.LOG_RETURN:
+                logger.warning(
+                    "random baseline trial {}: NLV extraction failed; trial skipped",
+                    trial,
+                )
                 continue
 
             rewards = (
                 rollout["next", "reward"].detach().cpu().reshape(-1).numpy()[:max_steps]
             )
-            if reward_type == RewardType.LOG_RETURN:
-                random_returns.append(
-                    RewardSeries(rewards, RewardType.LOG_RETURN)
-                    .to_return_series()
-                    .to_simple()
-                    .values
-                )
+            random_returns.append(
+                RewardSeries(rewards, RewardType.LOG_RETURN)
+                .to_return_series()
+                .to_simple()
+                .values
+            )
         return random_returns
     finally:
         signal.signal(signal.SIGINT, original_sigint_handler)
