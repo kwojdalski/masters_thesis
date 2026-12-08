@@ -18,10 +18,6 @@ from rich.text import Text
 # the training/evaluation stack (torch, torchrl, the statistical-test registry).
 from logger import setup_logging as _setup_root_logging
 
-# Mirror of trading_rl.config.EXPERIMENT_OUTPUT_DIR, inlined to avoid importing
-# the trading_rl package (and its heavy transitive deps) at CLI startup.
-_EXPERIMENT_OUTPUT_DIR = Path(os.environ.get("EXPERIMENT_OUTPUT_DIR", "logs"))
-
 # Ensure matplotlib can cache fonts to a writable directory
 if "MPLCONFIGDIR" in os.environ:
     Path(os.environ["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
@@ -99,10 +95,11 @@ console = Console()
 
 @app.command(name="checkpoints")
 def checkpoints(
-    log_dir: Path = typer.Option(  # noqa: B008
-        _EXPERIMENT_OUTPUT_DIR,
+    log_dir: Path | None = typer.Option(  # noqa: B008
+        None,
         "--log-dir",
-        help="Root directory to scan for checkpoints",
+        help="Root directory to scan for checkpoints "
+        "(default: EXPERIMENT_OUTPUT_DIR, where runs are written)",
     ),
     delete: str | None = typer.Option(
         None, "--delete", help="Delete checkpoints matching regex"
@@ -115,6 +112,13 @@ def checkpoints(
 ):
     """List checkpoints grouped by experiment with size, mtime, and step."""
     from cli.commands import CheckpointsCommand, CheckpointsParams
+
+    if log_dir is None:
+        # Read here rather than copied to module level: a copy kept pointing at
+        # logs/ after #821 moved runs, so --delete-all targeted the old ones.
+        from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+
+        log_dir = EXPERIMENT_OUTPUT_DIR
 
     CheckpointsCommand(console).execute(
         CheckpointsParams(
