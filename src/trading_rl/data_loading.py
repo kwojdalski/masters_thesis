@@ -317,7 +317,14 @@ def load_memmap_paths(output_dir: str | Path) -> list[MemmapPaths]:
     output_dir = Path(output_dir)
     results: list[MemmapPaths] = []
 
-    for data_file in sorted(output_dir.glob("*_train_data.npy")):
+    def _by_number(path: Path) -> tuple[int, str]:
+        # Text order puts 10 before 2. A fresh build lists files numerically and
+        # the env shuffles list positions by seed, so the run that built the
+        # cache saw other episodes than later runs with the same seed.
+        prefix = path.name.removesuffix("_train_data.npy")
+        return (int(prefix) if prefix.isdigit() else -1, prefix)
+
+    for data_file in sorted(output_dir.glob("*_train_data.npy"), key=_by_number):
         prefix = data_file.name[: -len("_train_data.npy")]
         index_file = output_dir / f"{prefix}_train_index.npy"
         cols_file = output_dir / f"{prefix}_columns.json"
