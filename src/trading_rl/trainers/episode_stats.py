@@ -11,11 +11,9 @@ from torchrl.data import Bounded
 
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
-from trading_rl.constants import RewardType, TradePosition
+from trading_rl.constants import EXTREME_ACTION_FRACTION, RewardType, TradePosition
 
 logger = get_logger(__name__)
-
-_EXTREME_ACTION_FRACTION = 0.9
 
 
 def _extreme_action_threshold(action_spec: Any) -> float:
@@ -38,11 +36,11 @@ def _extreme_action_threshold(action_spec: Any) -> float:
         else getattr(action_spec, "high", None)
     )
     if low is None or high is None:
-        return _EXTREME_ACTION_FRACTION
+        return EXTREME_ACTION_FRACTION
     low_arr = np.asarray(low, dtype=float)
     high_arr = np.asarray(high, dtype=float)
     bound = float(max(np.max(np.abs(low_arr)), np.max(np.abs(high_arr))))
-    return _EXTREME_ACTION_FRACTION * bound
+    return EXTREME_ACTION_FRACTION * bound
 
 
 class EpisodeStatsTracker:

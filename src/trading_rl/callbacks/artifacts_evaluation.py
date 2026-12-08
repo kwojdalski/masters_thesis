@@ -181,12 +181,6 @@ def log_final_metrics(
                 "episode_avg_reward", np.mean(training_curves["episode_rewards"])
             )
 
-        if training_curves["portfolio_valuations"]:
-            mlflow.log_metric(
-                "episode_portfolio_valuation",
-                training_curves["portfolio_valuations"][-1],
-            )
-
         if training_curves["position_change_counts"]:
             position_changes = training_curves["position_change_counts"]
             mlflow.log_metric(
