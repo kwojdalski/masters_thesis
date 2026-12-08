@@ -113,6 +113,12 @@ class FeatureResearchCommand(BaseCommand):
                 "Use only one of --config, --experiment-config, or --scenario."
             )
 
+        # research.* belongs to the derived config, the rest to the scenario, whose
+        # values are carried over.
+        overrides = params.config_overrides or []
+        research = [o for o in overrides if o.startswith("research.")]
+        scenario = [o for o in overrides if not o.startswith("research.")]
+
         if params.config_file:
             return FeatureResearchConfig.from_yaml(
                 params.config_file,
@@ -122,17 +128,17 @@ class FeatureResearchCommand(BaseCommand):
             experiment_config = self._load_experiment_config(
                 params.experiment_config_file,
                 command="train",
-                overrides=params.config_overrides,
+                overrides=scenario,
             )
             return FeatureResearchConfig.from_experiment_config(
-                experiment_config, overrides=params.config_overrides
+                experiment_config, overrides=research
             )
         if params.scenario:
             experiment_config = self._load_experiment_config(
-                params.scenario, command="train", overrides=params.config_overrides
+                params.scenario, command="train", overrides=scenario
             )
             return FeatureResearchConfig.from_experiment_config(
-                experiment_config, overrides=params.config_overrides
+                experiment_config, overrides=research
             )
         raise typer.BadParameter(
             "Provide --config, --experiment-config, or --scenario for feature research."

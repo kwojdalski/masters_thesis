@@ -16,6 +16,7 @@ Features:
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -538,7 +539,8 @@ def batch(
         job_name = job.get("name", f"job_{i}")
         symbols = job.get("symbols", [])
         start_date = job.get("start_date")
-        end_date = job.get("end_date")
+        # Resolved here so that the tracker records the file that is written.
+        end_date = job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d")
         dataset = job.get("dataset", "XNAS.ITCH")
         schema = job.get("schema", "trades")
         timeframe = job.get("timeframe", "1h")

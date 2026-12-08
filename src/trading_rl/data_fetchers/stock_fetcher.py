@@ -295,7 +295,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
     ) -> pd.DataFrame:
         required_cols = {"open", "high", "low", "close", "volume"}
         if required_cols.issubset(df.columns):
-            return self._ensure_datetime_index(df)
+            return self._resample_bars(self._ensure_datetime_index(df), timeframe)
 
         working = self._ensure_datetime_index(df)
         if not isinstance(working.index, pd.DatetimeIndex):
@@ -365,9 +365,32 @@ class StockDataFetcher(BaseMarketDataFetcher):
         )
 
     @staticmethod
+    def _pandas_frequency(timeframe: str) -> str:
+        """pandas reads "5m" as five month-ends; minutes are "min"."""
+        return re.sub(r"^(\d+)m$", r"\1min", timeframe)
+
+    @classmethod
+    def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
+        how = {
+            "open": "first",
+            "high": "max",
+            "low": "min",
+            "close": "last",
+            "volume": "sum",
+        }
+        frequency = cls._pandas_frequency(timeframe)
+        if "symbol" not in bars.columns:
+            return bars.resample(frequency).agg(how).dropna()
+        frames = [
+            group.resample(frequency).agg(how).dropna().assign(symbol=symbol)
+            for symbol, group in bars.groupby("symbol", sort=False)
+        ]
+        return pd.concat(frames).sort_index()
+
+    @staticmethod
     def _resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-        # pandas reads "5m" as five month-ends; minutes are "min".
-        timeframe = re.sub(r"^(\d+)m$", r"\1min", timeframe)
+        timeframe = StockDataFetcher._pandas_frequency(timeframe)
         price_bars = df["price"].resample(timeframe).ohlc()
         if "volume" in df.columns:
             volume = df["volume"].resample(timeframe).sum()

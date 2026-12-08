@@ -142,7 +142,7 @@ def _score_feature_at_horizon(
         ic_positive_ratio = float((ic_series > 0).mean())
 
     val_ic = _compute_ic_series(feat_val, val_target, window_size)
-    val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else 0.0
+    val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else float("nan")
 
     return {
         "mean_ic": mean_ic,
@@ -310,7 +310,8 @@ def _select_features(
 
         if len(selected) < top_k and remaining_features:
             selected_matrix = residual_data[selected].values
-            regressor = LinearRegression(fit_intercept=False)
+            # With an intercept: features that differ by a constant are redundant.
+            regressor = LinearRegression()
             regressor.fit(selected_matrix, residual_data[remaining_features].values)
 
             predicted = regressor.predict(selected_matrix)
