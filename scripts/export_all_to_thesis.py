@@ -62,14 +62,18 @@ SCENARIOS: dict[str, list[str]] = {
 _EXPORT_SCRIPT = _REPO_ROOT / "scripts" / "export_eval_to_thesis.py"
 
 
-def _export_scenario(scenario: str) -> bool:
-    """Run export_eval_to_thesis.py for one scenario. Returns True on success."""
+# Mirrors export_eval_to_thesis.EXIT_NO_RESULTS; a test keeps the two equal.
+EXIT_NO_RESULTS = 3
+
+
+def _export_scenario(scenario: str) -> int:
+    """Run export_eval_to_thesis.py for one scenario and return its exit code."""
     result = subprocess.run(  # noqa: S603 -- fixed interpreter path + repo-local script, no untrusted input
         [sys.executable, str(_EXPORT_SCRIPT), "--scenario", scenario],
         cwd=_REPO_ROOT,
         env=os.environ,
     )
-    return result.returncode == 0
+    return result.returncode
 
 
 def main() -> int:
@@ -115,19 +119,25 @@ def main() -> int:
 
     ok: list[str] = []
     skipped: list[str] = []
+    failed: list[str] = []
 
     for hyp, scenario in scenarios:
         logger.info("[{}] {}", hyp.upper(), scenario)
-        if _export_scenario(scenario):
+        code = _export_scenario(scenario)
+        if code == 0:
             ok.append(scenario)
-        else:
+        elif code == EXIT_NO_RESULTS:
             skipped.append(scenario)
-            logger.warning("[{}] export failed or skipped: {}", hyp.upper(), scenario)
+            logger.warning("[{}] no results to export: {}", hyp.upper(), scenario)
+        else:
+            failed.append(scenario)
+            logger.error("[{}] export failed: {}", hyp.upper(), scenario)
 
     logger.info(
-        "export complete  exported={}  skipped/failed={}",
+        "export complete  exported={}  skipped={}  failed={}",
         len(ok),
         len(skipped),
+        len(failed),
     )
 
     if skipped:
@@ -139,10 +149,10 @@ def main() -> int:
         logger.warning(
             "to evaluate a missing scenario: "
             "uv run python src/cli.py evaluate -c <scenario> "
-            "--output-dir logs/<log-name> --only metrics --only benchmarks --only plots"
+            "--output-dir output/experiments/<scenario-name> --only metrics --only benchmarks --only plots"
         )
 
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -65,13 +65,14 @@ def _write_json(path: Path, payload: object) -> None:
     )
 
 
+# Distinguishes "nothing evaluated yet" from a failed export.
+EXIT_NO_RESULTS = 3
+
+
 def _load_results_json(path: Path) -> dict:
     """Load results.json, tolerating Python-style NaN/Infinity tokens."""
     raw = path.read_text(encoding="utf-8")
-    raw = re.sub(r"\bNaN\b", "null", raw)
-    raw = re.sub(r"\bInfinity\b", "null", raw)
-    raw = re.sub(r"\b-Infinity\b", "null", raw)
-    return json.loads(raw)
+    return json.loads(raw, parse_constant=lambda _token: None)
 
 
 # Split preference, most-preferred first.  Anything other than "test" is a
@@ -188,10 +189,7 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
     def _load_json(path: Path) -> dict | None:
         try:
             raw = path.read_text(encoding="utf-8")
-            raw = re.sub(r"\bNaN\b", "null", raw)
-            raw = re.sub(r"\bInfinity\b", "null", raw)
-            raw = re.sub(r"\b-Infinity\b", "null", raw)
-            return json.loads(raw)
+            return json.loads(raw, parse_constant=lambda _token: None)
         except Exception:
             return None
 
@@ -535,7 +533,7 @@ def main() -> int:
             args.scenario or args.output_dir,
             primary_dir,
         )
-        return 1
+        return EXIT_NO_RESULTS
 
     logger.info("reading results from {}", results_file)
 
@@ -643,7 +641,10 @@ def main() -> int:
     plot_search_dirs: list[Path] = [eval_dir]
     if args.plots_dir:
         plot_search_dirs.insert(0, args.plots_dir.resolve())
-    plot_search_dirs.append(repo_root / "eval_results")
+    # Per-symbol evaluation writes its plots one level down. The shared
+    # eval_results/ directory is not searched: it holds whichever scenario was
+    # evaluated last, and three snapshots got the same scenario's plots from it.
+    plot_search_dirs.extend(sorted((eval_dir / "per_symbol").glob("*/")))
 
     plots = _find_plots(plot_search_dirs)
     if plots:
