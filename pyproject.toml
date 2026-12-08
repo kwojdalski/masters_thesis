@@ -53,6 +53,7 @@ dependencies = [
     "loguru>=0.7.3",
     "markdown>=3.10.3",
     "mcp>=2.0.0",
+    "sortedcontainers>=2.4.0",
 ]
 
 [project.optional-dependencies]
