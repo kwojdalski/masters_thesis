@@ -23,15 +23,22 @@ class SplitEntry(NamedTuple):
 
     ``kind`` is "pooled", "per_symbol", or "" when nothing was found.
     ``symbols`` lists the instruments averaged for a per-symbol entry.
+    ``n_seeds`` counts the runs averaged by :func:`load_run_entry`.
     """
 
     entry: dict[str, Any]
     kind: str
     symbols: list[str]
+    n_seeds: int = 1
 
     @property
     def label(self) -> str:
         """Short provenance label for a table cell."""
+        seeds = f", {self.n_seeds} seeds" if self.n_seeds > 1 else ""
+        return self._basis_label + seeds
+
+    @property
+    def _basis_label(self) -> str:
         if self.kind == "pooled":
             return "pooled"
         if self.kind == "per_symbol":
@@ -113,6 +120,28 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
         return SplitEntry(per_symbol[0][1], "per_symbol", symbols)
     averaged = _mean_numeric([entry for _, entry in per_symbol])
     return SplitEntry(averaged or {}, "per_symbol", symbols)
+
+
+def seed_result_files(log_dir: Path) -> list[Path]:
+    """Results files of a run directory: one per ``seed_<N>``, else its own.
+
+    Multi-trial training writes one sub-directory per seed. They take priority
+    over a results.json beside them, which is from an earlier single run.
+    """
+    per_seed = sorted(log_dir.glob("seed_*/results.json"))
+    return per_seed or [log_dir / "results.json"]
+
+
+def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
+    """Resolve a split of a run directory, averaging over seeds when present."""
+    entries = [load_split_entry(path, split) for path in seed_result_files(log_dir)]
+    entries = [entry for entry in entries if entry.entry]
+    if not entries:
+        return SplitEntry({}, "", [])
+    if len(entries) == 1:
+        return entries[0]
+    averaged = _mean_numeric([entry.entry for entry in entries])
+    return entries[0]._replace(entry=averaged, n_seeds=len(entries))
 
 
 def basis_warning(entries: list[SplitEntry]) -> str:

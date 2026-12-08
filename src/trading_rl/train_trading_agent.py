@@ -248,7 +248,12 @@ def run_multiple_experiments(
                 trial_number,
             )
 
-            if isinstance(result, dict) and result.get("interrupted"):
+            # "interrupted" is about training; final_metrics also covers Ctrl-C
+            # during the checkpoint save or the final evaluation.
+            if isinstance(result, dict) and (
+                result.get("interrupted")
+                or (result.get("final_metrics") or {}).get("interrupted")
+            ):
                 logger.warning(
                     "experiment sweep interrupted completed_trials={} skipped_trials={}",
                     trial_number,

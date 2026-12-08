@@ -166,6 +166,18 @@ class CheckpointManager:
 
     # --- Policy --------------------------------------------------------------
 
+    def continue_from(self, path: str | Path) -> None:
+        """Treat a periodic checkpoint of this run as the latest one after a resume.
+
+        Its replay buffer is then dropped once a newer checkpoint exists, as it
+        would have been without the interruption.
+        """
+        path = Path(path)
+        if path.parent == self._dir and path.name.startswith(
+            f"{self._prefix}_checkpoint_step_"
+        ):
+            self._last_periodic_path = path
+
     @staticmethod
     def buffer_dir(path: str | Path) -> Path:
         """Directory holding the replay buffer of the checkpoint at *path*."""

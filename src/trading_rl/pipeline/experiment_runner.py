@@ -269,6 +269,16 @@ def _configure_periodic_hooks(
         )
 
 
+def _tag_interrupted(interrupted: bool) -> None:
+    """Record on the MLflow run whether it was cut short.
+
+    Such a run still ends as FINISHED, and a resumed one continues the same run,
+    so the tag is reset when training starts.
+    """
+    if mlflow.active_run() is not None:
+        mlflow.set_tag("interrupted", str(interrupted).lower())
+
+
 def _run_training_phase(
     *,
     runtime: ExperimentRuntime,
@@ -283,14 +293,13 @@ def _run_training_phase(
     )
 
     logger.info("start training")
+    _tag_interrupted(False)
     interrupted = False
     try:
         logs = trainer.train(callback=mlflow_callback)
     except KeyboardInterrupt:
         interrupted = True
-        if mlflow.active_run() is not None:
-            # The run still ends as FINISHED once the final evaluation is done.
-            mlflow.set_tag("interrupted", "true")
+        _tag_interrupted(True)
         logger.warning(
             "Training interrupted by user (Ctrl-C). "
             "Running final evaluation on current model state..."
@@ -433,6 +442,7 @@ def execute_single_experiment(
                 mlflow_callback=runtime.training_bundle.mlflow_callback,
             )
     except KeyboardInterrupt:
+        _tag_interrupted(True)
         logger.warning(
             "Post-training phase interrupted by user (Ctrl-C). "
             "Saving partial results and exiting cleanly..."

@@ -113,4 +113,10 @@ class TrainingConfigService:
             raise FileNotFoundError(
                 f"No checkpoints found for {config.experiment_name} in {log_dir}"
             )
-        return max(matches, key=checkpoint_progress)
+        chosen = max(matches, key=checkpoint_progress)
+        # One trial of a sweep: continue in its directory and with its seed.
+        seed = chosen.parent.name.removeprefix("seed_")
+        if chosen.parent != log_dir and seed.isdigit():
+            config.logging.log_dir = str(chosen.parent)
+            config.seed = int(seed)
+        return chosen

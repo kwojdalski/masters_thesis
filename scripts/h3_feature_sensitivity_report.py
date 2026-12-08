@@ -30,7 +30,12 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from trading_rl.evaluation.results_io import SplitEntry, basis_warning, load_split_entry
+from trading_rl.evaluation.results_io import (
+    SplitEntry,
+    basis_warning,
+    load_split_entry,
+    seed_result_files,
+)
 
 _DEFAULT_CONFIG = Path("src/configs/h3_feature_sensitivity.yaml")
 
@@ -72,18 +77,7 @@ def load_metrics_with_seeds(
         seed's split was resolved (pooled entry, or a mean over per-symbol
         entries) so the table can show it and flag a mixed comparison.
     """
-    # Gather results.json files: seed subdirs take priority over a flat file
-    seed_dirs = (
-        sorted(
-            d for d in log_dir.iterdir() if d.is_dir() and d.name.startswith("seed_")
-        )
-        if log_dir.exists()
-        else []
-    )
-    if seed_dirs:
-        loaded = [_load_single(sd / "results.json", split) for sd in seed_dirs]
-    else:
-        loaded = [_load_single(log_dir / "results.json", split)]
+    loaded = [_load_single(path, split) for path in seed_result_files(log_dir)]
     loaded = [(m, b) for m, b in loaded if m]
 
     if not loaded:

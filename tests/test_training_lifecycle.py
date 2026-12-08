@@ -142,6 +142,30 @@ def test_interrupting_a_trial_stops_the_sweep(make_config, monkeypatch) -> None:
     assert seeds == [1]
 
 
+def test_interrupting_the_final_evaluation_stops_the_sweep(
+    make_config, monkeypatch
+) -> None:
+    from trading_rl.pipeline import experiment_runner
+
+    evaluated: list[int] = []
+
+    def _interrupt(**_):
+        evaluated.append(1)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(experiment_runner, "evaluate_all_splits", _interrupt)
+    config = make_config()
+    config.evaluation.skip_final_eval = False
+
+    agent.run_multiple_experiments(
+        n_trials=3, base_seed=1, custom_config=config, show_progress=False
+    )
+
+    assert len(evaluated) == 1
+    (run,) = mlflow.search_runs(experiment_names=["lifecycle"], output_format="list")
+    assert run.data.tags["interrupted"] == "true"
+
+
 def test_training_runs_outside_the_main_thread(make_config) -> None:
     """The MCP server starts jobs in a worker thread."""
     outcome: list = []
