@@ -93,8 +93,9 @@ class PPOTrainer(BaseTrainer):
             critic_network=value_net,
             clip_epsilon=config.ppo.clip_epsilon,
             # entropy_bonus is an on/off flag in TorchRL; the weight is entropy_coeff.
-            # Passing the weight as the flag left it at the default 0.01.
-            entropy_bonus=config.ppo.entropy_bonus > 0,
+            # Passing the weight as the flag left it at the default 0.01. Always on:
+            # the update reads loss_entropy, which is zero for a zero weight.
+            entropy_bonus=True,
             entropy_coeff=config.ppo.entropy_bonus,
             critic_coeff=config.ppo.vf_coef,
             loss_critic_type=getattr(config, "loss_function", LossFunction.L2),
