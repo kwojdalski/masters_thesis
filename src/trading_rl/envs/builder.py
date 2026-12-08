@@ -12,14 +12,16 @@ from typing import Any, ClassVar
 
 import gymnasium as gym
 import pandas as pd
+from torchrl.data import Composite, Unbounded
 from torchrl.envs import GymWrapper, TransformedEnv
-from torchrl.envs.transforms import StepCounter
+from torchrl.envs.transforms import InitTracker, StepCounter, TensorDictPrimer
 
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import Algorithm, EnvBackend, RewardType
 from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 from trading_rl.envs.latency import resolve_total_latency_ticks
+from trading_rl.models import RECURRENT_STATE_KEY, recurrent_state_shape
 
 
 def _neutral_position(positions: list[int]) -> int:
@@ -123,6 +125,8 @@ class EnvBuildParams:
     trading_env: TradingEnvParams = field(default_factory=TradingEnvParams)
     gym_trading: GymTradingEnvParams = field(default_factory=GymTradingEnvParams)
     streaming: StreamingEnvParams = field(default_factory=StreamingEnvParams)
+    # (layers, width) of the hidden state the env carries for a recurrent policy.
+    recurrent_state_shape: tuple[int, int] | None = None
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> EnvBuildParams:
@@ -171,12 +175,21 @@ class EnvBuildParams:
             exec_latency_us=getattr(env, "exec_latency_us", 0.0),
             action_every_n_steps=getattr(env, "action_every_n_steps", 1),
         )
+        algorithm = str(getattr(config.training, "algorithm", Algorithm.PPO))
+        state_shape = (
+            recurrent_state_shape(
+                config.network.actor_hidden_dims, config.network.gru_num_layers
+            )
+            if algorithm.upper() == Algorithm.RECURRENT_PPO
+            else None
+        )
         return cls(
             common=common,
             algorithm=getattr(config.training, "algorithm", Algorithm.PPO),
             trading_env=trading_env,
             gym_trading=gym_trading,
             streaming=streaming,
+            recurrent_state_shape=state_shape,
         )
 
 
@@ -298,6 +311,22 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         use_memmap: bool = True,
     ) -> TransformedEnv:
         """Create environment using resolved backend and provided params."""
+        env = self._create_env(df, params, use_memmap=use_memmap)
+        if params.recurrent_state_shape is not None:
+            env.append_transform(InitTracker())
+            env.append_transform(
+                TensorDictPrimer(
+                    Composite(
+                        {RECURRENT_STATE_KEY: Unbounded(params.recurrent_state_shape)}
+                    ),
+                    default_value=0.0,
+                )
+            )
+        return env
+
+    def _create_env(
+        self, df: pd.DataFrame, params: EnvBuildParams, *, use_memmap: bool
+    ) -> TransformedEnv:
         memmap_paths = self._resolve_memmap_paths(params) if use_memmap else None
         if memmap_paths:
             env = self._create_streaming_env(memmap_paths, params)

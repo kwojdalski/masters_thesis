@@ -68,9 +68,3 @@ def test_reimporting_trainer_module_does_not_mutate_catalog() -> None:
 
     after = (dict(TrainerRegistry._discrete), dict(TrainerRegistry._continuous))
     assert after == before
-
-
-def test_recurrent_ppo_refuses_to_train_without_memory() -> None:
-    """It must fail clearly rather than run as a memoryless policy (#444)."""
-    with pytest.raises(NotImplementedError, match="hidden state"):
-        RecurrentPPOTrainer.build_models(4, 1, config=None, env=None)
