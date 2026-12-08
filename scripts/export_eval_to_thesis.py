@@ -656,6 +656,23 @@ def main() -> int:
             args.scenario or args.output_dir,
         )
 
+    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
+    if (
+        benchmark_table is not None
+        and benchmark_split != "test"
+        and not args.allow_split_fallback
+    ):
+        # H5 is evaluated for metrics only, so its directories hold just the
+        # train/val tables left by training. The metrics are still exportable.
+        logger.warning(
+            "benchmark tables in {} are {!r}-split; leaving them out because they "
+            "are not the out-of-sample comparison. Evaluate with --per-symbol and "
+            "benchmarks, or pass --allow-split-fallback, to include them.",
+            eval_dir,
+            benchmark_split,
+        )
+        benchmark_table = None
+
     # --------------------------------------------------------------------------
     # Write thesis snapshot
     # --------------------------------------------------------------------------
@@ -708,18 +725,8 @@ def main() -> int:
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
 
-    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
     statistical_tests_file: str | None = None
     if benchmark_table is not None:
-        if benchmark_split != "test" and not args.allow_split_fallback:
-            logger.error(
-                "benchmark tables in {} are {!r}-split; refusing to publish them as "
-                "the out-of-sample comparison. Re-run evaluate with --per-symbol, "
-                "or pass --allow-split-fallback.",
-                eval_dir,
-                benchmark_split,
-            )
-            return 1
         if benchmark_split != source_split:
             logger.warning(
                 "benchmark table split {!r} does not match the metrics split {!r} — "

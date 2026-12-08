@@ -83,6 +83,22 @@ ThesisExportRegistry.register(
     )
 )
 
+# The appendix reads the raw file inventory from the log-return twin of the H1
+# scenario, which is prepared from the same data.
+ThesisExportRegistry.register(
+    Stage(
+        name="peek-inventory",
+        description="Raw file inventory behind the appendix table",
+        command=_script(
+            "export_peek_to_thesis.py",
+            "--scenario",
+            _H1_SCENARIO.removesuffix("_dsr"),
+        ),
+        requires=frozenset({Requirement.PEEK_SCRATCH}),
+        order=15,
+    )
+)
+
 ThesisExportRegistry.register(
     Stage(
         name="feature-stats",
