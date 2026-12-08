@@ -9,6 +9,7 @@ import pytest
 from trading_rl.config import StatisticalTestingConfig
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation import statistical_tests as statistical_tests_module
+from trading_rl.evaluation.benchmark_table import build_bench_out
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
 from trading_rl.evaluation.metrics import build_metric_report
 from trading_rl.evaluation.statistical_benchmarks import (
@@ -112,7 +113,7 @@ def test_benchmark_metric_report_fills_direction_percentages() -> None:
         spec.name: build_metric_report(
             strategy_simple_returns=spec.compute_returns(7),
             benchmark_simple_returns=None,
-            actions=None,
+            actions=spec.positions_for(spec.compute_returns(7)),
             periods_per_year=252,
         )
         for spec in benchmarks
@@ -120,10 +121,48 @@ def test_benchmark_metric_report_fills_direction_percentages() -> None:
 
     assert metrics_by_name["buy_and_hold"]["pct_long"] == 1.0
     assert metrics_by_name["buy_and_hold"]["pct_short"] == 0.0
-    assert metrics_by_name["twap"]["pct_long"] == 1.0
+    # The schedules start flat: the first fill only earns from the next step.
+    assert metrics_by_name["twap"]["pct_long"] == pytest.approx(6 / 7)
     assert metrics_by_name["twap"]["pct_short"] == 0.0
-    assert metrics_by_name["vwap"]["pct_long"] == 1.0
+    assert metrics_by_name["vwap"]["pct_long"] == pytest.approx(6 / 7)
     assert metrics_by_name["vwap"]["pct_short"] == 0.0
+
+
+def test_execution_benchmarks_report_their_own_schedule() -> None:
+    """TWAP and VWAP build a position; they are not buy-and-hold (#846)."""
+    prices = pd.Series(100.0 + np.sin(np.arange(12.0)))
+    volumes = pd.Series([0.0, 9.0, 0.0, 1.0, *[0.0] * 8])
+    data = pd.DataFrame({"close": prices, "volume": volumes})
+    specs, _ = BenchmarkEngine.build(
+        data,
+        SimpleNamespace(buy_and_hold=True, short_and_hold=False, twap=True, vwap=True),
+    )
+    out = build_bench_out(np.full(11, 1e-4), specs, 11, periods_per_year=252)
+    own = {name: entry["benchmark_metrics"] for name, entry in out.items()}
+
+    assert own["buy_and_hold"]["turnover"] == 0.0
+    assert own["twap"]["turnover"] == pytest.approx(1 / 11)
+    assert own["vwap"]["n_trades"] == 2
+
+    asset_returns = prices.pct_change().iloc[1:].to_numpy()
+    for spec in specs:
+        returns = spec.compute_returns(11)
+        positions = spec.positions_for(returns)
+        if positions is not None:
+            np.testing.assert_allclose(positions * asset_returns, returns)
+
+
+def test_constant_benchmark_holding_period_is_in_steps() -> None:
+    prices = pd.Series(100.0 + np.sin(np.arange(50_001.0)))
+    spec = BenchmarkEngine.buy_and_hold(prices)
+
+    out = build_bench_out(
+        np.zeros(50_000), [spec], 50_000, periods_per_year=252 * 23_400 * 40
+    )
+    own = out["buy_and_hold"]["benchmark_metrics"]
+
+    assert own["n_bars"] < own["n_periods"]
+    assert own["average_holding_period"] == own["n_periods"]
 
 
 def test_benchmark_table_captures_initial_drawdown() -> None:

@@ -58,6 +58,28 @@ def _normalize_execution_weights(weights: np.ndarray) -> np.ndarray:
     return w / total
 
 
+def _execution_schedule_exposure(weights: np.ndarray) -> np.ndarray:
+    """Position held during each step while the schedule fills from 0 towards 1.
+
+    Lagged by one step: a fill at step ``t`` earns from step ``t + 1``.
+    """
+    if len(weights) == 0:
+        return np.array([], dtype=float)
+    filled = np.clip(np.cumsum(_normalize_execution_weights(weights)), 0.0, 1.0)
+    return np.concatenate(([0.0], filled[:-1]))
+
+
+def compute_twap_positions(max_steps: int) -> np.ndarray:
+    """Per-step position behind :func:`compute_twap_returns`."""
+    return _execution_schedule_exposure(np.ones(max(max_steps, 0), dtype=float))
+
+
+def compute_vwap_positions(volumes: pd.Series, max_steps: int) -> np.ndarray:
+    """Per-step position behind :func:`compute_vwap_returns`."""
+    weights = pd.Series(volumes).fillna(0.0).to_numpy(dtype=float)
+    return _execution_schedule_exposure(weights[: max(max_steps, 0)])
+
+
 def _execution_schedule_returns(
     prices: pd.Series,
     max_steps: int,
@@ -74,12 +96,8 @@ def _execution_schedule_returns(
     if n == 0:
         return np.array([], dtype=float)
 
-    normalized_weights = _normalize_execution_weights(
-        np.asarray(weights, dtype=float)[:n]
-    )
-    cumulative_exposure = np.clip(np.cumsum(normalized_weights), 0.0, 1.0)
-    lagged_exposure = np.concatenate(([0.0], cumulative_exposure[:-1]))
-    return direction * lagged_exposure * simple_asset_returns
+    exposure = _execution_schedule_exposure(np.asarray(weights, dtype=float)[:n])
+    return direction * exposure * simple_asset_returns
 
 
 def compute_twap_returns(prices: pd.Series, max_steps: int) -> np.ndarray:

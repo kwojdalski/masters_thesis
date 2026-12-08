@@ -92,10 +92,11 @@ def build_bench_out(
     for spec in benchmarks:
         bench_returns = spec.compute_returns(max_steps)
         n = min(len(strategy_simple_returns), len(bench_returns))
+        positions = spec.positions_for(bench_returns)
         bench_own = build_metric_report(
             strategy_simple_returns=bench_returns[:n],
             benchmark_simple_returns=bench_returns[:n],
-            actions=None,
+            actions=None if positions is None else positions[:n],
             periods_per_year=periods_per_year,
             risk_free_rate_annual=0.0,
         )

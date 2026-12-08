@@ -420,10 +420,11 @@ class EvaluateCommand(BaseCommand):
                     bench_returns_map[spec.name] = bench_returns
                     n = min(len(result.simple_returns), len(bench_returns))
                     # Benchmark's own performance metrics
+                    positions = spec.positions_for(bench_returns)
                     bench_own = build_metric_report(
                         strategy_simple_returns=bench_returns[:n],
                         benchmark_simple_returns=bench_returns[:n],
-                        actions=None,
+                        actions=None if positions is None else positions[:n],
                         periods_per_year=periods_py,
                         risk_free_rate_annual=0.0,
                     )

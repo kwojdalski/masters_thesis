@@ -553,8 +553,12 @@ def build_metric_report(
         actions_arr = np.asarray(actions, dtype=float)
         if actions_arr.size == _r_orig.size:
             actions_arr = actions_arr[np.isfinite(_r_orig)]
-    elif benchmark_position_side is not None and r.size > 0:
-        actions_arr = np.full(r.size, float(benchmark_position_side), dtype=float)
+    elif benchmark_position_side is not None and _r_finite.size > 0:
+        # One entry per raw step, as for an agent. Sizing this by reporting bars
+        # gave buy-and-hold a holding period in bars beside the agent's in steps.
+        actions_arr = np.full(
+            _r_finite.size, float(benchmark_position_side), dtype=float
+        )
     else:
         actions_arr = np.array([])
     turnover = _turnover(actions_arr)
