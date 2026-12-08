@@ -38,6 +38,12 @@ class ContinuousToDiscreteAction(Transform):
             discrete_actions = list(TradePosition)
         if thresholds is None:
             thresholds = [-0.33, 0.33]
+        if len(thresholds) != len(discrete_actions) - 1:
+            raise ValueError(
+                f"{len(discrete_actions)} positions need "
+                f"{len(discrete_actions) - 1} continuous_action_thresholds, got "
+                f"{list(thresholds)}. For [-1, 1] use a single threshold, e.g. [0.0]."
+            )
 
         self.discrete_actions = discrete_actions
         self.thresholds = thresholds
@@ -64,18 +70,25 @@ class ContinuousToDiscreteAction(Transform):
         """Convert continuous action to discrete before stepping environment."""
         return next_tensordict
 
-    def _call(self, tensordict: TensorDict) -> TensorDict:
-        """Transform continuous actions to discrete before environment step."""
-        if "action" in tensordict.keys():
-            continuous_action = tensordict["action"]
-            discrete_action = self._continuous_to_discrete(continuous_action)
-            tensordict = tensordict.clone()
-            tensordict["action"] = discrete_action
-        return tensordict
+    def _call(self, next_tensordict: TensorDict) -> TensorDict:
+        """Leave environment outputs unchanged."""
+        return next_tensordict
 
     def _inv_call(self, tensordict: TensorDict) -> TensorDict:
-        """Inverse transform - not applicable for action conversion."""
-        return tensordict
+        """Map the policy's continuous action on its way into the environment.
+
+        This is the hook TorchRL runs before the wrapped env steps. ``_call``
+        only sees env outputs, so mapping there never reached the env and every
+        action was executed as ``discrete_actions[0]``. GymWrapper decodes
+        discrete actions from one-hot, not from an index.
+        """
+        action = tensordict.get("action", None)
+        if action is None:
+            return tensordict
+        index = self._continuous_to_discrete(action)
+        return tensordict.set(
+            "action", torch.nn.functional.one_hot(index, self.n_actions)
+        )
 
     def _continuous_to_discrete(self, continuous_action: torch.Tensor) -> torch.Tensor:
         """Convert continuous action [-1, 1] to discrete action indices.
