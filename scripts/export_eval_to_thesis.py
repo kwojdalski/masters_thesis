@@ -206,12 +206,13 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
     # earlier run must not shadow a fresh per-symbol re-evaluation. Files land
     # either at the eval-dir top level or under per_symbol/<SYMBOL>/.
     for split_prefix in _SPLIT_PREFERENCE:
+        # The two locations are alternatives, never a union: per_symbol/ is
+        # what the current evaluate writes, so a top-level file next to it is
+        # left over from an older run and would be averaged in a second time
+        # for the same symbol.
         per_symbol_files = sorted(
-            [
-                *eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"),
-                *eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json"),
-            ]
-        )
+            eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
+        ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
         if not per_symbol_files:
             continue
 
