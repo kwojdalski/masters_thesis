@@ -147,6 +147,20 @@ def _latest_file(paths: list[Path]) -> Path | None:
     return max(paths, key=lambda p: p.stat().st_mtime)
 
 
+def _split_dirs(root: Path, split: str) -> list[Path]:
+    """Directories under *root* that hold *split* artifacts.
+
+    Pooled evaluation writes ``<root>/<split>/``; ``evaluate --per-symbol``
+    writes one ``<root>/<split>_<SYMBOL>/`` per symbol. Both belong to the same
+    split, so a split preference has to consider both before falling back to
+    the next split. Probing only ``<root>/<split>`` missed the per-symbol
+    layout and let a later path-sorted fallback pick ``val_*`` over ``test_*``.
+    """
+    dirs = [root / split] if (root / split).is_dir() else []
+    dirs.extend(sorted(p for p in root.glob(f"{split}_*") if p.is_dir()))
+    return dirs
+
+
 def _load_latest_json_artifact(
     artifact_uri: str | None,
     artifact_subdir: str,
@@ -161,11 +175,16 @@ def _load_latest_json_artifact(
     if not root.exists():
         return None
 
+    # The first split (in preference order) that has any file wins; the newest
+    # file is chosen only within that split. Pooling every split and taking
+    # the newest overall returned a val or train report whenever it happened
+    # to be written last.
     candidate_paths: list[Path] = []
     for split in preferred_splits:
-        split_dir = root / split
-        if split_dir.exists():
+        for split_dir in _split_dirs(root, split):
             candidate_paths.extend(split_dir.glob("*.json"))
+        if candidate_paths:
+            break
     if not candidate_paths:
         candidate_paths.extend(root.glob("*.json"))
     if not candidate_paths:
@@ -235,9 +254,14 @@ def find_evaluation_plot_data(
     result: dict[str, Any] = {}
 
     def _find_parquets(name: str) -> list[Path]:
-        # Prefer split subdirs (test > val > train) then root then any subdir.
+        # Prefer split subdirs (test > val > train), including the per-symbol
+        # <split>_<SYMBOL>/ layout, then root then any subdir.
         for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob(f"*_{name}_data.parquet"))
+            hits = sorted(
+                p
+                for d in _split_dirs(plot_dir, split)
+                for p in d.glob(f"*_{name}_data.parquet")
+            )
             if hits:
                 return hits
         hits = sorted(plot_dir.glob(f"*_{name}_data.parquet"))
@@ -258,7 +282,11 @@ def find_evaluation_plot_data(
 
     def _find_meta_json() -> list[Path]:
         for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob("*_plot_meta.json"))
+            hits = sorted(
+                p
+                for d in _split_dirs(plot_dir, split)
+                for p in d.glob("*_plot_meta.json")
+            )
             if hits:
                 return hits
         hits = sorted(plot_dir.glob("*_plot_meta.json"))
