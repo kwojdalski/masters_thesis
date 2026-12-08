@@ -517,6 +517,8 @@ class FeatureConfig:
             self.params = {}
         if self.output_name is None:
             self.output_name = f"feature_{self.name}"
+        # PyYAML reads "1e-12" (no decimal point) as a string.
+        self.normalization_epsilon = float(self.normalization_epsilon)
         self.domain = str(self.domain).lower().strip()
         self.normalization_method = str(self.normalization_method).lower().strip()
         if self.domain not in set(EnvMode):

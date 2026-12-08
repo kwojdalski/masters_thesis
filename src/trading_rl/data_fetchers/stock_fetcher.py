@@ -307,6 +307,9 @@ class StockDataFetcher(BaseMarketDataFetcher):
         if schema in {"mbp-1", "mbp-10"} and "action" in working.columns:
             # Every book event has a price and size; only trades belong in a bar.
             working = working[working["action"].astype(str) == MBOAction.TRADE]
+        if working.empty:
+            self.logger.warning("no trades to aggregate schema={}", schema)
+            return pd.DataFrame(columns=sorted(required_cols), index=working.index)
 
         working = self._add_price_column(working)
         frames = []

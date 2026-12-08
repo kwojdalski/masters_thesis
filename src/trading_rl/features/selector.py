@@ -1415,6 +1415,8 @@ class FeatureSelector:
             }
             if cfg.params:
                 entry["params"] = cfg.params
+            if cfg.normalization_epsilon != 1e-4:
+                entry["normalization_epsilon"] = cfg.normalization_epsilon
             if cfg.output_name and cfg.output_name != f"feature_{cfg.name}":
                 entry["output_name"] = cfg.output_name
             features.append(entry)

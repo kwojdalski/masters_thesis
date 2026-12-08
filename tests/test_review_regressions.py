@@ -2,25 +2,47 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
+import yaml
 
+from cli.services.training_config_service import (
+    TrainingConfigRequest,
+    TrainingConfigService,
+)
 from masters_thesis import experiments
 from scripts import export_eval_to_thesis
 from trading_rl.config import ExperimentConfig
 from trading_rl.config_guardrails_checks import Severity, check_config_guardrails
 from trading_rl.constants import BenchmarkName
+from trading_rl.continuous_action_wrapper import executed_positions
+from trading_rl.data.cache import _feature_cache_key
+from trading_rl.data_fetchers.stock_fetcher import StockDataFetcher
+from trading_rl.data_loading import load_memmap_paths, save_symbol_memmap
+from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder, EnvBuildParams
+from trading_rl.evaluation.evaluator import (
+    EvaluatorEnvConfig,
+    StrategyEvaluator,
+    StrategyEvaluatorConfig,
+)
+from trading_rl.evaluation.results_io import load_run_entry
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
 )
 from trading_rl.evaluation.statistical_test_registry import SharpeBootstrapTest
+from trading_rl.features.base import FeatureConfig
+from trading_rl.features.groups import FeatureGroupResolver
+from trading_rl.features.selector import FeatureSelector
 from trading_rl.signals import sigint_as_keyboard_interrupt
 from trading_rl.trainers.checkpointing import experiment_checkpoints
 
@@ -119,3 +141,182 @@ def test_repaired_scenarios_pass_the_guardrails(name: str) -> None:
     findings = check_config_guardrails(ExperimentConfig.load(_SCENARIOS / name))
 
     assert not [f.message for f in findings if f.severity == Severity.FATAL]
+
+
+def _shards(directory: Path, n_files: int, n_rows: int = 100) -> None:
+    for i in range(n_files):
+        frame = pd.DataFrame(
+            {"close": np.arange(n_rows, dtype=float)},
+            index=pd.date_range("2026-03-02", periods=n_rows, freq="s"),
+        )
+        save_symbol_memmap(frame, directory, str(i), symbol=f"S{i}")
+
+
+def test_training_env_reads_only_this_configs_files_and_rows(tmp_path: Path) -> None:
+    _shards(tmp_path, n_files=12)
+    config = ExperimentConfig()
+    config.data.memmap_dir = str(tmp_path)
+    config.data.data_paths = ["a", "b", "c"]
+    config.data.train_size = 50
+    config.data.warmup_rows = 10
+
+    def _paths():
+        params = EnvBuildParams.from_config(config)
+        return AlgorithmicEnvironmentBuilder()._resolve_memmap_paths(params)
+
+    assert [(p.symbol, p.n_rows) for p in _paths()] == [
+        ("S0", 40),
+        ("S1", 40),
+        ("S2", 40),
+    ]
+
+    config.data.val_data_paths = ["v"]  # per-day mode trains on whole files
+    assert [p.n_rows for p in _paths()] == [100] * 3
+
+
+def test_memmap_writes_leave_no_partial_files(tmp_path: Path) -> None:
+    _shards(tmp_path, n_files=1)
+    _shards(tmp_path, n_files=1, n_rows=30)
+
+    assert load_memmap_paths(tmp_path)[0].n_rows == 30
+    assert not [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_reports_average_over_seeds_and_ignore_an_older_single_run(
+    tmp_path: Path,
+) -> None:
+    for name, sharpe in (("seed_42", 1.0), ("seed_43", 3.0), (".", -9.0)):
+        (tmp_path / name).mkdir(exist_ok=True)
+        (tmp_path / name / "results.json").write_text(
+            json.dumps({"test": {"metrics": {"sharpe_ratio": sharpe}}})
+        )
+
+    entry = load_run_entry(tmp_path, "test")
+
+    assert entry.entry["metrics"]["sharpe_ratio"] == 2.0
+    assert entry.label == "pooled, 2 seeds"
+
+
+_TINY_RUN = """
+import sys
+import numpy as np, pandas as pd
+from pathlib import Path
+from trading_rl.config import ExperimentConfig
+from trading_rl.train_trading_agent import build_training_context
+
+root, algorithm = Path(sys.argv[1]), sys.argv[2]
+close = 100 + np.random.default_rng(0).normal(0, 0.4, 400).cumsum()
+frame = pd.DataFrame({c: close for c in ("open", "high", "low", "close")})
+frame["volume"] = 1.0
+frame.index = pd.date_range("2024-01-01", periods=400, freq="h")
+frame.to_parquet(root / "d.parquet")
+(root / "f.yaml").write_text(
+    "features:\\n  - {name: x, feature_type: return_lag, params: {column: close, lag: 1}}\\n"
+)
+config = ExperimentConfig.from_dict({
+    "data": {"data_path": str(root / "d.parquet"), "train_size": 200,
+             "validation_size": 100, "feature_config": str(root / "f.yaml"),
+             "feature_cache_dir": None, "warmup_rows": 0},
+    "env": {"backend": "tradingenv", "price_column": "close",
+            "feature_columns": ["feature_x"]},
+    "training": {"algorithm": algorithm, "max_steps": 300, "frames_per_batch": 100,
+                 "init_rand_steps": 100, "sample_size": 32, "optim_steps_per_batch": 1,
+                 "eval_interval": 0, "ipc_enabled": False, "ppo": {"entropy_bonus": 0.0}},
+    "logging": {"log_dir": str(root / "logs")},
+})
+context = build_training_context(config, create_mlflow_callback=False)
+context["trainer"].train()
+assert context["trainer"].total_count == 300
+"""
+
+
+@pytest.mark.parametrize("algorithm", ["SAC", "PPO"])
+def test_algorithm_trains_in_a_fresh_process(tmp_path: Path, algorithm: str) -> None:
+    """SAC needed another trainer first; PPO crashed with a zero entropy weight."""
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and script
+        [sys.executable, "-c", _TINY_RUN, str(tmp_path), algorithm],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr[-2_000:]
+
+
+def test_reported_positions_are_the_executed_ones() -> None:
+    raw = np.array([-0.9, -0.2, 0.2, 0.9])
+
+    assert executed_positions(raw, [-1, 0, 1], [-0.33, 0.33]).tolist() == [-1, 0, 0, 1]
+
+    config = StrategyEvaluatorConfig(
+        backend="gym_trading_env.continuous",
+        env=EvaluatorEnvConfig(positions=[-1, 1], continuous_action_thresholds=(0.0,)),
+    )
+    evaluator = StrategyEvaluator(env_factory=None, policy=None, config=config)
+    positions = evaluator._extract_last_positions(torch.tensor(raw)[:, None], 4)
+    assert positions == [-1, -1, 1, 1]
+
+
+def test_epsilon_survives_every_route(tmp_path: Path) -> None:
+    feature = {
+        "name": "x",
+        "feature_type": "return_lag",
+        "normalization_epsilon": yaml.safe_load("1e-12"),  # a str in PyYAML
+    }
+    assert FeatureConfig(**feature).normalization_epsilon == 1e-12
+    config = FeatureGroupResolver._dict_to_feature_config(feature)
+    assert config.normalization_epsilon == 1e-12
+
+    path = FeatureSelector.write_selected_yaml(
+        SimpleNamespace(selected_configs=[config]),
+        tmp_path / "selected.yaml",
+    )
+    (written,) = yaml.safe_load(path.read_text())["features"]
+    assert float(written["normalization_epsilon"]) == 1e-12
+
+
+def test_cache_key_tracks_train_size_when_statistics_carry_over(tmp_path: Path) -> None:
+    data = tmp_path / "d.parquet"
+    data.touch()
+
+    def _keys_differ(reset: bool) -> bool:
+        feature = FeatureConfig(
+            name="x", feature_type="return_lag", reset_on_session_break=reset
+        )
+        pipeline = SimpleNamespace(feature_configs=[feature])
+        keys = {
+            _feature_cache_key(str(data), None, pipeline, train_size=n)
+            for n in (600, 1_800)
+        }
+        return len(keys) == 2
+
+    assert _keys_differ(reset=False)
+    assert not _keys_differ(reset=True)
+
+
+def test_book_data_without_trades_gives_no_bars(tmp_path: Path) -> None:
+    events = pd.DataFrame(
+        {"action": ["A"], "price": [1.0], "volume": [1], "symbol": ["X"]},
+        index=pd.DatetimeIndex(["2026-03-02 14:30"], tz="UTC"),
+    )
+
+    bars = StockDataFetcher(output_dir=str(tmp_path))._convert_to_ohlcv(
+        events, "mbp-10", "1h"
+    )
+
+    assert bars.empty
+
+
+def test_resuming_a_sweep_continues_that_trial(tmp_path: Path) -> None:
+    trial = tmp_path / "seed_11"
+    trial.mkdir()
+    (trial / "run_checkpoint_step_900.pt").touch()
+    config = ExperimentConfig()
+    config.experiment_name = "run"
+    config.logging.log_dir = str(tmp_path)
+    request = TrainingConfigRequest(scenario="x", from_last_checkpoint=True)
+
+    TrainingConfigService._resolve_checkpoint(config, request)
+
+    assert config.logging.log_dir == str(trial)
+    assert config.seed == 11
