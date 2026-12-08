@@ -1,6 +1,6 @@
 # Code bug audit, December 2026
 
-126 bugs that existed on `master` at `a0436169`, grouped by severity with the most
+127 bugs that existed on `master` at `a0436169`, grouped by severity with the most
 important first. They were reproduced by running code or confirmed in the source.
 Mistakes made and corrected during the audit are not counted, nor are text issues in
 the thesis.
@@ -13,7 +13,7 @@ Paths are relative to `src/trading_rl/`, `src/` or the repository root.
 
 Three are not changed by default, because that would alter the inputs of existing
 checkpoints: 2 (`filter_lob_keep_trades`) and 8 (`normalization_epsilon`) have an
-opt-in fix, and 116 is open.
+opt-in fix, and 117 is open.
 
 ## High (26)
 
@@ -46,7 +46,7 @@ opt-in fix, and 116 is open.
 | 25 | `features/base.py` | Time-weighted normalisation made every checkpoint of the run unreadable | `ccf9dab5` |
 | 26 | `evaluation/policy_loader.py` | PPO policies trained on gym_anytrading, including two shipped scenarios, could not be evaluated | `8720beb4` |
 
-## Medium (63)
+## Medium (64)
 
 | # | Where | What was wrong | Fixed in |
 | --- | --- | --- | --- |
@@ -113,45 +113,46 @@ opt-in fix, and 116 is open.
 | 87 | `features/column_features.py` | Differences of unsigned book sizes wrapped: -18 became 4.29e9 | `ccf9dab5` |
 | 88 | `cli/services/config_validation_service.py`, `cli/commands/evaluate_command.py` | Feature groups were honoured only by data preparation | `ccf9dab5` |
 | 89 | `pipeline/evaluation.py` | Per-symbol evaluation after training failed for every symbol on order-book data | `ccf9dab5` |
+| 90 | `data_generator/_generator.py` | `data generate --end-date` stopped at midnight and dropped that day's intraday rows | `bc050405` |
 
 ## Low (37)
 
 | # | Where | What was wrong | Fixed in |
 | --- | --- | --- | --- |
-| 90 | `evaluation/metrics.py` | Omega compared per-step returns with a per-bar risk-free rate (dormant at zero) | `40f10ecf` |
-| 91 | `evaluation/metrics.py` | Round-off losses produced a Sortino ratio of 2.6e12 | `ca49444b` |
-| 92 | `evaluation/metric_meta.py` | Drawdown lengths counted in steps were labelled as bars | `7c0dd71a` |
-| 93 | `trainers/base.py` | The episode counter stopped after a resume, so a second resume reused numbers | `fec14884` |
-| 94 | `pipeline/checkpoint.py` | Resuming crashed when the tracking URI differed from the checkpoint's | `fec14884` |
-| 95 | `trainers/ppo.py` | PPO crashed with a zero entropy weight | `719d2c4d` |
-| 96 | `trainers/ppo.py` | The continuous PPO policy plot was always empty | `48f3c2c5` |
-| 97 | `trainers/ppo.py` | The discrete PPO policy plot failed or executed only the first position | `48f3c2c5` |
-| 98 | `callbacks/mlflow_callback.py` | The saturation rate was always 1 for continuous policies | `29b23f21` |
-| 99 | `callbacks/artifacts_evaluation.py` | The final portfolio value was logged again at step 0 | `29b23f21` |
-| 100 | `pipeline/evaluation.py` | The rollout progress callback took the wrong number of arguments | `ca49444b` |
-| 101 | `config_guardrails_checks.py` | The frictionless guardrail ignored latency given in microseconds | `16a0ce1a` |
-| 102 | `cli/commands/artifacts_command.py` | artifacts --delete stopped at the first experiment without a match | `ede7dc7b` |
-| 103 | `cli/commands/data_generator_command.py` | data generate crashed on scenario directories | `ede7dc7b` |
-| 104 | `cli.py` | train ignored --clear-cache | `ede7dc7b` |
-| 105 | `cli.py` | train --mlflow-run-id did nothing | `ede7dc7b` |
-| 106 | `cli/commands/peek_command.py` | peek looked for checkpoints in the old directory | `5d974145` |
-| 107 | `mcp_server/support.py` | An MCP purge waited for keyboard confirmation that cannot come | `5d974145` |
-| 108 | `scripts/export_eval_to_thesis.py` | -Infinity in a result broke the export | `f4ec1275` |
-| 109 | `data_fetchers/download_tracker.py` | A deleted download was still skipped for 24 hours | `1cfc8d94` |
-| 110 | `scripts/validate_per_symbol.py` | The script crashed on streaming training splits | `1cfc8d94` |
-| 111 | `data_generator/_generator.py` | Setting a log level crashed the data generator | `1cfc8d94` |
-| 112 | `data_generator/_sine.py` | Synthetic buyers traded at the bid and sellers at the ask | `1cfc8d94` |
-| 113 | `order_book.py` | The module could not be imported because of an undeclared dependency | `82780657` |
-| 114 | `data/hft.py` | A split inside a burst of equal timestamps was rejected | `ccf9dab5` |
-| 115 | `data/validation.py` | filter_lob_levels above 5 was rejected | `ccf9dab5` |
-| 116 | `features/lob_flow_features.py` | inter_event_time rounds gaps to 256 ns | open |
-| 117 | `cli/commands/feature_research_command.py` | Research overrides failed together with a scenario | `7257dbf8` |
-| 118 | `feature_research/service.py`, `features/selector.py` | Features that differ by a constant were both selected | `7257dbf8` |
-| 119 | `feature_research/service.py` | A missing validation IC was shown as zero | `7257dbf8` |
-| 120 | `data_fetchers/download_tracker.py` | Parallel downloads were reported as failed although the data was saved | `7257dbf8` |
-| 121 | `data_fetchers/stock_fetcher.py` | One-minute bars were saved as hourly ones | `7257dbf8` |
-| 122 | `scripts/fetch_stocks.py` | Jobs without an end date downloaded again every time | `7257dbf8` |
-| 123 | `cli/commands/data_generator_command.py` | data generate ignored the bar frequency | `7257dbf8` |
-| 124 | `cli/commands/data_generator_command.py` | It ignored the configured file name | `7257dbf8` |
-| 125 | `cli/commands/data_generator_command.py` | It rejected the shipped mean-reversion and order-book patterns | `7257dbf8` |
-| 126 | `cli/commands/data_generator_command.py` | It joined an output path to the default folder twice | `7257dbf8` |
+| 91 | `evaluation/metrics.py` | Omega compared per-step returns with a per-bar risk-free rate (dormant at zero) | `40f10ecf` |
+| 92 | `evaluation/metrics.py` | Round-off losses produced a Sortino ratio of 2.6e12 | `ca49444b` |
+| 93 | `evaluation/metric_meta.py` | Drawdown lengths counted in steps were labelled as bars | `7c0dd71a` |
+| 94 | `trainers/base.py` | The episode counter stopped after a resume, so a second resume reused numbers | `fec14884` |
+| 95 | `pipeline/checkpoint.py` | Resuming crashed when the tracking URI differed from the checkpoint's | `fec14884` |
+| 96 | `trainers/ppo.py` | PPO crashed with a zero entropy weight | `719d2c4d` |
+| 97 | `trainers/ppo.py` | The continuous PPO policy plot was always empty | `48f3c2c5` |
+| 98 | `trainers/ppo.py` | The discrete PPO policy plot failed or executed only the first position | `48f3c2c5` |
+| 99 | `callbacks/mlflow_callback.py` | The saturation rate was always 1 for continuous policies | `29b23f21` |
+| 100 | `callbacks/artifacts_evaluation.py` | The final portfolio value was logged again at step 0 | `29b23f21` |
+| 101 | `pipeline/evaluation.py` | The rollout progress callback took the wrong number of arguments | `ca49444b` |
+| 102 | `config_guardrails_checks.py` | The frictionless guardrail ignored latency given in microseconds | `16a0ce1a` |
+| 103 | `cli/commands/artifacts_command.py` | artifacts --delete stopped at the first experiment without a match | `ede7dc7b` |
+| 104 | `cli/commands/data_generator_command.py` | data generate crashed on scenario directories | `ede7dc7b` |
+| 105 | `cli.py` | train ignored --clear-cache | `ede7dc7b` |
+| 106 | `cli.py` | train --mlflow-run-id did nothing | `ede7dc7b` |
+| 107 | `cli/commands/peek_command.py` | peek looked for checkpoints in the old directory | `5d974145` |
+| 108 | `mcp_server/support.py` | An MCP purge waited for keyboard confirmation that cannot come | `5d974145` |
+| 109 | `scripts/export_eval_to_thesis.py` | -Infinity in a result broke the export | `f4ec1275` |
+| 110 | `data_fetchers/download_tracker.py` | A deleted download was still skipped for 24 hours | `1cfc8d94` |
+| 111 | `scripts/validate_per_symbol.py` | The script crashed on streaming training splits | `1cfc8d94` |
+| 112 | `data_generator/_generator.py` | Setting a log level crashed the data generator | `1cfc8d94` |
+| 113 | `data_generator/_sine.py` | Synthetic buyers traded at the bid and sellers at the ask | `1cfc8d94` |
+| 114 | `order_book.py` | The module could not be imported because of an undeclared dependency | `82780657` |
+| 115 | `data/hft.py` | A split inside a burst of equal timestamps was rejected | `ccf9dab5` |
+| 116 | `data/validation.py` | filter_lob_levels above 5 was rejected | `ccf9dab5` |
+| 117 | `features/lob_flow_features.py` | inter_event_time rounds gaps to 256 ns | open |
+| 118 | `cli/commands/feature_research_command.py` | Research overrides failed together with a scenario | `7257dbf8` |
+| 119 | `feature_research/service.py`, `features/selector.py` | Features that differ by a constant were both selected | `7257dbf8` |
+| 120 | `feature_research/service.py` | A missing validation IC was shown as zero | `7257dbf8` |
+| 121 | `data_fetchers/download_tracker.py` | Parallel downloads were reported as failed although the data was saved | `7257dbf8` |
+| 122 | `data_fetchers/stock_fetcher.py` | One-minute bars were saved as hourly ones | `7257dbf8` |
+| 123 | `scripts/fetch_stocks.py` | Jobs without an end date downloaded again every time | `7257dbf8` |
+| 124 | `cli/commands/data_generator_command.py` | data generate ignored the bar frequency | `7257dbf8` |
+| 125 | `cli/commands/data_generator_command.py` | It ignored the configured file name | `7257dbf8` |
+| 126 | `cli/commands/data_generator_command.py` | It rejected the shipped mean-reversion and order-book patterns | `7257dbf8` |
+| 127 | `cli/commands/data_generator_command.py` | It joined an output path to the default folder twice | `7257dbf8` |
