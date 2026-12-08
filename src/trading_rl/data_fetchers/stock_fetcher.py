@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from trading_rl.constants import MBOAction
 from trading_rl.data_fetchers.base import BaseMarketDataFetcher
 
 
@@ -302,6 +304,10 @@ class StockDataFetcher(BaseMarketDataFetcher):
         if schema not in {"trades", "tbbo", "quotes", "mbp-1", "mbp-10"}:
             raise ValueError(f"Cannot aggregate unsupported Databento schema: {schema}")
 
+        if schema in {"mbp-1", "mbp-10"} and "action" in working.columns:
+            # Every book event has a price and size; only trades belong in a bar.
+            working = working[working["action"].astype(str) == MBOAction.TRADE]
+
         working = self._add_price_column(working)
         frames = []
         if "symbol" in working.columns:
@@ -357,13 +363,17 @@ class StockDataFetcher(BaseMarketDataFetcher):
 
     @staticmethod
     def _resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        # pandas reads "5m" as five month-ends; minutes are "min".
+        timeframe = re.sub(r"^(\d+)m$", r"\1min", timeframe)
         price_bars = df["price"].resample(timeframe).ohlc()
         if "volume" in df.columns:
             volume = df["volume"].resample(timeframe).sum()
         else:
             volume = df["price"].resample(timeframe).count()
-        ohlcv = price_bars.assign(volume=volume)
-        return ohlcv.ffill().dropna()
+        # Nothing traded in an empty bar: it stays at the previous close.
+        close = price_bars["close"].ffill()
+        price_bars = price_bars.apply(lambda column: column.fillna(close))
+        return price_bars.assign(volume=volume).dropna()
 
     def _save_stock_data(
         self,

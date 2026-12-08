@@ -131,6 +131,14 @@ class DownloadTracker:
             return True, "No previous download found"
 
         download_info = self.cache[param_hash]
+        missing = [
+            entry["path"]
+            for entry in download_info.get("output_files", [])
+            if not Path(entry["path"]).exists()
+        ]
+        if missing:
+            return True, f"Output file missing: {', '.join(missing)}"
+
         last_download = self._parse_timestamp(download_info["timestamp"])
         time_since_download = datetime.now(UTC) - last_download
 
