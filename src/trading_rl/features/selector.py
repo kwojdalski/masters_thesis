@@ -190,16 +190,20 @@ def _compute_ic_series(
     """
     aligned = pd.concat([feature, target], axis=1).dropna()
     if len(aligned) < 10:
-        return pd.Series([0.0], index=aligned.index[:1])
+        return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
 
     if window_size is None or window_size <= 1:
         ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
         return pd.Series([float(ic) if pd.notna(ic) else 0.0], index=[aligned.index[0]])
 
-    feat, tgt = aligned.iloc[:, 0], aligned.iloc[:, 1]
+    # Look the target up by position. Order-book timestamps repeat, and a label
+    # lookup returns every row sharing one, which pairs features with other rows.
+    positional = aligned.reset_index(drop=True)
+    feat, tgt = positional.iloc[:, 0], positional.iloc[:, 1]
     rolling_ic = feat.rolling(window_size).apply(
         lambda w: w.rank().corr(tgt.loc[w.index].rank()), raw=False
     )
+    rolling_ic.index = aligned.index
     return rolling_ic.dropna()
 
 

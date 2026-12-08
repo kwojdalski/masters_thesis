@@ -18,10 +18,13 @@ from sklearn.linear_model import LinearRegression
 
 from logger import get_logger
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.data.cache import lob_filter_signature
+from trading_rl.data.lob_filters import filter_unchanged_lob
 from trading_rl.data_utils import load_trading_data
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.feature_research.config import FeatureResearchConfig, TargetType
 from trading_rl.features import FeaturePipeline
+from trading_rl.features.selector import _compute_ic_series
 
 logger = get_logger(__name__)
 
@@ -107,27 +110,6 @@ def _align_feature_frames(
         val_features,
         [cfg.__dict__.copy() for cfg in pipeline.feature_configs],
     )
-
-
-def _compute_ic_series(
-    feature: pd.Series,
-    target: pd.Series,
-    window_size: int | None = None,
-) -> pd.Series:
-    """Compute rolling IC (Spearman rank correlation) between feature and target."""
-    aligned = pd.concat([feature, target], axis=1).dropna()
-    if len(aligned) < 10:
-        return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
-
-    if window_size is None or window_size <= 1:
-        ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
-        return pd.Series([float(ic) if pd.notna(ic) else 0.0], index=[aligned.index[0]])
-
-    feat, tgt = aligned.iloc[:, 0], aligned.iloc[:, 1]
-    rolling_ic = feat.rolling(window_size).apply(
-        lambda w: w.rank().corr(tgt.loc[w.index].rank()), raw=False
-    )
-    return rolling_ic.dropna()
 
 
 def _score_feature_at_horizon(
@@ -404,6 +386,33 @@ def _write_summary(
 _VAL_POOL_CAP = 20_000
 
 
+def _load_rows(data_path: str, config: FeatureResearchConfig) -> pd.DataFrame:
+    """Load one file with the row filter the experiment will train with."""
+    df = load_trading_data(data_path).dropna()
+    if config.data.filter_lob_levels is not None:
+        df = filter_unchanged_lob(
+            df,
+            levels=config.data.filter_lob_levels,
+            keep_trades=config.data.filter_lob_keep_trades,
+        )
+    return df
+
+
+def _sample_rows(
+    features: pd.DataFrame, target: pd.Series
+) -> tuple[pd.DataFrame, pd.Series]:
+    """Draw the same _VAL_POOL_CAP rows from both, by position.
+
+    Order-book timestamps repeat, and selecting by label returns every row that
+    shares one: 20,000 sampled rows became 30,534.
+    """
+    rows = np.random.default_rng(0).choice(len(features), _VAL_POOL_CAP, replace=False)
+    return (
+        features.iloc[rows].reset_index(drop=True),
+        target.iloc[rows].reset_index(drop=True),
+    )
+
+
 def _score_single_symbol(
     data_path: str,
     config: FeatureResearchConfig,
@@ -433,7 +442,7 @@ def _score_single_symbol(
 
     if config.data.feature_cache_dir and Path(data_path).exists():
         # Resolve validation_size now so the cache key is stable.
-        raw_len = len(load_trading_data(data_path).dropna())
+        raw_len = len(_load_rows(data_path, config))
         train_size_cfg = config.data.train_size
         # Apply the same proportional fallback used below so the cache key
         # is consistent with the actual split that will be computed.
@@ -454,8 +463,11 @@ def _score_single_symbol(
             else "default"
         )
         _file_mtime = Path(data_path).stat().st_mtime_ns
+        _filter_sig = lob_filter_signature(
+            config.data.filter_lob_levels, config.data.filter_lob_keep_trades
+        )
         cache_key = hashlib.md5(
-            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}".encode(),
+            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}".encode(),
             usedforsecurity=False,
         ).hexdigest()
         cache_entry = Path(config.data.feature_cache_dir) / f"fr_{cache_key}"
@@ -489,19 +501,17 @@ def _score_single_symbol(
                 config.research.horizons[0],
                 config.research.target_type,
                 config.research.vol_window,
-            ).reindex(val_features.index)
+            )
             del train_features, train_price_df, val_price_df
             if len(val_features) > _VAL_POOL_CAP:
-                sample_idx = val_features.sample(n=_VAL_POOL_CAP, random_state=0).index
-                val_features = val_features.loc[sample_idx].reset_index(drop=True)
-                val_target = val_target.loc[sample_idx].reset_index(drop=True)
+                val_features, val_target = _sample_rows(val_features, val_target)
             return scores, val_features, val_target, feature_configs
         logger.info(
             "feature research cache miss symbol={} key={}", symbol, cache_key[:8]
         )
     # --- end cache lookup ------------------------------------------------
 
-    raw_df = load_trading_data(data_path).dropna()
+    raw_df = _load_rows(data_path, config)
 
     train_size = config.data.train_size
     # When train_size is larger than the file (per-day mode where we want the
@@ -576,13 +586,11 @@ def _score_single_symbol(
         config.research.horizons[0],
         config.research.target_type,
         config.research.vol_window,
-    ).reindex(val_features.index)
+    )
     del train_features, train_price_df, val_price_df
 
     if len(val_features) > _VAL_POOL_CAP:
-        sample_idx = val_features.sample(n=_VAL_POOL_CAP, random_state=0).index
-        val_features = val_features.loc[sample_idx].reset_index(drop=True)
-        val_target = val_target.loc[sample_idx].reset_index(drop=True)
+        val_features, val_target = _sample_rows(val_features, val_target)
 
     return scores, val_features, val_target, feature_configs
 

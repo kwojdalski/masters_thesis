@@ -26,6 +26,10 @@ class FeatureResearchDataConfig:
     validation_size: int | None = None
     feature_config: str | None = None
     feature_cache_dir: str | None = ".cache/feature_transformation"
+    # Same meaning as in the experiment config. Features must be scored on the
+    # rows they will be trained on: filtering changes ICIR several-fold.
+    filter_lob_levels: int | None = None
+    filter_lob_keep_trades: bool = False
 
     def resolve_paths(self) -> list[str]:
         """Return the effective list of data paths.
@@ -150,9 +154,16 @@ class FeatureResearchConfig:
             field_name: getattr(data_defaults, field_name)
             for field_name in data_defaults.__dataclass_fields__
         }
+        unknown = [
+            key
+            for key in config_dict
+            if key not in {"experiment_name", "data", "research"}
+        ]
         for key, value in config_dict.get("data", {}).items():
             if key in data_dict:
                 data_dict[key] = value
+            else:
+                unknown.append(f"data.{key}")
         # Normalise data_paths: OmegaConf may deserialise it as a ListConfig
         if data_dict.get("data_paths") is not None:
             data_dict["data_paths"] = list(data_dict["data_paths"])
@@ -164,6 +175,13 @@ class FeatureResearchConfig:
         for key, value in config_dict.get("research", {}).items():
             if key in research_dict:
                 research_dict[key] = value
+            else:
+                unknown.append(f"research.{key}")
+        if unknown:
+            raise ValueError(
+                "Unknown feature research configuration key(s): "
+                + ", ".join(sorted(unknown))
+            )
 
         if "target_type" in research_dict:
             research_dict["target_type"] = TargetType(research_dict["target_type"])
@@ -211,6 +229,10 @@ class FeatureResearchConfig:
                     experiment_config.data,
                     "feature_cache_dir",
                     ".cache/feature_transformation",
+                ),
+                "filter_lob_levels": experiment_config.data.filter_lob_levels,
+                "filter_lob_keep_trades": (
+                    experiment_config.data.filter_lob_keep_trades
                 ),
             },
             "research": {
