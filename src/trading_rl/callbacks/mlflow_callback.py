@@ -149,8 +149,16 @@ class MLflowTrainingCallback:
         portfolio_valuation: float,
         actions: list,
         exploration_ratio: float,
+        saturation_rate: float | None = None,
     ):
-        """Log statistics from an episode to MLflow."""
+        """Log statistics from an episode to MLflow.
+
+        ``saturation_rate`` should come from the caller, which knows the
+        action spec (see ``EpisodeStatsTracker._saturation_rate``). The local
+        fallback, the share of non-zero actions, is only meaningful for
+        discrete positions: for continuous actions it reads about 1.0 on
+        every episode.
+        """
         self.training_stats["episode_rewards"].append(episode_reward)
         self.training_stats["portfolio_valuations"].append(portfolio_valuation)
         self.training_stats["actions_taken"].extend(actions)
@@ -171,10 +179,11 @@ class MLflowTrainingCallback:
         position_change_ratio = (
             position_changes / (episode_length - 1) if episode_length > 1 else 0.0
         )
-        actions_arr = np.asarray(actions, dtype=float) if actions else np.array([])
-        saturation_rate = (
-            float(np.mean(actions_arr != 0)) if actions_arr.size > 0 else 0.0
-        )
+        if saturation_rate is None:
+            actions_arr = np.asarray(actions, dtype=float) if actions else np.array([])
+            saturation_rate = (
+                float(np.mean(actions_arr != 0)) if actions_arr.size > 0 else 0.0
+            )
 
         # Calculate next episode number: current episode count + 1
         episode_num = int(self._episode_count) + 1

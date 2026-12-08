@@ -53,6 +53,7 @@ class _Callback:
         portfolio_valuation: float,
         actions: list,
         exploration_ratio: float,
+        saturation_rate: float | None = None,
     ) -> None:
         self.calls.append(
             {
@@ -60,6 +61,7 @@ class _Callback:
                 "portfolio_valuation": portfolio_valuation,
                 "actions": actions,
                 "exploration_ratio": exploration_ratio,
+                "saturation_rate": saturation_rate,
             }
         )
 
@@ -329,3 +331,26 @@ def test_get_current_episode_context_pops_fifo_in_completion_order() -> None:
     assert first == ("AAPL", "2024-01-01T00:00:00", "2024-01-01T00:00:04")
     assert second == ("MSFT", "2024-01-02T00:00:00", "2024-01-02T00:00:04")
     assert third == (None, None, None)
+
+
+def test_continuous_saturation_rate_uses_action_bound_not_nonzero() -> None:
+    # Small continuous actions are nonzero but far from the bound; counting
+    # nonzero as saturated logged ~1.0 for every TD3/DDPG episode.
+    trainer = _trainer()
+    trainer.episode_stats._env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    callback = _Callback()
+
+    trainer._log_episode_stats(
+        _batch(
+            rewards=[0.0, 0.0, 0.0],
+            done=[False, False, True],
+            actions=[0.1, -0.2, 0.05],
+        ),
+        callback,
+    )
+
+    assert callback.calls[0]["saturation_rate"] == 0.0

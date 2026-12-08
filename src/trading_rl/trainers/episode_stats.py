@@ -117,6 +117,21 @@ class EpisodeStatsTracker:
     def _is_discrete_action_spec(self) -> bool:
         return not isinstance(getattr(self._env, "action_spec", None), Bounded)
 
+    def _saturation_rate(self, actions: list[Any]) -> float | None:
+        """Share of logged actions at an extreme position, or None if none.
+
+        Discrete: any non-neutral position. Continuous: magnitude beyond a
+        fraction of the action spec's bound, since a float action almost
+        never equals exactly 0 or exactly the bound.
+        """
+        if not actions:
+            return None
+        arr = np.asarray(actions, dtype=float)
+        if self._is_discrete_action_spec():
+            return float(np.mean(arr != 0))
+        threshold = _extreme_action_threshold(getattr(self._env, "action_spec", None))
+        return float(np.mean(np.abs(arr) > threshold))
+
     def extract_logged_actions(
         self, actions_tensor: Any, callback: Any | None = None
     ) -> list[Any]:
@@ -204,11 +219,13 @@ class EpisodeStatsTracker:
         callback._portfolio_value = portfolio_valuation
         exploration_ratio = self._compute_exploration_ratio()
 
+        pct_extreme = self._saturation_rate(actions)
         callback.log_episode_stats(
             episode_reward=episode_reward,
             portfolio_valuation=portfolio_valuation,
             actions=actions,
             exploration_ratio=exploration_ratio,
+            saturation_rate=pct_extreme,
         )
 
         if hasattr(callback, "_episode_count"):
@@ -225,7 +242,6 @@ class EpisodeStatsTracker:
         episode_ctx = (
             f" symbol={symbol} start_ts={start_ts} end_ts={end_ts}" if symbol else ""
         )
-        pct_extreme: float | None = None
         if actions:
             arr = np.asarray(actions, dtype=float)
             n_values = arr.size
@@ -233,18 +249,6 @@ class EpisodeStatsTracker:
             short_pct = 100.0 * np.sum(arr < 0) / n_values
             neutral_pct = 100.0 - long_pct - short_pct
             mean_exposure = float(np.mean(np.abs(arr)))
-            if self._is_discrete_action_spec():
-                pct_extreme = (long_pct + short_pct) / 100.0
-            else:
-                # "any nonzero" is not "extreme" for continuous actions --
-                # a float essentially never lands on exact zero, so that
-                # definition would flag near-total saturation on almost
-                # every actively-trading episode. Use proximity to the
-                # action spec's actual bound instead.
-                threshold = _extreme_action_threshold(
-                    getattr(self._env, "action_spec", None)
-                )
-                pct_extreme = float(np.mean(np.abs(arr) > threshold))
             position_str = (
                 f" long_pct={long_pct:.1f}"
                 f" short_pct={short_pct:.1f}"
