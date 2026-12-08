@@ -124,8 +124,12 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
     source_split: str | None = None
     for prefix in _SPLIT_PREFERENCE:
         pooled, per_symbol = _split_entries(results, prefix)
-        # Prefer the disaggregated per-symbol entries when both are present.
-        entries = per_symbol or pooled
+        # A pooled entry wins when both are present, matching
+        # trading_rl.evaluation.results_io.load_split_entry. The h1/h2/h3
+        # report scripts resolve splits through that function, so any other
+        # precedence publishes different numbers in the thesis snapshot than
+        # in the console reports for the same scenario.
+        entries = pooled or per_symbol
         if entries:
             source_split = prefix
             break
