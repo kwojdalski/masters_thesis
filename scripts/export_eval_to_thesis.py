@@ -65,13 +65,19 @@ def _write_json(path: Path, payload: object) -> None:
     )
 
 
+def _nonfinite_to_null(raw: str) -> str:
+    """Replace Python-style NaN/Infinity/-Infinity tokens with JSON null.
+
+    The optional leading minus must be consumed together with ``Infinity``:
+    replacing ``Infinity`` alone leaves ``-null``, which is invalid JSON.
+    """
+    raw = re.sub(r"\bNaN\b", "null", raw)
+    return re.sub(r"-?\bInfinity\b", "null", raw)
+
+
 def _load_results_json(path: Path) -> dict:
     """Load results.json, tolerating Python-style NaN/Infinity tokens."""
-    raw = path.read_text(encoding="utf-8")
-    raw = re.sub(r"\bNaN\b", "null", raw)
-    raw = re.sub(r"\bInfinity\b", "null", raw)
-    raw = re.sub(r"\b-Infinity\b", "null", raw)
-    return json.loads(raw)
+    return json.loads(_nonfinite_to_null(path.read_text(encoding="utf-8")))
 
 
 # Split preference, most-preferred first.  Anything other than "test" is a
@@ -187,11 +193,7 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
 
     def _load_json(path: Path) -> dict | None:
         try:
-            raw = path.read_text(encoding="utf-8")
-            raw = re.sub(r"\bNaN\b", "null", raw)
-            raw = re.sub(r"\bInfinity\b", "null", raw)
-            raw = re.sub(r"\b-Infinity\b", "null", raw)
-            return json.loads(raw)
+            return json.loads(_nonfinite_to_null(path.read_text(encoding="utf-8")))
         except Exception:
             return None
 
