@@ -81,6 +81,8 @@ def test_update_reproduces_the_distribution_the_policy_acted_with(tmp_path) -> N
     trainer = context["trainer"]
     with torch.no_grad():  # enlarge the head so that memory changes the output
         trainer.actor.module[0].head.weight.mul_(300)
+    # TorchRL names this key after a process-wide flag that other trainers set.
+    log_prob_key = trainer.ppo_loss.tensor_keys.sample_log_prob
     batches = iter(trainer.collector)
 
     for _ in range(2):  # the second rollout starts in the middle of an episode
@@ -90,7 +92,7 @@ def test_update_reproduces_the_distribution_the_policy_acted_with(tmp_path) -> N
         assert batch["is_init"][1:].any()
         torch.testing.assert_close(
             replayed.reshape(-1),
-            batch["action_log_prob"].reshape(-1),
+            batch[log_prob_key].reshape(-1),
             atol=1e-4,
             rtol=0,
         )
