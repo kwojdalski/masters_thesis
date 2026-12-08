@@ -110,6 +110,9 @@ def build_merged_df(
             continue
 
         all_steps = sorted(raw["Steps"].unique())
+        if not all_steps:
+            print(f"WARNING: no rows in equity CSV for '{label}' — skipping")
+            continue
         n_steps = len(all_steps)
 
         # Apples-to-apples: step count check
