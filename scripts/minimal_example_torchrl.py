@@ -108,14 +108,16 @@ for i, data in enumerate(collector):
             loss_vals["loss"].backward()
             optim.step()
             optim.zero_grad()
-            # Update exploration factor
-            exploration_module.step(data.numel())
             # Update target params
             updater.step()
-            if i % 10:
-                logger.info(f"Max num steps: {max_length}, rb length {len(rb)}")
-            total_count += data.numel()
-            total_episodes += data["next", "done"].sum()
+    # Once per collected batch, not per optim step: annealing_num_steps and the
+    # final "solved after N steps" are in env frames, and inside the optim loop
+    # both advanced optim_steps times per batch.
+    exploration_module.step(data.numel())
+    total_count += data.numel()
+    total_episodes += data["next", "done"].sum()
+    if i % 10 == 0:
+        logger.info(f"Max num steps: {max_length}, rb length {len(rb)}")
     if max_length > 200:
         break
 # %%

@@ -22,6 +22,29 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 logger = get_logger(__name__)
 
+# What the script fetches when no cached file exists. The cache path is derived
+# from these so a later run never loads data under a name that claims another
+# dataset or date.
+FETCH_DATASET = "DBEQ.BASIC"
+FETCH_START = "2024-04-03T08:00:00"
+FETCH_END = "2024-04-03T14:00:00"
+FETCH_SYMBOLS = ["GOOG", "GOOGL"]
+FETCH_SCHEMA = "mbo"
+
+
+def default_data_path(base_dir: str) -> str:
+    """Cache path named after FETCH_DATASET, FETCH_START and FETCH_SCHEMA."""
+    day = FETCH_START[:10].replace("-", "")
+    dataset = FETCH_DATASET.lower().replace(".", "-")
+    return os.path.join(
+        base_dir,
+        "data",
+        "raw",
+        "databento",
+        day,
+        f"{dataset}-{day}.{FETCH_SCHEMA}.dbn",
+    )
+
 
 @dataclass
 class PriceLevel:
@@ -305,15 +328,7 @@ if __name__ == "__main__":
     _script_dir = os.path.dirname(os.path.abspath(__file__))
     data_path = os.getenv(
         "ORDER_BOOK_DATA_PATH",
-        os.path.join(
-            _script_dir,
-            "..",
-            "data",
-            "raw",
-            "databento",
-            "20250501",
-            "glbx-mdp3-20250501.mbo.dbn",
-        ),
+        default_data_path(os.path.join(_script_dir, "..")),
     )
     if os.path.exists(data_path):
         logger.info("load mbo data path={}", data_path)
@@ -321,14 +336,15 @@ if __name__ == "__main__":
     else:
         logger.info(
             "Fetching MBO data from Databento for symbols {}",
-            ["GOOG", "GOOGL"],
+            FETCH_SYMBOLS,
         )
+        os.makedirs(os.path.dirname(data_path), exist_ok=True)
         data = client.timeseries.get_range(
-            dataset="DBEQ.BASIC",
-            start="2024-04-03T08:00:00",
-            end="2024-04-03T14:00:00",
-            symbols=["GOOG", "GOOGL"],
-            schema="mbo",
+            dataset=FETCH_DATASET,
+            start=FETCH_START,
+            end=FETCH_END,
+            symbols=FETCH_SYMBOLS,
+            schema=FETCH_SCHEMA,
             path=data_path,
         )
 

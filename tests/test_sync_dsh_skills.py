@@ -1,0 +1,44 @@
+"""Tests for scripts/sync_dsh_skills.py, run against temp dirs only."""
+
+from pathlib import Path
+
+import pytest
+
+from scripts import sync_dsh_skills
+
+
+def _skill(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\nname: {name}\ndescription: d\n---\nbody\n")
+
+
+@pytest.fixture
+def dirs(tmp_path: Path, monkeypatch) -> dict[str, Path]:
+    d = {
+        "skills": tmp_path / "skills",
+        "agents": tmp_path / "agents",
+        "dest": tmp_path / "dest",
+    }
+    d["agents"].mkdir()
+    monkeypatch.setattr(sync_dsh_skills, "SOURCE_SKILLS", d["skills"])
+    monkeypatch.setattr(sync_dsh_skills, "SOURCE_AGENTS", d["agents"])
+    monkeypatch.setattr(sync_dsh_skills, "DEST", d["dest"])
+    return d
+
+
+def test_collects_both_skill_md_spellings(dirs):
+    """Issue #1115: only skill.md was globbed, so SKILL.md was lost on Linux."""
+    _skill(dirs["skills"] / "lower" / "skill.md", "lower")
+    _skill(dirs["skills"] / "upper" / "SKILL.md", "upper")
+    assert set(sync_dsh_skills.collect()) == {"lower", "upper"}
+
+
+def test_check_flags_orphaned_dest_skill(dirs):
+    """Issue #1116: --check passed while a write would delete an orphan dir."""
+    _skill(dirs["skills"] / "kept" / "skill.md", "kept")
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    assert sync_dsh_skills.sync(check_only=True) == 0
+
+    (dirs["dest"] / "gone").mkdir()
+    (dirs["dest"] / "gone" / "SKILL.md").write_text("x")
+    assert sync_dsh_skills.sync(check_only=True) == 1

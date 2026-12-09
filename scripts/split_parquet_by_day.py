@@ -23,13 +23,14 @@ SUFFIX = "_raw_mbp-10_us_hours.parquet"
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def find_source(symbol: str) -> Path | None:
+def find_source(symbol: str, source_dir: Path | None = None) -> Path | None:
     """Return the widest-date-range us_hours parquet for this symbol.
 
     Picks the file whose end-date component (second date in the filename) is
     latest, so AAPL_2026-02-25_2026-03-03_... beats AAPL_2026-02-25_2026-02-27_...
     """
-    candidates = sorted(SOURCE_DIR.glob(f"{symbol}_*_raw_mbp-10_us_hours.parquet"))
+    source_dir = SOURCE_DIR if source_dir is None else source_dir
+    candidates = sorted(source_dir.glob(f"{symbol}_*_raw_mbp-10_us_hours.parquet"))
     if not candidates:
         return None
 
@@ -44,8 +45,13 @@ def find_source(symbol: str) -> Path | None:
     return sorted(candidates, key=end_date, reverse=True)[0]
 
 
-def split_symbol(symbol: str, dry_run: bool = False) -> list[Path]:
-    source = find_source(symbol)
+def split_symbol(
+    symbol: str,
+    dry_run: bool = False,
+    source_dir: Path | None = None,
+    out_dir: Path | None = None,
+) -> list[Path]:
+    source = find_source(symbol, source_dir)
     if source is None:
         print(f"  [{symbol}] no source file found — skipping")
         return []
@@ -55,7 +61,7 @@ def split_symbol(symbol: str, dry_run: bool = False) -> list[Path]:
     df.index = pd.to_datetime(df.index, utc=True)
     print(f"{len(df):,} rows")
 
-    out_dir = OUT_DIR / symbol
+    out_dir = (OUT_DIR if out_dir is None else out_dir) / symbol
     written: list[Path] = []
 
     for date, group in df.groupby(df.index.date):
@@ -75,20 +81,41 @@ def main() -> None:
     parser.add_argument(
         "--dry-run", action="store_true", help="Print plan without writing"
     )
+    parser.add_argument(
+        "--source-dir",
+        type=Path,
+        default=SOURCE_DIR,
+        help="Directory holding the multi-day *_us_hours.parquet files",
+    )
+    parser.add_argument(
+        "--symbols",
+        default=",".join(SYMBOLS),
+        help="Comma-separated symbols to split",
+    )
     args = parser.parse_args()
+    # Scenario configs read <source>/daily/, so the output follows the source.
+    out_root = args.source_dir / "daily"
+    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
 
     if args.dry_run:
         print("DRY RUN — no files will be written\n")
 
     all_written: list[Path] = []
-    for symbol in SYMBOLS:
-        all_written.extend(split_symbol(symbol, dry_run=args.dry_run))
+    for symbol in symbols:
+        all_written.extend(
+            split_symbol(
+                symbol,
+                dry_run=args.dry_run,
+                source_dir=args.source_dir,
+                out_dir=out_root,
+            )
+        )
 
     if not args.dry_run:
-        print(f"\nWrote {len(all_written)} files to {OUT_DIR}/")
+        print(f"\nWrote {len(all_written)} files to {out_root}/")
         print("\nSummary by symbol:")
-        for symbol in SYMBOLS:
-            files = sorted((OUT_DIR / symbol).glob("*.parquet"))
+        for symbol in symbols:
+            files = sorted((out_root / symbol).glob("*.parquet"))
             if files:
                 print(f"  {symbol}: {len(files)} days")
     else:

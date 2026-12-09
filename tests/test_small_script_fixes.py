@@ -90,3 +90,120 @@ def test_compare_equity_curves_keeps_final_step_and_skips_empty(tmp_path: Path):
     )
 
     assert sorted(merged["Steps"]) == [0, 3, 4]
+
+
+def test_validate_per_symbol_formats_only_prices_as_dollars():
+    """Issue #1097: size/volume columns were printed as dollar price ranges."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame({"symbol": ["A", "A", "B", "B"], "size": [1.0, 3.0, 10.0, 30.0]})
+    res = vps.analyze_column_by_symbol(df, "size")
+    text = vps.format_per_symbol_analysis(res) + vps.compare_symbol_ranges(res)
+    assert "$" not in text
+    assert "Price range" not in text
+
+    df["price"] = df["size"]
+    text = vps.format_per_symbol_analysis(vps.analyze_column_by_symbol(df, "price"))
+    assert "Price range: $" in text
+
+
+def test_fetch_crypto_reports_the_pickle_gym_trading_env_writes():
+    """Issue #1112: the script looked for .parquet; the library writes .pkl."""
+    from scripts import fetch_crypto
+
+    assert (
+        fetch_crypto.downloaded_filename("binance", "BTC/USDT", "1h")
+        == "binance-BTCUSDT-1h.pkl"
+    )
+
+
+def test_fetch_stocks_exits_nonzero_when_a_symbol_fails(monkeypatch, tmp_path):
+    """Issue #1113: every symbol could fail and the process still exited 0."""
+    from typer.testing import CliRunner
+
+    import trading_rl.data_fetchers as data_fetchers
+    import trading_rl.data_fetchers.download_tracker as download_tracker
+    from scripts import fetch_stocks
+
+    monkeypatch.setattr(fetch_stocks, "check_api_key", lambda: "key")
+    monkeypatch.setattr(data_fetchers, "StockDataFetcher", lambda **_: object())
+    monkeypatch.setattr(download_tracker, "DownloadTracker", lambda **_: object())
+    monkeypatch.setattr(
+        fetch_stocks,
+        "download_single_symbol",
+        lambda _f, _t, symbol, *a, **k: {
+            "symbol": symbol,
+            "status": "failed",
+            "error": "boom",
+            "rows": 0,
+        },
+    )
+
+    result = CliRunner().invoke(
+        fetch_stocks.app,
+        [
+            "download-stocks",
+            "--symbols",
+            "AAPL",
+            "--sequential",
+            "--output",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 1
+
+    cfg = tmp_path / "batch.yaml"
+    cfg.write_text("downloads:\n  - symbols: [AAPL]\n    start_date: '2026-01-01'\n")
+    result = CliRunner().invoke(fetch_stocks.app, ["batch", "--config", str(cfg)])
+    assert result.exit_code == 1
+
+
+def test_download_thesis_data_splits_per_day_and_checks_daily_files(
+    monkeypatch, tmp_path
+):
+    """Issue #1114: the wrapper never produced the daily files scenarios read."""
+    from typer.testing import CliRunner
+
+    from scripts import download_thesis_stock_data as dl
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(dl, "run_command", lambda cmd, *, dry_run: commands.append(cmd))
+    result = CliRunner().invoke(dl.app, ["--output", str(tmp_path), "--dry-run"])
+    assert result.exit_code == 0, result.output
+
+    split = [c for c in commands if "scripts/split_parquet_by_day.py" in c]
+    assert len(split) == 1
+    assert split[0][split[0].index("--source-dir") + 1] == str(tmp_path)
+
+    job = dl.THESIS_DOWNLOADS[0]
+    daily = job.daily_files(Path("data/raw/stocks"))
+    assert (
+        Path(
+            f"data/raw/stocks/daily/{job.symbol}/"
+            f"{job.symbol}_2026-03-02_raw_mbp-10_us_hours.parquet"
+        )
+        in daily
+    )
+    assert "missing" in result.output
+
+
+def test_split_parquet_writes_under_given_dirs(tmp_path: Path):
+    """Issue #1114: split_symbol takes the source/output dirs from the caller."""
+    import pandas as pd
+
+    from scripts import split_parquet_by_day
+
+    idx = pd.to_datetime(["2026-02-25 15:00", "2026-02-26 15:00"], utc=True)
+    pd.DataFrame({"x": [1, 2]}, index=idx).to_parquet(
+        tmp_path / "AAPL_2026-02-25_2026-02-26_raw_mbp-10_us_hours.parquet"
+    )
+    written = split_parquet_by_day.split_symbol(
+        "AAPL", source_dir=tmp_path, out_dir=tmp_path / "daily"
+    )
+    assert [p.name for p in written] == [
+        "AAPL_2026-02-25_raw_mbp-10_us_hours.parquet",
+        "AAPL_2026-02-26_raw_mbp-10_us_hours.parquet",
+    ]
+    assert all(p.parent == tmp_path / "daily" / "AAPL" for p in written)
