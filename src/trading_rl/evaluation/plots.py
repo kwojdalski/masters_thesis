@@ -160,6 +160,8 @@ def build_rollout_plot_data(
     allocation_ma_window: int = 500,
     show_benchmarks: bool = False,
     benchmark_price_column: str = "close",
+    reward_eta: float = 0.01,
+    reward_scale: float = 1.0,
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
 
@@ -246,11 +248,13 @@ def build_rollout_plot_data(
             n_bad = int(np.sum(~np.isfinite(log_returns)))
             if n_bad == 0:
                 idx = np.arange(len(log_returns))[::stride]
+                # The agent's reward carries env.reward_scale; without it the
+                # benchmarks would sit 1/reward_scale below the agent (#1075).
                 for bench_name, sign in [
                     ("Buy-and-Hold", 1.0),
                     ("Short-and-Hold", -1.0),
                 ]:
-                    cumsum = (sign * log_returns).cumsum()
+                    cumsum = (sign * log_returns * reward_scale).cumsum()
                     rewards_data.extend(
                         {
                             "Steps": int(s),
@@ -263,7 +267,7 @@ def build_rollout_plot_data(
                 twap_positions = np.arange(0, len(log_returns), dtype=float) / len(
                     log_returns
                 )
-                twap_cumsum = (twap_positions * log_returns).cumsum()
+                twap_cumsum = (twap_positions * log_returns * reward_scale).cumsum()
                 rewards_data.extend(
                     {
                         "Steps": int(s),
@@ -293,7 +297,7 @@ def build_rollout_plot_data(
         if price_col not in df.columns and "close" in df.columns:
             price_col = "close"
         if price_col in df.columns:
-            eta = 0.01
+            eta = reward_eta
             for bench_name, strategy in [
                 ("Buy-and-Hold", BenchmarkName.BUY_AND_HOLD),
                 ("Short-and-Hold", BenchmarkName.SHORT_AND_HOLD),
@@ -304,6 +308,7 @@ def build_rollout_plot_data(
                     eta=eta,
                     max_steps=n_obs,
                     price_column=price_col,
+                    scale=reward_scale,
                 )
                 # Drop the leading zero anchor so this aligns 1:1 with the
                 # agent's cumsum, which has no such anchor (plots.py agent
@@ -324,6 +329,7 @@ def build_rollout_plot_data(
                 eta=eta,
                 max_steps=n_obs,
                 price_column=price_col,
+                scale=reward_scale,
             )
             twap_dsr_cumsum = twap_dsr_cumsum[1:]
             idx = np.arange(len(twap_dsr_cumsum))[::stride]
@@ -543,6 +549,8 @@ def compare_rollouts(
     allocation_ma_window: int = 500,
     show_benchmarks: bool = False,
     benchmark_price_column: str = "close",
+    reward_eta: float = 0.01,
+    reward_scale: float = 1.0,
 ):
     """Compare multiple rollouts and visualize their actions and rewards."""
     data = build_rollout_plot_data(
@@ -558,6 +566,8 @@ def compare_rollouts(
         allocation_ma_window=allocation_ma_window,
         show_benchmarks=show_benchmarks,
         benchmark_price_column=benchmark_price_column,
+        reward_eta=reward_eta,
+        reward_scale=reward_scale,
     )
     reward_plot = plot_rewards(
         data["rewards"],

@@ -108,6 +108,9 @@ class StrategyEvaluatorConfig:
     show_reward_benchmarks: bool = (
         False  # Show benchmark reward curves on the reward plot
     )
+    # Reward units of the agent's curve, so benchmark reward curves share them.
+    reward_eta: float = 0.01
+    reward_scale: float = 1.0
 
     @classmethod
     def from_experiment_config(cls, config: Any) -> StrategyEvaluatorConfig:
@@ -152,6 +155,8 @@ class StrategyEvaluatorConfig:
             periods_per_year=periods_per_year,
             env=eval_env,
             benchmarks=benchmark_set,
+            reward_eta=float(getattr(env, "reward_eta", 0.01)),
+            reward_scale=float(getattr(env, "reward_scale", 1.0)),
         )
 
 
@@ -803,6 +808,8 @@ class StrategyEvaluator:
                     training_episodes=self.config.training_episodes,
                     show_benchmarks=self.config.show_reward_benchmarks,
                     benchmark_price_column=self.config.price_column,
+                    reward_eta=self.config.reward_eta,
+                    reward_scale=self.config.reward_scale,
                 )
                 logger.trace(
                     "evaluate_split: build_rollout_plot_data elapsed_s={:.2f}",
