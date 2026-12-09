@@ -238,8 +238,10 @@ def _us_to_ticks(
 class FixedTimedLatency(LatencyModel):
     """Deterministic latency of ``latency_us`` microseconds, resolved to ticks.
 
-    At each episode reset the actual tick timestamps are used to find the
-    smallest row offset k such that ``timestamps[k] - timestamps[0] >= latency_us``.
+    At each episode reset the actual tick timestamps resolve the delay to the
+    median, over start points spread across the window, of the offset to the
+    last event at or before ``t + latency_us`` (see ``_us_to_ticks``). A delay
+    shorter than one inter-event gap resolves to 0.
     """
 
     def __init__(self, latency_us: float) -> None:
