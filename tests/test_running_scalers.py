@@ -13,7 +13,10 @@ from trading_rl.features.base import Feature, RunningMeanStd, TimeWeightedRunnin
 def test_session_running_normalization_excludes_nonfinite_values_from_counts(
     missing: float,
 ) -> None:
-    feature = SimpleNamespace(scaler=SimpleNamespace(epsilon=1e-4))
+    feature = SimpleNamespace(
+        scaler=SimpleNamespace(epsilon=1e-4),
+        config=SimpleNamespace(normalization_min_periods=1),
+    )
     values = pd.Series([10.0, missing, 10.0])
 
     result = Feature._transform_running_session_online(feature, values)
