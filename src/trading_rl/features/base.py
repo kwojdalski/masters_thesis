@@ -29,6 +29,19 @@ class NormalizationMethod(StrEnum):
     NONE = "none"  # No normalization (let network handle it)
 
 
+def _time_gap_weights(index: pd.DatetimeIndex) -> np.ndarray:
+    """Seconds since the previous row, as time weights.
+
+    The first row has no predecessor; a flat 1 s would outweigh ~1000 ticks
+    of a millisecond-spaced LOB feed and pin the statistics to it, so it gets
+    the median gap instead.
+    """
+    gaps = index.to_series().diff().dt.total_seconds().clip(lower=0.0)
+    positive = gaps[gaps > 0]
+    first = float(positive.median()) if len(positive) else 1.0
+    return gaps.fillna(first).to_numpy(dtype=float)
+
+
 class RollingWindowScaler:
     """Causal rolling window z-score normalization.
 
@@ -386,10 +399,7 @@ class TimeWeightedRunningMeanStd:
         if isinstance(data, pd.Series):
             # Compute time weights from DatetimeIndex if not provided
             if time_weights is None and isinstance(data.index, pd.DatetimeIndex):
-                time_weights = (
-                    data.index.to_series().diff().dt.total_seconds().fillna(1.0)
-                )
-                time_weights = time_weights.values
+                time_weights = _time_gap_weights(data.index)
             data = data.values
 
         self.update(data, time_weights)
@@ -885,8 +895,7 @@ class Feature(ABC):
         values = session_data.astype(float)
 
         if isinstance(values.index, pd.DatetimeIndex):
-            weights = values.index.to_series().diff().dt.total_seconds().fillna(1.0)
-            weights = weights.clip(lower=0.0).to_numpy(dtype=float)
+            weights = _time_gap_weights(values.index)
         else:
             weights = np.ones(len(values), dtype=float)
 
