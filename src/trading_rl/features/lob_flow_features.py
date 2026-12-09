@@ -100,8 +100,10 @@ class InterEventTimeFeature(LOBFeature):
         return []
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
+        # astype(int64) counts in the index's own unit; force nanoseconds.
+        index_ns = pd.DatetimeIndex(df.index).as_unit("ns").astype(np.int64)
         gap_ns = (
-            pd.Series(df.index.astype(np.int64), index=df.index, dtype=float)
+            pd.Series(index_ns, index=df.index, dtype=float)
             .diff()
             .fillna(0.0)
             .clip(lower=0.0)
