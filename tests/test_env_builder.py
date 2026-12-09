@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
+import gymnasium as gym
 import numpy as np
 import pandas as pd
 import pytest
@@ -233,7 +235,7 @@ class TestCreateStreamingEnv:
 
         calls = {"streaming": [], "gym": [], "transformed": [], "step_counter": 0}
 
-        class FakeStreamingTradingEnv:
+        class FakeStreamingTradingEnv(gym.Env):
             def __init__(self, **kwargs):
                 calls["streaming"].append(kwargs)
 
@@ -286,7 +288,7 @@ class TestCreateStreamingEnv:
         transforms = []
         action_maps = []
 
-        class FakeStreamingTradingEnv:
+        class FakeStreamingTradingEnv(gym.Env):
             def __init__(self, **_kwargs):
                 pass
 
@@ -456,6 +458,7 @@ class TestCreateStreamingEnv:
                 "ask_column": "ask_px_00",
                 "obs_latency": None,
                 "exec_latency": None,
+                "action_every_n_steps": 1,
             }
         ]
         assert isinstance(calls["gym"][0], FakeStreamingTradingEnvXY)
@@ -572,3 +575,59 @@ def test_backends_without_latency_support_reject_latency_and_throttling():
             _reject_unsupported_execution_params(
                 _params(trading_env=ignored), "gym_trading"
             )
+
+
+def test_neutral_position_keeps_fractional_entries_1065():
+    from trading_rl.envs.builder import _neutral_position
+
+    assert _neutral_position([-0.5, 0.5, 1]) == -0.5
+    assert _neutral_position([-0.5, 0, 0.5]) == 0
+
+
+def test_streaming_tradingenv_treats_listed_feature_position_as_runtime_1067(
+    monkeypatch,
+):
+    import trading_rl.envs.tradingenvxy_wrapper as xy_module
+
+    captured = {}
+
+    class FakeXY:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(xy_module, "StreamingTradingEnvXY", FakeXY)
+    monkeypatch.setattr(builder_module, "GymWrapper", lambda env: env)
+    monkeypatch.setattr(builder_module, "TransformedEnv", lambda env, t: env)
+    monkeypatch.setattr(builder_module, "StepCounter", lambda: None)
+
+    params = _params("TD3", EnvBackend.TRADINGENV)
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a", "feature_position"]
+        ),
+    )
+    assert params.trading_env.include_position_feature is False
+
+    AlgorithmicEnvironmentBuilder()._create_streaming_tradingenv(
+        [SimpleNamespace(columns=["close", "feature_a"])], 12, params
+    )
+
+    assert captured["feature_columns"] == ["feature_a"]
+    assert captured["runtime_feature_columns"] == ["feature_position"]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_tradingenv_rejects_nonzero_borrow_interest_1068(streaming):
+    params = _params("TD3", EnvBackend.TRADINGENV)
+    params = dataclasses.replace(
+        params, common=dataclasses.replace(params.common, borrow_interest_rate=1e-4)
+    )
+    builder = AlgorithmicEnvironmentBuilder()
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        if streaming:
+            builder._create_streaming_tradingenv(
+                [SimpleNamespace(columns=["feature_a"])], 12, params
+            )
+        else:
+            builder._create_tradingenv(_df(), params, EnvBackend.TRADINGENV)

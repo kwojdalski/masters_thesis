@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -130,7 +132,15 @@ def test_anytrading_warns_that_feature_columns_are_ignored() -> None:
 
     builder = AlgorithmicEnvironmentBuilder()
     builder.logger = _Logger()
-    builder._create_anytrading_env(df, _params("PPO"), "gym_anytrading.forex")
+    params = _params("PPO")
+    # The legacy (pinned) window is the only path that ignores the features.
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, anytrading_use_features=False
+        ),
+    )
+    builder._create_anytrading_env(df, params, "gym_anytrading.forex")
 
     assert any("feature_a" in m and "ignores" in m for m in messages)
 
