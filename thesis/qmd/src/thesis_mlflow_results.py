@@ -1475,9 +1475,18 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
     if not hp:
         return []
 
+    # A key absent from hyperparams.json (older export, or an algorithm without
+    # that knob) must not be shown as a typed-in default as if it were the
+    # run's value. The default keeps the formatting below from failing; the
+    # affected rows are overwritten with a dash afterwards.
+    missing: set[str] = set()
+
     def _get(key: str, default: Any) -> Any:
         val = hp.get(key)
-        return val if val is not None else default
+        if val is None:
+            missing.add(key)
+            return default
+        return val
 
     actor_dims = fmt_network_dims(_get("actor_hidden_dims", [128, 64]))
     value_dims = fmt_network_dims(_get("value_hidden_dims", [128, 64]))
@@ -1523,7 +1532,9 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
     buffer_size = _get("buffer_size", 100_000)
     loss_fn = _get("loss_function", "smooth_l1")
 
-    return [
+    fee_str = "0.000" if trading_fees == 0 else fmt_scientific(float(trading_fees))
+
+    rows = [
         (
             "Asset and data",
             "AAPL, MSFT, TSLA, META, AMZN, and AVGO; ten-level limit order book observations during regular U.S. trading hours",
@@ -1548,7 +1559,11 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
         ("Episode length", f"{episode_len:,} event-time steps (streaming)"),
         ("Action", "Target portfolio exposure in [-1, 1]"),
         ("Reward", f"{fmt_reward_type(reward_type)} with eta = {reward_eta}"),
-        ("Transaction fee", f"{trading_fees:.3f} in the baseline setting"),
+        (
+            "Transaction fee",
+            # Fixed-point rounds the H2 fee levels (1e-6 to 1e-4) to "0.000".
+            f"{fee_str} in the baseline setting",
+        ),
         ("Algorithm", algorithm),
         ("Network widths", network_dims),
         ("Learning rates", lr_str),
@@ -1570,6 +1585,32 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
             "Compute environment",
             "Apple M3 MacBook (November 2023) with 18 GB unified memory",
         ),
+    ]
+
+    row_keys = {
+        "Episode length": {"streaming_episode_length"},
+        "Reward": {"reward_type", "reward_eta"},
+        "Transaction fee": {"trading_fees"},
+        "Algorithm": {"algorithm"},
+        "Network widths": {"actor_hidden_dims", "value_hidden_dims"},
+        "Learning rates": {"actor_lr", "value_lr"},
+        "Weight decay": {"actor_weight_decay", "value_weight_decay"},
+        "Discount factor": {"gamma"},
+        "Target update": {"tau"},
+        "Policy delay": {"policy_delay"},
+        "Target policy noise": {"policy_noise", "noise_clip"},
+        "Exploration noise": {"exploration_noise_std"},
+        "Total training steps": {"max_steps"},
+        "Initial random steps": {"init_rand_steps"},
+        "Frames per batch": {"frames_per_batch"},
+        "Optimisation steps per batch": {"optim_steps_per_batch"},
+        "Mini-batch size": {"sample_size"},
+        "Replay buffer size": {"buffer_size"},
+        "Loss function": {"loss_function"},
+    }
+    return [
+        (label, "—" if row_keys.get(label, set()) & missing else spec)
+        for label, spec in rows
     ]
 
 
