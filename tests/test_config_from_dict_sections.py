@@ -37,3 +37,16 @@ def test_non_cpu_device_is_rejected() -> None:
     with pytest.raises(ValueError, match="device"):
         ExperimentConfig.from_dict({"device": "cuda"})
     assert ExperimentConfig.from_dict({"device": "cpu"}).device == "cpu"
+
+
+def test_equity_plot_symbol_count_counts_symbols_not_day_files() -> None:
+    # Per-day scenarios list one file per (symbol, day) (#1012).
+    from trading_rl.config import EvaluationRunParams
+
+    config = ExperimentConfig()
+    config.data.data_paths = [
+        "data/AAPL/AAPL_2024-01-02.parquet",
+        "data/AAPL/AAPL_2024-01-03.parquet",
+        "data/MSFT/MSFT_2024-01-02.parquet",
+    ]
+    assert EvaluationRunParams.from_config(config).n_total_symbols == 2

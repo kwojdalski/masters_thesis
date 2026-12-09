@@ -1350,7 +1350,11 @@ class EvaluationRunParams:
             allocation_ma_window=config.training.allocation_ma_window,
             eval_plots=tuple(config.evaluation.eval_plots),
             benchmarks=benchmarks_from_config(config.benchmarks),
-            n_total_symbols=len(data_paths) if data_paths else None,
+            # Per-day scenarios list one file per (symbol, day); count symbols,
+            # as build_final_metrics does, not files.
+            n_total_symbols=(
+                len({Path(p).parent.name for p in data_paths}) if data_paths else None
+            ),
             env_name=config.env.name,
             positions=config.env.positions,
             mode=config.env.mode,
