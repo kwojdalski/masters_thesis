@@ -299,3 +299,27 @@ def test_research_selects_inside_the_rl_training_rows() -> None:
     assert derived.data.train_size == 800
     assert derived.data.validation_size == 200
     assert derived.data.train_size + derived.data.validation_size == 1000
+
+
+def test_research_scores_the_feature_groups_training_builds(tmp_path: Path) -> None:
+    """Issue #1062: data.feature_groups wins over data.feature_config."""
+    from trading_rl.feature_research.service import _research_pipeline
+
+    groups = tmp_path / "groups.yaml"
+    groups.write_text(
+        "groups:\n  g:\n    features:\n"
+        "      - {name: lr, feature_type: log_return, normalize: false}\n"
+    )
+    flat = tmp_path / "flat.yaml"
+    flat.write_text("features:\n  - {name: hi, feature_type: high, normalize: false}\n")
+    scenario = ExperimentConfig()
+    scenario.data.feature_config = str(flat)
+    scenario.data.feature_groups = str(groups)
+
+    derived = FeatureResearchConfig.from_experiment_config(scenario)
+
+    assert derived.data.feature_groups == str(groups)
+    names = [fc.name for fc in _research_pipeline(derived.data).feature_configs]
+    assert names == ["lr"]
+
+    assert FeatureResearchConfig.from_dict({"data": {"feature_groups": str(groups)}})

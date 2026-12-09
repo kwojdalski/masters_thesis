@@ -11,6 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -96,13 +97,23 @@ def _build_sharpe_proxy_target(
     return sharpe_proxy.rename(f"target_sharpe_h{horizon}_v{vol_window}")
 
 
+def _research_pipeline(data_config) -> FeaturePipeline:
+    """The pipeline training builds: feature_groups wins over feature_config."""
+    from trading_rl.data.preparation import resolve_feature_pipeline
+
+    pipeline = resolve_feature_pipeline(SimpleNamespace(data=data_config), logger)
+    if pipeline is None:
+        raise ValueError("data.feature_config or data.feature_groups must be set")
+    return pipeline
+
+
 def _align_feature_frames(
     train_df: pd.DataFrame,
     val_df: pd.DataFrame,
-    feature_config_path: str,
+    data_config,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[dict]]:
     """Fit feature pipeline on train, transform both splits; return feature-only frames."""
-    pipeline = FeaturePipeline.from_yaml(feature_config_path)
+    pipeline = _research_pipeline(data_config)
     pipeline.fit(train_df)
 
     train_features = pipeline.transform(train_df)
@@ -363,7 +374,7 @@ def _write_summary(
         "# Offline Feature Research Summary",
         "",
         f"- Experiment: `{config.experiment_name}`",
-        f"- Feature config: `{config.data.feature_config}`",
+        f"- Feature config: `{config.data.feature_groups or config.data.feature_config}`",
         f"- Proxy target horizons: `{config.research.horizons}` (Sharpe-proxy, vol window={config.research.vol_window})",
         f"- Requested top_k: `{config.research.top_k}`",
         f"- ICIR threshold: `{config.research.icir_threshold}`",
@@ -491,7 +502,7 @@ def _score_single_symbol(
             if config.data.validation_size is not None
             else remaining_cfg // 2
         )
-        _feat_cfg_path = config.data.feature_config
+        _feat_cfg_path = config.data.feature_groups or config.data.feature_config
         _cfg_sig = (
             hashlib.md5(
                 Path(_feat_cfg_path).read_bytes(), usedforsecurity=False
@@ -510,7 +521,7 @@ def _score_single_symbol(
                     **_epsilon_signature(fc),
                     **_normalization_signature(fc),
                 }
-                for fc in FeaturePipeline.from_yaml(_feat_cfg_path).feature_configs
+                for fc in _research_pipeline(config.data).feature_configs
             }
             _marks = {name: mark for name, mark in _marks.items() if mark}
             if _marks:
@@ -535,9 +546,7 @@ def _score_single_symbol(
             val_price_df = pd.read_parquet(cache_entry / "val_price.parquet")
             feature_configs = [
                 cfg.__dict__.copy()
-                for cfg in FeaturePipeline.from_yaml(
-                    config.data.feature_config
-                ).feature_configs
+                for cfg in _research_pipeline(config.data).feature_configs
             ]
             train_features, train_price_df = _drop_warmup(
                 train_features, train_price_df, config.data.warmup_rows, symbol
@@ -611,7 +620,7 @@ def _score_single_symbol(
     )
 
     train_features, val_features, feature_configs = _align_feature_frames(
-        train_df, val_df, config.data.feature_config
+        train_df, val_df, config.data
     )
     del train_df, val_df
 

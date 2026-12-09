@@ -25,6 +25,8 @@ class FeatureResearchDataConfig:
     train_size: int = 1000
     validation_size: int | None = None
     feature_config: str | None = None
+    # Same precedence as training: when set it wins over feature_config.
+    feature_groups: str | None = None
     feature_cache_dir: str | None = ".cache/feature_transformation"
     # Same meaning as in the experiment config. Features must be scored on the
     # rows they will be trained on: filtering changes ICIR several-fold.
@@ -83,8 +85,8 @@ class FeatureResearchConfig:
                 "data.validation_size must be > 0 when provided, "
                 f"got {self.data.validation_size}"
             )
-        if not self.data.feature_config:
-            errors.append("data.feature_config must be set")
+        if not (self.data.feature_config or self.data.feature_groups):
+            errors.append("data.feature_config or data.feature_groups must be set")
         try:
             TargetType(self.research.target_type)
         except ValueError:
@@ -239,6 +241,9 @@ class FeatureResearchConfig:
                 "train_size": effective_train_size,
                 "validation_size": effective_validation_size,
                 "feature_config": experiment_config.data.feature_config,
+                "feature_groups": getattr(
+                    experiment_config.data, "feature_groups", None
+                ),
                 "feature_cache_dir": getattr(
                     experiment_config.data,
                     "feature_cache_dir",
