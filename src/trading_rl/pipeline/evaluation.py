@@ -952,10 +952,12 @@ def build_final_metrics(
             else None
         )
         or config.evaluation.resolve_eval_steps(_row_count(val_df)),
-        "episode_length": getattr(
-            config.env,
-            "streaming_episode_length",
-            len(train_df) if not train_df.empty else 0,
+        # streaming_episode_length always exists on EnvConfig but only applies
+        # to memmap streaming; otherwise one episode is the whole train split.
+        "episode_length": (
+            config.env.streaming_episode_length
+            if getattr(config.data, "memmap_dir", None)
+            else _row_count(train_df)
         ),
         "interrupted": interrupted,
         (

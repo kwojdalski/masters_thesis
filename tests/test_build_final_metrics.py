@@ -87,3 +87,16 @@ def test_eval_steps_falls_back_without_evaluated_split() -> None:
     config = ExperimentConfig()
     out = _final_metrics(config)
     assert out["eval_steps"] == config.evaluation.resolve_eval_steps(10)
+
+
+def test_episode_length_is_train_rows_without_streaming() -> None:
+    # The EnvConfig default of 10_000 was reported for every run (#1013).
+    config = ExperimentConfig()
+    assert _final_metrics(config, n_train=20)["episode_length"] == 20
+
+
+def test_episode_length_is_streaming_length_with_memmap() -> None:
+    config = ExperimentConfig()
+    config.data.memmap_dir = "data/memmap"
+    config.env.streaming_episode_length = 500
+    assert _final_metrics(config)["episode_length"] == 500
