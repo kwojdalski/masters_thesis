@@ -249,8 +249,10 @@ appendix table). **Queue-Weighted-Midpoint Deviation** tracks the static
 top-of-book adjustment away from the ordinary midpoint. **OFI**
 captures signed net trade flow over a short window and spikes sharply when
 displayed depth is consumed or replenished. These four features are a
-representative subset; the full feature set additionally includes depth
-slopes, queue depletion rates, VPIN, and rolling order-flow statistics.
+representative subset of the ten in the selected state, which additionally
+includes the second imbalance measure, the queue-weighted midpoint level, the
+bid and ask depth slopes, 50-event rolling OFI, and 50-event signed trade
+flow.
 
 ### Feature–Return Correlations {#sec-feature-return-correlations}
 
