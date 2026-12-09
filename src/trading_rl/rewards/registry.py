@@ -100,7 +100,10 @@ def _make_log_return(*, eta: float, scale: float) -> object:
             "(a value of 0 would produce a permanently zero reward via "
             "division by zero in the un-inverted form)."
         )
-    return LogReturn(scale=1.0 / scale)
+    # tradingenv clips at +-2 AFTER dividing by its scale, i.e. in scaled
+    # units: at reward_scale=1e4 that caps the raw log return at 2 bp, which
+    # is less than the fee of one position flip. Leave the reward unclipped.
+    return LogReturn(scale=1.0 / scale, clip=float("inf"))
 
 
 @register_reward("differential_sharpe")
