@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -19,6 +20,7 @@ SYMBOLS = ["AAPL", "MSFT", "TSLA", "META", "AMZN", "AVGO"]
 SOURCE_DIR = Path("data/raw/stocks")
 OUT_DIR = Path("data/raw/stocks/daily")
 SUFFIX = "_raw_mbp-10_us_hours.parquet"
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def find_source(symbol: str) -> Path | None:
@@ -32,10 +34,12 @@ def find_source(symbol: str) -> Path | None:
         return None
 
     def end_date(p: Path) -> str:
-        # filename pattern: SYMBOL_START_END_raw_mbp-10_us_hours.parquet
-        parts = p.stem.split("_")
-        # parts[1] = start date, parts[2] = end date
-        return parts[2] if len(parts) >= 3 else ""
+        # SYMBOL_START_END_raw_mbp-10_us_hours.parquet, or SYMBOL_DATE_raw_...
+        # for a single-day file. Take the last date-shaped part: parts[2] was
+        # "raw" for a single-day file, which sorts above every date and won
+        # the widest-range pick.
+        dates = [part for part in p.stem.split("_") if _DATE_RE.fullmatch(part)]
+        return dates[-1] if dates else ""
 
     return sorted(candidates, key=end_date, reverse=True)[0]
 

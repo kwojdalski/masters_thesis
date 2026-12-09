@@ -53,3 +53,18 @@ def test_downsample_keeps_the_last_whole_book_row(tmp_path: Path):
 
     assert out["bid_px_00"].tolist() == [100.1, 100.2]
     assert np.isnan(out["bid_px_01"].iloc[0])
+
+
+def test_split_parquet_picks_widest_range_over_single_day(tmp_path: Path, monkeypatch):
+    """X22: a single-day file's "raw" part was read as its end date."""
+    from scripts import split_parquet_by_day
+
+    names = [
+        "AAPL_2026-02-25_2026-03-03_raw_mbp-10_us_hours.parquet",
+        "AAPL_2026-02-25_raw_mbp-10_us_hours.parquet",
+    ]
+    for name in names:
+        (tmp_path / name).touch()
+    monkeypatch.setattr(split_parquet_by_day, "SOURCE_DIR", tmp_path)
+
+    assert split_parquet_by_day.find_source("AAPL") == tmp_path / names[0]
