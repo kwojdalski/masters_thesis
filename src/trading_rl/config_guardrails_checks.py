@@ -1098,7 +1098,7 @@ def _check_val_size_much_smaller_than_train(config: ExperimentConfig) -> Finding
     """WARN: validation_size < train_size // 10 → model selection signal is very noisy."""
     vs = config.data.validation_size
     ts = config.data.train_size
-    if vs is None:
+    if vs is None or ts is None:
         return None
     threshold = ts // 10
     if vs < threshold:
