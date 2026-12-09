@@ -445,6 +445,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         backend: str,
     ) -> TransformedEnv:
         """Create an in-memory gym_trading_env environment."""
+        _reject_unsupported_execution_params(params, "gym_trading")
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
@@ -483,6 +484,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         backend: str,
     ) -> TransformedEnv:
         """Create a gym-anytrading (forex-v0 / stocks-v0) environment from params."""
+        _reject_unsupported_execution_params(params, "gym_anytrading")
         from trading_rl.envs.trading_envs import (
             DiscreteActionWrapper,
             anytrading_frame,
@@ -544,26 +546,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
 
         continuous = self._resolve_backend(params) == EnvBackend.GYM_TRADING_CONTINUOUS
 
-        # StreamingTradingEnv (gym_trading_env) has no latency support — fail
-        # loudly if latency is configured instead of silently running at zero
-        # latency. (Only the tradingenv streaming branch honors these params.)
-        latency_params = params.streaming
-        if any(
-            (
-                latency_params.obs_latency_ticks,
-                latency_params.exec_latency_ticks,
-                latency_params.obs_latency_us,
-                latency_params.exec_latency_us,
-            )
-        ):
-            raise ValueError(
-                f"latency params are not supported for gym_trading streaming "
-                f"backends (got obs_latency_ticks={latency_params.obs_latency_ticks}, "
-                f"exec_latency_ticks={latency_params.exec_latency_ticks}, "
-                f"obs_latency_us={latency_params.obs_latency_us}, "
-                f"exec_latency_us={latency_params.exec_latency_us}). "
-                "Use the tradingenv streaming backend for latency modeling."
-            )
+        _reject_unsupported_execution_params(params, "gym_trading streaming")
 
         base_env = StreamingTradingEnv(
             memmap_paths=memmap_paths,
@@ -646,3 +629,27 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*auto_unwrap_transformed_env.*")
             return TransformedEnv(env, StepCounter())
+
+
+def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -> None:
+    """Fail when latency or decision throttling is set on a backend ignoring it.
+
+    Only the tradingenv builders honour these settings. The others ran at zero
+    latency, deciding every tick, while the run was labelled as the latency or
+    decision-rate arm.
+    """
+    p = params.streaming
+    latency = {
+        "obs_latency_ticks": p.obs_latency_ticks,
+        "exec_latency_ticks": p.exec_latency_ticks,
+        "obs_latency_us": p.obs_latency_us,
+        "exec_latency_us": p.exec_latency_us,
+    }
+    set_params = {k: v for k, v in latency.items() if v}
+    if p.action_every_n_steps != 1:
+        set_params["action_every_n_steps"] = p.action_every_n_steps
+    if set_params:
+        raise ValueError(
+            f"{set_params} not supported for {backend} backends. "
+            "Use the tradingenv backend for latency and decision throttling."
+        )
