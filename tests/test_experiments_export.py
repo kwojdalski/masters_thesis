@@ -32,3 +32,8 @@ def test_dev_run_is_not_exported(monkeypatch, tmp_path):
     monkeypatch.setattr(ex, "_run_simple", lambda cmd, *a, **k: calls.append(cmd))
     ex._export_all(["pooled/td3_x"], _args(tmp_path, dev=True))
     assert calls == []
+
+
+def test_h5e_runs_its_own_baseline_arm():
+    """Issue #923."""
+    assert "pooled/td3_h5_latency_0_dsr" in ex._H5_EVENT_SCENARIOS

@@ -150,6 +150,10 @@ _H5_SCENARIOS = [
 # support a claim about latency budgets. Microseconds are the physical unit and
 # carry that claim; events isolate the mechanism.
 _H5_EVENT_SCENARIOS = [
+    # The report compares every arm with this 0-event baseline. Without it the
+    # row came from whatever an earlier h5 run left in the output root, trained
+    # under other overrides or step budgets.
+    "pooled/td3_h5_latency_0_dsr",
     "pooled/td3_h5_events_k1_dsr",
     "pooled/td3_h5_events_k2_dsr",
     "pooled/td3_h5_events_k4_dsr",
