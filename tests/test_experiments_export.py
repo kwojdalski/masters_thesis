@@ -1,0 +1,34 @@
+"""Issue #937: export reads the experiment set's output root."""
+
+from pathlib import Path
+
+import masters_thesis.experiments as ex
+
+
+def _args(tmp_path: Path, dev: bool = False) -> ex.RunArgs:
+    exp_set = ex.ExperimentSet(
+        name="t",
+        output_root=tmp_path,
+        export_to_thesis=True,
+        hypotheses={},
+        overrides=[],
+    )
+    return ex.RunArgs(dev=dev, experiment_set=exp_set)
+
+
+def test_export_uses_the_set_output_root(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(ex, "_run_simple", lambda cmd, *a, **k: calls.append(cmd))
+    ex._export_all(["pooled/td3_x"], _args(tmp_path))
+    (cmd,) = calls
+    assert cmd[cmd.index("--input") + 1] == str(
+        tmp_path / ex._scenario_name("pooled/td3_x")
+    )
+    assert cmd[cmd.index("--experiment-name") + 1] == "pooled_td3_x"
+
+
+def test_dev_run_is_not_exported(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(ex, "_run_simple", lambda cmd, *a, **k: calls.append(cmd))
+    ex._export_all(["pooled/td3_x"], _args(tmp_path, dev=True))
+    assert calls == []
