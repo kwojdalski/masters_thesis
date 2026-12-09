@@ -879,6 +879,21 @@ class BaseTrainer(ABC):
             network_state=self._get_checkpoint_network_state(),
         )
 
+    @property
+    def checkpoint_prefix(self) -> str | None:
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None:
+            return manager.prefix
+        return self.__dict__.get("_checkpoint_prefix")
+
+    @checkpoint_prefix.setter
+    def checkpoint_prefix(self, value: str | None) -> None:
+        # Forwarded so periodic/interrupt files follow a resume-time rename.
+        self.__dict__["_checkpoint_prefix"] = value
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None:
+            manager.prefix = value
+
     def _restore(self, checkpoint: TrainingCheckpoint) -> None:
         """Restore training state from a snapshot."""
         self._load_checkpoint_network_state(checkpoint.network_state)
@@ -954,6 +969,10 @@ class BaseTrainer(ABC):
         from pathlib import Path
 
         checkpoint = self.checkpoint_manager.load(path)
+        # Periodic files of the resumed run carry the checkpoint's experiment
+        # name, which may differ from the current config's.
+        if self.checkpoint_prefix is not None and checkpoint.mlflow_experiment_name:
+            self.checkpoint_prefix = checkpoint.mlflow_experiment_name
         self.checkpoint_manager.continue_from(path)
 
         if is_level_enabled("TRACE"):

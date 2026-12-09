@@ -301,3 +301,19 @@ def test_resume_at_max_steps_trains_no_extra_batch() -> None:
 
     assert trainer.optimization_calls == []
     assert trainer.total_count == 100
+
+
+def test_checkpoint_prefix_assignment_reaches_checkpoint_manager(tmp_path) -> None:
+    from trading_rl.trainers.checkpointing import CheckpointManager
+
+    trainer = object.__new__(_LoopTrainer)
+    trainer.checkpoint_manager = CheckpointManager(
+        checkpoint_dir=tmp_path, checkpoint_prefix="current", interval=10
+    )
+    saved: list[str] = []
+
+    trainer.checkpoint_prefix = "resumed"
+    trainer.checkpoint_manager.maybe_save(10, saved.append)
+
+    assert trainer.checkpoint_prefix == "resumed"
+    assert saved[0].endswith("resumed_checkpoint_step_10.pt")
