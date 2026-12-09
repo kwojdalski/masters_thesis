@@ -90,3 +90,20 @@ def test_compare_equity_curves_keeps_final_step_and_skips_empty(tmp_path: Path):
     )
 
     assert sorted(merged["Steps"]) == [0, 3, 4]
+
+
+def test_validate_per_symbol_formats_only_prices_as_dollars():
+    """Issue #1097: size/volume columns were printed as dollar price ranges."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame({"symbol": ["A", "A", "B", "B"], "size": [1.0, 3.0, 10.0, 30.0]})
+    res = vps.analyze_column_by_symbol(df, "size")
+    text = vps.format_per_symbol_analysis(res) + vps.compare_symbol_ranges(res)
+    assert "$" not in text
+    assert "Price range" not in text
+
+    df["price"] = df["size"]
+    text = vps.format_per_symbol_analysis(vps.analyze_column_by_symbol(df, "price"))
+    assert "Price range: $" in text
