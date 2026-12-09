@@ -617,11 +617,11 @@ class StrategyEvaluator:
         """
         # Get price column for benchmark comparison
         price_column = self.config.price_column
-        if price_column not in df.columns and "close" in df.columns:
-            price_column = "close"
-
         if price_column not in df.columns:
-            return MetricReport.all_nan()
+            raise ValueError(
+                f"Price column '{price_column}' not found in the evaluation frame; "
+                "refusing to benchmark against a different series."
+            )
 
         price_series = df[price_column]
 

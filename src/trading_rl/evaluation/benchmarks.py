@@ -173,7 +173,7 @@ class BenchmarkEngine:
         Args:
             market_data: Full split DataFrame (prices + optional volume columns).
             config: ``BenchmarksConfig`` controlling which benchmarks are on.
-            price_column: Preferred price column; falls back to ``"close"`` if absent.
+            price_column: Price column the agent trades; must exist in ``market_data``.
 
         Returns:
             A ``(specs, metadata)`` tuple where ``metadata`` may contain
@@ -182,15 +182,14 @@ class BenchmarkEngine:
             reference rather than an implementable rule; see
             :func:`~trading_rl.evaluation.statistical_benchmarks.compute_vwap_returns`.
         """
+        # Benchmarks must describe the series the agent trades. Callers resolve
+        # the configured column up front, so a missing one is a bug upstream and
+        # swapping in 'close' would silently compare against another price.
         if price_column not in market_data.columns:
-            if "close" in market_data.columns:
-                price_column = "close"
-            else:
-                logger.warning(
-                    "No price column '{}' or 'close' found; no benchmarks built.",
-                    price_column,
-                )
-                return [], {}
+            raise ValueError(
+                f"Benchmark price column '{price_column}' not found in market data "
+                f"(columns: {list(market_data.columns)[:10]})."
+            )
 
         prices = market_data[price_column]
         specs: list[BenchmarkSpec] = []
