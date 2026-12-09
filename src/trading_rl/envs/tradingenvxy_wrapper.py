@@ -427,7 +427,10 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         if latency_k > 0:
             logger.info(
                 "latency applied k={} rows: features rows[0..{}] filled at rows[{}..{}]",
-                latency_k, len(df) - latency_k - 1, latency_k, len(df) - 1,
+                latency_k,
+                len(df) - latency_k - 1,
+                latency_k,
+                len(df) - 1,
             )
 
         logger.info(
@@ -793,28 +796,31 @@ class StreamingTradingEnvXY(gym.Env):
         # entry per completed episode, so episodes are matched to their own
         # NLV even when several complete within one collector batch.
         if self._inner_env is not None:
-            # Same reasoning: queue the ending episode's own symbol/date-range
-            # before it gets overwritten below with the next episode's window.
-            self._episode_context_queue.append(
-                (
-                    self._current_episode_symbol,
-                    self._current_episode_start_ts,
-                    self._current_episode_end_ts,
-                )
-            )
+            # Queue the ending episode's symbol/date-range and final NLV
+            # together, and only for an episode that took a step: the trainer
+            # pops one entry from each queue per logged episode, so a reset
+            # with no steps in between (seeding, spec checks, a resumed
+            # collector) used to shift every later episode onto another's
+            # symbol and dates.
             broker = self._inner_env.broker
             if (
                 broker is not None
                 and hasattr(broker, "track_record")
                 and broker.track_record
             ):
-                last_record = broker.track_record[-1]
-                if hasattr(last_record, "context_post") and hasattr(
-                    last_record.context_post, "nlv"
-                ):
-                    self._episode_final_nlv_queue.append(
-                        (float(last_record.context_post.nlv), len(broker.track_record))
+                self._episode_context_queue.append(
+                    (
+                        self._current_episode_symbol,
+                        self._current_episode_start_ts,
+                        self._current_episode_end_ts,
                     )
+                )
+                # The broker's NLV now, after the last step's price move;
+                # the last record's context_post stops one move short.
+                final_nlv = float(broker.net_liquidation_value(raise_if_broke=False))
+                self._episode_final_nlv_queue.append(
+                    (final_nlv, len(broker.track_record))
+                )
         if self._dsr_persist_across_symbols and self._persistent_dsr is not None:
             # Legacy mode: shared object — clear only _prev_nlv.
             self._persistent_dsr.reset(persist_moments=True)

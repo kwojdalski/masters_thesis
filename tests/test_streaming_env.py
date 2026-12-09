@@ -79,6 +79,19 @@ class _FakeInnerEnv:
         return {"CustomFeature": np.array([1.0], dtype=np.float32)}
 
 
+class _SteppedBroker:
+    """A broker whose episode took two steps and ended at NLV 105."""
+
+    track_record = (object(), object())
+
+    def net_liquidation_value(self, raise_if_broke=True):
+        return 105.0
+
+
+class _SteppedInnerEnv(_FakeInnerEnv):
+    broker = _SteppedBroker()
+
+
 def _make_trading_memmap(tmp_path) -> MemmapPaths:
     prices = np.array([100.0, 101.0, 102.0, 103.0], dtype=np.float32)
     df = pd.DataFrame(
@@ -323,7 +336,7 @@ class TestStreamingTradingEnvXYReset:
         mp_b = _make_memmap(tmp_path, n_rows=8, n_cols=2, prefix="1")
         env = _bare_xy_env([mp_a, mp_b], episode_length=5)
         env._symbol_queue = [1, 0]
-        env._inner_env = _FakeInnerEnv()
+        env._inner_env = _SteppedInnerEnv()
         env._current_episode_symbol = "SYMBOL_A"
         env._current_episode_start_ts = "2024-01-01T00:00:00"
         env._current_episode_end_ts = "2024-01-01T00:00:04"
@@ -350,3 +363,10 @@ class TestStreamingTradingEnvXYReset:
         ]
         assert env._current_episode_symbol != "SYMBOL_A"
         assert env._current_episode_start_ts == "2024-06-01T00:00:00"
+        # Paired with the ending episode's post-move NLV (#909, #935).
+        assert env._episode_final_nlv_queue == [(105.0, 2)]
+
+        # The new episode took no step: another reset must queue nothing.
+        env.reset()
+        assert len(env._episode_context_queue) == 1
+        assert len(env._episode_final_nlv_queue) == 1
