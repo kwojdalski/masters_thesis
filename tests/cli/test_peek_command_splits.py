@@ -74,3 +74,18 @@ def test_non_streaming_rows_still_use_the_frames(command: PeekCommand) -> None:
 
     assert rows.loc["train", "rows"] == 5
     assert rows.loc["train", "mean_delta_s"] == pytest.approx(1.0)
+
+
+def test_export_name_of_a_scenario_file_is_its_directory(tmp_path: Path) -> None:
+    from cli.commands.peek_command import _scenario_export_name
+
+    scenario = tmp_path / "btc" / "td3"
+    scenario.mkdir(parents=True)
+    train = scenario / "train.yaml"
+    train.write_text("")
+    other = tmp_path / "custom.yaml"
+    other.write_text("")
+
+    assert _scenario_export_name(scenario) == "td3"
+    assert _scenario_export_name(train) == "td3"
+    assert _scenario_export_name(other) == "custom"

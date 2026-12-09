@@ -34,6 +34,19 @@ class PeekParams:
     export: bool = False
 
 
+def _scenario_export_name(config_path: Path) -> str:
+    """Name of the scenario a config path belongs to.
+
+    Scenarios live in ``<name>/train.yaml``; the file stem alone would map every
+    scenario given as a file path onto the same export directory.
+    """
+    if config_path.is_file():
+        return (
+            config_path.parent.name if config_path.stem == "train" else config_path.stem
+        )
+    return config_path.name
+
+
 class PeekCommand(BaseCommand):
     """Show a prepared dataset summary: splits, feature stats, memmap inventory."""
 
@@ -69,9 +82,7 @@ class PeekCommand(BaseCommand):
 
         export_dir: Path | None = None
         if params.export:
-            scenario_name = (
-                config_path.stem if config_path.is_file() else config_path.name
-            )
+            scenario_name = _scenario_export_name(config_path)
             export_dir = Path("reports/peek") / scenario_name
             export_dir.mkdir(parents=True, exist_ok=True)
 
