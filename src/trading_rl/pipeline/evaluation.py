@@ -323,6 +323,7 @@ def _save_benchmark_table_for_split(
                 split_ctx.max_steps,
                 n_trials=config.benchmarks.n_random_trials,
                 seed=config.benchmarks.random_seed,
+                trading_fees=config.env.trading_fees,
             )
         except Exception as _rand_err:
             logger.warning(

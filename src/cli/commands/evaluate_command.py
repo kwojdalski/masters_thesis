@@ -432,6 +432,7 @@ class EvaluateCommand(BaseCommand):
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=getattr(config.benchmarks, "random_seed", None),
+                        trading_fees=getattr(config.env, "trading_fees", 0.0),
                     )
                 except Exception as _rand_err:
                     self.console.print(

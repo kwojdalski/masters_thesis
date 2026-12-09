@@ -15,6 +15,7 @@ from trading_rl.evaluation.metrics import build_metric_report
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
     compute_buy_and_hold_returns,
+    compute_random_returns_from_prices,
     compute_short_and_hold_returns,
     compute_twap_returns,
     compute_vwap_returns,
@@ -308,3 +309,15 @@ def test_run_all_statistical_tests_truncates_uneven_random_baseline_trials(
     assert captured["strategy"] == pytest.approx(np.array([0.02, 0.04]))
     table = {row["strategy"]: row for row in results["benchmark_comparison_table"]}
     assert set(table) == {"agent", BenchmarkName.RANDOM_ACTIONS}
+
+
+def test_random_price_baseline_charges_trading_fees() -> None:
+    """The table's random row must pay the fees the agent pays (issue #988)."""
+    prices = pd.Series(np.linspace(100.0, 110.0, 51))
+    free = compute_random_returns_from_prices(prices, 50, n_trials=3, seed=0)
+    paid = compute_random_returns_from_prices(
+        prices, 50, n_trials=3, seed=0, trading_fees=0.001
+    )
+    for f, p in zip(free, paid, strict=True):
+        assert np.all(p <= f + 1e-9)
+        assert (f - p).sum() > 0.001  # turnover of a uniform policy is ~0.67/step

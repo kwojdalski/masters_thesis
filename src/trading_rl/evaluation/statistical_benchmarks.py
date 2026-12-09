@@ -319,6 +319,7 @@ def compute_random_returns_from_prices(
     max_steps: int,
     n_trials: int = 10,
     seed: int | None = None,
+    trading_fees: float = 0.0,
 ) -> list[np.ndarray]:
     """Compute random-policy returns directly from a price series.
 
@@ -327,6 +328,11 @@ def compute_random_returns_from_prices(
     this runs in milliseconds rather than minutes.  Use this for the benchmark
     comparison table; use ``compute_random_baseline_returns`` only when you
     need the full DSR reward path for statistical tests.
+
+    ``trading_fees`` is charged on ``|position change|`` each step (starting
+    from a flat position), so the row pays what the agent pays; a uniform
+    random policy turns over a large share of equity every step. Borrow
+    interest and spread are not modelled.
     """
     rng = np.random.default_rng(seed)
     n = min(max_steps + 1, len(prices))
@@ -337,7 +343,9 @@ def compute_random_returns_from_prices(
     trials: list[np.ndarray] = []
     for _ in range(n_trials):
         positions = rng.uniform(-1.0, 1.0, size=len(price_returns))
-        trials.append((positions * price_returns).astype(np.float32))
+        turnover = np.abs(np.diff(positions, prepend=0.0))
+        gross = positions * price_returns
+        trials.append((gross - trading_fees * turnover).astype(np.float32))
     return trials
 
 
