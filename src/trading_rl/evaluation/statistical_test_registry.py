@@ -282,7 +282,10 @@ class PermutationTest(StatisticalTest, ABC):
             perm_stats.append(self.compute_test_statistic(perm_strategy, perm_baseline))
 
         perm_stats = np.array(perm_stats)
-        p_value = np.mean(np.abs(perm_stats) >= np.abs(observed_stat))
+        # Count the observed arrangement as one of the permutations (Phipson &
+        # Smyth 2010): a Monte Carlo p-value can never be exactly zero.
+        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat)))
+        p_value = (n_extreme + 1) / (n_permutations + 1)
         return {
             "test_name": self.name,
             "observed_statistic": float(observed_stat),

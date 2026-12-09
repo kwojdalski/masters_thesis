@@ -107,3 +107,14 @@ def test_paired_tests_detect_a_constant_edge_over_the_market():
         paired = test.run(strategy, market, paired=True, **kw)
         assert unpaired["p_value"] > 0.1, test.name
         assert paired["p_value"] < 0.01 and paired["paired"], test.name
+
+
+def test_permutation_p_value_is_never_zero():
+    """Issue #927: (k + 1) / (B + 1)."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import PermutationMeanTest
+
+    market = np.random.default_rng(0).normal(0, 0.01, 200)
+    result = PermutationMeanTest().run(market + 1, market, n_permutations=200, seed=0)
+    assert result["p_value"] == 1 / 201
