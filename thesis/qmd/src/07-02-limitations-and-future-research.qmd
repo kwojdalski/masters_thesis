@@ -70,9 +70,9 @@ this scale, trades are small relative to displayed depth, so walking the book
 is not a concern. That defense addresses price impact from order size, but not
 a separate channel: the features the policy conditions on (order-flow
 imbalance, queue depletion, queue-weighted-midpoint divergence) are themselves signatures
-of recent trading in the book, and the agent trades on them at close to every
-step (turnover of roughly 0.4-0.5 across instruments in the Hypothesis 1
-agent). A real venue would reflect each fill back into queue depth and
+of recent trading in the book, and the agent changes position on roughly a
+quarter of all order-book events ($233{,}082$ of $969{,}218$ on AAPL; turnover
+of roughly 0.4-0.5 across instruments in the Hypothesis 1 agent). A real venue would reflect each fill back into queue depth and
 subsequent order flow, feeding into the very quantities the next observation
 is built from; the simulation cannot represent that loop by construction, since
 it treats every trade as leaving the book unchanged. This is a different
