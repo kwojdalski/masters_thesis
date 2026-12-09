@@ -746,7 +746,13 @@ def _build_per_day_splits(
     # read from the tmp val parquet of the first symbol.
     first_train_df: pd.DataFrame | None = None
     if memmap_dir and collected_memmap_paths:
-        mp0 = collected_memmap_paths[0]
+        # The sample must come from the symbol val/test are taken from, or the
+        # train-split evaluation reports a different instrument.
+        eval_symbol = _symbol_of(val_paths[target_val_idx], known_symbols)
+        mp0 = next(
+            (mp for mp in collected_memmap_paths if mp.symbol == eval_symbol),
+            collected_memmap_paths[0],
+        )
         data = np.load(mp0.data_path, mmap_mode="r")
         idx_ns = np.load(mp0.index_path, allow_pickle=True)
         # Index is stored as int64 nanosecond timestamps — restore as DatetimeIndex.
