@@ -61,3 +61,35 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
     assert mean["profit_factor"] == pytest.approx(1.15)
     assert math.isfinite(std["profit_factor"])
     assert n_seeds == 3
+
+
+def test_yaml_global_detection_uses_feature_config_defaults(tmp_path):
+    """Issue #920: normalize defaults to True in FeatureConfig."""
+    from trading_rl.data.cache import _yaml_uses_global
+
+    path = tmp_path / "f.yaml"
+    path.write_text(
+        "features:\n"
+        "  - name: log_return\n"
+        "    feature_type: log_return\n"
+        "    normalization_method: global\n"
+    )
+    assert _yaml_uses_global(str(path)) is True
+
+
+def test_automated_selection_override_is_honoured(tmp_path):
+    """Issue #919: the flag is read after CLI overrides are merged."""
+    from trading_rl.config import ExperimentConfig
+
+    (tmp_path / "train.yaml").write_text(
+        "data:\n  automated_selection: false\nenv:\n  feature_columns: [feature_a]\n"
+    )
+    (tmp_path / "feature_selection.yaml").write_text(
+        "env:\n  feature_columns: [feature_sel]\n"
+    )
+    plain = ExperimentConfig.from_scenario(tmp_path)
+    forced = ExperimentConfig.from_scenario(
+        tmp_path, overrides=["data.automated_selection=true"]
+    )
+    assert plain.env.feature_columns == ["feature_a"]
+    assert forced.env.feature_columns == ["feature_sel"]

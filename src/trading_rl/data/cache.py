@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import yaml
 
 from logger import get_logger
 from trading_rl.constants import EvalSymbolSelection, SplitName
@@ -394,25 +393,17 @@ def _pipeline_uses_global(feature_pipeline: Any) -> bool:
 
 
 def _yaml_uses_global(feature_config_path: str) -> bool:
-    """Return True if any normalised feature in the yaml depends on the training rows."""
+    """Return True if any normalised feature in the yaml depends on the training rows.
+
+    Parsed by the real pipeline loader: re-reading the YAML by hand assumed
+    ``normalize`` defaults to False (FeatureConfig defaults to True) and honoured
+    a top-level ``normalization_method`` the loader ignores, so a globally
+    normalised feature could drop train_size from the cache key.
+    """
     try:
-        with open(feature_config_path) as f:
-            cfg = yaml.safe_load(f)
-        global_default = (
-            cfg.get("normalization_method", NormalizationMethod.RUNNING)
-            == NormalizationMethod.GLOBAL
-        )
-        for fc in cfg.get("features", []):
-            if not fc.get("normalize", False):
-                continue
-            method = fc.get(
-                "normalization_method",
-                NormalizationMethod.GLOBAL
-                if global_default
-                else NormalizationMethod.RUNNING,
-            )
-            if _depends_on_train_rows(method, fc.get("reset_on_session_break", True)):
-                return True
+        from trading_rl.features.pipeline import FeaturePipeline
+
+        return _pipeline_uses_global(FeaturePipeline.from_yaml(feature_config_path))
     except Exception as exc:
         logger.warning(
             "could not parse feature config for GLOBAL detection, assuming GLOBAL "
@@ -420,7 +411,6 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
             exc,
         )
         return True
-    return False
 
 
 def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
