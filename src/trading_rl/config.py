@@ -204,7 +204,10 @@ class EnvConfig:
     initial_portfolio_value: float = (
         DEFAULT_INITIAL_PORTFOLIO_VALUE  # Starting portfolio value for logging
     )
-    backend: str = EnvBackend.GYM_ANYTRADING_FOREX  # Backend type: gym_trading_env.discrete, gym_trading_env.continuous, gym_anytrading.forex, gym_anytrading.stocks, tradingenv
+    # The default positions [-1, 0, 1] are three-way, which gym_anytrading
+    # rejects in validate_actions, so the default config must not select it
+    # (#1069). Every shipped train.yaml sets its backend explicitly.
+    backend: str = EnvBackend.GYM_TRADING_DISCRETE  # Backend type: gym_trading_env.discrete, gym_trading_env.continuous, gym_anytrading.forex, gym_anytrading.stocks, tradingenv
 
     # TradingEnv-specific configuration (optional)
     price_column: str | None = (
