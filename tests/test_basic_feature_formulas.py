@@ -300,3 +300,32 @@ def test_rsi_is_neutral_on_a_flat_series():
     out = feature.compute(df)
     assert list(out[:5]) == pytest.approx([0.0] * 5)
     assert out.iloc[5] == pytest.approx(1.0)
+
+
+def test_willr_warmup_rows_are_neutral(monkeypatch):
+    """Issue #943: warm-up NaN becomes -0.5, not 0 (the overbought extreme)."""
+    import sys
+    import types
+
+    import numpy as np
+    import pandas as pd
+
+    fake = types.SimpleNamespace(
+        WILLR=lambda h, lo, c, timeperiod: np.array([np.nan, np.nan, -20.0])
+    )
+    from trading_rl.features.registry import FeatureRegistry
+
+    # Importing with a fake talib registers features; undo that afterwards.
+    monkeypatch.setattr(FeatureRegistry, "_registry", dict(FeatureRegistry._registry))
+    monkeypatch.setitem(sys.modules, "talib", fake)
+    monkeypatch.delitem(
+        sys.modules, "trading_rl.features.talib_features", raising=False
+    )
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.talib_features import WILLRFeature
+
+    df = pd.DataFrame({"high": [1.0] * 3, "low": [0.0] * 3, "close": [0.5] * 3})
+    out = WILLRFeature(
+        FeatureConfig(name="w", feature_type="willr", params={})
+    ).compute(df)
+    assert list(out) == pytest.approx([-0.5, -0.5, -0.2])

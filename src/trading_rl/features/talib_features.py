@@ -223,7 +223,11 @@ class WILLRFeature(Feature):
 
     Parameters:
         period: Lookback period (default: 14)
+        legacy_formula: fill warm-up rows with 0 (the overbought extreme)
+            instead of the neutral -0.5
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
@@ -233,8 +237,10 @@ class WILLRFeature(Feature):
         willr = talib.WILLR(
             df["high"].values, df["low"].values, df["close"].values, timeperiod=period
         )
-        # WILLR ranges from -100 to 0, normalize to [-1, 0]
-        return pd.Series(willr / 100, index=df.index).fillna(0)
+        # WILLR ranges from -100 to 0, normalize to [-1, 0]; 0 is an extreme,
+        # so warm-up rows take the neutral midpoint.
+        fill = 0.0 if self.config.params.get("legacy_formula", False) else -0.5
+        return pd.Series(willr / 100, index=df.index).fillna(fill)
 
 
 @register_feature("cci")
