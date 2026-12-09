@@ -260,7 +260,7 @@ def test_us_to_ticks_rounds_a_half_integer_probe_median_up() -> None:
     base = pd.Timestamp("2026-03-02 14:30:00")
     gaps_us = [60] * 16 + [40] * 48
     timestamps = pd.DatetimeIndex(
-        base + pd.to_timedelta(np.cumsum([0] + gaps_us[:-1]), "us")
+        base + pd.to_timedelta(np.cumsum([0, *gaps_us[:-1]]), "us")
     )
 
     assert _us_to_ticks(100.0, timestamps) == 2
@@ -579,3 +579,19 @@ def test_us_to_ticks_is_monotone_in_latency() -> None:
     )
     ks = [_us_to_ticks(us, ts) for us in (10, 20, 50, 100, 200, 300, 500, 1000, 5000)]
     assert ks == sorted(ks), f"offsets not monotone in latency: {ks}"
+
+
+def test_memmap_counter_index_is_not_read_as_nanosecond_timestamps(tmp_path):
+    """Issue #1070: a 0..N-1 counter became 1 ns apart and latency exploded."""
+    import numpy as np
+    import pandas as pd
+
+    from trading_rl.data_loading import memmap_window_index
+
+    counter = memmap_window_index(np.arange(1000, dtype=np.int64))
+    assert isinstance(counter, pd.RangeIndex)
+
+    real = pd.date_range("2026-03-02 14:30", periods=3, freq="s").as_unit("ns")
+    parsed = memmap_window_index(real.asi8)
+    assert isinstance(parsed, pd.DatetimeIndex)
+    assert list(parsed) == list(real)
