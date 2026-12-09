@@ -190,17 +190,20 @@ class CheckpointManager:
             raise KeyError("Checkpoint missing required 'algorithm' key")
 
         # Fill safe defaults for optional counters absent in older files.
-        common.setdefault("total_count", 0)
-        common.setdefault("total_episodes", 0)
-        common.setdefault("logs", {})
-        common.setdefault("actor_state_dict", {})
-        common.setdefault("value_net_state_dict", {})
-        common.setdefault("episode_log_count", 0)
-        # `raw.get(k)` above already inserts a None entry for keys absent from
-        # older checkpoint files, so plain setdefault() would be a no-op here.
-        common["replay_buffer_max_step_count"] = (
-            common.get("replay_buffer_max_step_count") or 0
-        )
+        # `raw.get(k)` above already inserted None for every missing key, so
+        # setdefault() would be a no-op: replace None explicitly.
+        defaults = {
+            "total_count": 0,
+            "total_episodes": 0,
+            "logs": {},
+            "actor_state_dict": {},
+            "value_net_state_dict": {},
+            "episode_log_count": 0,
+            "replay_buffer_max_step_count": 0,
+        }
+        for key, default in defaults.items():
+            if common.get(key) is None:
+                common[key] = default
 
         return TrainingCheckpoint(**common, network_state=network_state)
 
