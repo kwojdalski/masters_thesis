@@ -386,12 +386,12 @@ def _resolve_eval_dir(
     Primary:  logs/{last_component_of_scenario}  (evaluate CLI --output)
     Fallback: logs/{scenario_with_slashes_as_underscores}  (training log dir)
     """
-    if scenario:
+    if output_dir is None:
+        assert scenario is not None
         log_name = scenario.split("/")[-1]
         primary = repo_root / EXPERIMENT_OUTPUT_DIR / log_name
         fallback = repo_root / EXPERIMENT_OUTPUT_DIR / scenario.replace("/", "_")
     else:
-        assert output_dir is not None
         primary = output_dir.resolve()
         fallback = primary
     return primary, fallback
@@ -438,16 +438,16 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument(
+    p.add_argument(
         "scenario",
         nargs="?",
         help=(
             "Config scenario path (e.g. pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr). "
-            "The eval output dir is inferred as logs/<last-component-of-scenario>."
+            "The eval output dir is inferred as logs/<last-component-of-scenario> "
+            "unless --input is given; the scenario also supplies hyperparams.json."
         ),
     )
-    src.add_argument(
+    p.add_argument(
         "--input",
         type=Path,
         metavar="DIR",
@@ -508,7 +508,10 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable DEBUG logging.",
     )
-    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    args = p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    if args.scenario is None and args.input is None:
+        p.error("give a scenario, --input DIR, or both")
+    return args
 
 
 def main() -> int:
@@ -779,6 +782,14 @@ def main() -> int:
         _write_json(snapshot_dir / "hyperparams.json", hyperparams)
         hyperparams_file = "hyperparams.json"
         logger.info("exported hyperparams from train.yaml")
+    else:
+        # The macro script reads hyperparams.json directly, so one left by an
+        # earlier export would outlive this run unnoticed.
+        (snapshot_dir / "hyperparams.json").unlink(missing_ok=True)
+        logger.warning(
+            "no scenario train.yaml to read; hyperparams.json not exported "
+            "(pass the scenario alongside --input)"
+        )
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
 

@@ -272,3 +272,28 @@ def test_training_benchmark_table_is_not_paired_with_evaluate_metrics(
         eval_dir, include_training_tables=True
     )
     assert split == "test" and table is not None
+
+
+def test_scenario_with_input_exports_hyperparams_and_drops_stale_ones(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #975: thesis-experiments passes --input, which lost hyperparams."""
+    eval_dir = tmp_path / "set_output" / "td3_x"
+    _write_results(eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None)
+    _write_scenario_yaml(
+        tmp_path, "pooled/td3_x", "training:\n  algorithm: TD3\n  gamma: 0.9\n"
+    )
+    results_root = tmp_path / "thesis-results"
+    hp_path = results_root / "test_experiment" / "latest_finished" / "hyperparams.json"
+    hp_path.parent.mkdir(parents=True)
+    hp_path.write_text(json.dumps({"trained_steps": 111}))
+    monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
+
+    args = _args(eval_dir, results_root, allow_stale=False)
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+    assert export_eval_to_thesis.main() == 0
+    assert not hp_path.exists()
+
+    args.scenario = "pooled/td3_x"
+    assert export_eval_to_thesis.main() == 0
+    assert json.loads(hp_path.read_text())["gamma"] == 0.9

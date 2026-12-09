@@ -25,6 +25,8 @@ def test_export_uses_the_set_output_root(monkeypatch, tmp_path):
         tmp_path / ex._scenario_name("pooled/td3_x")
     )
     assert cmd[cmd.index("--experiment-name") + 1] == "pooled_td3_x"
+    # Issue #975: the scenario rides along so hyperparams.json is exported.
+    assert "pooled/td3_x" in cmd
 
 
 def test_dev_run_is_not_exported(monkeypatch, tmp_path):
