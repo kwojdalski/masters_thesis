@@ -31,7 +31,9 @@ cost exceeds the profit by more than an order of magnitude, so the same signal
 reverses sign. These figures are indicative rather than final. They come from
 re-pricing a fixed policy on one instrument, not from retraining, and a policy
 trained against spread-crossing costs would not follow this action path. A control in which random
-actions run through the same frictionless environment returns $-0.033\%$,
+actions run through the same frictionless environment returns $-0.89\%$ on the
+same AAPL test window (@tbl-h1-algo-comparison averages $+0.25\%$ across the
+six instruments),
 which shows that random action alone does not reproduce the learned result. It
 does not identify the source of the edge or establish deployability. The direct
 next step, and the most important single extension, is to **retrain** and
