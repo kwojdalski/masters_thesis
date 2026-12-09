@@ -164,3 +164,39 @@ def test_offpolicy_step_skips_batches_with_non_finite_inputs(key) -> None:
     assert trainer.ddpg_loss.call_count == 0
     assert trainer.skipped_batches == 2
     assert trainer.successful_batches == 0
+
+
+def _price_df(n: int) -> pd.DataFrame:
+    close = 100 * np.exp(np.cumsum(np.full(n, 0.01)))
+    return pd.DataFrame(
+        {"close": close, "feature_a": np.arange(n, dtype=float)},
+        index=pd.date_range("2024", periods=n, freq="min"),
+    )
+
+
+def _gym_wrapper(env):
+    from trading_rl.envs.tradingenvxy_wrapper import GymnasiumTradingEnvWrapper
+
+    node = env
+    while not isinstance(node, GymnasiumTradingEnvWrapper):
+        node = getattr(node, "base_env", None) or node._env
+    return node
+
+
+def test_in_memory_env_snapshots_final_nlv_before_reset() -> None:
+    env = TradingEnvXYFactory().make(
+        df=_price_df(20),
+        feature_columns=["feature_a"],
+        price_column="close",
+        obs_clip=None,
+    )
+    wrapper = _gym_wrapper(env)
+    assert wrapper._episode_final_nlv_queue == []  # no steps yet
+    env.rollout(5)
+    ended = wrapper._env.broker.net_liquidation_value(raise_if_broke=False)
+    steps = len(wrapper._env.broker.track_record)
+    env.reset()
+
+    # The live broker now belongs to the new episode; the queue must keep the
+    # finished one's value.
+    assert wrapper._episode_final_nlv_queue == [(pytest.approx(ended), steps)]

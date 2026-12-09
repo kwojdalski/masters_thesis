@@ -162,6 +162,11 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action = 0.0
+        # FIFO of (final_nlv, n_steps) per completed episode, snapshotted in
+        # reset() before the broker is replaced. The collector auto-resets on
+        # done, so by the time episode stats are logged the live broker already
+        # belongs to the next episode (same reason as StreamingTradingEnvXY).
+        self._episode_final_nlv_queue: list[tuple[float, int]] = []
 
     def _compute_action_penalty(self, action: float) -> float:
         if self._action_penalty_lambda == 0.0:
@@ -183,6 +188,16 @@ class GymnasiumTradingEnvWrapper(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         """Reset and return (observation, info) tuple."""
+        # Only for an episode that took a step: a reset with no steps in between
+        # (seeding, spec checks) would otherwise shift every later entry.
+        broker = getattr(self._env, "broker", None)
+        if broker is not None and getattr(broker, "track_record", None):
+            self._episode_final_nlv_queue.append(
+                (
+                    float(broker.net_liquidation_value(raise_if_broke=False)),
+                    len(broker.track_record),
+                )
+            )
         obs = self._env.reset()
         self._prev_action = 0.0
         self._throttle.reset()
