@@ -26,6 +26,11 @@ def _to_yaml_serializable(obj):
     return obj
 
 
+# Written beside the checkpoints so the thesis exporter can report the config a
+# run was trained with (launch overrides included) without an MLflow store.
+EFFECTIVE_CONFIG_FILE = "effective_config.yaml"
+
+
 def log_config_artifact(config) -> None:
     """Log effective runtime config as an MLflow artifact.
 
@@ -63,6 +68,19 @@ def log_config_artifact(config) -> None:
         yaml.safe_dump(config_dict, f, default_flow_style=False, sort_keys=False)
         mlflow.log_artifact(f.name, "config")
         os.unlink(f.name)
+
+    log_dir = getattr(getattr(config, "logging", None), "log_dir", None)
+    if log_dir:
+        try:
+            Path(log_dir).mkdir(parents=True, exist_ok=True)
+            with (Path(log_dir) / EFFECTIVE_CONFIG_FILE).open("w") as f:
+                yaml.safe_dump(
+                    config_dict, f, default_flow_style=False, sort_keys=False
+                )
+        except OSError as exc:
+            get_project_logger(__name__).warning(
+                "could not write effective config log_dir={} error={}", log_dir, exc
+            )
 
 
 def log_training_parameters(config) -> None:

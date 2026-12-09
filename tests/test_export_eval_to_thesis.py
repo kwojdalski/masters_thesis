@@ -297,3 +297,54 @@ def test_scenario_with_input_exports_hyperparams_and_drops_stale_ones(
     args.scenario = "pooled/td3_x"
     assert export_eval_to_thesis.main() == 0
     assert json.loads(hp_path.read_text())["gamma"] == 0.9
+
+
+def test_hyperparams_come_from_the_runs_effective_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1024: a launch override must reach hyperparams.json."""
+    eval_dir = tmp_path / "set_output" / "td3_x"
+    _write_results(eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None)
+    _write_scenario_yaml(
+        tmp_path,
+        "pooled/td3_x",
+        "training:\n  algorithm: TD3\n  td3:\n    policy_noise: 0.2\n",
+    )
+    seed_dir = eval_dir / "seed_1"
+    seed_dir.mkdir()
+    (seed_dir / "effective_config.yaml").write_text(
+        "training:\n  algorithm: TD3\n  td3:\n    policy_noise: 0.1\n"
+    )
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps(
+            {"checkpoint": str(seed_dir / "a_checkpoint.pt"), "trained_steps": None}
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
+    args = _args(eval_dir, results_root, allow_stale=False)
+    args.scenario = "pooled/td3_x"
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+
+    assert export_eval_to_thesis.main() == 0
+    hp_path = results_root / "test_experiment" / "latest_finished" / "hyperparams.json"
+    hp = json.loads(hp_path.read_text())
+    assert hp["policy_noise"] == 0.1
+    assert hp["hyperparams_source"].endswith("effective_config.yaml")
+
+
+def test_log_config_artifact_writes_effective_config_to_log_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import yaml
+
+    from trading_rl.callbacks import artifacts_config
+    from trading_rl.config import ExperimentConfig
+
+    monkeypatch.setattr(artifacts_config.mlflow, "log_artifact", lambda *a, **k: None)
+    config = ExperimentConfig()
+    config.logging.log_dir = str(tmp_path / "run")
+    config.training.max_steps = 1234
+    artifacts_config.log_config_artifact(config)
+    saved = yaml.safe_load((tmp_path / "run" / "effective_config.yaml").read_text())
+    assert saved["training"]["max_steps"] == 1234

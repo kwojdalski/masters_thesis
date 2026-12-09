@@ -319,6 +319,61 @@ def _copy_plots(plots: dict[str, Path], dest_dir: Path) -> dict[str, str]:
     return copied
 
 
+# Written by training beside its checkpoints (callbacks/artifacts_config.py).
+_EFFECTIVE_CONFIG_FILE = "effective_config.yaml"
+
+
+def _read_yaml(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _effective_config_path(eval_dir: Path) -> Path:
+    """Effective config of the evaluated run: beside its checkpoint if recorded."""
+    record = eval_dir / "evaluated_checkpoint.json"
+    try:
+        checkpoint = json.loads(record.read_text()).get("checkpoint")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        checkpoint = None
+    if checkpoint:
+        candidate = Path(checkpoint).parent / _EFFECTIVE_CONFIG_FILE
+        if candidate.exists():
+            return candidate
+    return eval_dir / _EFFECTIVE_CONFIG_FILE
+
+
+def _load_run_hyperparams(
+    scenario: str | None, repo_root: Path, eval_dir: Path
+) -> dict | None:
+    """Hyperparameters the evaluated run was trained with.
+
+    Prefers the effective config training saved beside its checkpoints, which
+    includes launch overrides and experiment-set overrides. Falls back to the
+    scenario train.yaml as it is now, which can differ from what ran; the
+    ``hyperparams_source`` key records which one was used.
+    """
+    effective = _effective_config_path(eval_dir)
+    raw = _read_yaml(effective)
+    if raw is not None:
+        hyperparams = _hyperparams_from_config(raw)
+        hyperparams["hyperparams_source"] = str(effective)
+        return hyperparams
+    hyperparams = _load_scenario_hyperparams(scenario, repo_root)
+    if hyperparams is not None:
+        logger.warning(
+            "no {} for the evaluated run; hyperparams come from the current "
+            "scenario train.yaml and miss any launch-time overrides",
+            _EFFECTIVE_CONFIG_FILE,
+        )
+        hyperparams["hyperparams_source"] = "scenario_train_yaml"
+    return hyperparams
+
+
 def _load_scenario_hyperparams(scenario: str | None, repo_root: Path) -> dict | None:
     """Extract training hyperparameters from the scenario train.yaml.
 
@@ -328,13 +383,12 @@ def _load_scenario_hyperparams(scenario: str | None, repo_root: Path) -> dict | 
     if scenario is None:
         return None
     yaml_path = repo_root / "src" / "configs" / "scenarios" / scenario / "train.yaml"
-    if not yaml_path.exists():
-        return None
-    try:
-        raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
+    raw = _read_yaml(yaml_path)
+    return None if raw is None else _hyperparams_from_config(raw)
 
+
+def _hyperparams_from_config(raw: dict) -> dict:
+    """Flat dict of the key parameters used in the main experiment table."""
     training = raw.get("training", {})
     env = raw.get("env", {})
     network = raw.get("network", {})
@@ -757,7 +811,7 @@ def main() -> int:
     if not (snapshot_dir / "latest_metrics.json").exists():
         _write_json(snapshot_dir / "latest_metrics.json", {})
 
-    hyperparams = _load_scenario_hyperparams(args.scenario, repo_root)
+    hyperparams = _load_run_hyperparams(args.scenario, repo_root, eval_dir)
     hyperparams_file: str | None = None
     if hyperparams is not None:
         # max_steps from the YAML is the requested budget; a launch-time
@@ -781,14 +835,14 @@ def main() -> int:
                 )
         _write_json(snapshot_dir / "hyperparams.json", hyperparams)
         hyperparams_file = "hyperparams.json"
-        logger.info("exported hyperparams from train.yaml")
+        logger.info("exported hyperparams from {}", hyperparams["hyperparams_source"])
     else:
         # The macro script reads hyperparams.json directly, so one left by an
         # earlier export would outlive this run unnoticed.
         (snapshot_dir / "hyperparams.json").unlink(missing_ok=True)
         logger.warning(
-            "no scenario train.yaml to read; hyperparams.json not exported "
-            "(pass the scenario alongside --input)"
+            "no effective config or scenario train.yaml to read; hyperparams.json "
+            "not exported (pass the scenario alongside --input)"
         )
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
