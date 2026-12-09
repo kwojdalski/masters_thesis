@@ -13,8 +13,9 @@ An effective state representation for high-frequency trading must satisfy severa
 criteria simultaneously.
 
 **Approximation of the Markov property.** The TD3 algorithm assumes that $s_t$
-contains sufficient information such that the optimal action depends only on the
-current state, not on the full history. Raw price levels violate this assumption
+is a sufficient statistic for the history, so that the transition and reward
+distribution given $(s_t, a_t)$ does not depend on earlier observations; an
+optimal policy can then condition on $s_t$ alone. Raw price levels violate this assumption
 because their unconditional distribution is non-stationary; a price of 180 means
 something very different depending on recent trajectory. Engineered features
 (returns, imbalances, normalized spreads) are designed to be more stationary and
