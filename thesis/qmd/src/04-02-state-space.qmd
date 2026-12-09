@@ -198,10 +198,45 @@ group, multiple implementations of the same theoretical concept exist: OFI at
 different rolling horizons, spread ratios at different windows, imbalance at
 different depth levels. Theory cannot resolve which implementations are
 informative or which combinations are redundant; this is an empirical question.
-Each candidate is scored by its Information Coefficient Information Ratio (ICIR).
-ICIR is the mean IC divided by the standard deviation of IC over rolling windows
-of the training split, where IC is the Spearman rank correlation between the
-feature and the forward log-return proxy. In the pooled multi-symbol design, scoring is
+Each candidate is scored by its Information Coefficient Information Ratio (ICIR),
+defined as follows.
+
+**Proxy target.** The configured feature-research procedure uses a
+volatility-scaled forward log-return proxy at each horizon $h$:
+$$
+\begin{aligned}
+\ell_t &= \log\frac{P_t}{P_{t-1}}, \\
+\widehat{\sigma}_{t,v} &= \operatorname{sd}\!\left(\ell_{t-v+1},\ldots,\ell_t\right), \\
+g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}+10^{-10}},
+\qquad h \in \mathcal{H}=\{10,50,200\},\quad v=50.
+\end{aligned}
+$$ {#eq-proxy-target}
+
+**Scoring.** The Information Coefficient (IC) of feature $f_i$ is the
+Spearman rank correlation between feature and proxy-target vectors within a
+rolling window:
+$$
+\operatorname{IC}_{i,t}^{(h,W)} =
+\rho_{\mathrm{Sp}}\!\left(
+  (f_{i,\tau})_{\tau=t-W+1}^{t},
+  (g_{\tau,h})_{\tau=t-W+1}^{t}
+\right),
+\qquad W=1000.
+$$ {#eq-ic}
+
+These rolling correlations are computed on the training split. For each
+horizon, the IC Information Ratio (ICIR) is:
+$$
+\operatorname{ICIR}_{i}^{(h,W)} =
+\frac{\overline{\operatorname{IC}}_{i}^{(h,W)}}
+{\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
+$$ {#eq-icir}
+
+For each feature, the implementation retains the horizon with the largest
+absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
+$0.02$ are dropped.
+
+In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
 trading days). The per-file scores are then averaged across files before the
 redundancy filter is applied, so the final ranking reflects cross-symbol, cross-day
@@ -214,8 +249,8 @@ Redundancy within the selected set is controlled via a conditional IC filter:
 after each feature is selected, its linear signal is regressed out of remaining
 candidates, and ICIR is recomputed on the residuals.
 A candidate is included only if it retains incremental predictive content beyond
-what the already-selected features collectively capture. The full procedure is
-described in Appendix J.
+what the already-selected features collectively capture. The pipeline that
+operationalizes this procedure offline is described in @sec-appendix-feature-selection.
 
 The result is a state space whose composition is jointly justified: every feature
 is grounded in theory (Stage 1) and empirically non-redundant within the

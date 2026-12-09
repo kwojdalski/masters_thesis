@@ -685,7 +685,7 @@ reproduce at print resolution.
 
 ---
 
-# Offline Feature Selection Pipeline
+# Offline Feature Selection Pipeline {#sec-appendix-feature-selection}
 
 ```{=latex}
 \addcontentsline{lap}{appendices}{\protect\numberline{\thesection}Offline Feature Selection Pipeline}
@@ -702,40 +702,9 @@ specification used by the training pipeline.
 
 The procedure scores each candidate feature against a forward return proxy and applies a greedy redundancy filter to produce the reduced set used by the training pipeline.
 
-**Proxy target.** The configured feature-research procedure uses a
-volatility-scaled forward log-return proxy at each horizon $h$:
-$$
-\begin{aligned}
-\ell_t &= \log\frac{P_t}{P_{t-1}}, \\
-\widehat{\sigma}_{t,v} &= \operatorname{sd}\!\left(\ell_{t-v+1},\ldots,\ell_t\right), \\
-g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}+10^{-10}},
-\qquad h \in \mathcal{H}=\{10,50,200\},\quad v=50.
-\end{aligned}
-$$ {#eq-app-proxy-target}
-
-**Scoring.** The Information Coefficient (IC) of feature $f_i$ is the
-Spearman rank correlation between feature and proxy-target vectors within a
-rolling window:
-$$
-\operatorname{IC}_{i,t}^{(h,W)} =
-\rho_{\mathrm{Sp}}\!\left(
-  (f_{i,\tau})_{\tau=t-W+1}^{t},
-  (g_{\tau,h})_{\tau=t-W+1}^{t}
-\right),
-\qquad W=1000.
-$$ {#eq-app-ic}
-
-These rolling correlations are computed on the training split. For each
-horizon, the IC Information Ratio (ICIR) is:
-$$
-\operatorname{ICIR}_{i}^{(h,W)} =
-\frac{\overline{\operatorname{IC}}_{i}^{(h,W)}}
-{\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
-$$ {#eq-app-icir}
-
-For each feature, the implementation retains the horizon with the largest
-absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
-$0.02$ are dropped.
+The proxy target, the rolling Information Coefficient, the ICIR ranking
+statistic and the $0.02$ inclusion threshold are defined in Section 4.2
+(@eq-proxy-target to @eq-icir).
 
 **Redundancy filter.** Features are selected greedily in ICIR order. Each candidate is included only if its ICIR on residuals, after regressing out already-selected features, remains above the threshold. This conditional IC criterion is more principled than pairwise correlation thresholding: two correlated features can both be retained if each explains a distinct component of the forward return.
 
