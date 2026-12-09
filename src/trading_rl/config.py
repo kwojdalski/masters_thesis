@@ -1233,6 +1233,9 @@ class MLflowCallbackParams:
     reward_type: str
     reward_scale: float
     action_positions: list[int]
+    # Episode stats map logged actions to the position the backend executed.
+    action_backend: str | None = None
+    action_thresholds: list[float] | None = None
 
     @classmethod
     def from_config(
@@ -1261,6 +1264,8 @@ class MLflowCallbackParams:
             reward_type=config.env.reward_type,
             reward_scale=config.env.reward_scale,
             action_positions=config.env.positions,
+            action_backend=config.env.backend,
+            action_thresholds=list(config.env.continuous_action_thresholds),
         )
 
 

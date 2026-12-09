@@ -254,3 +254,58 @@ def test_streaming_action_penalty_is_multiplied_by_reward_scale() -> None:
     env._reward_scale = 100.0
 
     assert env._compute_action_penalty(1.0) == pytest.approx(50.0)
+
+
+class _RecordingMonitor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[list, float | None]] = []
+
+    def record_episode(self, actions, pct_extreme=None) -> None:
+        self.calls.append((list(actions), pct_extreme))
+
+
+def _tracker_with_monitor(env=None):
+    from collections import defaultdict
+
+    from trading_rl.trainers.episode_stats import EpisodeStatsTracker
+
+    monitor = _RecordingMonitor()
+    tracker = EpisodeStatsTracker(
+        env=env if env is not None else object(),
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+        health_monitor=monitor,
+    )
+    return tracker, monitor
+
+
+def test_continuous_backend_stats_use_the_executed_position() -> None:
+    from tests.test_base_trainer_episode_stats import _Callback
+
+    tracker, monitor = _tracker_with_monitor()
+    callback = _Callback()
+    callback.action_backend = "gym_trading_env.continuous"
+    callback.action_positions = [-1, 0, 1]
+    callback.action_thresholds = [-0.33, 0.33]
+    # All inside the dead zone: the env held HOLD every step.
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4, actions=[0.1, 0.2, 0.3, 0.05], callback=callback
+    )
+
+    assert callback.calls[0]["actions"] == [0.0, 0.0, 0.0, 0.0]
+    assert monitor.calls[0][0] == [0.0, 0.0, 0.0, 0.0]
+
+
+def test_anytrading_short_is_not_counted_as_neutral() -> None:
+    from tests.test_base_trainer_episode_stats import _Callback
+
+    tracker, monitor = _tracker_with_monitor()
+    callback = _Callback()
+    callback.action_backend = "gym_anytrading.forex"
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 3, actions=[0, 0, 0], callback=callback
+    )
+
+    assert monitor.calls[0] == ([-1, -1, -1], 1.0)

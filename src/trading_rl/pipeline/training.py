@@ -201,6 +201,8 @@ def _build_mlflow_callback(
         reward_type=params.reward_type,
         reward_scale=params.reward_scale,
         action_positions=params.action_positions,
+        action_backend=params.action_backend,
+        action_thresholds=params.action_thresholds,
         config_for_run_name=config_for_run_name,
     )
 

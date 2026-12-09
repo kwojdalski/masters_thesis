@@ -11,7 +11,13 @@ from torchrl.data import Bounded
 
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
-from trading_rl.constants import EXTREME_ACTION_FRACTION, RewardType, TradePosition
+from trading_rl.constants import (
+    EXTREME_ACTION_FRACTION,
+    EnvBackend,
+    RewardType,
+    TradePosition,
+)
+from trading_rl.continuous_action_wrapper import executed_positions
 
 logger = get_logger(__name__)
 
@@ -143,6 +149,35 @@ class EpisodeStatsTracker:
             return actions_tensor.reshape(-1, actions_tensor.shape[-1]).tolist()
         return actions_tensor.reshape(-1).tolist()
 
+    @staticmethod
+    def executed_actions(actions: list[Any], callback: Any) -> list[Any]:
+        """Map logged actions to the position the backend actually held.
+
+        Rollouts record what the policy emitted, which is not the position on
+        two backends: gym_trading_env.continuous buckets a continuous output
+        around thresholds (a dead zone around 0 is HOLD), and gym_anytrading
+        encodes short as 0, which long/short/neutral statistics would read as
+        flat.
+        """
+        if not actions:
+            return actions
+        backend = getattr(callback, "action_backend", None)
+        if backend == EnvBackend.GYM_TRADING_CONTINUOUS:
+            arr = np.asarray(actions, dtype=float)
+            if arr.ndim != 1:
+                return actions
+            return executed_positions(
+                arr,
+                getattr(callback, "action_positions", None) or list(TradePosition),
+                getattr(callback, "action_thresholds", None) or [-0.33, 0.33],
+            ).tolist()
+        if backend in (
+            EnvBackend.GYM_ANYTRADING_FOREX,
+            EnvBackend.GYM_ANYTRADING_STOCKS,
+        ):
+            return [-1 if a == 0 else a for a in actions]
+        return actions
+
     def _log_completed_episode(
         self,
         *,
@@ -153,6 +188,7 @@ class EpisodeStatsTracker:
         """Log one completed episode assembled from one or more collector batches."""
         if not episode_rewards:
             return
+        actions = self.executed_actions(actions, callback)
         episode_reward = float(np.sum(episode_rewards))
         initial_val = getattr(
             callback, "initial_portfolio_value", DEFAULT_INITIAL_PORTFOLIO_VALUE
