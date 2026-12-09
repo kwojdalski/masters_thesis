@@ -1401,35 +1401,42 @@ def find_observation_sample(
     Returns the largest matching file as a DataFrame, or ``None`` if nothing is found.
     """
 
-    def _find_in_dir(directory: Path) -> Path | None:
+    def _find_in_dir(directory: Path, *, qualified: bool) -> Path | None:
         if not directory.exists():
             return None
-        candidates: list[Path] = []
-        if symbol:
-            candidates = list(
-                directory.glob(f"{split}_{symbol}_observations_head_*.parquet")
-            )
-        if not candidates:
-            candidates = list(directory.glob(f"{split}_observations_head_*.parquet"))
+        pattern = (
+            f"{split}_{symbol}_observations_head_*.parquet"
+            if qualified
+            else f"{split}_observations_head_*.parquet"
+        )
+        candidates = list(directory.glob(pattern))
         if not candidates:
             return None
         return max(candidates, key=lambda p: p.stat().st_size)
 
-    eval_results_dir = _repo_root() / "eval_results" / "evaluation_data"
-    path = _find_in_dir(eval_results_dir)
-
-    if path is None and artifact_uri is not None:
+    search_dirs: list[Path] = [_repo_root() / "eval_results" / "evaluation_data"]
+    if artifact_uri is not None:
         artifact_dir = _artifact_dir_from_uri(artifact_uri)
         if artifact_dir is not None:
-            path = _find_in_dir(artifact_dir / "evaluation_data" / split)
-            if path is None:
-                path = _find_in_dir(artifact_dir / "evaluation_data")
+            search_dirs.append(artifact_dir / "evaluation_data" / split)
+            search_dirs.append(artifact_dir / "evaluation_data")
+    search_dirs.append(
+        _repo_root() / "thesis" / "qmd" / "results" / "observation_samples"
+    )
 
-    if path is None:
-        snapshot_dir = (
-            _repo_root() / "thesis" / "qmd" / "results" / "observation_samples"
-        )
-        path = _find_in_dir(snapshot_dir)
+    # Exhaust every directory for the symbol-qualified file before accepting a
+    # pooled one. Otherwise a local eval_results/ pooled head would shadow the
+    # committed per-symbol snapshot, so local and CI renders show different
+    # events and a pooled file is captioned as one symbol.
+    path = None
+    passes = (True, False) if symbol else (False,)
+    for qualified in passes:
+        for directory in search_dirs:
+            path = _find_in_dir(directory, qualified=qualified)
+            if path is not None:
+                break
+        if path is not None:
+            break
 
     if path is None:
         return None
