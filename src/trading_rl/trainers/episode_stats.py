@@ -76,6 +76,7 @@ class EpisodeStatsTracker:
             [], tuple[str | None, str | None, str | None]
         ],
         health_monitor: Any = None,
+        policy_actions: Callable[[Any], Any] | None = None,
     ) -> None:
         self._env = env
         self._logs = logs
@@ -83,6 +84,10 @@ class EpisodeStatsTracker:
         self._get_last_episode_final_nlv = get_last_episode_final_nlv
         self._get_current_episode_context = get_current_episode_context
         self._health_monitor = health_monitor
+        # Maps a batch of observations to the policy's noise-free actions; None
+        # when the trainer cannot (recurrent policies, failures).
+        self._policy_actions = policy_actions
+        self._pending_policy_actions: list[Any] = []
         self._pending_rewards: list[float] = []
         self._pending_actions: list[Any] = []
 
@@ -95,9 +100,11 @@ class EpisodeStatsTracker:
             data["next", "done"].detach().cpu().reshape(-1).to(torch.bool).tolist()
         )
         actions = self.extract_logged_actions(data.get("action"), callback)
+        policy_actions = self._batch_policy_actions(data, callback, len(actions))
 
         pending_rewards = self._pending_rewards
         pending_actions = self._pending_actions
+        pending_policy = self._pending_policy_actions
         segment_start = 0
 
         for idx, is_done in enumerate(done_flags):
@@ -106,17 +113,44 @@ class EpisodeStatsTracker:
 
             episode_rewards = [*pending_rewards, *rewards[segment_start : idx + 1]]
             episode_actions = [*pending_actions, *actions[segment_start : idx + 1]]
+            episode_policy = [*pending_policy, *policy_actions[segment_start : idx + 1]]
             self._log_completed_episode(
                 episode_rewards=episode_rewards,
                 actions=episode_actions,
                 callback=callback,
+                policy_actions=(
+                    None if any(a is None for a in episode_policy) else episode_policy
+                ),
             )
             pending_rewards = []
             pending_actions = []
+            pending_policy = []
             segment_start = idx + 1
 
         self._pending_rewards = [*pending_rewards, *rewards[segment_start:]]
         self._pending_actions = [*pending_actions, *actions[segment_start:]]
+        self._pending_policy_actions = [
+            *pending_policy,
+            *policy_actions[segment_start:],
+        ]
+
+    def _batch_policy_actions(self, data: Any, callback: Any, n: int) -> list[Any]:
+        """Deterministic policy actions per step, or None placeholders."""
+        none_batch: list[Any] = [None] * n
+        if self._policy_actions is None:
+            return none_batch
+        try:
+            obs = data.get("observation")
+            if obs is None:
+                return none_batch
+            out = self._policy_actions(obs.reshape(-1, obs.shape[-1]))
+            if out is None:
+                return none_batch
+            logged = self.extract_logged_actions(out, callback)
+            return logged if len(logged) == n else none_batch
+        except Exception as exc:
+            logger.debug("deterministic policy actions unavailable: {}", exc)
+            return none_batch
 
     def _is_discrete_action_spec(self) -> bool:
         return not isinstance(getattr(self._env, "action_spec", None), Bounded)
@@ -184,6 +218,7 @@ class EpisodeStatsTracker:
         episode_rewards: list[float],
         actions: list[Any],
         callback: Any,
+        policy_actions: list[Any] | None = None,
     ) -> None:
         """Log one completed episode assembled from one or more collector batches."""
         if not episode_rewards:
@@ -305,7 +340,10 @@ class EpisodeStatsTracker:
         )
 
         if self._health_monitor is not None:
-            self._health_monitor.record_episode(actions, pct_extreme=pct_extreme)
+            extra = {} if policy_actions is None else {"policy_actions": policy_actions}
+            self._health_monitor.record_episode(
+                actions, pct_extreme=pct_extreme, **extra
+            )
 
     def log_sample_transitions(self, data: Any, n: int = 3) -> None:
         """Log n sample (s, a, r, s') tuples from a collected batch at DEBUG level."""

@@ -478,6 +478,7 @@ class BaseTrainer(ABC):
             get_last_episode_final_nlv=self._get_last_episode_final_nlv,
             get_current_episode_context=self._get_current_episode_context,
             health_monitor=self.health_monitor,
+            policy_actions=self._deterministic_policy_actions,
         )
         self.warmup_controller = WarmupController(
             collector=self.collector,
@@ -985,6 +986,25 @@ class BaseTrainer(ABC):
     def _compute_exploration_ratio(self) -> float:
         """Algorithm-specific exploration metric."""
         return 0.0
+
+    def _deterministic_policy_actions(self, observations: torch.Tensor) -> Any:
+        """Noise-free actor output on ``observations``, for the staleness monitor.
+
+        Returns None for actors that need more than the observation (recurrent
+        state), which cannot be evaluated statelessly.
+        """
+        actor = getattr(self, "actor", None)
+        in_keys = list(getattr(actor, "in_keys", []) or [])
+        if actor is None or any(k != "observation" for k in in_keys):
+            return None
+        from tensordict import TensorDict
+
+        td = TensorDict(
+            {"observation": observations.detach()},
+            batch_size=observations.shape[:1],
+        )
+        with torch.no_grad(), set_exploration_type(InteractionType.DETERMINISTIC):
+            return actor(td)["action"]
 
     def _get_last_episode_final_nlv(self) -> tuple[float | None, int | None]:
         """Pop and return (final_nlv, n_steps) of the next unconsumed completed

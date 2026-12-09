@@ -309,3 +309,44 @@ def test_anytrading_short_is_not_counted_as_neutral() -> None:
     )
 
     assert monitor.calls[0] == ([-1, -1, -1], 1.0)
+
+
+def test_stale_policy_is_measured_on_the_noise_free_policy_output() -> None:
+    from collections import defaultdict
+
+    from tensordict import TensorDict
+
+    from tests.test_base_trainer_episode_stats import _Callback
+    from trading_rl.trainers.episode_stats import EpisodeStatsTracker
+    from trading_rl.trainers.health_monitor import TrainingHealthMonitor
+
+    n = 40
+    rng = np.random.default_rng(0)
+    noisy = np.clip(0.3 + rng.normal(0, 0.2, n), -1, 1)
+    monitor = TrainingHealthMonitor(stale_policy_min_ratio=0.05, stale_policy_window=1)
+    tracker = EpisodeStatsTracker(
+        env=object(),
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+        health_monitor=monitor,
+        # A frozen actor: constant output whatever the state.
+        policy_actions=lambda obs: torch.full((obs.shape[0], 1), 0.3),
+    )
+    done = torch.zeros(n, 1, dtype=torch.bool)
+    done[-1] = True
+    data = TensorDict(
+        {
+            "observation": torch.randn(n, 3),
+            "action": torch.tensor(noisy, dtype=torch.float32).reshape(n, 1),
+            ("next", "reward"): torch.zeros(n, 1),
+            ("next", "done"): done,
+        },
+        batch_size=[n],
+    )
+    tracker.process_batch(data, _Callback())
+
+    # Collected actions alone would give a ratio near 1 and hide the freeze.
+    assert monitor._change_ratios[-1] == 0.0
+    assert monitor.check() is not None
