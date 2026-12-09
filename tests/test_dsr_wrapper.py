@@ -243,8 +243,9 @@ class TestStatefulRewardWrapper:
         assert reward1 == 0.0  # First DSR step is always 0
 
         _obs, reward2, _terminated, _truncated, _info = wrapped.step(1)
-        # Second step still returns ~0 (EMAs just starting to build)
-        assert abs(reward2) < 1e-6
+        # The first step's return now reaches the EMAs (#929), so the second
+        # step is the first with a non-zero DSR.
+        assert abs(reward2) > 1e-10
         assert np.isfinite(reward2)
 
         # Third step should have non-zero DSR
