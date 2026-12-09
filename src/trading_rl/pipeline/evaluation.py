@@ -736,15 +736,20 @@ def evaluate_all_splits(
     split_results: dict[str, dict[str, Any]] = {}
 
     for split, split_df in split_frames.items():
-        result = evaluate_split(
-            split=split,
-            split_df=split_df,
-            trainer=trainer,
-            config=config,
-            algorithm=algorithm,
-            logs=logs,
-            logger=logger,
-        )
+        try:
+            result = evaluate_split(
+                split=split,
+                split_df=split_df,
+                trainer=trainer,
+                config=config,
+                algorithm=algorithm,
+                logs=logs,
+                logger=logger,
+            )
+        except KeyboardInterrupt:
+            # A Ctrl-C in this split's rollout must not discard the splits
+            # already evaluated; the runner saves whatever is carried.
+            raise EvaluationInterrupted(split_results) from None
         if result is None:
             continue
         split_results[split] = {
