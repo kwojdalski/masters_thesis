@@ -34,8 +34,8 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
     Args:
         config: Experiment config to validate.
         progress_bar: Active Rich ``Progress``/``Live`` display, if any. When
-            given, it is paused around the WARN confirmation prompt so the
-            prompt text isn't clobbered by the display's next redraw.
+            given, it is paused while findings and any confirmation prompt are
+            displayed so the live renderer cannot clobber that output.
     """
     if getattr(config.training, "skip_guardrails", False):
         logger.debug("config guardrail check skipped (training.skip_guardrails=True)")
@@ -54,6 +54,9 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
 
     fatals = [f for f in findings if f.severity == Severity.FATAL]
     warns = [f for f in findings if f.severity == Severity.WARN]
+
+    if progress_bar is not None:
+        progress_bar.stop()
 
     # Always surface every finding in the log regardless of skip_prompts.
     for f in findings:
@@ -77,6 +80,8 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
             _err_console.print(f"    Problem:    {escape(f.message)}")
             _err_console.print(f"    Fix:        [cyan]{escape(f.suggestion)}[/cyan]")
         _err_console.print("\nTraining cannot start with these settings.")
+        if progress_bar is not None:
+            progress_bar.start()
         raise ValueError(
             f"Config guardrail check failed with {len(fatals)} fatal error(s). "
             "See output above for details."
@@ -98,6 +103,8 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
             _console.print(
                 "\n[dim][guardrail] training.skip_guardrail_prompts=True — proceeding without prompt.[/dim]\n"
             )
+            if progress_bar is not None:
+                progress_bar.start()
             return
 
         # Non-interactive stdin (CI, scripts, pytest) — warn and continue.
@@ -108,10 +115,10 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
                 "to silence this message.",
                 len(warns),
             )
+            if progress_bar is not None:
+                progress_bar.start()
             return
 
-        if progress_bar is not None:
-            progress_bar.stop()
         try:
             _console.print("\nProceed anyway? [y/N] ", end="")
             try:
