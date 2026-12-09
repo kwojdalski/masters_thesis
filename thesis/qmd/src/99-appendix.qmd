@@ -134,7 +134,7 @@ Feature & Group & Formula & Param & In model & Citation \\
 \texttt{hft\_signed\_trade\_flow} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathrm{size}_\tau\cdot(\mathbf{1}[\mathrm{side}_\tau=\mathrm{B}]-\mathbf{1}[\mathrm{side}_\tau=\mathrm{A}])$ & $W=50$ & $W=50$ & Lee \& Ready (1991) \\
 \texttt{hft\_odd\_lot\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau<L]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & Boehmer et al.\ (2021) \\
 \texttt{hft\_odd\_lot\_imbalance} & Order flow & $(V^{B,\mathrm{odd}}_W-V^{S,\mathrm{odd}}_W)/(V^{B,\mathrm{odd}}_W+V^{S,\mathrm{odd}}_W)$; size $<L$ & $W=200$ & & Boehmer et al.\ (2021) \\
-\texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ & \mbox{$W\in\{100,500\}$} & & Easley et al.\ (2012) \\
+\texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ & \mbox{$W\in\{100,500\}$} & & Proxy, no volume buckets; cf.\ Easley et al.\ (2012) \\
 \texttt{hft\_cancel\_to\_trade} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{C}]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{200,1000\}$} & & Foucault et al.\ (2005) \\
 \texttt{hft\_trade\_arrival\_rate} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{100,500\}$} & & Engle (2000) \\
 \texttt{hft\_large\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau\geq Q]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & --- \\
