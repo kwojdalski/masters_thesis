@@ -585,7 +585,10 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         params: EnvBuildParams,
     ) -> TransformedEnv:
         from trading_rl.envs.latency import make_latency_model
-        from trading_rl.envs.tradingenvxy_wrapper import StreamingTradingEnvXY
+        from trading_rl.envs.tradingenvxy_wrapper import (
+            StreamingTradingEnvXY,
+            _with_held_actions,
+        )
 
         feature_columns = params.trading_env.feature_columns
         if not feature_columns:
@@ -623,12 +626,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             exec_latency=make_latency_model(
                 params.streaming.exec_latency_ticks, params.streaming.exec_latency_us
             ),
-            action_every_n_steps=params.streaming.action_every_n_steps,
         )
         env = GymWrapper(base_env)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*auto_unwrap_transformed_env.*")
-            return TransformedEnv(env, StepCounter())
+            env = TransformedEnv(env, StepCounter())
+        return _with_held_actions(env, params.streaming.action_every_n_steps)
 
 
 def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -> None:

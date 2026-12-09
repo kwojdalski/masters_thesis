@@ -11,7 +11,7 @@ import gymnasium as gym
 import numpy as np
 import pandas as pd
 from torchrl.envs import GymWrapper, TransformedEnv
-from torchrl.envs.transforms import RenameTransform
+from torchrl.envs.transforms import RenameTransform, Transform
 from tradingenv import TradingEnv
 from tradingenv.broker.broker import EndOfEpisodeError
 from tradingenv.broker.fees import BrokerFees
@@ -102,6 +102,41 @@ class FastTradingEnv(TradingEnv):
 
 
 SUPPORTED_RUNTIME_FEATURES = {RUNTIME_POSITION_FEATURE}
+
+
+class HeldActionTransform(Transform):
+    """Throttle actions on the TorchRL side and record the executed action.
+
+    Throttling inside the gym env swaps the action after TorchRL has already
+    stored the policy's proposal, so replay buffers, PPO log-probs and episode
+    stats saw actions that never ran. Here the held action is both sent to the
+    env and written back into the stored transition.
+    """
+
+    def __init__(self, every_n: int, action_key: str = "action") -> None:
+        super().__init__(in_keys_inv=[action_key], out_keys_inv=[action_key])
+        self._action_key = action_key
+        self._throttle = ActionThrottle(every_n)
+
+    def _inv_call(self, tensordict):
+        action = tensordict.get(self._action_key)
+        executed = self._throttle.filter(action.clone())
+        # TransformedEnv hands the inverse transforms a shallow copy, so set()
+        # would only change the env's input. Writing into the shared tensor is
+        # what makes the collector store the executed action.
+        action.copy_(executed)
+        return tensordict
+
+    def _reset(self, tensordict, tensordict_reset):
+        self._throttle.reset()
+        return tensordict_reset
+
+
+def _with_held_actions(env: TransformedEnv, every_n: int) -> TransformedEnv:
+    if every_n <= 1:
+        return env
+    env.append_transform(HeldActionTransform(every_n))
+    return env
 
 
 class GymnasiumTradingEnvWrapper(gym.Env):
@@ -549,7 +584,6 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             obs_clip=obs_clip,
             action_penalty_lambda=action_penalty_lambda,
             action_penalty_type=action_penalty_type,
-            action_every_n_steps=action_every_n_steps,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -559,6 +593,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             RenameTransform(in_keys=["CustomFeature"], out_keys=["observation"]),
         )
         wrapped_env = self._wrap_with_step_counter(wrapped_env)
+        wrapped_env = _with_held_actions(wrapped_env, action_every_n_steps)
         logger.trace("env wrapping done")
 
         logger.info("create TradingEnv environment done")
