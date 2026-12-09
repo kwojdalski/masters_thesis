@@ -868,15 +868,21 @@ class EvaluateCommand(BaseCommand):
             return params.checkpoint
 
         log_dir = Path(config.logging.log_dir)
-        matches = list(log_dir.rglob("*_checkpoint*.pt"))
+        from trading_rl.trainers.checkpointing import (
+            checkpoint_progress,
+            experiment_checkpoints,
+            latest_run_checkpoint,
+        )
+
+        # Step counts only compare within one run; the directory may hold older
+        # runs, other seeds of a sweep, or other experiments.
+        matches = experiment_checkpoints(log_dir, config.experiment_name)
         if not matches:
             raise FileNotFoundError(
                 f"No checkpoints found for '{config.experiment_name}' in {log_dir}. "
                 "Provide --checkpoint explicitly."
             )
-        from trading_rl.trainers.checkpointing import checkpoint_progress
-
-        chosen = max(matches, key=checkpoint_progress)
+        chosen = latest_run_checkpoint(matches)
         step, _ = checkpoint_progress(chosen)
         self.console.print(
             f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"

@@ -102,3 +102,27 @@ def test_save_rollout_data_aligns_lengths_and_drops_initial_cumulative_value(
         saved["cumulative_log_return"],
         [0.0, np.log1p(0.01), np.log1p(0.01) + np.log1p(-0.02)],
     )
+
+
+def test_auto_checkpoint_is_latest_run_of_this_experiment(tmp_path) -> None:
+    import os
+
+    def make(rel: str, mtime: int) -> None:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+        os.utime(path, (mtime, mtime))
+
+    make("seed_0/exp_checkpoint_step_3000.pt", 1_000)  # older run, more steps
+    make("seed_1/exp_checkpoint_step_100.pt", 2_000)
+    make("seed_1/exp_checkpoint_step_200.pt", 2_001)  # run trained last
+    make("other_checkpoint_step_9000.pt", 3_000)  # another experiment
+    config = SimpleNamespace(
+        experiment_name="exp", logging=SimpleNamespace(log_dir=str(tmp_path))
+    )
+
+    chosen = _command()._resolve_checkpoint(
+        config, EvaluateParams(config_file=None, checkpoint=None)
+    )
+
+    assert chosen == tmp_path / "seed_1" / "exp_checkpoint_step_200.pt"
