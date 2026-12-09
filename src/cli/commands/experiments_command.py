@@ -106,7 +106,11 @@ class ExperimentsCommand(BaseCommand):
         self.console.print(table)
 
     def _resolve_sqlite_path(self, tracking_uri: str | None) -> str:
-        uri = tracking_uri or "sqlite:///mlflow.db"
+        import mlflow
+
+        # Same resolution MLflow uses for delete_experiment (honours
+        # MLFLOW_TRACKING_URI), so the purge hits the store that was trashed.
+        uri = tracking_uri or mlflow.get_tracking_uri()
         if uri.startswith("sqlite:///"):
             return uri[len("sqlite:///") :]
         raise typer.BadParameter(

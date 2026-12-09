@@ -24,13 +24,19 @@ from .base_command import BaseCommand
 logger = get_logger(__name__)
 
 
+def resolve_effective_skip(skip_rows: int | None, detected_warmup: int) -> int:
+    """An explicit ``--skip 0`` keeps every row; only an omitted flag falls back
+    to the detected warm-up."""
+    return detected_warmup if skip_rows is None else skip_rows
+
+
 @dataclass
 class PeekParams:
     scenario: str | None = None
     config_file: Path | None = None
     config_override: list[str] | None = None
     n_features: int = 20
-    skip_rows: int = 0
+    skip_rows: int | None = None
     show_correlations: bool = False
     export: bool = False
 
@@ -125,7 +131,7 @@ class PeekCommand(BaseCommand):
         dataset = build_prepared_dataset(config, _log)
 
         detected_warmup = self._detect_warmup(config)
-        effective_skip = params.skip_rows if params.skip_rows else detected_warmup
+        effective_skip = resolve_effective_skip(params.skip_rows, detected_warmup)
 
         export_dir: Path | None = None
         if params.export:
@@ -550,14 +556,14 @@ class PeekCommand(BaseCommand):
         n_features: int,
         effective_skip: int,
         detected_warmup: int,
-        skip_rows: int,
+        skip_rows: int | None,
     ) -> pd.DataFrame:
         feat_cols = dataset.feature_columns
         env_selected = list(getattr(config.env, "feature_columns", None) or feat_cols)
         train = dataset.train_df[feat_cols].iloc[effective_skip:]
 
         warmup_note = f"detected warm-up={detected_warmup}"
-        if skip_rows:
+        if skip_rows is not None:
             warmup_note += f", overridden to {skip_rows}"
         skip_note = (
             f", skip={effective_skip:,} ({warmup_note})" if effective_skip else ""

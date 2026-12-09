@@ -83,6 +83,13 @@ class JobManager:
                 job.status = (
                     JobStatus.COMPLETED if job.outcome.get("ok") else JobStatus.FAILED
                 )
+                # run_command reports failures in the outcome instead of raising,
+                # so surface the reason here or job_status shows error: null.
+                if not job.outcome.get("ok"):
+                    job.error = (
+                        job.outcome.get("error")
+                        or f"exit code {job.outcome.get('exit_code')}"
+                    )
             except Exception as exc:
                 job.error = str(exc)
                 job.status = JobStatus.FAILED
