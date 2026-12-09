@@ -36,6 +36,8 @@ issue per invocation unless told otherwise.
 
 ## Standing rules
 
+0. **Spelling.** American (US) spelling throughout the thesis prose: normalize, optimize, modeling, behavior, labeled, percent. Never British forms (normalise, modelling, behaviour, per cent). Code identifiers, `@sec-` labels, config keys and bibliography titles keep their own spelling.
+
 1. **The reviewer's page numbers refer to the submitted PDF, not the source.**
    Map them yourself. The chapter sources are `thesis/qmd/src/NN-NN-*.qmd`; the
    built PDF is `thesis/build/masters-thesis.pdf`. Use
