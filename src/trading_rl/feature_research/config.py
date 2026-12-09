@@ -223,13 +223,21 @@ class FeatureResearchConfig:
         effective_train_size = (
             9_999_999 if val_paths else experiment_config.data.train_size
         )
+        effective_validation_size = experiment_config.data.validation_size
+        if not val_paths:
+            # Selection must not see the rows the RL run later uses for
+            # periodic evaluation and checkpoint selection, so research splits
+            # the RL training rows 80/20 instead of reusing the RL val split.
+            rl_train_size = int(experiment_config.data.train_size)
+            effective_train_size = max(1, int(rl_train_size * 0.8))
+            effective_validation_size = rl_train_size - effective_train_size
         base_dict: dict = {
             "experiment_name": experiment_config.experiment_name,
             "data": {
                 "data_path": experiment_config.data.data_path,
                 "data_paths": experiment_config.data.data_paths,
                 "train_size": effective_train_size,
-                "validation_size": experiment_config.data.validation_size,
+                "validation_size": effective_validation_size,
                 "feature_config": experiment_config.data.feature_config,
                 "feature_cache_dir": getattr(
                     experiment_config.data,

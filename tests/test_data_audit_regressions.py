@@ -286,3 +286,16 @@ def test_bars_are_not_fabricated_across_a_closed_market(tmp_path: Path) -> None:
     assert bars.index.max() == pd.Timestamp("2024-03-05 15:00")
     assert pd.Timestamp("2024-03-05 03:00") not in bars.index
     assert pd.Timestamp("2024-03-04 22:00") not in bars.index
+
+
+def test_research_selects_inside_the_rl_training_rows() -> None:
+    """Issue #1058: research val rows must precede the RL validation split."""
+    scenario = ExperimentConfig()
+    scenario.data.feature_config = "f.yaml"
+    scenario.data.train_size = 1000
+    scenario.data.validation_size = 300
+    scenario.data.val_data_paths = None
+    derived = FeatureResearchConfig.from_experiment_config(scenario)
+    assert derived.data.train_size == 800
+    assert derived.data.validation_size == 200
+    assert derived.data.train_size + derived.data.validation_size == 1000
