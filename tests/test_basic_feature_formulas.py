@@ -393,3 +393,21 @@ def test_adosc_zero_volume_bar_does_not_explode(monkeypatch):
         FeatureConfig(name="a", feature_type="adosc", params={"legacy_formula": True})
     ).compute(df)
     assert legacy.iloc[2] > 1e10
+
+
+def test_hour_features_follow_exchange_time_across_dst() -> None:
+    """Issue #1061: 09:35 New York is UTC hour 14, then 13 after the DST change."""
+    df = pd.DataFrame(
+        index=pd.DatetimeIndex(["2026-03-06 14:35:00", "2026-03-09 13:35:00"])
+    )
+    params = {"exchange_tz": "America/New_York"}
+
+    local = HourSinFeature(_cfg("hour_sin", **params)).compute(df)
+    utc = HourSinFeature(_cfg("hour_sin")).compute(df)
+
+    assert local.iloc[0] == pytest.approx(local.iloc[1])
+    assert utc.iloc[0] != pytest.approx(utc.iloc[1])
+
+    fractional = {**params, "fractional_hours": True}
+    cos = HourCosFeature(_cfg("hour_cos", **fractional)).compute(df)
+    assert cos.iloc[0] == pytest.approx(np.cos(2 * np.pi * (9 + 35 / 60) / 24))
