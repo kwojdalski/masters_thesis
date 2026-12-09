@@ -4,9 +4,10 @@
 The central question of this thesis was: can a LOB-informed deep RL agent achieve meaningful out-of-sample trading performance in a high-frequency setting? The answer, under the specified experimental
 conditions, is affirmative but bounded. Under frictionless mid-price execution,
 the TD3 agent trained on microstructure-aware limit order book features learned a
-directionally coherent, risk-controlled policy that outperformed the evaluated
-benchmark strategies on this held-out window. That outperformance is clear
-within the simulator but highly sensitive to its execution assumptions. The fee
+directionally coherent, risk-controlled policy that recorded returns the
+passive benchmarks did not on this held-out window, under a comparison that
+zero-cost execution biases in its favour (@sec-h1-algorithm-comparison). That
+result is clear within the simulator but highly sensitive to its execution assumptions. The fee
 sweep shows that higher-fee policies collapse to static positions. It does not
 identify a precise break-even fee. Re-pricing that action path at the bid/ask reverses
 its sign (@sec-execution-realism). The qualitative character of

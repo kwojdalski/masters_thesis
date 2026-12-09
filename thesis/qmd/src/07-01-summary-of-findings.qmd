@@ -9,8 +9,9 @@ section summarizes the empirical evidence for each.
 **Hypothesis 1: a TD3 agent learns an assumption-sensitive risk-adjusted edge
 from order-book microstructure.** Under frictionless mid-price execution, the
 agent learns a directionally coherent, drawdown-controlled policy
-that outperforms the passive benchmarks on this held-out window under frictionless
-execution (Section 6.1), which supports a coherent, risk-controlled policy but not
+that records returns the passive benchmarks do not on this held-out window
+(Section 6.1), a comparison that zero-cost execution biases in its favour; this
+supports a coherent, risk-controlled policy but not
 benchmark-dominating or deployable performance. Its turnover, about $0.45$ per
 step, is below the random control's $0.67$ but high in absolute terms. TD3, DDPG,
 and PPO also separate cleanly from a random policy while remaining
