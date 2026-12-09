@@ -365,8 +365,9 @@ class TestBenchmarkMetrics:
         report = _report(strategy, benchmark=benchmark)
 
         assert report["beta"] == pytest.approx(1.0, abs=1e-12)
-        assert report["alpha"] == pytest.approx(0.0, abs=1e-12)
-        assert report["tracking_error"] == pytest.approx(0.0, abs=1e-12)
+        # Two paired daily observations are too few to annualise (#1074).
+        assert np.isnan(report["alpha"])
+        assert np.isnan(report["tracking_error"])
         assert np.isnan(report["information_ratio"])
 
 
@@ -418,14 +419,16 @@ class TestAlphaUsesPairedPeriodsPerYear:
     def test_alpha_matches_paired_tier_risk_free_rate(self):
         rng = np.random.default_rng(1)
         orig_ppy = 98_280  # intraday raw-tick ppy
-        n = 5000
+        # Long enough that the paired sample clears the minimum annualisation
+        # window (#1074); otherwise alpha is NaN by design.
+        n = 400_000
         strategy = rng.normal(0.0001, 0.001, n)
         # Benchmark is finite at only a sparse subset of rows, so the paired
         # mask yields far fewer points than the strategy-only mask and the
         # two series land on different rungs of the aggregation ladder.
         benchmark = np.full(n, np.nan)
-        finite_idx = rng.choice(n, size=200, replace=False)
-        benchmark[finite_idx] = rng.normal(0.00005, 0.001, 200)
+        finite_idx = rng.choice(n, size=10_000, replace=False)
+        benchmark[finite_idx] = rng.normal(0.00005, 0.001, 10_000)
 
         rf_annual = 0.05
 

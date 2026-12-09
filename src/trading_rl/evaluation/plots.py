@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
+import torch
 from plotnine import (
     aes,
     element_text,
@@ -147,6 +148,21 @@ _REWARD_TYPE_LABELS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
+def _indices_to_positions(indices, positions: list[int] | None):
+    """Map discrete action indices to the position each one holds.
+
+    Plotting the raw index showed short as 0 and flat as 1 for positions
+    [-1, 0, 1], so a reader took 0 for flat (#1076). Left unchanged when no
+    positions are known or an index falls outside them.
+    """
+    if not positions:
+        return indices
+    idx = indices.long()
+    if bool(((idx < 0) | (idx >= len(positions))).any()):
+        return indices
+    return torch.as_tensor(positions, dtype=torch.float32)[idx]
+
+
 def build_rollout_plot_data(
     rollouts,
     n_obs: int,
@@ -160,6 +176,9 @@ def build_rollout_plot_data(
     allocation_ma_window: int = 500,
     show_benchmarks: bool = False,
     benchmark_price_column: str = "close",
+    reward_eta: float = 0.01,
+    reward_scale: float = 1.0,
+    positions: list[int] | None = None,
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
 
@@ -181,7 +200,9 @@ def build_rollout_plot_data(
             # the largest weight. Plot the net exposure instead.
             processed_action = action.sum(dim=-1)
         elif action.ndim > 1 and action.shape[-1] > 1:
-            processed_action = action.argmax(dim=-1)
+            processed_action = _indices_to_positions(action.argmax(dim=-1), positions)
+        elif not is_portfolio and not action.is_floating_point():
+            processed_action = _indices_to_positions(action, positions)
         else:
             processed_action = action
         all_actions.append(processed_action[:n_obs])
@@ -246,11 +267,13 @@ def build_rollout_plot_data(
             n_bad = int(np.sum(~np.isfinite(log_returns)))
             if n_bad == 0:
                 idx = np.arange(len(log_returns))[::stride]
+                # The agent's reward carries env.reward_scale; without it the
+                # benchmarks would sit 1/reward_scale below the agent (#1075).
                 for bench_name, sign in [
                     ("Buy-and-Hold", 1.0),
                     ("Short-and-Hold", -1.0),
                 ]:
-                    cumsum = (sign * log_returns).cumsum()
+                    cumsum = (sign * log_returns * reward_scale).cumsum()
                     rewards_data.extend(
                         {
                             "Steps": int(s),
@@ -263,7 +286,7 @@ def build_rollout_plot_data(
                 twap_positions = np.arange(0, len(log_returns), dtype=float) / len(
                     log_returns
                 )
-                twap_cumsum = (twap_positions * log_returns).cumsum()
+                twap_cumsum = (twap_positions * log_returns * reward_scale).cumsum()
                 rewards_data.extend(
                     {
                         "Steps": int(s),
@@ -293,7 +316,7 @@ def build_rollout_plot_data(
         if price_col not in df.columns and "close" in df.columns:
             price_col = "close"
         if price_col in df.columns:
-            eta = 0.01
+            eta = reward_eta
             for bench_name, strategy in [
                 ("Buy-and-Hold", BenchmarkName.BUY_AND_HOLD),
                 ("Short-and-Hold", BenchmarkName.SHORT_AND_HOLD),
@@ -304,6 +327,7 @@ def build_rollout_plot_data(
                     eta=eta,
                     max_steps=n_obs,
                     price_column=price_col,
+                    scale=reward_scale,
                 )
                 # Drop the leading zero anchor so this aligns 1:1 with the
                 # agent's cumsum, which has no such anchor (plots.py agent
@@ -324,6 +348,7 @@ def build_rollout_plot_data(
                 eta=eta,
                 max_steps=n_obs,
                 price_column=price_col,
+                scale=reward_scale,
             )
             twap_dsr_cumsum = twap_dsr_cumsum[1:]
             idx = np.arange(len(twap_dsr_cumsum))[::stride]
@@ -391,6 +416,7 @@ def build_rollout_plot_data(
         "date_str": date_str,
         "reward_type": reward_type,
         "is_portfolio": is_portfolio,
+        "actions_are_positions": bool(positions) and not is_portfolio,
         "training_steps": training_steps,
         "training_episodes": training_episodes,
         "n_obs": n_obs,
@@ -454,6 +480,7 @@ def plot_actions(
     n_obs: int | None = None,
     date_str: str = "",
     allocation_ma_window: int = 500,
+    actions_are_positions: bool = False,
 ) -> ggplot:
     """Build actions/portfolio-allocation ggplot from a pre-built DataFrame.
 
@@ -466,6 +493,10 @@ def plot_actions(
         action_prefix = "Portfolio weight output by the agent at each step.\nRange [-1, 1]: -1 = fully short, 0 = flat, +1 = fully long."
         if df_ma is not None:
             action_prefix += f"\nDashed line represents the mean position over {allocation_ma_window} steps."
+    elif actions_are_positions:
+        y_label = "Position"
+        title = "Position Comparison"
+        action_prefix = "Position held after the agent's discrete action at each step.\n-1 = short, 0 = flat, +1 = long."
     else:
         y_label = "Actions"
         title = "Actions Comparison"
@@ -543,6 +574,9 @@ def compare_rollouts(
     allocation_ma_window: int = 500,
     show_benchmarks: bool = False,
     benchmark_price_column: str = "close",
+    reward_eta: float = 0.01,
+    reward_scale: float = 1.0,
+    positions: list[int] | None = None,
 ):
     """Compare multiple rollouts and visualize their actions and rewards."""
     data = build_rollout_plot_data(
@@ -558,6 +592,9 @@ def compare_rollouts(
         allocation_ma_window=allocation_ma_window,
         show_benchmarks=show_benchmarks,
         benchmark_price_column=benchmark_price_column,
+        reward_eta=reward_eta,
+        reward_scale=reward_scale,
+        positions=positions,
     )
     reward_plot = plot_rewards(
         data["rewards"],
@@ -578,6 +615,7 @@ def compare_rollouts(
         n_obs=data["n_obs"],
         date_str=data["date_str"],
         allocation_ma_window=data.get("allocation_ma_window") or allocation_ma_window,
+        actions_are_positions=data.get("actions_are_positions", False),
     )
     return reward_plot, action_plot
 
@@ -603,6 +641,7 @@ def build_equity_plot_data(
     policy_mode: str = "deterministic",
     max_plot_points: int | None = None,
     reward_type: str | None = None,
+    value_source: str | None = None,
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -612,7 +651,11 @@ def build_equity_plot_data(
     Returns a dict with keys:
         returns: DataFrame(Steps, Portfolio_Value, Run)
         initial_portfolio_value, policy_mode, training_steps, training_episodes,
-        date_str, n_obs, stride, symbols, n_total_symbols
+        date_str, n_obs, stride, symbols, n_total_symbols, value_source
+
+    ``value_source`` names where the plotted values come from (caption text);
+    when omitted it is "broker NLV", or "compounded log-return rewards" if the
+    rollout-reward fallback produced the series.
     """
     from trading_rl.constants import BenchmarkName
 
@@ -637,6 +680,7 @@ def build_equity_plot_data(
         if max_plot_points and max_plot_points < n_obs
         else 1
     )
+    used_reward_fallback = False
     logger.trace("build_equity_plot_data start n_obs={} stride={}", n_obs, stride)
 
     def _extend_with_stride(run_name: str, values: np.ndarray) -> None:
@@ -686,6 +730,7 @@ def build_equity_plot_data(
                 logger.trace(
                     "{}: Using rollout rewards as log-return fallback", run_name
                 )
+                used_reward_fallback = True
                 portfolio_values = initial_portfolio_value * np.exp(
                     cumulative_log_returns
                 )
@@ -808,6 +853,8 @@ def build_equity_plot_data(
         "stride": stride,
         "symbols": symbols,
         "n_total_symbols": n_total_symbols,
+        "value_source": value_source
+        or ("compounded log-return rewards" if used_reward_fallback else "broker NLV"),
     }
 
 
@@ -822,6 +869,7 @@ def plot_equity_curve(
     stride: int = 1,
     symbols: list[str] | None = None,
     n_total_symbols: int | None = None,
+    value_source: str = "broker NLV",
 ) -> ggplot:
     """Build portfolio equity curve ggplot from a pre-built DataFrame.
 
@@ -850,7 +898,7 @@ def plot_equity_curve(
         "stochastic": "stochastic (exploration noise active)",
     }.get(policy_mode, policy_mode)
     caption_prefix = (
-        f"Portfolio value in \\$ reconstructed from broker NLV at each step."
+        f"Portfolio value in \\$ reconstructed from {value_source} at each step."
         f" Initial capital: \\${initial_portfolio_value:,.0f}."
         f" Policy: {_policy_label}."
     )
@@ -899,6 +947,7 @@ def create_equity_curve_plot(
     policy_mode: str = "deterministic",
     max_plot_points: int | None = None,
     reward_type: str | None = None,
+    value_source: str | None = None,
 ):
     """Create a plot showing actual portfolio returns, not training rewards."""
     data = build_equity_plot_data(
@@ -917,6 +966,7 @@ def create_equity_curve_plot(
         policy_mode=policy_mode,
         max_plot_points=max_plot_points,
         reward_type=reward_type,
+        value_source=value_source,
     )
     return plot_equity_curve(
         data["returns"],
@@ -929,6 +979,7 @@ def create_equity_curve_plot(
         stride=data["stride"],
         symbols=data["symbols"],
         n_total_symbols=data["n_total_symbols"],
+        value_source=data["value_source"],
     )
 
 

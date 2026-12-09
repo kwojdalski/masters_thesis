@@ -215,6 +215,9 @@ class BootstrapTest(StatisticalTest, ABC):
         metric = self.metric_name
         return {
             "test_name": self.name,
+            # Resampled on the raw per-step series, not reporting bars: this
+            # Sharpe is ~sqrt(steps_per_bar) below MetricReport.sharpe_ratio.
+            f"{metric}_unit": "per_step",
             f"strategy_{metric}": float(strategy_metric),
             f"baseline_{metric}": float(baseline_metric),
             f"{metric}_difference": float(observed_diff),
