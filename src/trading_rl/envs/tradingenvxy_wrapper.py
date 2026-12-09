@@ -40,6 +40,27 @@ logger = get_logger(__name__)
 RUNTIME_POSITION_FEATURE = "feature_position"
 
 
+def _raise_unless_bankrupt(env: Any) -> None:
+    """Re-raise an EndOfEpisodeError that does not mean bankruptcy.
+
+    tradingenv raises it both when NLV drops to zero and when step() is called
+    on an episode that already ended. The second used to come back as a
+    bankruptcy (terminated, reward -1), relabelling a data-exhausted episode.
+    """
+    broker = getattr(env, "broker", None)
+    if broker is None:
+        return
+    try:
+        nlv = broker.net_liquidation_value(raise_if_broke=False)
+    except Exception:
+        return
+    if isinstance(nlv, int | float | np.number) and nlv > 0:
+        raise RuntimeError(
+            f"step() called after the episode ended (NLV {nlv:.2f} is not bankrupt); "
+            "reset the environment first"
+        )
+
+
 class FastTrackRecord(TrackRecord):
     """TrackRecord with O(1) duplicate-timestamp check.
 
@@ -142,6 +163,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         try:
             obs, reward, done, info = self._env.step(action)
         except EndOfEpisodeError:
+            _raise_unless_bankrupt(self._env)
             # Portfolio went bankrupt — end the episode with a penalty reward.
             # TradingEnv observation_space is a Dict (shape=None); reconstruct a
             # zero observation in the same format that normal steps return.
@@ -922,6 +944,7 @@ class StreamingTradingEnvXY(gym.Env):
         try:
             obs, reward, done, info = self._inner_env.step(action)
         except EndOfEpisodeError:
+            _raise_unless_bankrupt(self._inner_env)
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)
             penalty = self._compute_action_penalty(action_val)
             self._prev_action = 0.0
