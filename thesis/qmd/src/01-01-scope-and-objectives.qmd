@@ -9,7 +9,10 @@ primarily in bar-level settings, whereas this thesis aligns algorithm class,
 data granularity, and feature design jointly with high-frequency market
 microstructure. This algorithm-data-frequency combination remains less
 represented in prior work and defines the core novelty claim tested in the
-empirical chapters.
+empirical chapters. The emphasis on TD3 is a design choice rather than a
+finding: @sec-h1-algorithm-comparison compares it against DDPG and PPO, and the
+later chapters treat it as a representative continuous-control learner rather
+than as a demonstrated winner.
 
 ### Hypothesis
 
