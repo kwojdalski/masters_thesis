@@ -50,3 +50,16 @@ def test_equity_plot_symbol_count_counts_symbols_not_day_files() -> None:
         "data/MSFT/MSFT_2024-01-02.parquet",
     ]
     assert EvaluationRunParams.from_config(config).n_total_symbols == 2
+
+
+def test_empty_yaml_sections_use_defaults(tmp_path):
+    from trading_rl.config import ExperimentConfig
+
+    path = tmp_path / "c.yaml"
+    path.write_text(
+        "experiment_name: x\nbenchmarks:\ndata:\nenv:\ntraining:\nmetrics:\n"
+    )
+    config = ExperimentConfig.from_yaml(path)
+    assert config.experiment_name == "x"
+    assert config.benchmarks.enabled == ExperimentConfig().benchmarks.enabled
+    assert ExperimentConfig.from_dict({"env": None}).env == ExperimentConfig().env

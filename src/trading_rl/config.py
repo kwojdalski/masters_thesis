@@ -1042,6 +1042,18 @@ class ExperimentConfig:
         config = cls()
         unknown_keys: list[str] = []
 
+        # YAML turns a header with no children (`benchmarks:`) into None; treat
+        # it as an empty section (defaults) instead of crashing without context.
+        _sections = {
+            "data", "env", "network", "training", "evaluation", "logging",
+            "tracking", "explainability", "statistical_testing", "profiling",
+            "benchmarks", "metrics",
+        }  # fmt: skip
+        config_dict = {
+            k: ({} if v is None and k in _sections else v)
+            for k, v in config_dict.items()
+        }
+
         if "experiment_name" in config_dict:
             config.experiment_name = config_dict["experiment_name"]
         if "seed" in config_dict and config_dict["seed"] is not None:
