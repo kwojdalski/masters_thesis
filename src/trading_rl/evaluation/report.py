@@ -11,12 +11,21 @@ from tensordict.nn import InteractionType
 from torchrl.envs.utils import set_exploration_type
 
 from logger import get_logger
-from trading_rl.constants import EnvBackend, ReportingFrequency, RewardType
+from trading_rl.constants import (
+    EnvBackend,
+    ReportingFrequency,
+    RewardType,
+    TradePosition,
+)
+from trading_rl.continuous_action_wrapper import executed_positions
+from trading_rl.envs.latency import held_actions
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
+    align_benchmark_to_broker_returns,
     cross_validate_nlv,
     extract_tradingenv_return_series,
+    is_broker_backend,
 )
 
 logger = get_logger(__name__)
@@ -162,6 +171,15 @@ def build_evaluation_report_for_trainer(
 
     # Reward can be a shaped signal (e.g., differential Sharpe), so only interpret
     # rollout reward as log-return when reward_type explicitly says so.
+    # On tradingenv even that reward carries env.reward_scale and clipping, so the
+    # broker's value path is preferred whenever it exists.
+    if strategy_simple_returns is None and str(backend).lower() == (
+        EnvBackend.TRADINGENV
+    ):
+        broker_series = extract_tradingenv_return_series(env_to_use, max_steps)
+        if broker_series is not None and reward_type == RewardType.LOG_RETURN:
+            strategy_simple_returns = broker_series.to_simple().values
+
     if strategy_simple_returns is not None:
         strategy_simple_returns = np.asarray(strategy_simple_returns, dtype=float)
     elif reward_type == RewardType.LOG_RETURN:
@@ -231,6 +249,10 @@ def build_evaluation_report_for_trainer(
     benchmark_simple_returns = (
         benchmark_window.pct_change().iloc[1:].to_numpy(dtype=float)
     )
+    if is_broker_backend(backend):
+        benchmark_simple_returns = align_benchmark_to_broker_returns(
+            benchmark_simple_returns
+        )
 
     is_portfolio = backend == EnvBackend.TRADINGENV
     positions = getattr(getattr(config, "env", None), "positions", None)
@@ -239,6 +261,16 @@ def build_evaluation_report_for_trainer(
         is_portfolio=is_portfolio,
         positions=positions,
     )
+    if is_portfolio:
+        actions = held_actions(
+            actions, getattr(config.env, "action_every_n_steps", 1) or 1
+        )
+    if backend == EnvBackend.GYM_TRADING_CONTINUOUS:
+        actions = executed_positions(
+            actions,
+            positions or list(TradePosition),
+            getattr(config.env, "continuous_action_thresholds", [-0.33, 0.33]),
+        )
     timeframe = getattr(getattr(config, "data", None), "timeframe", "1d")
     timeframe_periods_per_year = periods_per_year_from_timeframe(timeframe)
     index_periods_per_year = _periods_per_year_from_index(df_prices)

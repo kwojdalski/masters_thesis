@@ -58,6 +58,7 @@ from cli.commands import (
     ValidationParams,
 )
 from logger import setup_logging as _setup_root_logging
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
 from .jobs import JOBS
 from .support import new_capture_console, require_force_for_delete, run_command
@@ -100,7 +101,6 @@ def train_start(
     max_steps: int | None = None,
     from_checkpoint: str | None = None,
     from_last_checkpoint: bool = False,
-    mlflow_run_id: str | None = None,
     additional_steps: int | None = None,
 ) -> dict[str, Any]:
     """Start a single training run in the background; poll with job_status/job_logs."""
@@ -114,7 +114,6 @@ def train_start(
         additional_steps=additional_steps,
         from_checkpoint=Path(from_checkpoint) if from_checkpoint else None,
         from_last_checkpoint=from_last_checkpoint,
-        mlflow_run_id=mlflow_run_id,
         interactive=False,
     )
     job_id = JOBS.start(
@@ -261,7 +260,7 @@ def job_list() -> list[dict[str, Any]]:
 
 @mcp_server.tool()
 def checkpoints(
-    log_dir: str = "logs",
+    log_dir: str | None = None,
     delete: str | None = None,
     delete_all: bool = False,
     force: bool = False,
@@ -270,7 +269,7 @@ def checkpoints(
     """List training checkpoints, or delete ones matching a regex (deletion requires force=True)."""
     require_force_for_delete(delete, delete_all, force, dry_run)
     params = CheckpointsParams(
-        log_dir=Path(log_dir),
+        log_dir=Path(log_dir) if log_dir else EXPERIMENT_OUTPUT_DIR,
         delete=delete,
         delete_all=delete_all,
         force=force,
@@ -332,7 +331,7 @@ def experiments(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """List or delete MLflow experiments (deletion requires force=True)."""
-    require_force_for_delete(delete, delete_all, force, dry_run)
+    require_force_for_delete(delete, delete_all, force, dry_run, purge=purge)
     params = ExperimentsParams(
         tracking_uri=tracking_uri,
         delete=delete,

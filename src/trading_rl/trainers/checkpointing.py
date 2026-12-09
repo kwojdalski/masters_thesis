@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -14,6 +17,86 @@ import torch
 from logger import get_logger
 
 logger = get_logger(__name__)
+
+
+_STEP_IN_NAME = re.compile(r"_step_(\d+)")
+
+
+def _read_checkpoint(path: Path) -> dict[str, Any]:
+    """Load a checkpoint for inspection; an unreadable file counts as empty."""
+    try:
+        return torch.load(path, weights_only=True, map_location="cpu")
+    except Exception as exc:
+        logger.warning("cannot read checkpoint path={} err={}", path, exc)
+        return {}
+
+
+def experiment_checkpoints(directory: Path, experiment_name: str) -> list[Path]:
+    """Checkpoints of one experiment under *directory*.
+
+    Periodic files carry the experiment name. Final ones are named after the
+    MLflow run, so the experiment is read from inside them; the directory may be
+    shared with other experiments.
+    """
+    return [
+        path
+        for path in directory.rglob("*_checkpoint*.pt")
+        if path.name.startswith(f"{experiment_name}_checkpoint")
+        or _read_checkpoint(path).get("mlflow_experiment_name") == experiment_name
+    ]
+
+
+def latest_run_checkpoint(candidates: list[Path]) -> Path:
+    """The most-trained checkpoint of the run that was active last.
+
+    Step counts are only comparable within a run. A directory may also hold an
+    older finished run, or other seeds of a sweep, with more steps than the run
+    that was just interrupted.
+    """
+    newest = max(candidates, key=lambda path: path.stat().st_mtime)
+    run_id = _read_checkpoint(newest).get("mlflow_run_id")
+    same_run = [
+        path
+        for path in candidates
+        if path.parent == newest.parent
+        and (run_id is None or _read_checkpoint(path).get("mlflow_run_id") == run_id)
+    ]
+    return max(same_run, key=checkpoint_progress)
+
+
+_EVALUATED_FILE = "evaluated_checkpoint.json"
+
+
+def record_evaluated_checkpoint(
+    output_dir: Path, checkpoint: Path | None, trained_steps: int | None
+) -> None:
+    """Note which policy the results.json in *output_dir* describes."""
+    payload = {
+        "checkpoint": str(checkpoint) if checkpoint else None,
+        "trained_steps": trained_steps,
+    }
+    (output_dir / _EVALUATED_FILE).write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def evaluated_steps(output_dir: Path) -> int | None:
+    """Training steps of the evaluated policy, or None for older results."""
+    path = output_dir / _EVALUATED_FILE
+    return json.loads(path.read_text())["trained_steps"] if path.exists() else None
+
+
+def checkpoint_progress(path: Path) -> tuple[int, float]:
+    """Sort key placing the most-trained checkpoint last.
+
+    Modification time is only a tiebreak: copying, restoring or resuming can make
+    an early checkpoint the newest file. Final checkpoints carry no step in their
+    name, so theirs is read from the file.
+    """
+    match = _STEP_IN_NAME.search(path.name)
+    if match:
+        step = int(match.group(1))
+    else:
+        step = int(_read_checkpoint(path).get("total_count") or 0)
+    return step, path.stat().st_mtime
 
 
 @dataclass
@@ -28,6 +111,7 @@ class TrainingCheckpoint:
     network_state: dict
     n_obs: int | None = None
     n_act: int | None = None
+    obs_ndim: int | None = None  # dims of one observation; 2 for [window, feature]
     actor_hidden_dims: list[int] | None = None
     value_hidden_dims: list[int] | None = None
     action_low: list | None = None
@@ -69,6 +153,7 @@ class CheckpointManager:
         self._interval = interval
         self.save_buffer = save_buffer
         self._last_checkpoint_step = 0
+        self._last_periodic_path: Path | None = None
 
     # --- I/O -----------------------------------------------------------------
 
@@ -121,24 +206,55 @@ class CheckpointManager:
 
     # --- Policy --------------------------------------------------------------
 
-    def maybe_save(
-        self, step: int, snapshot_fn: Callable[[], TrainingCheckpoint]
-    ) -> None:
+    def continue_from(self, path: str | Path) -> None:
+        """Treat a periodic checkpoint of this run as the latest one after a resume.
+
+        Its replay buffer is then dropped once a newer checkpoint exists, as it
+        would have been without the interruption.
+        """
+        path = Path(path)
+        if path.parent != self._dir:
+            return
+        prefix = f"{self._prefix}_checkpoint_step_"
+        if path.name.startswith(prefix):
+            self._last_periodic_path = path
+            return
+        # Resumed from a final or interrupt file: find its run's last periodic one.
+        run_id = _read_checkpoint(path).get("mlflow_run_id")
+        periodic = [
+            other
+            for other in path.parent.glob(f"{prefix}*.pt")
+            if self.buffer_dir(other).exists()
+            and run_id is not None
+            and _read_checkpoint(other).get("mlflow_run_id") == run_id
+        ]
+        if periodic:
+            self._last_periodic_path = max(periodic, key=checkpoint_progress)
+
+    @staticmethod
+    def buffer_dir(path: str | Path) -> Path:
+        """Directory holding the replay buffer of the checkpoint at *path*."""
+        path = Path(path)
+        return path.with_name(f"{path.stem}_buffer")
+
+    def maybe_save(self, step: int, save_fn: Callable[[str], None]) -> None:
         """Save a periodic checkpoint when the configured interval is reached.
 
-        snapshot_fn is called lazily — only when the interval condition is met,
-        so no snapshot is assembled on skipped steps.
+        ``save_fn`` writes a complete checkpoint to the path it is given. Only
+        the newest periodic checkpoint keeps its replay buffer: one buffer per
+        interval would fill the disk, and resuming starts from the newest.
         """
         if not self._should_save(step):
             return
         path = self._build_path(f"step_{step}")
-        self.save(path, snapshot_fn())
+        save_fn(path)
+        if self._last_periodic_path is not None:
+            shutil.rmtree(self.buffer_dir(self._last_periodic_path), ignore_errors=True)
+        self._last_periodic_path = Path(path)
         self._last_checkpoint_step = step
         logger.trace("checkpoint saved path={} step={}", path, step)
 
-    def save_interrupt(
-        self, step: int, snapshot_fn: Callable[[], TrainingCheckpoint]
-    ) -> str | None:
+    def save_interrupt(self, step: int, save_fn: Callable[[str], None]) -> str | None:
         """Save an emergency checkpoint when training is interrupted."""
         if self._dir is None or self._prefix is None:
             logger.warning(
@@ -147,7 +263,7 @@ class CheckpointManager:
             return None
         ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         path = self._build_path(f"interrupt_step_{step}_{ts}")
-        self.save(path, snapshot_fn())
+        save_fn(path)
         logger.trace("interrupt checkpoint saved path={} step={}", path, step)
         return path
 

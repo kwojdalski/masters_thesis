@@ -22,22 +22,22 @@ axes:
     label: "Fill Offset (order-book events)"
     scenarios:
       - label: "0 events"
-        log_dir: logs/td3_h5_latency_0_dsr
+        log_dir: output/experiments/td3_h5_latency_0_dsr
         exec_latency_ticks: 0
         baseline: true
       - label: "1 event"
-        log_dir: logs/td3_h5_events_k1_dsr
+        log_dir: output/experiments/td3_h5_events_k1_dsr
         exec_latency_ticks: 1
         baseline: false
       - label: "2 events"
-        log_dir: logs/td3_h5_events_k2_dsr
+        log_dir: output/experiments/td3_h5_events_k2_dsr
         exec_latency_ticks: 2
         baseline: false
       - label: "4 events"
-        log_dir: logs/td3_h5_events_k4_dsr
+        log_dir: output/experiments/td3_h5_events_k4_dsr
         exec_latency_ticks: 4
         baseline: false
       - label: "8 events"
-        log_dir: logs/td3_h5_events_k8_dsr
+        log_dir: output/experiments/td3_h5_events_k8_dsr
         exec_latency_ticks: 8
         baseline: false

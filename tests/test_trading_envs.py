@@ -19,6 +19,7 @@ from trading_rl.envs.trading_envs import (
 )
 from trading_rl.rewards import reward_function
 from trading_rl.rewards.dsr_wrapper import (
+    AnyTradingLogReturnWrapper,
     DifferentialSharpeRatioAnyTrading,
     StatefulRewardWrapper,
 )
@@ -255,7 +256,8 @@ def test_anytrading_dsr_reward_wiring_wraps_base_env(monkeypatch) -> None:
 
     assert isinstance(env, DiscreteActionWrapper)
     assert isinstance(env.env, StatefulRewardWrapper)
-    assert env.env.env is base_env
+    assert isinstance(env.env.env, AnyTradingLogReturnWrapper)
+    assert env.env.env.env is base_env
     assert isinstance(env.env.reward_fn, DifferentialSharpeRatioAnyTrading)
     assert env.env.reward_fn.eta == pytest.approx(0.123)
     assert calls[0]["env_id"] == "forex-v0"

@@ -63,6 +63,18 @@ class WarmupController:
         )
         return quantized
 
+    def _use_policy(self, policy: Any) -> None:
+        """Make the collector act with *policy* from its next batch on.
+
+        Since TorchRL 0.11 a rollout calls ``_wrapped_policy``, fixed when the
+        collector is built, and never reads ``policy``. Assigning only the latter
+        silently kept the bare deterministic actor: no random warmup and no
+        exploration noise. Older versions read ``policy``, so both are set.
+        """
+        self._collector.policy = policy
+        if hasattr(self._collector, "_wrapped_policy"):
+            self._collector._wrapped_policy = policy
+
     def initialize(
         self,
         exploration_policy: Any,
@@ -75,7 +87,7 @@ class WarmupController:
         self._exploration_policy = exploration_policy
 
         if total_count >= self._init_rand_steps:
-            self._collector.policy = exploration_policy
+            self._use_policy(exploration_policy)
             self.random_exploration_done = True
             logger.info(
                 "{} random warmup already complete at {} steps; starting with exploration policy.",
@@ -86,7 +98,7 @@ class WarmupController:
 
         from torchrl.envs.utils import RandomPolicy
 
-        self._collector.policy = RandomPolicy(action_spec)
+        self._use_policy(RandomPolicy(action_spec))
         self.random_exploration_done = False
         logger.info(
             "{} using random policy for first {} steps",
@@ -120,5 +132,5 @@ class WarmupController:
             total_count,
         )
         logger.trace("  Buffer now contains {} transitions", buffer_len)
-        self._collector.policy = self._exploration_policy
+        self._use_policy(self._exploration_policy)
         self.random_exploration_done = True

@@ -190,16 +190,20 @@ def _compute_ic_series(
     """
     aligned = pd.concat([feature, target], axis=1).dropna()
     if len(aligned) < 10:
-        return pd.Series([0.0], index=aligned.index[:1])
+        return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
 
     if window_size is None or window_size <= 1:
         ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
         return pd.Series([float(ic) if pd.notna(ic) else 0.0], index=[aligned.index[0]])
 
-    feat, tgt = aligned.iloc[:, 0], aligned.iloc[:, 1]
+    # Look the target up by position. Order-book timestamps repeat, and a label
+    # lookup returns every row sharing one, which pairs features with other rows.
+    positional = aligned.reset_index(drop=True)
+    feat, tgt = positional.iloc[:, 0], positional.iloc[:, 1]
     rolling_ic = feat.rolling(window_size).apply(
         lambda w: w.rank().corr(tgt.loc[w.index].rank()), raw=False
     )
+    rolling_ic.index = aligned.index
     return rolling_ic.dropna()
 
 
@@ -327,6 +331,9 @@ def _select_features_conditional_ic(
     def _candidate_score(candidate: str) -> float:
         if not selected:
             return float(original_scores.get(candidate, 0.0))
+        # Nothing but round-off left once the selected features are removed.
+        if residual_data[candidate].std() <= 1e-8 * feature_data[candidate].std():
+            return 0.0
         ic_series = _compute_ic_series(
             residual_data[candidate], target, window_size=None
         )
@@ -358,7 +365,8 @@ def _select_features_conditional_ic(
 
         if remaining_features:
             selected_matrix = feature_data[selected].values
-            regressor = LinearRegression(fit_intercept=False)
+            # With an intercept: features that differ by a constant are redundant.
+            regressor = LinearRegression()
             regressor.fit(selected_matrix, residual_data[remaining_features].values)
             predicted = regressor.predict(selected_matrix)
             residual_data[remaining_features] = (
@@ -1411,6 +1419,8 @@ class FeatureSelector:
             }
             if cfg.params:
                 entry["params"] = cfg.params
+            if cfg.normalization_epsilon != 1e-4:
+                entry["normalization_epsilon"] = cfg.normalization_epsilon
             if cfg.output_name and cfg.output_name != f"feature_{cfg.name}":
                 entry["output_name"] = cfg.output_name
             features.append(entry)

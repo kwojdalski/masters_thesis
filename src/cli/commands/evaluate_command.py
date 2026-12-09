@@ -17,8 +17,15 @@ from trading_rl.callbacks.artifacts import (
     ArtifactPaths,
     save_observation_sample_artifact,
 )
+from trading_rl.data.cache import prepared_splits_match_config
+from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.evaluation.asset_meta import write_asset_meta
-from trading_rl.evaluation.benchmark_table import save_benchmark_table_artifact
+from trading_rl.evaluation.benchmark_table import (
+    build_bench_out,
+    save_benchmark_table_artifact,
+)
+from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backend
+from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 from .base_command import BaseCommand
 
@@ -86,7 +93,10 @@ class EvaluateCommand(BaseCommand):
             checkpoint_path = self._resolve_checkpoint(config, params)
             self.console.print(f"[blue]Checkpoint: {checkpoint_path}[/blue]")
             self.console.print("[dim]Loading policy...[/dim]")
-            policy = PolicyLoader.from_checkpoint(str(checkpoint_path))
+            policy = PolicyLoader.from_checkpoint(
+                str(checkpoint_path),
+                obs_ndim=2 if is_anytrading_backend(config.env.backend) else 1,
+            )
             meta = PolicyLoader.inspect(str(checkpoint_path))
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
@@ -140,6 +150,9 @@ class EvaluateCommand(BaseCommand):
             with out_json.open("w", encoding="utf-8") as f:
                 json.dump(all_results, f, indent=2, default=_json_default)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
+            record_evaluated_checkpoint(
+                params.output_dir, checkpoint_path, meta.get("total_count")
+            )
             self.console.print(f"[green]Results written to {out_json}[/green]")
 
             if mlflow_run_id:
@@ -271,7 +284,7 @@ class EvaluateCommand(BaseCommand):
             BenchmarkEngine,
             benchmarks_from_config,
         )
-        from trading_rl.evaluation.metrics import build_metric_report
+        from trading_rl.evaluation.evaluator import EvaluatorEnvConfig
         from trading_rl.evaluation.report import _periods_per_year_from_index
         from trading_rl.pipeline.evaluation import build_evaluation_context_for_split
 
@@ -300,6 +313,8 @@ class EvaluateCommand(BaseCommand):
             df=split_df,
             config=config,
         )
+        # Without the rows the environment only uses as its first observation.
+        split_df = split_ctx.df
         sample_path = save_observation_sample_artifact(
             split=split,
             df=split_ctx.df,
@@ -333,12 +348,24 @@ class EvaluateCommand(BaseCommand):
             benchmarks=benchmarks_from_config(config.benchmarks)
             if getattr(config, "benchmarks", None)
             else None,
+            # Needed to turn recorded actions into the positions they stand for.
+            env=EvaluatorEnvConfig(
+                positions=list(config.env.positions),
+                price_column=price_column,
+                continuous_action_thresholds=tuple(
+                    config.env.continuous_action_thresholds
+                ),
+                action_every_n_steps=config.env.action_every_n_steps,
+            ),
         )
 
         if is_random:
+            import torch
             from torchrl.envs.utils import RandomPolicy
 
             split_policy = RandomPolicy(split_ctx.env.action_spec)
+            if config.seed is not None:
+                torch.manual_seed(config.seed)
         else:
             split_policy = policy
         evaluator = StrategyEvaluator(
@@ -374,17 +401,15 @@ class EvaluateCommand(BaseCommand):
 
                 log_evaluation_report(result.metrics, split_prefix=split)
 
-        bench_returns_map: dict[str, Any] = {}
         if "benchmarks" in components or "stats" in components:
             self.console.print("[dim]  Building benchmarks...[/dim]")
             benchmarks, _ = BenchmarkEngine.build(
                 split_df, config.benchmarks, price_column
             )
 
+            random_trials: list[Any] | None = None
             if getattr(config.benchmarks, "is_random", False):
                 try:
-                    import numpy as np
-
                     from trading_rl.evaluation.statistical_benchmarks import (
                         compute_random_returns_from_prices,
                     )
@@ -397,59 +422,33 @@ class EvaluateCommand(BaseCommand):
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=getattr(config.benchmarks, "random_seed", None),
                     )
-                    if random_trials:
-                        min_len = min(len(t) for t in random_trials)
-                        mean_returns = np.mean(
-                            [t[:min_len] for t in random_trials], axis=0
-                        )
-                        benchmarks.append(BenchmarkEngine.random_actions(mean_returns))
                 except Exception as _rand_err:
                     self.console.print(
                         f"[dim yellow]  Random baseline failed: {_rand_err}[/dim yellow]"
                     )
 
-            self.console.print(f"[dim]  {len(benchmarks)} benchmark(s) ready[/dim]")
+            n_ready = len(benchmarks) + bool(random_trials)
+            self.console.print(f"[dim]  {n_ready} benchmark(s) ready[/dim]")
 
-            if "benchmarks" in components and benchmarks:
-                bench_out: dict[str, Any] = {}
-                for spec in benchmarks:
-                    self.console.print(
-                        f"[dim]  Benchmark metrics: {spec.name}...[/dim]"
-                    )
-                    bench_returns = spec.compute_returns(split_ctx.max_steps)
-                    bench_returns_map[spec.name] = bench_returns
-                    n = min(len(result.simple_returns), len(bench_returns))
-                    # Benchmark's own performance metrics
-                    bench_own = build_metric_report(
-                        strategy_simple_returns=bench_returns[:n],
-                        benchmark_simple_returns=bench_returns[:n],
-                        actions=None,
-                        periods_per_year=periods_py,
-                        risk_free_rate_annual=0.0,
-                    )
-                    # Relative metrics (alpha, beta, IR, TE) vs strategy
-                    bench_rel = build_metric_report(
-                        strategy_simple_returns=result.simple_returns[:n],
-                        benchmark_simple_returns=bench_returns[:n],
-                        actions=None,
-                        periods_per_year=periods_py,
-                        risk_free_rate_annual=0.0,
-                    )
-                    _enabled = getattr(
-                        getattr(config, "metrics", None), "enabled_set", None
-                    )
-                    bench_out[spec.name] = {
-                        "benchmark_metrics": bench_own.to_filtered_dict(_enabled),
-                        "relative_metrics": {
-                            k: getattr(bench_rel, k)
-                            for k in (
-                                "alpha",
-                                "beta",
-                                "information_ratio",
-                                "tracking_error",
-                            )
-                        },
-                    }
+            if "benchmarks" in components and n_ready:
+                bench_out = build_bench_out(
+                    result.simple_returns,
+                    benchmarks,
+                    split_ctx.max_steps,
+                    periods_py,
+                    random_trials=random_trials,
+                    broker_returns=is_broker_backend(config.env.backend),
+                )
+                _enabled = getattr(
+                    getattr(config, "metrics", None), "enabled_set", None
+                )
+                if _enabled is not None:
+                    for entry in bench_out.values():
+                        entry["benchmark_metrics"] = {
+                            k: v
+                            for k, v in entry["benchmark_metrics"].items()
+                            if k in _enabled
+                        }
                 split_output["benchmarks"] = bench_out
                 _enabled = getattr(
                     getattr(config, "metrics", None), "enabled_set", None
@@ -474,6 +473,7 @@ class EvaluateCommand(BaseCommand):
                     benchmarks=benchmarks,
                     max_steps=split_ctx.max_steps,
                     config=config.statistical_testing,
+                    random_baseline_trials=random_trials or None,
                     periods_per_year=periods_py,
                     status_fn=lambda msg: self.console.print(f"[dim]  {msg}[/dim]"),
                 )
@@ -544,7 +544,12 @@ class EvaluateCommand(BaseCommand):
         from trading_rl.data.loading import load_trading_data
 
         filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
-        feature_config = getattr(config.data, "feature_config", None)
+        filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
+        max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
+        # Groups take precedence over a feature file, as in data preparation.
+        feature_config = getattr(config.data, "feature_groups", None) or getattr(
+            config.data, "feature_config", None
+        )
         feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
         mode = str(getattr(config.env, "mode", "mft")).lower().strip()
         backend = str(getattr(config.env, "backend", "")).lower().strip()
@@ -556,8 +561,20 @@ class EvaluateCommand(BaseCommand):
             ckpt_id = ""
             if checkpoint_path is not None and checkpoint_path.exists():
                 ckpt_id = str(checkpoint_path.stat().st_mtime_ns)
+            # Content, not path: an edited feature file must not hit old entries.
+            feature_file = Path(feature_config)
+            feature_hash = (
+                hashlib.md5(
+                    feature_file.read_bytes(), usedforsecurity=False
+                ).hexdigest()
+                if feature_file.exists()
+                else feature_config
+            )
+            trades_sig = ":trades" if filter_lob_keep_trades else ""
+            if max_rows_per_file is not None:
+                trades_sig += f":rows{max_rows_per_file}"
             sig = hashlib.md5(
-                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_config}:{mode}:{backend}:{ckpt_id}".encode(),
+                f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}".encode(),
                 usedforsecurity=False,
             ).hexdigest()
             cache_path = Path(feature_cache_dir) / f"eval_{sig}.parquet"
@@ -567,7 +584,10 @@ class EvaluateCommand(BaseCommand):
             return pd.read_parquet(cache_path)
 
         # --- Compute from scratch ---
-        df = load_trading_data(str(data_path)).dropna()
+        df = load_trading_data(str(data_path))
+        if max_rows_per_file is not None:
+            df = df.iloc[:max_rows_per_file]
+        df = df.dropna()
         self.console.print(
             f"[dim]  Loaded {len(df):,} rows from {data_path.name}[/dim]"
         )
@@ -576,7 +596,9 @@ class EvaluateCommand(BaseCommand):
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
             before = len(df)
-            df = filter_unchanged_lob(df, levels=filter_lob_levels)
+            df = filter_unchanged_lob(
+                df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+            )
             self.console.print(
                 f"[dim]  LOB filter: {before:,} → {len(df):,} rows[/dim]"
             )
@@ -585,8 +607,9 @@ class EvaluateCommand(BaseCommand):
             from trading_rl.data.loading import build_feature_pipeline_with_state
 
             restore_result = build_feature_pipeline_with_state(
-                feature_config,
+                resolve_feature_pipeline(config, self.logger),
                 checkpoint_path=checkpoint_path,
+                symbol=stem.split("_")[0],
             )
             pipeline = restore_result.pipeline
 
@@ -661,6 +684,17 @@ class EvaluateCommand(BaseCommand):
         splits_to_eval: list[str] = []
         split_dfs: dict[str, Any] = {}
 
+        # Scenarios share prepared directories, so the files may have been built
+        # with other features or filters than this config asks for.
+        if prepared_dir is not None and not prepared_splits_match_config(
+            config, prepared_dir
+        ):
+            self.console.print(
+                f"[yellow]{prepared_dir} was prepared with different data settings; "
+                "recomputing features for this config.[/yellow]"
+            )
+            prepared_dir = None
+
         for val_path in val_data_paths:
             stem = Path(val_path).stem
             symbol = stem.split("_")[0]
@@ -708,11 +742,11 @@ class EvaluateCommand(BaseCommand):
                 mid = len(df) // 2
                 if SplitName.VAL in requested:
                     key = f"val_{symbol}"
-                    split_dfs[key] = df.iloc[:mid].copy()
+                    split_dfs[key] = df.iloc[:mid].iloc[:validation_size].copy()
                     splits_to_eval.append(key)
                 if SplitName.TEST in requested:
                     key = f"test_{symbol}"
-                    split_dfs[key] = df.iloc[mid:].copy()
+                    split_dfs[key] = df.iloc[mid:].iloc[:test_size].copy()
                     splits_to_eval.append(key)
 
         return splits_to_eval, split_dfs
@@ -829,9 +863,14 @@ class EvaluateCommand(BaseCommand):
                 f"No checkpoints found for '{config.experiment_name}' in {log_dir}. "
                 "Provide --checkpoint explicitly."
             )
-        latest = max(matches, key=lambda p: p.stat().st_mtime)
-        self.console.print(f"[dim]Auto-selected checkpoint: {latest}[/dim]")
-        return latest
+        from trading_rl.trainers.checkpointing import checkpoint_progress
+
+        chosen = max(matches, key=checkpoint_progress)
+        step, _ = checkpoint_progress(chosen)
+        self.console.print(
+            f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"
+        )
+        return chosen
 
     # ------------------------------------------------------------------
     # Display helpers

@@ -220,9 +220,15 @@ def run_multiple_experiments(
                 trial_config.seed = random.randint(1, 100000)  # noqa: S311
 
             trial_config.experiment_name = effective_experiment_name
+            # One directory per trial. In a shared one each trial overwrote the
+            # previous trial's periodic checkpoints, results.json and rollouts.
+            # seed_<N> is the layout the sensitivity reports aggregate over.
+            trial_config.logging.log_dir = str(
+                Path(trial_config.logging.log_dir) / f"seed_{trial_config.seed}"
+            )
 
             with mlflow.start_run(run_name=f"trial_{trial_number}"):
-                run_single_experiment(
+                result = run_single_experiment(
                     custom_config=trial_config,
                     progress_bar=progress if show_progress else None,
                 )
@@ -241,6 +247,19 @@ def run_multiple_experiments(
                 "trial teardown complete trial={} collected",
                 trial_number,
             )
+
+            # "interrupted" is about training; final_metrics also covers Ctrl-C
+            # during the checkpoint save or the final evaluation.
+            if isinstance(result, dict) and (
+                result.get("interrupted")
+                or (result.get("final_metrics") or {}).get("interrupted")
+            ):
+                logger.warning(
+                    "experiment sweep interrupted completed_trials={} skipped_trials={}",
+                    trial_number,
+                    n_trials - trial_number - 1,
+                )
+                break
 
     return effective_experiment_name
 

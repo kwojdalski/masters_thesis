@@ -688,6 +688,7 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
         env.trading_fees == 0
         and getattr(env, "execution_price", "mid") == "mid"
         and getattr(env, "exec_latency_ticks", 0) == 0
+        and getattr(env, "exec_latency_us", 0.0) == 0
     )
     if not frictionless or not _has_microstructure_feature(config):
         return None

@@ -8,8 +8,10 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
-from trading_rl.constants import RewardType
+from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
+    _drawdown_series,
+    _equity_curve,
     aggregate_to_reporting_frequency,
     sharpe_raw,
     sortino_raw,
@@ -19,6 +21,7 @@ from trading_rl.evaluation.returns import (
     RewardSeries,
     extract_tradingenv_return_series,
 )
+from trading_rl.signals import sigint_as_keyboard_interrupt
 
 
 def compute_buy_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
@@ -58,6 +61,28 @@ def _normalize_execution_weights(weights: np.ndarray) -> np.ndarray:
     return w / total
 
 
+def _execution_schedule_exposure(weights: np.ndarray) -> np.ndarray:
+    """Position held during each step while the schedule fills from 0 towards 1.
+
+    Lagged by one step: a fill at step ``t`` earns from step ``t + 1``.
+    """
+    if len(weights) == 0:
+        return np.array([], dtype=float)
+    filled = np.clip(np.cumsum(_normalize_execution_weights(weights)), 0.0, 1.0)
+    return np.concatenate(([0.0], filled[:-1]))
+
+
+def compute_twap_positions(max_steps: int) -> np.ndarray:
+    """Per-step position behind :func:`compute_twap_returns`."""
+    return _execution_schedule_exposure(np.ones(max(max_steps, 0), dtype=float))
+
+
+def compute_vwap_positions(volumes: pd.Series, max_steps: int) -> np.ndarray:
+    """Per-step position behind :func:`compute_vwap_returns`."""
+    weights = pd.Series(volumes).fillna(0.0).to_numpy(dtype=float)
+    return _execution_schedule_exposure(weights[: max(max_steps, 0)])
+
+
 def _execution_schedule_returns(
     prices: pd.Series,
     max_steps: int,
@@ -74,12 +99,8 @@ def _execution_schedule_returns(
     if n == 0:
         return np.array([], dtype=float)
 
-    normalized_weights = _normalize_execution_weights(
-        np.asarray(weights, dtype=float)[:n]
-    )
-    cumulative_exposure = np.clip(np.cumsum(normalized_weights), 0.0, 1.0)
-    lagged_exposure = np.concatenate(([0.0], cumulative_exposure[:-1]))
-    return direction * lagged_exposure * simple_asset_returns
+    exposure = _execution_schedule_exposure(np.asarray(weights, dtype=float)[:n])
+    return direction * exposure * simple_asset_returns
 
 
 def compute_twap_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
@@ -165,10 +186,7 @@ def _max_drawdown(simple_returns: np.ndarray) -> float:
     """Compute max drawdown from simple returns."""
     if simple_returns.size == 0:
         return np.nan
-    equity = np.r_[1.0, np.cumprod(1.0 + simple_returns)]
-    running_max = np.maximum.accumulate(equity)
-    drawdown = equity / running_max - 1.0
-    return float(np.min(drawdown))
+    return float(np.min(_drawdown_series(_equity_curve(simple_returns))))
 
 
 def _performance_summary(
@@ -244,8 +262,12 @@ def build_benchmark_comparison_table(
     benchmark_returns: dict[str, np.ndarray],
     periods_per_year: int = 252,
     risk_free_rate_annual: float = 0.0,
+    random_trials: list[np.ndarray] | None = None,
 ) -> list[dict[str, float | str]]:
-    """Build a cross-benchmark comparison table with core performance metrics."""
+    """Build a cross-benchmark comparison table with core performance metrics.
+
+    The random policy's row averages each metric over ``random_trials``.
+    """
     rows: list[dict[str, float | str]] = []
     rows.append(
         {
@@ -262,6 +284,19 @@ def build_benchmark_comparison_table(
                 **_performance_summary(
                     returns, periods_per_year, risk_free_rate_annual
                 ),
+            }
+        )
+    if random_trials:
+        summaries = pd.DataFrame(
+            [
+                _performance_summary(trial, periods_per_year, risk_free_rate_annual)
+                for trial in random_trials
+            ]
+        )
+        rows.append(
+            {
+                "strategy": str(BenchmarkName.RANDOM_ACTIONS),
+                **summaries.mean().to_dict(),
             }
         )
     return rows
@@ -302,29 +337,16 @@ def compute_random_baseline_returns(
     reward_type: str = RewardType.LOG_RETURN,
 ) -> list[np.ndarray]:
     """Generate random action baseline returns via Monte Carlo sampling."""
-    import signal
-
     import torch
     from tensordict.nn import InteractionType
     from torchrl.envs.utils import set_exploration_type
-
-    use_nlv = reward_type != RewardType.LOG_RETURN
 
     if seed is not None:
         # torch seed for any torch ops inside rollout; each trial is independently
         # seeded via env.set_seed(seed + trial) so no global numpy seed is needed.
         torch.manual_seed(seed)
 
-    # Set up signal handler for interrupting long-running random baseline computation
-    original_sigint_handler = signal.getsignal(signal.SIGINT)
-
-    def signal_handler(sig, frame):
-        signal.signal(signal.SIGINT, original_sigint_handler)
-        raise KeyboardInterrupt()
-
-    signal.signal(signal.SIGINT, signal_handler)
-
-    try:
+    with sigint_as_keyboard_interrupt():
         random_returns = []
         for trial in range(n_trials):
             env.set_seed(seed + trial if seed is not None else None)
@@ -332,30 +354,29 @@ def compute_random_baseline_returns(
                 with set_exploration_type(InteractionType.RANDOM):
                     rollout = env.rollout(max_steps=max_steps)
 
-            if use_nlv:
-                series = extract_tradingenv_return_series(env, max_steps)
-                if series is not None:
-                    random_returns.append(series.to_simple().values)
-                else:
-                    logger.warning(
-                        "random baseline trial {}: NLV extraction failed; trial skipped",
-                        trial,
-                    )
+            # Prefer the broker's value path even for log_return: the reward is
+            # multiplied by env.reward_scale and clipped, so it is not a return.
+            series = extract_tradingenv_return_series(env, max_steps)
+            if series is not None:
+                random_returns.append(series.to_simple().values)
+                continue
+            if reward_type != RewardType.LOG_RETURN:
+                logger.warning(
+                    "random baseline trial {}: NLV extraction failed; trial skipped",
+                    trial,
+                )
                 continue
 
             rewards = (
                 rollout["next", "reward"].detach().cpu().reshape(-1).numpy()[:max_steps]
             )
-            if reward_type == RewardType.LOG_RETURN:
-                random_returns.append(
-                    RewardSeries(rewards, RewardType.LOG_RETURN)
-                    .to_return_series()
-                    .to_simple()
-                    .values
-                )
+            random_returns.append(
+                RewardSeries(rewards, RewardType.LOG_RETURN)
+                .to_return_series()
+                .to_simple()
+                .values
+            )
         return random_returns
-    finally:
-        signal.signal(signal.SIGINT, original_sigint_handler)
 
 
 def summarize_random_baseline_trials(

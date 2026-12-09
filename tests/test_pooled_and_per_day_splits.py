@@ -189,7 +189,7 @@ class TestBuildPooledSplits:
                 return pd.DataFrame(index=df.index)
 
         monkeypatch.setattr(
-            "trading_rl.data.preparation._resolve_feature_pipeline",
+            "trading_rl.data.preparation.resolve_feature_pipeline",
             lambda *_: _FakePipeline(),
         )
         p0 = _write_ohlcv(tmp_path, "SYM0", n_rows=150)

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from logger import get_logger
+from logger import get_logger, setup_logging
 
 from ._config import dispatch_from_config, load_config
 from ._drift import generate_random_walk_pattern, generate_upward_drift_pattern
@@ -34,7 +35,7 @@ class PriceDataGenerator:
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         requested_level = log_level or os.getenv("DATA_GENERATOR_LOG_LEVEL")
         if requested_level is not None:
-            self.logger.setLevel(_parse_log_level(requested_level))
+            setup_logging(level=logging.getLevelName(_parse_log_level(requested_level)))
 
         self.source_dir = Path(source_dir)
         self.output_dir = Path(output_dir)
@@ -86,7 +87,12 @@ class PriceDataGenerator:
         if start_date is not None:
             df = df[df.index >= start_date]
         if end_date is not None:
-            df = df[df.index <= end_date]
+            end = pd.Timestamp(end_date, tz=getattr(df.index, "tz", None))
+            if len(end_date) == len("YYYY-MM-DD"):
+                # A bare date means the whole day, as it does for downloads.
+                df = df[df.index < end + pd.Timedelta(days=1)]
+            else:
+                df = df[df.index <= end]
         if start_date or end_date:
             self.logger.debug(
                 "Filtered data to date range {} -> {} (remaining rows: {})",

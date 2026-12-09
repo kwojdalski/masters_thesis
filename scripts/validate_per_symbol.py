@@ -181,10 +181,12 @@ def validate_split_per_symbol(
     print(f"🔍 VALIDATING {split_name.upper()} SPLIT (PER SYMBOL)")
     print(f"{'#' * 70}")
     print(f"Shape: {df.shape}")
-    print(f"Symbols: {df['symbol'].nunique()} unique")
 
     if "symbol" not in df.columns:
-        print("⚠️  Warning: No 'symbol' column found - using combined analysis")
+        # Streaming training splits keep numeric columns only.
+        print("No 'symbol' column found - skipping this split")
+        return
+    print(f"Symbols: {df['symbol'].nunique()} unique")
 
     # Analyze key columns that vary by symbol
     key_columns = [

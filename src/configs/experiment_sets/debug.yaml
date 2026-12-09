@@ -1,5 +1,5 @@
 description: End-to-end smoke experiments on one symbol and bounded row counts.
-output_root: logs/experiment_sets/debug
+output_root: output/experiment_sets/debug
 export_to_thesis: false
 
 hypotheses:

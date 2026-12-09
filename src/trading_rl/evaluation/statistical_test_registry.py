@@ -110,7 +110,10 @@ class BootstrapTest(StatisticalTest, ABC):
         diff_metrics = []
 
         n_strategy = len(strategy_returns)
-        n_baseline = len(baseline_returns)
+        # The random baseline pools many trials of the strategy's length. A draw
+        # stands for one such trial, so it has that length too; redrawing the
+        # whole pool was ten times slower and understated a trial's variation.
+        n_baseline = min(len(baseline_returns), n_strategy)
 
         for _ in range(n_bootstrap):
             strategy_sample = rng.choice(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +16,6 @@ SeedResolver = Callable[[int | None], int]
 # Matches the training step encoded in both checkpoint filename conventions:
 # "{prefix}_checkpoint_step_<N>.pt" and
 # "{prefix}_checkpoint_interrupt_step_<N>_<timestamp>.pt".
-_STEP_IN_NAME = re.compile(r"_step_(\d+)")
 
 
 @dataclass(frozen=True)
@@ -97,31 +95,28 @@ class TrainingConfigService:
             raise ValueError(
                 "Use only one of --from-checkpoint or --from-last-checkpoint."
             )
-        if request.checkpoint_path:
-            return request.checkpoint_path
-        if request.from_checkpoint:
-            return request.from_checkpoint
-        if not request.from_last_checkpoint:
+        chosen = request.checkpoint_path or request.from_checkpoint
+        if chosen is None and not request.from_last_checkpoint:
             return None
 
         log_dir = Path(config.logging.log_dir)
-        matches = list(log_dir.rglob(f"{config.experiment_name}_checkpoint*.pt"))
-        if not matches:
-            raise FileNotFoundError(
-                f"No checkpoints found for {config.experiment_name} in {log_dir}"
+        if chosen is None:
+            from trading_rl.trainers.checkpointing import (
+                experiment_checkpoints,
+                latest_run_checkpoint,
             )
-        return max(matches, key=TrainingConfigService._checkpoint_sort_key)
 
-    @staticmethod
-    def _checkpoint_sort_key(path: Path) -> tuple[int, float]:
-        """Sort by training step encoded in the filename, not mtime.
+            matches = experiment_checkpoints(log_dir, config.experiment_name)
+            if not matches:
+                raise FileNotFoundError(
+                    f"No checkpoints found for {config.experiment_name} in {log_dir}"
+                )
+            chosen = latest_run_checkpoint(matches)
 
-        A later interrupt checkpoint can have a newer mtime than an earlier
-        periodic checkpoint at a much higher step (e.g. after copying,
-        restoring from backup, or resuming an interrupted run) -- selecting
-        by mtime alone can silently resume from a far earlier step. Falls
-        back to mtime only when no step can be parsed from the filename.
-        """
-        match = _STEP_IN_NAME.search(path.name)
-        step = int(match.group(1)) if match else -1
-        return (step, path.stat().st_mtime)
+        # One trial of a sweep: continue in its directory and with its seed.
+        trial_dir = Path(chosen).parent
+        seed = trial_dir.name.removeprefix("seed_")
+        if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
+            config.logging.log_dir = str(trial_dir)
+            config.seed = int(seed)
+        return chosen

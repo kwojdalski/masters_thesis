@@ -36,4 +36,4 @@ research:
   top_k: 25
   icir_threshold: 0.02
   window_size: 1000
-  output_dir: logs/pooled_daily_hft_lob/feature_research
+  output_dir: output/experiments/pooled_daily_hft_lob/feature_research

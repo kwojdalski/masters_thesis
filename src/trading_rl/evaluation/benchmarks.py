@@ -15,7 +15,9 @@ from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.statistical_benchmarks import (
     compute_buy_and_hold_returns,
     compute_short_and_hold_returns,
+    compute_twap_positions,
     compute_twap_returns,
+    compute_vwap_positions,
     compute_vwap_returns,
     resolve_vwap_volume_series,
 )
@@ -50,11 +52,22 @@ class BenchmarkSpec:
     ``compute_returns(max_steps)`` closes over whatever data it needs (price
     series, volume series) and returns a simple-returns array of length
     ``max_steps``.  No environment objects are involved.
+
+    ``compute_positions(n_returns)`` gives the matching per-step position for
+    benchmarks that build up exposure.  It is ``None`` for constant positions,
+    which travel on the return array as ``benchmark_position_side``.
     """
 
     name: str
     compute_returns: Callable[[int], np.ndarray]
     metadata: dict[str, Any] = field(default_factory=dict)
+    compute_positions: Callable[[int], np.ndarray] | None = None
+
+    def positions_for(self, returns: np.ndarray) -> np.ndarray | None:
+        """Positions aligned with the full array ``compute_returns`` produced."""
+        if self.compute_positions is None:
+            return None
+        return self.compute_positions(len(returns))
 
 
 class BenchmarkReturnArray(np.ndarray):
@@ -110,8 +123,9 @@ class BenchmarkEngine:
             name=BenchmarkName.TWAP,
             compute_returns=lambda steps: _benchmark_returns(
                 compute_twap_returns(prices, steps),
-                benchmark_position_side=1.0,
+                benchmark_position_side=None,
             ),
+            compute_positions=compute_twap_positions,
         )
 
     @staticmethod
@@ -132,8 +146,9 @@ class BenchmarkEngine:
             name=BenchmarkName.VWAP,
             compute_returns=lambda steps: _benchmark_returns(
                 compute_vwap_returns(prices, volumes, steps),
-                benchmark_position_side=1.0,
+                benchmark_position_side=None,
             ),
+            compute_positions=lambda n: compute_vwap_positions(volumes, n),
             metadata=meta,
         )
 

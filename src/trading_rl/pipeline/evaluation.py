@@ -13,7 +13,16 @@ import torch
 from logger import log_banner
 from trading_rl.callbacks import ArtifactPaths, MLflowTrainingCallback
 from trading_rl.config import ExperimentConfig
-from trading_rl.constants import EnvBackend, EvalSymbolSelection, RewardType, SplitName
+from trading_rl.constants import (
+    EnvBackend,
+    EnvMode,
+    EvalSymbolSelection,
+    RewardType,
+    SplitName,
+)
+from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
+from trading_rl.data.loading import build_feature_pipeline_with_state
+from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.evaluation import (
     EvaluationContext,
@@ -31,9 +40,23 @@ from trading_rl.evaluation.benchmark_table import (
 from trading_rl.evaluation.benchmarks import BenchmarkEngine
 from trading_rl.evaluation.evaluator import StrategyEvaluatorConfig
 from trading_rl.evaluation.report import _periods_per_year_from_index
-from trading_rl.evaluation.returns import extract_tradingenv_return_series
+from trading_rl.evaluation.returns import (
+    extract_anytrading_return_series,
+    extract_tradingenv_return_series,
+    first_traded_row,
+    is_anytrading_backend,
+    is_broker_backend,
+)
 from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
+
+
+class EvaluationInterrupted(KeyboardInterrupt):
+    """Ctrl-C during evaluation, carrying the splits that were finished."""
+
+    def __init__(self, split_results: dict[str, dict[str, Any]]) -> None:
+        super().__init__()
+        self.split_results = split_results
 
 
 @dataclass(frozen=True)
@@ -43,6 +66,8 @@ class PipelineSplitResult:
     final_reward: float
     last_positions: list[Any]
     evaluation_report: MetricReport
+    # Ctrl-C arrived during the optional statistical tests.
+    interrupted: bool = False
 
 
 def build_evaluation_context_for_split(
@@ -61,6 +86,8 @@ def build_evaluation_context_for_split(
     eval_env = AlgorithmicEnvironmentBuilder().create(
         df, EnvBuildParams.from_config(config), use_memmap=False
     )
+    if start := first_traded_row(eval_env):
+        df = df.iloc[start:]
     eval_max_steps = min(config.evaluation.resolve_eval_steps(len(df)), len(df) - 1)
     return EvaluationContext(
         split=split,
@@ -84,6 +111,23 @@ def compute_strategy_simple_returns_for_split(
     reward_type = config.env.reward_type
     backend = config.env.backend
 
+    # Broker values first, as in StrategyEvaluator: a tradingenv reward carries
+    # env.reward_scale and clipping, so it is not a return even for log_return.
+    if str(backend).lower() == EnvBackend.TRADINGENV:
+        return_series = extract_tradingenv_return_series(
+            split_ctx.env,
+            split_ctx.max_steps,
+        )
+        if return_series is not None:
+            return return_series.to_simple().values
+
+    if is_anytrading_backend(backend):
+        return_series = extract_anytrading_return_series(
+            split_ctx.env, split_ctx.max_steps
+        )
+        if return_series is not None:
+            return return_series.to_simple().values
+
     if reward_type == RewardType.LOG_RETURN:
         strategy_log_returns = (
             rollout["next", "reward"]
@@ -102,16 +146,7 @@ def compute_strategy_simple_returns_for_split(
             .values
         )
 
-    strategy_simple_returns = np.array([], dtype=float)
-    if str(backend).lower() == EnvBackend.TRADINGENV:
-        return_series = extract_tradingenv_return_series(
-            split_ctx.env,
-            split_ctx.max_steps,
-        )
-        if return_series is not None:
-            strategy_simple_returns = return_series.to_simple().values
-
-    return strategy_simple_returns
+    return np.array([], dtype=float)
 
 
 def _make_rollout_progress_callback(max_steps: int) -> Any:
@@ -129,7 +164,7 @@ def _make_rollout_progress_callback(max_steps: int) -> Any:
         leave=False,
     )
 
-    def _callback(_td: Any) -> None:
+    def _callback(_env: Any, _td: Any) -> None:
         bar.update(1)
 
     return bar, _callback
@@ -270,6 +305,7 @@ def _save_benchmark_table_for_split(
     ) or periods_per_year_from_timeframe(getattr(config.data, "timeframe", "1d"))
     benchmarks, _ = BenchmarkEngine.build(split_ctx.df, config.benchmarks, price_column)
 
+    random_trials: list[np.ndarray] | None = None
     if config.benchmarks.is_random:
         try:
             logger.info(
@@ -284,10 +320,6 @@ def _save_benchmark_table_for_split(
                 n_trials=config.benchmarks.n_random_trials,
                 seed=config.benchmarks.random_seed,
             )
-            if random_trials:
-                min_len = min(len(t) for t in random_trials)
-                mean_returns = np.mean([t[:min_len] for t in random_trials], axis=0)
-                benchmarks.append(BenchmarkEngine.random_actions(mean_returns))
         except Exception as _rand_err:
             logger.warning(
                 "benchmark table: random baseline failed split={} err={}",
@@ -295,7 +327,7 @@ def _save_benchmark_table_for_split(
                 _rand_err,
             )
 
-    if not benchmarks:
+    if not benchmarks and not random_trials:
         return
 
     if strategy_simple_returns is None:
@@ -320,6 +352,8 @@ def _save_benchmark_table_for_split(
         benchmarks=benchmarks,
         max_steps=split_ctx.max_steps,
         periods_per_year=periods_per_year,
+        random_trials=random_trials,
+        broker_returns=is_broker_backend(config.env.backend),
     )
 
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
@@ -492,6 +526,7 @@ def evaluate_split(
             "benchmark table artifact failed split={} err={}", split, _bt_err
         )
 
+    interrupted = False
     if config.statistical_testing.enabled:
         try:
             with profiler.stage(f"eval_statistical_tests_{split}"):
@@ -503,6 +538,7 @@ def evaluate_split(
                     strategy_simple_returns=strategy_simple_returns,
                 )
         except KeyboardInterrupt:
+            interrupted = True
             logger.warning(
                 "Statistical tests interrupted for {} split. "
                 "Returning main evaluation results without statistical tests...",
@@ -518,6 +554,7 @@ def evaluate_split(
             final_reward=split_final_reward,
             last_positions=split_last_positions,
             evaluation_report=split_evaluation_report,
+            interrupted=interrupted,
         )
     finally:
         try:
@@ -557,37 +594,10 @@ def evaluate_per_symbol(
         logger.warning("per_symbol_eval=True but val_data_paths is empty — skipping")
         return {}
 
-    feature_config = getattr(config.data, "feature_config", None)
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
+    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     mode = str(getattr(config.env, "mode", "")).lower().strip()
-
-    pipeline = None
-    pipeline_state_restored = False
-    if feature_config:
-        try:
-            from trading_rl.data.loading import build_feature_pipeline_with_state
-
-            restore_result = build_feature_pipeline_with_state(
-                feature_config,
-                feature_pipeline_state=feature_pipeline_state,
-            )
-            pipeline = restore_result.pipeline
-            pipeline_state_restored = restore_result.restored
-            if restore_result.restored:
-                logger.info(
-                    "per-symbol eval: restored pooled pipeline state n_features={}",
-                    restore_result.state_size,
-                )
-            else:
-                logger.warning(
-                    "per-symbol eval: no pipeline state available — all symbols will be skipped "
-                    "to avoid fitting normalization stats on validation data"
-                )
-        except Exception:
-            logger.opt(exception=True).error(
-                "per-symbol eval: failed to build/restore feature pipeline — skipping"
-            )
-            return {}
 
     results: dict[str, dict[str, Any]] = {}
     for raw_path in val_data_paths:
@@ -596,27 +606,37 @@ def evaluate_per_symbol(
         split_key = f"val__{symbol}"
         logger.info("per-symbol eval symbol={} path={}", symbol, data_path)
         try:
-            df = pd.read_parquet(data_path).dropna()
+            df = pd.read_parquet(data_path)
+            if max_rows_per_file is not None:
+                df = df.iloc[:max_rows_per_file]
+            df = df.dropna()
 
             if filter_lob_levels is not None:
                 from trading_rl.data.lob_filters import filter_unchanged_lob
 
-                df = filter_unchanged_lob(df, levels=filter_lob_levels)
+                df = filter_unchanged_lob(
+                    df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+                )
 
+            pipeline = resolve_feature_pipeline(config, logger)
             if pipeline is not None:
-                if not pipeline_state_restored:
+                restored = build_feature_pipeline_with_state(
+                    pipeline,
+                    feature_pipeline_state=feature_pipeline_state,
+                    symbol=symbol,
+                )
+                if not restored.restored:
                     raise RuntimeError(
                         "pooled feature pipeline state unavailable — refusing to "
                         "fit a fresh pipeline on validation data (would leak "
                         "eval-set statistics into GLOBAL-normalized features)"
                     )
-                features = pipeline.transform(df)
-                df = pd.concat([df, features], axis=1)
+                df = pd.concat([df, pipeline.transform(df)], axis=1)
 
-            if mode == "hft":
-                from trading_rl.data.hft import _derive_close_hft_single
-
+            if mode == EnvMode.HFT:
                 df = _derive_close_hft_single(df, data_path.stem, logger)
+                if is_broker_backend(config.env.backend):
+                    df = _deduplicate_hft_index_single(df, data_path.stem, logger)
 
             result = evaluate_split(
                 split=split_key,
@@ -684,6 +704,8 @@ def evaluate_all_splits(
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
         }
+        if result.interrupted:
+            raise EvaluationInterrupted(split_results)
 
     return split_results
 

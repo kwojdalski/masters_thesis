@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import gc
 import hashlib
-import json
 import os
 import shutil
 import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +21,6 @@ from trading_rl.constants import EnvBackend, EnvMode, EvalSymbolSelection
 from trading_rl.data.cache import (
     _feature_cache_key,
     _load_prepared_pipeline_state,
-    _memmap_feature_hash,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
     _write_prepared_pipeline_state,
@@ -39,6 +37,7 @@ from trading_rl.data.loading import (
     dump_pipeline_state,
     load_trading_data,
     restore_pipeline_state,
+    with_symbol_states,
 )
 from trading_rl.data.validation import validate_prepared_data
 from trading_rl.data_loading import (
@@ -46,6 +45,7 @@ from trading_rl.data_loading import (
     MemmapPaths,
     load_memmap_paths,
     load_prepared_splits,
+    memmap_limits,
     save_prepared_splits,
     save_symbol_memmap,
 )
@@ -137,6 +137,7 @@ class PrepareDataConfig:
     feature_cache_dir: str | None = ".cache/feature_transformation"
     filter_lob_levels: int | None = None
     max_rows_per_file: int | None = None
+    filter_lob_keep_trades: bool = False
 
     @classmethod
     def from_config(cls, cfg: Any) -> PrepareDataConfig:
@@ -157,10 +158,11 @@ class PrepareDataConfig:
             ),
             filter_lob_levels=getattr(cfg, "filter_lob_levels", None),
             max_rows_per_file=getattr(cfg, "max_rows_per_file", None),
+            filter_lob_keep_trades=getattr(cfg, "filter_lob_keep_trades", False),
         )
 
 
-def _resolve_feature_pipeline(config: Any, logger: Any) -> Any:
+def resolve_feature_pipeline(config: Any, logger: Any) -> Any:
     """Return a FeaturePipeline built from feature_groups or feature_config
     YAML, or None if neither is set.
 
@@ -206,7 +208,7 @@ def _config_needs_feature_pipeline_state(config: Any, logger: Any) -> bool:
     checks for a scaler on any feature, mirroring dump_pipeline_state's own
     "does this pipeline have serialisable state" check.
     """
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     return dump_pipeline_state(pipeline) is not None
 
 
@@ -287,7 +289,7 @@ def _build_single_symbol_splits(
     config: Any, logger: Any
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict | None]:
     """Load and process one symbol through the full feature engineering pipeline."""
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     prep_cfg = PrepareDataConfig.from_config(config.data)
     train_df, val_df, test_df = prepare_data(config.data.data_path, prep_cfg, pipeline)
     pipeline_state = dump_pipeline_state(pipeline)
@@ -305,6 +307,7 @@ class _WorkerArgs:
     val_path: str | None
     val_index: int | None
     feature_config: str | None
+    feature_configs: list[dict[str, Any]]
     mode: str
     backend: str
     filter_lob_levels: int | None
@@ -315,6 +318,7 @@ class _WorkerArgs:
     worker_idx: int
     n_workers_total: int
     feature_cache_dir_str: str | None
+    filter_lob_keep_trades: bool = False
 
 
 def _per_symbol_worker(
@@ -341,6 +345,7 @@ def _per_symbol_worker(
     mode = args.mode
     backend = args.backend
     filter_lob_levels = args.filter_lob_levels
+    filter_lob_keep_trades = args.filter_lob_keep_trades
     max_rows_per_file = args.max_rows_per_file
     warmup_rows = args.warmup_rows
     memmap_dir_str = args.memmap_dir_str
@@ -351,10 +356,8 @@ def _per_symbol_worker(
 
     import gc as _gc
     import hashlib as _hashlib
-    import json as _json
     from pathlib import Path as _Path
 
-    import numpy as _np
     import pandas as _pd
 
     from logger import get_logger as _get_logger
@@ -368,11 +371,12 @@ def _per_symbol_worker(
     _logger.configure(patcher=_add_worker_tag)
 
     from trading_rl.constants import EnvBackend, EnvMode
+    from trading_rl.data.cache import lob_filter_signature
     from trading_rl.data.hft import _deduplicate_hft_index_single
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
     from trading_rl.features import FeaturePipeline
-    from trading_rl.features.base import NormalizationMethod
+    from trading_rl.features.base import FeatureConfig, NormalizationMethod
 
     memmap_dir = _Path(memmap_dir_str) if memmap_dir_str else None
     tmp_dir = _Path(tmp_dir_str)
@@ -385,7 +389,9 @@ def _per_symbol_worker(
         if filter_lob_levels is not None:
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
-            df = filter_unchanged_lob(df, levels=filter_lob_levels)
+            df = filter_unchanged_lob(
+                df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
+            )
         return df
 
     def _feat_cache_path(path: str) -> _Path | None:
@@ -400,7 +406,8 @@ def _per_symbol_worker(
         )
         key = _hashlib.md5(
             (
-                f"{_Path(path).name}|{mtime}|lob{filter_lob_levels}"
+                f"{_Path(path).name}|{mtime}"
+                f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
                 f"|maxrows{max_rows_per_file}|{cfg_sig}"
             ).encode(),
             usedforsecurity=False,
@@ -408,7 +415,7 @@ def _per_symbol_worker(
         return _Path(feature_cache_dir_str) / key / "full.parquet"
 
     # ── 1. Fit pipeline ───────────────────────────────────────────────────────
-    pipeline = FeaturePipeline.from_yaml(feature_config)
+    pipeline = FeaturePipeline([FeatureConfig(**cfg) for cfg in args.feature_configs])
     needs_full_concat = any(
         fc.normalize
         and (
@@ -471,48 +478,20 @@ def _per_symbol_worker(
 
         memmap_entry = None
         if memmap_dir:
-            prefix = str(orig_idx)
-            memmap_marker = memmap_dir / f"{prefix}_train_data.npy"
-            expected_cols = list(train_df_i.select_dtypes(include=[_np.number]).columns)
-            if memmap_marker.exists():
-                cached_data = _np.load(memmap_marker, mmap_mode="r")
-                cached_cols = _json.loads(
-                    (memmap_dir / f"{prefix}_columns.json").read_text()
-                )
-                symbol_file = memmap_dir / f"{prefix}_symbol.txt"
-                if not symbol_file.exists() and symbol:
-                    symbol_file.write_text(symbol)
-                if (
-                    cached_data.shape[0] == len(train_df_i)
-                    and cached_cols == expected_cols
-                ):
-                    memmap_entry = {
-                        "data_path": str(memmap_marker),
-                        "index_path": str(memmap_dir / f"{prefix}_train_index.npy"),
-                        "n_rows": cached_data.shape[0],
-                        "columns": cached_cols,
-                        "symbol": symbol,
-                    }
-                else:
-                    mp = save_symbol_memmap(
-                        train_df_i, memmap_dir, prefix, symbol=symbol
-                    )
-                    memmap_entry = {
-                        "data_path": str(mp.data_path),
-                        "index_path": str(mp.index_path),
-                        "n_rows": mp.n_rows,
-                        "columns": mp.columns,
-                        "symbol": mp.symbol,
-                    }
-            else:
-                mp = save_symbol_memmap(train_df_i, memmap_dir, prefix, symbol=symbol)
-                memmap_entry = {
-                    "data_path": str(mp.data_path),
-                    "index_path": str(mp.index_path),
-                    "n_rows": mp.n_rows,
-                    "columns": mp.columns,
-                    "symbol": mp.symbol,
-                }
+            # Always rewritten. Matching row count and column names does not mean
+            # matching values: after a change of feature parameters the old file
+            # passed that check, and training used stale features while val/test
+            # got the new ones. The features are computed by now either way.
+            mp = save_symbol_memmap(
+                train_df_i, memmap_dir, str(orig_idx), symbol=symbol
+            )
+            memmap_entry = {
+                "data_path": str(mp.data_path),
+                "index_path": str(mp.index_path),
+                "n_rows": mp.n_rows,
+                "columns": mp.columns,
+                "symbol": mp.symbol,
+            }
         train_results.append((orig_idx, memmap_entry))
         del train_df_i
         _gc.collect()
@@ -584,10 +563,21 @@ def _build_per_day_splits(
     """
     from collections import defaultdict
 
-    feature_config = getattr(config.data, "feature_config", None)
+    from trading_rl.features import create_default_pipeline
+
+    # Groups take precedence, as in resolve_feature_pipeline; the path also keys
+    # the per-file feature cache.
+    feature_config = getattr(config.data, "feature_groups", None) or getattr(
+        config.data, "feature_config", None
+    )
+    resolved_pipeline = (
+        resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    )
+    feature_configs = [asdict(fc) for fc in resolved_pipeline.feature_configs]
     mode = getattr(config.env, "mode", EnvMode.MFT)
     backend = str(getattr(config.env, "backend", "")).lower().strip()
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
@@ -668,9 +658,11 @@ def _build_per_day_splits(
                 val_path=val_p,
                 val_index=val_j,
                 feature_config=feature_config,
+                feature_configs=feature_configs,
                 mode=mode,
                 backend=backend,
                 filter_lob_levels=filter_lob_levels,
+                filter_lob_keep_trades=filter_lob_keep_trades,
                 max_rows_per_file=max_rows_per_file,
                 warmup_rows=warmup_rows,
                 memmap_dir_str=str(memmap_dir) if memmap_dir else None,
@@ -690,6 +682,7 @@ def _build_per_day_splits(
     train_memmap_by_idx: dict[int, Any] = {}
     val_entries_by_idx: dict[int, dict[str, str]] = {}
     pipeline_states_by_val_idx: dict[int, dict | None] = {}
+    pipeline_states_by_symbol: dict[str, dict | None] = {}
 
     with ProcessPoolExecutor(
         max_workers=n_workers,
@@ -712,6 +705,7 @@ def _build_per_day_splits(
             if val_entry is not None and val_idx is not None:
                 val_entries_by_idx[val_idx] = val_entry
                 pipeline_states_by_val_idx[val_idx] = worker_pipeline_state
+            pipeline_states_by_symbol[sym] = worker_pipeline_state
             if progress_callback:
                 progress_callback(f"done {sym}")
 
@@ -819,7 +813,9 @@ def _build_per_day_splits(
     )
     validate_prepared_data(first_train_df, val_df, test_df, config)
 
-    eval_pipeline_state = pipeline_states_by_val_idx.get(target_val_idx)
+    eval_pipeline_state = with_symbol_states(
+        pipeline_states_by_val_idx.get(target_val_idx), pipeline_states_by_symbol
+    )
     return (
         first_train_df,
         val_df,
@@ -868,18 +864,16 @@ def _build_pooled_splits(
             prepared_dir,
         )
 
-    pipeline = _resolve_feature_pipeline(config, logger)
+    pipeline = resolve_feature_pipeline(config, logger)
     prep_cfg = PrepareDataConfig.from_config(config.data)
-    feature_hash = _memmap_feature_hash(pipeline, prep_cfg.feature_config_path)
 
-    logger.info(
-        "pooled training n_symbols={} feature_hash={}", len(data_paths), feature_hash
-    )
+    logger.info("pooled training n_symbols={}", len(data_paths))
     tmp_dir = Path(tempfile.mkdtemp(prefix="pooled_splits_"))
     tmp_paths: list[dict[str, Path]] = []
     collected_memmap_paths: list[MemmapPaths] = []
     target_si = min(symbol_index, len(data_paths) - 1)
     eval_pipeline_state: dict | None = None
+    pipeline_states_by_symbol: dict[str, dict | None] = {}
 
     for i, data_path in enumerate(data_paths):
         logger.info(
@@ -891,8 +885,10 @@ def _build_pooled_splits(
         if pipeline is not None:
             pipeline.reset(symbol_id=str(data_path))
         train_i, val_i, test_i = prepare_data(data_path, prep_cfg, pipeline)
+        symbol_state = dump_pipeline_state(pipeline)
+        pipeline_states_by_symbol[Path(data_path).stem.split("_")[0]] = symbol_state
         if i == target_si:
-            eval_pipeline_state = dump_pipeline_state(pipeline)
+            eval_pipeline_state = symbol_state
         # Apply close-column derivation per-symbol so each memmap is self-contained.
         train_i, val_i, test_i = ensure_close_column_for_hft(
             train_i, val_i, test_i, config, logger
@@ -909,54 +905,11 @@ def _build_pooled_splits(
 
         sym_name = Path(data_path).stem.split("_")[0]
         if memmap_dir:
-            memmap_marker = memmap_dir / f"{i}_train_data.npy"
-            expected_columns = list(train_i.select_dtypes(include=[np.number]).columns)
-            if memmap_marker.exists():
-                prefix = str(i)
-                cols = json.loads((memmap_dir / f"{prefix}_columns.json").read_text())
-                data = np.load(memmap_marker, mmap_mode="r")
-                symbol_file = memmap_dir / f"{prefix}_symbol.txt"
-                cached_symbol = (
-                    symbol_file.read_text().strip() if symbol_file.exists() else ""
-                )
-                hash_file = memmap_dir / f"{prefix}_feature_hash.txt"
-                cached_hash = (
-                    hash_file.read_text().strip() if hash_file.exists() else ""
-                )
-                if (
-                    data.shape[0] >= len(train_i)
-                    and cols == expected_columns
-                    and cached_hash == feature_hash
-                ):
-                    collected_memmap_paths.append(
-                        MemmapPaths(
-                            data_path=memmap_marker,
-                            index_path=memmap_dir / f"{prefix}_train_index.npy",
-                            n_rows=len(train_i),  # cap to requested size
-                            columns=cols,
-                            symbol=cached_symbol or sym_name,
-                        )
-                    )
-                else:
-                    logger.info(
-                        "memmap cache mismatch prefix={} expected_rows={} actual_rows={} hash_match={}",
-                        prefix,
-                        len(train_i),
-                        data.shape[0],
-                        cached_hash == feature_hash,
-                    )
-                    mp = save_symbol_memmap(
-                        train_i, memmap_dir, prefix=prefix, symbol=sym_name
-                    )
-                    (memmap_dir / f"{prefix}_feature_hash.txt").write_text(feature_hash)
-                    collected_memmap_paths.append(mp)
-            else:
-                prefix = str(i)
-                mp = save_symbol_memmap(
-                    train_i, memmap_dir, prefix=prefix, symbol=sym_name
-                )
-                (memmap_dir / f"{prefix}_feature_hash.txt").write_text(feature_hash)
-                collected_memmap_paths.append(mp)
+            # Always rewritten, as in per-day mode: an existing file can match in
+            # shape and features yet come from another source file or row filter.
+            collected_memmap_paths.append(
+                save_symbol_memmap(train_i, memmap_dir, prefix=str(i), symbol=sym_name)
+            )
 
         sym: dict[str, Path] = {}
         for split, df in [("train", train_i), ("val", val_i), ("test", test_i)]:
@@ -1020,7 +973,7 @@ def _build_pooled_splits(
         val_df,
         test_df,
         collected_memmap_paths or None,
-        eval_pipeline_state,
+        with_symbol_states(eval_pipeline_state, pipeline_states_by_symbol),
     )
 
 
@@ -1064,29 +1017,10 @@ def build_prepared_dataset(
         logger.info("load prepared splits cache_dir={}", prepared_dir)
         lazy_splits = load_prepared_splits(prepared_dir)
         memmap_paths = (
-            load_memmap_paths(memmap_dir)
+            load_memmap_paths(memmap_dir, *memmap_limits(config.data))
             if memmap_dir and memmap_dir.exists()
             else None
         )
-
-        # In non-per-day mode the cache may have more rows than requested.
-        # Cap n_rows so the streaming env only sees the configured train_size.
-        if memmap_paths and not getattr(config.data, "val_data_paths", None):
-            req = getattr(config.data, "train_size", None)
-            if req is not None:
-                req = int(req)
-                memmap_paths = [
-                    MemmapPaths(
-                        mp.data_path,
-                        mp.index_path,
-                        min(mp.n_rows, req),
-                        mp.columns,
-                        mp.symbol,
-                    )
-                    if mp.n_rows > req
-                    else mp
-                    for mp in memmap_paths
-                ]
 
         # Re-apply size slicing: a larger cache must not leak extra rows.
         train_df = lazy_splits["train"]
@@ -1107,12 +1041,9 @@ def build_prepared_dataset(
         _strategy = getattr(
             config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
         )
-        if (
-            _val_paths_cfg
-            and _strategy != EvalSymbolSelection.FIRST
-            and memmap_dir
-            and prepared_dir
-        ):
+        # Also for "first": the shared cache holds whichever symbol was selected by
+        # the run that built it.
+        if _val_paths_cfg and memmap_dir and prepared_dir:
             _syms = [Path(p).parent.name for p in _val_paths_cfg]
             _per_sym_val = [prepared_dir / f"val_{s}_prepared.parquet" for s in _syms]
             if all(p.exists() for p in _per_sym_val):
@@ -1209,6 +1140,42 @@ def build_prepared_dataset(
     )
 
 
+# Not "full.parquet": files of that name may be cut at an earlier config's test_end.
+_ALL_ROWS_FILE = "all_rows.parquet"
+
+
+def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
+    """Return the validated (train, val, test) end positions for *n_rows* rows."""
+    if cfg.train_size >= n_rows:
+        raise ValueError(
+            f"train_size ({cfg.train_size}) must be smaller than dataset length "
+            f"({n_rows})"
+        )
+    remaining = n_rows - cfg.train_size
+    validation_size = cfg.validation_size
+    if validation_size is None:
+        validation_size = (
+            remaining // 2
+            if cfg.test_size is None
+            else max(0, remaining - cfg.test_size)
+        )
+    if validation_size < 0:
+        raise ValueError(f"validation_size must be >= 0, got {validation_size}")
+    if validation_size >= remaining:
+        raise ValueError(
+            f"validation_size ({validation_size}) must be smaller than remaining "
+            f"data after train split ({remaining})"
+        )
+    val_end = cfg.train_size + validation_size
+    test_end = n_rows if cfg.test_size is None else val_end + cfg.test_size
+    if test_end > n_rows:
+        raise ValueError(
+            f"train_size + validation_size + test_size ({test_end}) exceeds "
+            f"dataset length ({n_rows})"
+        )
+    return cfg.train_size, val_end, test_end
+
+
 def prepare_data(
     data_path: str,
     cfg: PrepareDataConfig,
@@ -1249,9 +1216,10 @@ def prepare_data(
             cfg.filter_lob_levels,
             train_size=cfg.train_size,
             max_rows_per_file=cfg.max_rows_per_file,
+            filter_lob_keep_trades=cfg.filter_lob_keep_trades,
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
-        _full_cache = _cache_entry / "full.parquet"
+        _full_cache = _cache_entry / _ALL_ROWS_FILE
         if _full_cache.exists():
             logger.info(
                 "feature cache hit key={} path={}", _cache_key[:8], _cache_entry
@@ -1295,34 +1263,11 @@ def prepare_data(
                         f"Feature cache pipeline state at {_state_path} is corrupted. "
                         "Delete the cache directory to rebuild."
                     ) from _exc
-            # Resolve split sizes against the cached row count
-            _n = len(full_df)
-            _train = min(cfg.train_size, _n)
-            _remaining = _n - _train
-            _val = (
-                cfg.validation_size
-                if cfg.validation_size is not None
-                else (
-                    _remaining // 2
-                    if cfg.test_size is None
-                    else max(0, _remaining - cfg.test_size)
-                )
-            )
-            _val_end = _train + _val
-            _test_end = (_val_end + cfg.test_size) if cfg.test_size is not None else _n
-            logger.trace(
-                "cache slice key={} train=0:{} val={}:{} test={}:{}",
-                _cache_key[:8],
-                _train,
-                _train,
-                _val_end,
-                _val_end,
-                _test_end,
-            )
+            train_end, val_end, test_end = _split_bounds(cfg, len(full_df))
             return (
-                full_df.iloc[:_train],
-                full_df.iloc[_train:_val_end],
-                full_df.iloc[_val_end:_test_end],
+                full_df.iloc[:train_end],
+                full_df.iloc[train_end:val_end],
+                full_df.iloc[val_end:test_end],
             )
         logger.info("feature cache miss key={}", _cache_key[:8])
 
@@ -1346,40 +1291,16 @@ def prepare_data(
     if cfg.filter_lob_levels is not None:
         from trading_rl.data.lob_filters import filter_unchanged_lob
 
-        df = filter_unchanged_lob(df, levels=cfg.filter_lob_levels)
+        df = filter_unchanged_lob(
+            df,
+            levels=cfg.filter_lob_levels,
+            keep_trades=cfg.filter_lob_keep_trades,
+        )
 
     logger.info("load raw data n_rows={} n_cols={}", len(df), len(df.columns))
 
     # Split data BEFORE feature engineering (critical for preventing leakage!)
-    train_size = cfg.train_size
-    validation_size = cfg.validation_size
-    test_size = cfg.test_size
-    if train_size >= len(df):
-        raise ValueError(
-            f"train_size ({train_size}) must be smaller than dataset length ({len(df)})"
-        )
-    remaining = len(df) - train_size
-    if validation_size is None:
-        validation_size = (
-            remaining // 2 if test_size is None else max(0, remaining - test_size)
-        )
-    if validation_size < 0:
-        raise ValueError(f"validation_size must be >= 0, got {validation_size}")
-    if validation_size >= remaining:
-        raise ValueError(
-            f"validation_size ({validation_size}) must be smaller than remaining "
-            f"data after train split ({remaining})"
-        )
-    val_end = train_size + validation_size
-    if test_size is not None:
-        test_end = val_end + test_size
-        if test_end > len(df):
-            raise ValueError(
-                f"train_size + validation_size + test_size ({test_end}) exceeds "
-                f"dataset length ({len(df)})"
-            )
-    else:
-        test_end = len(df)
+    train_size, val_end, test_end = _split_bounds(cfg, len(df))
 
     train_df_raw = df[:train_size].copy()
     val_df_raw = df[train_size:val_end].copy()
@@ -1417,7 +1338,9 @@ def prepare_data(
     # the feature value at tick t depends only on prior ticks in the same
     # session — not on where the train/val/test boundary falls. Transforming
     # the full array lets us cache once and slice for any split configuration.
-    full_df_raw = df.iloc[:test_end].copy()
+    # All rows, not only those up to test_end: the cache key has no split sizes,
+    # so a truncated frame would be served to configs asking for more.
+    full_df_raw = df.copy()
     logger.info("transform full dataset n_rows={}", len(full_df_raw))
     full_features = pipeline.transform(full_df_raw)
     full_df = pd.concat([full_df_raw, full_features], axis=1)
@@ -1441,7 +1364,7 @@ def prepare_data(
 
     if _cache_entry is not None:
         _cache_entry.mkdir(parents=True, exist_ok=True)
-        full_df.to_parquet(_cache_entry / "full.parquet")
+        full_df.to_parquet(_cache_entry / _ALL_ROWS_FILE)
         _pstate = dump_pipeline_state(pipeline)
         if _pstate:
             import pickle

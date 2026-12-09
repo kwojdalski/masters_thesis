@@ -11,6 +11,7 @@ from trading_rl.config import EvaluationConfig, TrainingConfig
 from trading_rl.models import (
     create_recurrent_ppo_actor,
     create_recurrent_ppo_value_network,
+    recurrent_state_shape,
 )
 from trading_rl.trainers.base import _log_network_stats
 from trading_rl.trainers.ppo import PPOTrainerContinuous
@@ -19,15 +20,17 @@ logger = get_logger(__name__)
 
 
 class RecurrentPPOTrainer(PPOTrainerContinuous):
-    """PPO trainer with GRU recurrent actor and value networks.
+    """PPO trainer with a GRU policy.
 
-    Temporal structure of episode sequences is preserved: minibatch sampling
-    is disabled in favour of full-batch updates so that GRU hidden states
-    remain consistent across a rollout.
+    The hidden state travels with the environment data, so the rollout records
+    the state before every step. Updates replay the whole rollout in time order
+    from those states; minibatch sampling would break the sequence.
 
-    The GRU hidden size is taken from ``config.network.actor_hidden_dims[0]``
-    and the number of layers from ``config.network.gru_num_layers``.
+    The GRU hidden size is ``config.network.actor_hidden_dims[0]`` and the number
+    of layers ``config.network.gru_num_layers``.
     """
+
+    _algo_label = "recurrent_ppo"
 
     def __init__(
         self,
@@ -63,28 +66,29 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
         )
 
         logger.info(
-            "init recurrent_ppo trainer lr={} clip_epsilon={} entropy_bonus={} "
-            "gru_num_layers={}",
+            "init recurrent_ppo trainer lr={} clip_epsilon={} entropy_bonus={}",
             config.actor_lr,
             config.ppo.clip_epsilon,
             config.ppo.entropy_bonus,
-            getattr(config.network, "gru_num_layers", 1),
         )
 
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
         """Factory for RecurrentPPO GRU actor and value network."""
+        network = config.network
         actor = create_recurrent_ppo_actor(
             n_obs,
             n_act,
-            hidden_dims=config.network.actor_hidden_dims,
+            hidden_dims=network.actor_hidden_dims,
             spec=env.action_spec,
-            gru_num_layers=getattr(config.network, "gru_num_layers", 1),
+            gru_num_layers=network.gru_num_layers,
         )
         value_net = create_recurrent_ppo_value_network(
             n_obs,
-            hidden_dims=config.network.value_hidden_dims,
-            gru_num_layers=getattr(config.network, "gru_num_layers", 1),
+            hidden_dims=network.value_hidden_dims,
+            state_shape=recurrent_state_shape(
+                network.actor_hidden_dims, network.gru_num_layers
+            ),
         )
         return actor, value_net
 

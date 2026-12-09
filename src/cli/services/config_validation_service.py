@@ -5,10 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from logger import get_logger
 from trading_rl import ExperimentConfig
 from trading_rl.constants import EnvMode, Severity
+from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -102,11 +106,8 @@ def _validate_paths(config: ExperimentConfig, report: ValidationReport) -> None:
 
 
 def _build_feature_pipeline(config: ExperimentConfig, report: ValidationReport):
-    feature_cfg = getattr(config.data, "feature_config", None)
     try:
-        if feature_cfg:
-            return FeaturePipeline.from_yaml(feature_cfg)
-        return create_default_pipeline()
+        return resolve_feature_pipeline(config, logger) or create_default_pipeline()
     except Exception as exc:
         report.add(
             code="FEATURE_PIPELINE_INVALID",

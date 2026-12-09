@@ -28,7 +28,7 @@ from trading_rl.callbacks.artifacts import (
     save_observation_sample_artifact,
 )
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
-from trading_rl.constants import RewardType
+from trading_rl.constants import EXTREME_ACTION_FRACTION, RewardType
 
 _POSITION_CHANGE_TOLERANCE = 0.1
 _POSITION_CHANGE_WINDOW = 100
@@ -172,8 +172,12 @@ class MLflowTrainingCallback:
             position_changes / (episode_length - 1) if episode_length > 1 else 0.0
         )
         actions_arr = np.asarray(actions, dtype=float) if actions else np.array([])
+        # Share of steps near a position limit. "Not exactly zero" was true for
+        # every step of a continuous policy.
         saturation_rate = (
-            float(np.mean(actions_arr != 0)) if actions_arr.size > 0 else 0.0
+            float(np.mean(np.abs(actions_arr) > EXTREME_ACTION_FRACTION))
+            if actions_arr.size > 0
+            else 0.0
         )
 
         # Calculate next episode number: current episode count + 1

@@ -10,8 +10,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.metric_meta import METRIC_META_BY_KEY
+from trading_rl.evaluation.metrics import build_metric_report
+from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
 
 # Columns shown in both JSON and the rendered PNG — derived from the shared registry.
 _PERF_KEYS = [
@@ -80,40 +83,71 @@ def build_bench_out(
     benchmarks: list[Any],
     max_steps: int,
     periods_per_year: int,
+    *,
+    random_trials: list[np.ndarray] | None = None,
+    broker_returns: bool = False,
 ) -> dict[str, Any]:
     """Compute per-benchmark metrics and relative metrics vs strategy.
+
+    Args:
+        strategy_simple_returns: Per-step strategy returns.
+        benchmarks: Specs to evaluate.
+        max_steps: Evaluation horizon.
+        periods_per_year: Annualisation factor of the per-step series.
+        random_trials: Random-policy returns, one array per trial. Metrics are
+            averaged over trials. Averaging the return paths first would cancel
+            most of their volatility and drawdown.
+        broker_returns: Strategy returns come from broker values, which record
+            each price move one step later (see align_benchmark_to_broker_returns).
 
     Returns a bench_out dict compatible with save_benchmark_table_artifact
     and with _print_benchmark_table in the evaluate command.
     """
-    from trading_rl.evaluation.metrics import build_metric_report
+
+    def _entry(returns: np.ndarray, positions: np.ndarray | None) -> dict[str, Any]:
+        n = min(len(strategy_simple_returns), len(returns))
+        own = build_metric_report(
+            strategy_simple_returns=returns[:n],
+            benchmark_simple_returns=returns[:n],
+            actions=None if positions is None else positions[:n],
+            periods_per_year=periods_per_year,
+            risk_free_rate_annual=0.0,
+        )
+        paired = (
+            align_benchmark_to_broker_returns(returns) if broker_returns else returns
+        )
+        relative = build_metric_report(
+            strategy_simple_returns=strategy_simple_returns[:n],
+            benchmark_simple_returns=paired[:n],
+            actions=None,
+            periods_per_year=periods_per_year,
+            risk_free_rate_annual=0.0,
+        )
+        return {
+            "benchmark_metrics": own.to_dict(),
+            "relative_metrics": {k: getattr(relative, k) for k in _REL_KEYS},
+        }
 
     bench_out: dict[str, Any] = {}
     for spec in benchmarks:
-        bench_returns = spec.compute_returns(max_steps)
-        n = min(len(strategy_simple_returns), len(bench_returns))
-        bench_own = build_metric_report(
-            strategy_simple_returns=bench_returns[:n],
-            benchmark_simple_returns=bench_returns[:n],
-            actions=None,
-            periods_per_year=periods_per_year,
-            risk_free_rate_annual=0.0,
-        )
-        bench_rel = build_metric_report(
-            strategy_simple_returns=strategy_simple_returns[:n],
-            benchmark_simple_returns=bench_returns[:n],
-            actions=None,
-            periods_per_year=periods_per_year,
-            risk_free_rate_annual=0.0,
-        )
-        bench_out[spec.name] = {
-            "benchmark_metrics": bench_own.to_dict(),
-            "relative_metrics": {
-                k: getattr(bench_rel, k)
-                for k in ("alpha", "beta", "information_ratio", "tracking_error")
-            },
+        returns = spec.compute_returns(max_steps)
+        bench_out[spec.name] = _entry(returns, spec.positions_for(returns))
+
+    if random_trials:
+        entries = [_entry(np.asarray(trial), None) for trial in random_trials]
+        bench_out[BenchmarkName.RANDOM_ACTIONS] = {
+            section: {
+                key: _finite_mean([entry[section][key] for entry in entries])
+                for key in entries[0][section]
+            }
+            for section in ("benchmark_metrics", "relative_metrics")
         }
     return bench_out
+
+
+def _finite_mean(values: list[float]) -> float:
+    finite = [v for v in values if v is not None and math.isfinite(v)]
+    return sum(finite) / len(finite) if finite else float("nan")
 
 
 def save_benchmark_table_artifact(

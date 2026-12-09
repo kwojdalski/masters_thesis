@@ -246,3 +246,31 @@ def test_benchmark_summary_keeps_ratio_metrics_on_the_aggregated_bars():
     assert summary["total_return"] == pytest.approx(
         float(np.prod(1.0 + r) - 1.0), rel=1e-6
     )
+
+
+def test_omega_threshold_is_per_step_not_per_bar() -> None:
+    """The risk-free threshold must match the raw steps omega is measured on (#895)."""
+    rng = np.random.default_rng(0)
+    r = rng.normal(1e-8, 1e-6, size=200_000)
+    rf_annual = 0.05
+    rep = build_metric_report(
+        r, None, None, periods_per_year=_HFT_PPY, risk_free_rate_annual=rf_annual
+    )
+
+    rf_step = rf_annual / _HFT_PPY
+    expected = np.maximum(r - rf_step, 0.0).sum() / np.maximum(rf_step - r, 0.0).sum()
+    assert rep.n_bars < rep.n_periods  # the two frequencies really differ here
+    assert rep.omega_ratio == pytest.approx(expected)
+
+
+def test_drawdown_lengths_are_described_in_the_unit_they_are_counted_in() -> None:
+    """They count raw steps, so they can exceed the number of bars (#894)."""
+    from trading_rl.evaluation.metric_meta import METRIC_META_BY_KEY
+
+    r = np.full(200_000, 1e-9)
+    r[1_000] = -1e-3  # one early loss the drift never earns back in the window
+    rep = build_metric_report(r, None, None, periods_per_year=_HFT_PPY)
+
+    assert rep.max_drawdown_duration > rep.n_bars
+    for key in ("max_drawdown_duration", "recovery_time_from_max_drawdown"):
+        assert "raw steps" in METRIC_META_BY_KEY[key].description.lower()

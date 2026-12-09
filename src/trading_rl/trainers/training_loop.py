@@ -2,33 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
-import signal
 import time
 from collections.abc import Callable
 from typing import Any
 
 from logger import get_logger, is_level_enabled, log_banner
 from trading_rl.profiler import get_profiler
+from trading_rl.signals import sigint_as_keyboard_interrupt
 
 logger = get_logger(__name__)
-
-
-@contextlib.contextmanager
-def _signal_guard():
-    """Install a clean SIGINT handler and restore the original on exit."""
-    original = signal.getsignal(signal.SIGINT)
-
-    def _handler(sig, frame):
-        logger.info("sigint received raising KeyboardInterrupt")
-        signal.signal(signal.SIGINT, original)
-        raise KeyboardInterrupt()
-
-    signal.signal(signal.SIGINT, _handler)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, original)
 
 
 class TrainingLoop:
@@ -71,7 +53,7 @@ class TrainingLoop:
             )
 
         _profiler = get_profiler()
-        with _signal_guard():
+        with sigint_as_keyboard_interrupt():
             try:
                 for i, data in enumerate(trainer.collector):
                     if on_batch_start is not None:
@@ -127,7 +109,7 @@ class TrainingLoop:
 
                     with _profiler.stage("checkpoint", 2):
                         trainer.checkpoint_manager.maybe_save(
-                            trainer.total_count, trainer._snapshot
+                            trainer.total_count, trainer.save_checkpoint
                         )
 
                     with _profiler.stage("periodic_hooks", 2):
@@ -176,7 +158,7 @@ class TrainingLoop:
             except KeyboardInterrupt:
                 logger.warning("training interrupted by user saving checkpoint")
                 checkpoint_path = trainer.checkpoint_manager.save_interrupt(
-                    trainer.total_count, trainer._snapshot
+                    trainer.total_count, trainer.save_checkpoint
                 )
                 if checkpoint_path:
                     logger.info("interrupt checkpoint saved path={}", checkpoint_path)

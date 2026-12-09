@@ -11,6 +11,7 @@ env:
   trading_fees: 0.0
   borrow_interest_rate: 0.0
   backend: gym_trading_env.continuous
+  continuous_action_thresholds: [0.0]
   reward_type: log_return
   reward_eta: 0.01
 network:

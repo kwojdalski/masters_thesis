@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pandas as pd
 import typer
 from rich.panel import Panel
@@ -13,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from logger import get_logger
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import write_asset_meta
 
 from .base_command import BaseCommand
@@ -158,7 +161,7 @@ class PeekCommand(BaseCommand):
 
         # ── 2. Checkpoints ─────────────────────────────────────────────
         checkpoint_info: dict | None = None
-        log_dir = Path("logs") / experiment_name
+        log_dir = EXPERIMENT_OUTPUT_DIR / experiment_name
         if log_dir.exists():
             _step_re = re.compile(r"_checkpoint_step_(\d+)\.pt$")
             best_step, best_path, best_mtime = -1, None, 0.0
@@ -317,8 +320,29 @@ class PeekCommand(BaseCommand):
             return None
         return str(first), str(last)
 
-    def _streamed_row_counts(self, config) -> dict[str, int]:
-        """Rows each split actually feeds the agent, for streaming scenarios.
+    @staticmethod
+    def _gap_stats(
+        indices_ns: list[np.ndarray],
+    ) -> tuple[float | None, float | None]:
+        """Mean and median positive gap, in seconds, pooled over several series.
+
+        Gaps are taken within each series, never across two of them: the agent
+        steps through one symbol-day at a time, so interleaving symbols or
+        counting the overnight break would describe a stream nobody trades.
+        """
+        gaps = [np.diff(ns) for ns in indices_ns if len(ns) > 1]
+        pooled = np.concatenate(gaps) if gaps else np.array([], dtype=np.int64)
+        positive = pooled[pooled > 0] / 1e9
+        if positive.size == 0:
+            return None, None
+        return float(np.mean(positive)), float(np.median(positive))
+
+    def _streamed_split_stats(self, config) -> dict[str, Any]:
+        """Rows, span and event gaps of the data each split feeds the agent.
+
+        Everything a split row reports has to come from here together. Taking
+        the gaps from the staging frame while the row count came from the
+        streamed files put one symbol's timing beside six symbols' rows (#893).
 
         `dataset.train_df` is a staging frame used to build the env (schema,
         feature columns); when the env is a StreamingTradingEnv it reads
@@ -334,27 +358,30 @@ class PeekCommand(BaseCommand):
         Returns {} when the scenario is not streaming, leaving the DataFrame
         lengths as the source of truth.
         """
-        from trading_rl.data_loading import load_memmap_paths
+        from trading_rl.data_loading import load_memmap_paths, memmap_limits
 
         data_cfg = getattr(config, "data", None)
         memmap_dir = getattr(data_cfg, "memmap_dir", None)
         if not memmap_dir or not Path(memmap_dir).exists():
             return {}
 
-        counts: dict[str, int] = {}
+        counts: dict[str, Any] = {}
         try:
-            paths = load_memmap_paths(memmap_dir)
+            paths = load_memmap_paths(memmap_dir, *memmap_limits(data_cfg))
         except Exception as exc:  # diagnostic tool: never fatal
             self.console.print(f"[yellow]memmap row counts unavailable: {exc}[/yellow]")
             return {}
         if paths:
             counts["train"] = sum(int(p.n_rows) for p in paths)
+            counts["train_gaps"] = self._gap_stats(
+                [np.load(p.index_path, mmap_mode="r") for p in paths]
+            )
             # The staging frame holds one day's opening minutes, so its index
             # would report a seven-minute training range. Take the span from the
             # configured raw files instead: the memmaps are built from them.
             span = self._raw_span(getattr(data_cfg, "data_paths", None))
             if span:
-                counts["train_first"], counts["train_last"] = span  # type: ignore[assignment]
+                counts["train_first"], counts["train_last"] = span
 
         prepared = getattr(data_cfg, "prepared_data_dir", None)
         if prepared and Path(prepared).exists():
@@ -368,24 +395,31 @@ class PeekCommand(BaseCommand):
                     if p.name != f"{split}_prepared.parquet"
                 ]
                 if per_symbol:
-                    counts[split] = sum(
-                        len(_pd.read_parquet(p, columns=[])) for p in per_symbol
+                    indices = [
+                        _pd.read_parquet(p, columns=[]).index for p in per_symbol
+                    ]
+                    counts[split] = sum(len(idx) for idx in indices)
+                    timed = [
+                        idx
+                        for idx in indices
+                        if isinstance(idx, _pd.DatetimeIndex) and len(idx)
+                    ]
+                    # Set even when empty: a blank cell beats another dataset's.
+                    counts[f"{split}_gaps"] = self._gap_stats(
+                        [idx.as_unit("ns").asi8 for idx in timed]
                     )
+                    if timed:
+                        counts[f"{split}_first"] = min(idx.min() for idx in timed)
+                        counts[f"{split}_last"] = max(idx.max() for idx in timed)
         return counts
 
     def _print_splits(self, dataset, config=None) -> pd.DataFrame:
-        import numpy as np
+        streamed = self._streamed_split_stats(config) if config is not None else {}
 
-        streamed = self._streamed_row_counts(config) if config is not None else {}
-
-        def _delta_stats(df: pd.DataFrame) -> tuple[float | None, float | None]:
-            if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 2:
+        def _frame_gaps(df: pd.DataFrame) -> tuple[float | None, float | None]:
+            if not isinstance(df.index, pd.DatetimeIndex):
                 return None, None
-            deltas = df.index.to_series().diff().dropna().dt.total_seconds().to_numpy()
-            positive = deltas[deltas > 0]
-            if positive.size == 0:
-                return None, None
-            return float(np.mean(positive)), float(np.median(positive))
+            return self._gap_stats([df.index.as_unit("ns").asi8])
 
         rows = []
         tbl = Table(title="Splits", show_header=True, header_style="bold")
@@ -403,7 +437,7 @@ class PeekCommand(BaseCommand):
         ]:
             first = str(df.index[0]) if len(df) else ""
             last = str(df.index[-1]) if len(df) else ""
-            mean_s, median_s = _delta_stats(df)
+            mean_s, median_s = streamed.get(f"{name}_gaps") or _frame_gaps(df)
 
             def _fmt(s: float | None) -> str:
                 if s is None:
@@ -533,13 +567,11 @@ class PeekCommand(BaseCommand):
     ) -> pd.DataFrame | None:
         import numpy as np
 
-        from trading_rl.data_utils import load_trading_data
-
         price_col = getattr(config.env, "price_column", "close")
 
-        raw_df = load_trading_data(config.data.data_path).dropna()
-        train_size = len(dataset.train_df) + effective_skip
-        raw_train = raw_df.iloc[:train_size].iloc[effective_skip:]
+        # Prices come from the prepared frame the features are in. Matching the
+        # raw file by position is off by every row filtering or warmup removed.
+        raw_train = dataset.train_df.iloc[effective_skip:]
 
         if price_col not in raw_train.columns:
             if {"ask_px_00", "bid_px_00"}.issubset(raw_train.columns):
@@ -619,16 +651,14 @@ class PeekCommand(BaseCommand):
         import numpy as np
         from scipy.stats import spearmanr
 
-        from trading_rl.data_utils import load_trading_data
-
         price_col = getattr(config.env, "price_column", "close")
         feat_cols = list(
             getattr(config.env, "feature_columns", None) or dataset.feature_columns
         )
 
-        raw_df = load_trading_data(config.data.data_path).dropna()
-        train_size = len(dataset.train_df) + effective_skip
-        raw_train = raw_df.iloc[:train_size].iloc[effective_skip:]
+        # Prices come from the prepared frame the features are in. Matching the
+        # raw file by position is off by every row filtering or warmup removed.
+        raw_train = dataset.train_df.iloc[effective_skip:]
 
         if price_col not in raw_train.columns:
             if {"ask_px_00", "bid_px_00"}.issubset(raw_train.columns):

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import mlflow
+
 from logger import get_logger as _get_logger
 from trading_rl.config_guardrails import run_guardrail_check
 from trading_rl.evaluation.asset_meta import write_asset_meta
@@ -33,6 +35,7 @@ from trading_rl.pipeline.training import (
     setup_mlflow_experiment,
 )
 from trading_rl.profiler import init_profiler
+from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 _logger = _get_logger(__name__)
 
@@ -110,6 +113,9 @@ def save_training_results_json(
             encoding="utf-8",
         )
         write_asset_meta(out_path, generator="pipeline/experiment_runner.py")
+        record_evaluated_checkpoint(
+            out_path.parent, None, final_metrics.get("total_env_steps")
+        )
         _logger.info("results.json written path={}", out_path)
         return out_path
     except Exception:
@@ -267,6 +273,16 @@ def _configure_periodic_hooks(
         )
 
 
+def _tag_interrupted(interrupted: bool) -> None:
+    """Record on the MLflow run whether it was cut short.
+
+    Such a run still ends as FINISHED, and a resumed one continues the same run,
+    so the tag is reset when training starts.
+    """
+    if mlflow.active_run() is not None:
+        mlflow.set_tag("interrupted", str(interrupted).lower())
+
+
 def _run_training_phase(
     *,
     runtime: ExperimentRuntime,
@@ -276,12 +292,18 @@ def _run_training_phase(
     trainer = runtime.training_bundle.trainer
     mlflow_callback = runtime.training_bundle.mlflow_callback
 
+    trainer.feature_pipeline_state = getattr(
+        runtime.prepared_dataset, "feature_pipeline_state", None
+    )
+
     logger.info("start training")
+    _tag_interrupted(False)
     interrupted = False
     try:
         logs = trainer.train(callback=mlflow_callback)
     except KeyboardInterrupt:
         interrupted = True
+        _tag_interrupted(True)
         logger.warning(
             "Training interrupted by user (Ctrl-C). "
             "Running final evaluation on current model state..."
@@ -423,7 +445,9 @@ def execute_single_experiment(
                 final_metrics=final_metrics,
                 mlflow_callback=runtime.training_bundle.mlflow_callback,
             )
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as interrupt:
+        _tag_interrupted(True)
+        split_results = getattr(interrupt, "split_results", split_results)
         logger.warning(
             "Post-training phase interrupted by user (Ctrl-C). "
             "Saving partial results and exiting cleanly..."

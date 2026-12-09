@@ -1,9 +1,11 @@
 """Feature pipeline for orchestrating feature creation and normalization."""
 
+import numpy as np
 import pandas as pd
+from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
-from trading_rl.features.base import Feature, FeatureConfig
+from trading_rl.features.base import Feature, FeatureConfig, RollingWindowScaler
 from trading_rl.features.registry import FeatureRegistry
 
 logger = get_logger(__name__)
@@ -275,10 +277,20 @@ class FeaturePipeline:
         restored = 0
         for feature in self.features:
             name = feature.get_output_name()
-            feature_state = state.get(name)
-            if feature_state is None:
-                continue
             scaler = getattr(feature, "scaler", None)
+            if isinstance(scaler, RollingWindowScaler):
+                scaler.fit(np.array([]))  # has no statistics to restore
+                continue
+            feature_state = state.get(name)
+            if not feature_state:
+                continue
+            if isinstance(scaler, StandardScaler):
+                scaler.mean_ = np.array([feature_state["mean"]])
+                scaler.scale_ = np.array([feature_state["scale"]])
+                scaler.var_ = scaler.scale_**2
+                scaler.n_features_in_ = 1
+                restored += 1
+                continue
             if scaler is not None and hasattr(scaler, "load_state_dict"):
                 scaler.load_state_dict(feature_state)
                 restored += 1

@@ -356,23 +356,28 @@ def build_rollout_plot_data(
 
     df_ma = None
     if is_portfolio and show_allocation_ma:
+        # Average over every step and thin afterwards. Averaging the thinned
+        # series made the window count plotted points: with stride 19 the line
+        # labelled "500 steps" covered 9,500.
         ma_rows = []
-        for run_name, grp in df_actions.groupby("Run", sort=False):
-            ma_vals = (
-                grp["Actions"]
+        for i, actions in enumerate(all_actions):
+            ma = (
+                pd.Series(actions.detach().cpu().numpy())
                 .rolling(window=allocation_ma_window, min_periods=1)
                 .mean()
+                .iloc[::stride]
             )
             ma_rows.append(
                 pd.DataFrame(
                     {
-                        "Steps": grp["Steps"].values,
-                        "MA": ma_vals.values,
-                        "Run": run_name,
+                        "Steps": ma.index.to_numpy(),
+                        "MA": ma.to_numpy(),
+                        "Run": "Deterministic" if i == 0 else "Random",
                     }
                 )
             )
         df_ma = pd.concat(ma_rows, ignore_index=True)
+        df_ma["Run"] = _as_ordered_run_categorical(df_ma["Run"])
 
     return {
         "rewards": df_rewards,

@@ -23,15 +23,22 @@ class SplitEntry(NamedTuple):
 
     ``kind`` is "pooled", "per_symbol", or "" when nothing was found.
     ``symbols`` lists the instruments averaged for a per-symbol entry.
+    ``n_seeds`` counts the runs averaged by :func:`load_run_entry`.
     """
 
     entry: dict[str, Any]
     kind: str
     symbols: list[str]
+    n_seeds: int = 1
 
     @property
     def label(self) -> str:
         """Short provenance label for a table cell."""
+        seeds = f", {self.n_seeds} seeds" if self.n_seeds > 1 else ""
+        return self._basis_label + seeds
+
+    @property
+    def _basis_label(self) -> str:
         if self.kind == "pooled":
             return "pooled"
         if self.kind == "per_symbol":
@@ -113,6 +120,39 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
         return SplitEntry(per_symbol[0][1], "per_symbol", symbols)
     averaged = _mean_numeric([entry for _, entry in per_symbol])
     return SplitEntry(averaged or {}, "per_symbol", symbols)
+
+
+def seed_result_files(log_dir: Path) -> list[Path]:
+    """Results files of the latest evaluation of a scenario.
+
+    Multi-trial training writes one ``seed_<N>`` directory per seed beside a
+    single run's results.json, and plain ``cli.py train`` prefixes the directory
+    with the scenario group. Whichever set was written last is returned whole.
+    """
+    groups = [
+        files
+        for directory in (log_dir, log_dir.with_name(f"pooled_{log_dir.name}"))
+        for files in (
+            sorted(directory.glob("seed_*/results.json")),
+            sorted(directory.glob("results.json")),
+        )
+        if files
+    ]
+    if not groups:
+        return []
+    return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
+
+
+def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
+    """Resolve a split of a run directory, averaging over seeds when present."""
+    entries = [load_split_entry(path, split) for path in seed_result_files(log_dir)]
+    entries = [entry for entry in entries if entry.entry]
+    if not entries:
+        return SplitEntry({}, "", [])
+    if len(entries) == 1:
+        return entries[0]
+    averaged = _mean_numeric([entry.entry for entry in entries])
+    return entries[0]._replace(entry=averaged, n_seeds=len(entries))
 
 
 def basis_warning(entries: list[SplitEntry]) -> str:

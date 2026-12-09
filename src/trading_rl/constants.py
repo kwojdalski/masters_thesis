@@ -248,6 +248,10 @@ class ExecutionPrice(StrEnum):
     BID_ASK = "bid_ask"
 
 
+# Share of the action bound above which a position counts as "at the limit".
+EXTREME_ACTION_FRACTION = 0.9
+
+
 class MBOAction(StrEnum):
     """Order book action codes used in Databento MBO records."""
 

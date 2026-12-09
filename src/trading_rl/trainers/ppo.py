@@ -2,9 +2,9 @@
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import torch
-import torch.nn.functional as F
 from plotnine import (
     aes,
     geom_area,
@@ -23,7 +23,7 @@ from torchrl.objectives import ClipPPOLoss
 
 from logger import get_logger, is_level_enabled
 from trading_rl.config import EvaluationConfig, TrainingConfig
-from trading_rl.constants import LossFunction, TradePosition
+from trading_rl.constants import LossFunction
 from trading_rl.evaluation.thesis_theme import FIGURE_HEIGHT, FIGURE_WIDTH, thesis_theme
 from trading_rl.models import (
     create_continuous_ppo_actor,
@@ -35,80 +35,18 @@ from trading_rl.trainers.base import BaseTrainer, EvaluationOutput, _log_network
 logger = get_logger(__name__)
 
 
-def _run_viz_rollout(
-    env, actor, max_steps: int, max_episode_length: int, process_step
-) -> None:
-    """Shared environment loop for action-distribution visualizations.
+# Steps shown in the action-distribution plots; more is unreadable and slow.
+_MAX_VIZ_STEPS = 1_000
 
-    Drives ``env`` for ``max_steps`` steps.  At each step ``process_step(step,
-    actor_output)`` is called — it should record whatever per-step data it needs
-    and return the action tensor (batch-dim included, ready for env.step) or
-    ``None`` to skip the step.
+
+def _viz_rollout(env, actor, max_steps: int) -> TensorDict:
+    """Collect one episode for the action-distribution plots.
+
+    A plain rollout executes the actor's own actions and keeps its distribution
+    parameters, so the plots show the policy as it acts.
     """
-    obs = env.reset()
-    current_episode_steps = 0
-
-    for step in range(max_steps):
-        if current_episode_steps >= max_episode_length:
-            obs = env.reset()
-            current_episode_steps = 0
-
-        current_obs = (
-            obs["observation"]
-            if (hasattr(obs, "get") and "observation" in obs)
-            else obs
-        )
-        if isinstance(obs, TensorDict):
-            actor_input = obs.clone()
-        else:
-            batch_size = (
-                [current_obs.shape[0]]
-                if hasattr(current_obs, "shape")
-                and len(getattr(current_obs, "shape", [])) > 0
-                else [1]
-            )
-            actor_input = TensorDict(
-                {"observation": torch.as_tensor(current_obs)},
-                batch_size=batch_size,
-            )
-
-        actor_output = actor(actor_input)
-        action_tensor = process_step(step, actor_output)
-        if action_tensor is None:
-            continue
-
-        expected_batch = (
-            obs.batch_size[0] if (hasattr(obs, "batch_size") and obs.batch_size) else 1
-        )
-        action_tensor = torch.as_tensor(action_tensor)
-        if action_tensor.dim() == 0:
-            action_tensor = action_tensor.unsqueeze(0)
-        if action_tensor.shape[0] != expected_batch:
-            action_tensor = (
-                action_tensor.expand(expected_batch, *action_tensor.shape[1:])
-                if action_tensor.dim() > 1
-                else action_tensor.expand(expected_batch)
-            )
-
-        if not (hasattr(obs, "clone") and hasattr(obs, "set")):
-            raise RuntimeError("Environment observation is not a TensorDict")
-        action_td = obs.clone()
-        action_td.set("action", action_tensor)
-        step_result = env.step(action_td)
-
-        obs = (
-            step_result.get("next").clone()
-            if "next" in step_result.keys()
-            else step_result.clone()
-        )
-        current_episode_steps += 1
-
-        done_tensor = (
-            obs.get("done", torch.tensor([False])) if hasattr(obs, "get") else None
-        )
-        if done_tensor is not None and torch.as_tensor(done_tensor).any():
-            obs = env.reset()
-            current_episode_steps = 0
+    with torch.no_grad():
+        return env.rollout(min(max_steps, _MAX_VIZ_STEPS), actor)
 
 
 class PPOTrainer(BaseTrainer):
@@ -154,7 +92,11 @@ class PPOTrainer(BaseTrainer):
             actor_network=actor,
             critic_network=value_net,
             clip_epsilon=config.ppo.clip_epsilon,
-            entropy_bonus=config.ppo.entropy_bonus,
+            # entropy_bonus is an on/off flag in TorchRL; the weight is entropy_coeff.
+            # Passing the weight as the flag left it at the default 0.01. Always on:
+            # the update reads loss_entropy, which is zero for a zero weight.
+            entropy_bonus=True,
+            entropy_coeff=config.ppo.entropy_bonus,
             critic_coeff=config.ppo.vf_coef,
             loss_critic_type=getattr(config, "loss_function", LossFunction.L2),
             normalize_advantage=True,
@@ -474,81 +416,26 @@ class PPOTrainer(BaseTrainer):
     @staticmethod
     def _build_action_probabilities_plot(env, actor, max_steps, df=None, config=None):
         """Create a plot showing action probability distributions over time steps for PPO."""
-        action_names = {i: pos.name.capitalize() for i, pos in enumerate(TradePosition)}
-        n_actions = len(action_names)
-        action_probs_data: list[dict] = []
-
-        def _process_step(step: int, actor_output) -> torch.Tensor:
-            probs = None
-            if isinstance(actor_output, TensorDict):
-                if "probs" in actor_output.keys():
-                    probs = actor_output.get("probs")
-                elif "logits" in actor_output.keys():
-                    probs = torch.softmax(actor_output.get("logits"), dim=-1)
-            if probs is None and hasattr(actor_output, "logits"):
-                probs = torch.softmax(actor_output.logits, dim=-1)
-            elif (
-                probs is None
-                and isinstance(actor_output, tuple)
-                and len(actor_output) >= 1
-            ):
-                probs = actor_output[0]
-            elif probs is None and hasattr(actor_output, "loc"):
-                v = float(torch.clamp(actor_output.loc, -1, 1).item())
-                probs = torch.tensor(
-                    [0.7, 0.2, 0.1]
-                    if v < -0.33
-                    else ([0.1, 0.2, 0.7] if v > 0.33 else [0.2, 0.6, 0.2])
-                )
-            if probs is None:
-                probs = torch.tensor([0.33, 0.34, 0.33])
-
-            probs = torch.as_tensor(probs).squeeze()
-            if probs.dim() == 0 or len(probs) != n_actions:
-                probs = torch.tensor([0.33, 0.34, 0.33])
-            probs = probs / probs.sum()
-
-            for action_idx, action_name in action_names.items():
-                action_probs_data.append(
-                    {
-                        "Step": step,
-                        "Action": action_name,
-                        "Probability": float(probs[action_idx]),
-                    }
-                )
-
-            if isinstance(actor_output, TensorDict) and "action" in actor_output.keys():
-                action = actor_output.get("action")
-            elif hasattr(actor_output, "sample"):
-                action = actor_output.sample()
-            elif isinstance(actor_output, tuple) and len(actor_output) >= 2:
-                action = actor_output[1]
-            else:
-                action = F.one_hot(
-                    torch.tensor(int(torch.multinomial(probs, 1).item())),
-                    num_classes=n_actions,
-                ).to(torch.float32)
-
-            action_t = torch.as_tensor(action)
-            if action_t.dim() == 0 or (
-                action_t.dim() == 1 and action_t.shape[0] != n_actions
-            ):
-                action_t = F.one_hot(action_t.long(), num_classes=n_actions).to(
-                    torch.float32
-                )
-            if action_t.dim() == 1 and action_t.shape[0] == n_actions:
-                action_t = action_t.unsqueeze(0)
-            if action_t.shape[-1] == n_actions:
-                action_t = action_t.argmax(dim=-1)
-            return action_t.to(torch.long)
-
-        with torch.no_grad():
-            _run_viz_rollout(env, actor, max_steps, 20, _process_step)
-
-        df_probs = pd.DataFrame(action_probs_data)
-        action_order = [pos.name.capitalize() for pos in TradePosition]
-        df_probs["Action"] = pd.Categorical(
-            df_probs["Action"], categories=action_order, ordered=True
+        rollout = _viz_rollout(env, actor, max_steps)
+        probs = (
+            rollout["probs"]
+            if "probs" in rollout.keys()
+            else torch.softmax(rollout["logits"], dim=-1)
+        )
+        probs = probs.reshape(-1, probs.shape[-1]).cpu().numpy()
+        n_steps, n_actions = probs.shape
+        # Two actions are short/long (gym_anytrading), three are short/hold/long.
+        names = {2: ["Short", "Long"], 3: ["Short", "Hold", "Long"]}.get(
+            n_actions, [f"Action {i}" for i in range(n_actions)]
+        )
+        df_probs = pd.DataFrame(
+            {
+                "Step": np.repeat(np.arange(n_steps), n_actions),
+                "Action": pd.Categorical(
+                    names * n_steps, categories=names, ordered=True
+                ),
+                "Probability": probs.reshape(-1),
+            }
         )
 
         plot = (
@@ -596,36 +483,17 @@ class PPOTrainerContinuous(PPOTrainer):
     @staticmethod
     def _build_action_probabilities_plot(env, actor, max_steps, df=None, config=None):
         """Create a plot showing continuous action distributions over time steps."""
-        continuous_data: list[dict] = []
-
-        def _process_step(step: int, actor_output) -> torch.Tensor | None:
-            if not hasattr(actor_output, "loc"):
-                return None
-            mean = actor_output.loc.squeeze()
-            scale = getattr(actor_output, "scale", torch.zeros_like(mean)).squeeze()
-            if mean.ndim > 0:
-                mean, scale = mean[0], scale[0]
-            mean_val, std_val = float(mean.item()), float(scale.item())
-            continuous_data.append(
-                {
-                    "Step": step,
-                    "Mean": mean_val,
-                    "Upper": mean_val + std_val,
-                    "Lower": mean_val - std_val,
-                }
-            )
-            return (
-                actor_output.sample()
-                if hasattr(actor_output, "sample")
-                else actor_output.loc
-            )
-
-        with torch.no_grad():
-            _run_viz_rollout(env, actor, max_steps, 20, _process_step)
-
-        df_cont = pd.DataFrame(continuous_data)
-        if df_cont.empty:
-            return None
+        rollout = _viz_rollout(env, actor, max_steps)
+        mean = rollout["loc"].reshape(len(rollout), -1)[:, 0].cpu().numpy()
+        std = rollout["scale"].reshape(len(rollout), -1)[:, 0].cpu().numpy()
+        df_cont = pd.DataFrame(
+            {
+                "Step": np.arange(len(mean)),
+                "Mean": mean,
+                "Upper": mean + std,
+                "Lower": mean - std,
+            }
+        )
 
         plot = (
             ggplot(df_cont, aes(x="Step"))

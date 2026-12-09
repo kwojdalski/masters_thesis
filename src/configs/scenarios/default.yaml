@@ -13,8 +13,8 @@ env:
   positions: [-1, 0, 1]  # Short, hold, long
   trading_fees: 0.0
   borrow_interest_rate: 0.0
-  # backend: "gym_trading_env.discrete"
-  backend: "gym_anytrading.forex"
+  backend: "tradingenv"  # DDPG needs a continuous-action backend
+  price_column: "close"
 
   # Reward function configuration
   reward_type: "log_return"  # Options: "log_return", "differential_sharpe"

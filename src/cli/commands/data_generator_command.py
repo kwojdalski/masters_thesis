@@ -88,6 +88,18 @@ class DataGeneratorCommand(BaseCommand):
                 sine_wave.enabled, upward_drift.enabled, defaults.pattern_type
             )
 
+            # A path in --output-file names the directory as well.
+            if params.output_file and Path(params.output_file).parent != Path():
+                target = Path(params.output_file)
+                params.output_dir = params.output_dir or str(target.parent)
+                params.output_file = target.name
+            # Only a generator config names its own output. The data_path of any
+            # other scenario may be real data and must not be overwritten.
+            if defaults.pattern_type:
+                params.output_dir, params.output_file = self._resolve_output_targets(
+                    params.output_dir, params.output_file, defaults.data
+                )
+
             # Initialize generator
             generator = self._create_generator(params, defaults)
 
@@ -103,6 +115,10 @@ class DataGeneratorCommand(BaseCommand):
             elif upward_drift.enabled:
                 self._generate_upward_drift(
                     generator, upward_drift, defaults, params.output_file
+                )
+            elif defaults.pattern_type and defaults.path:
+                generator.generate_from_config(
+                    str(defaults.path), output_file=params.output_file
                 )
             elif params.copy:
                 self._copy_data(generator, params)
@@ -139,9 +155,6 @@ class DataGeneratorCommand(BaseCommand):
         """Find the configuration file associated with a scenario string."""
         candidate_path = Path(scenario)
 
-        if candidate_path.is_dir():
-            candidate_path = candidate_path / "config.yaml"
-
         search_paths = [
             candidate_path,
             Path("src/configs/scenarios") / scenario,
@@ -149,7 +162,9 @@ class DataGeneratorCommand(BaseCommand):
         ]
 
         for path in search_paths:
-            if path.exists():
+            if path.is_dir():
+                path = path / "train.yaml"
+            if path.is_file():
                 return path.resolve()
 
         raise typer.BadParameter(
@@ -248,6 +263,7 @@ class DataGeneratorCommand(BaseCommand):
             trend_slope=float(sine_params["trend_slope"]),
             volatility=float(sine_params["volatility"]),
             start_date=str(sine_params["start_date"]),
+            freq=str(sine_params["freq"]),
             seed=sine_params["seed"],
         )
         self.logger.info("generate sine wave pattern rows={}", len(df))
@@ -280,6 +296,7 @@ class DataGeneratorCommand(BaseCommand):
             "start_date": self._coalesce(
                 pattern_defaults.get("start_date"), "2024-01-01"
             ),
+            "freq": pattern_defaults.get("freq", "h"),
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
             "seed": pattern_defaults.get("seed"),

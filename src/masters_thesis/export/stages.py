@@ -11,7 +11,7 @@ Order groups:
   ``latest_finished/`` snapshot every results table reads.
 * **20 -- dataset artifacts.** Needs the prepared parquet data. Writes
   ``peek/*``: split sizes, the raw file inventory, feature statistics and
-  correlations, the tick break-even table, the observation sample.
+  correlations, the tick break-even table.
 * **30 -- figures.** Needs the MLflow store, because the rollout parquets
   live in the artifact directory. Writes downsampled copies under
   ``evaluation_plots*/`` so a CI render -- which has no ``mlruns/`` -- can
@@ -19,6 +19,10 @@ Order groups:
 * **90 -- derived from the snapshot.** Needs only what the stages above
   wrote, so this is the one group that runs anywhere, CI included. Currently
   the LaTeX value macros.
+
+``export_observation_sample_to_thesis.py`` has no stage: its input is one
+hand-picked file written by ``evaluate``, so it is run by hand when the worked
+example changes.
 
 Two scripts were deliberately not given stages. ``export_thesis_results.py``
 is superseded by ``export_eval_to_thesis.py`` and referenced by nothing, and
@@ -33,6 +37,10 @@ from __future__ import annotations
 from masters_thesis.export.registry import Requirement, Stage, ThesisExportRegistry
 
 _UV = ("uv", "run", "python")
+
+
+# The scenario whose data and results the thesis reports as its main experiment.
+_H1_SCENARIO = "pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr"
 
 
 def _script(name: str, *args: str) -> tuple[str, ...]:
@@ -69,7 +77,27 @@ ThesisExportRegistry.register(
     Stage(
         name="peek",
         description="Split sizes, timestamp ranges and the raw file inventory",
-        command=_script("export_peek_to_thesis.py"),
+        command=_script("export_peek_to_thesis.py", "--scenario", _H1_SCENARIO),
+        requires=frozenset({Requirement.PEEK_SCRATCH}),
+        order=15,
+    )
+)
+
+# The appendix reads the raw file inventory from the log-return twin of the H1
+# scenario, which is prepared from the same data.
+ThesisExportRegistry.register(
+    Stage(
+        name="peek-inventory",
+        description="Raw file inventory behind the appendix table",
+        command=_script(
+            "export_peek_to_thesis.py",
+            "--scenario",
+            _H1_SCENARIO.removesuffix("_dsr"),
+            # Not the feature tables: the scratch copies are older than the ones
+            # the feature stages compute.
+            "--files",
+            "raw_file_inventory.json",
+        ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
     )
@@ -107,16 +135,6 @@ ThesisExportRegistry.register(
 
 ThesisExportRegistry.register(
     Stage(
-        name="observation-sample",
-        description="Worked observation sample behind the transformed-features table",
-        command=_script("export_observation_sample_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
-        order=20,
-    )
-)
-
-ThesisExportRegistry.register(
-    Stage(
         name="algo-comparison-plots",
         description="Multi-algorithm rollout figures for the results chapter",
         command=_script("export_algo_comparison_plots.py"),
@@ -129,7 +147,7 @@ ThesisExportRegistry.register(
 # comparison is unavailable, so it is exported for the same H1 experiment the
 # results tables report. Unlike the other scripts this one has no default
 # experiment, hence the explicit argument.
-_H1_EXPERIMENT = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
+_H1_EXPERIMENT = _H1_SCENARIO.replace("/", "_")
 
 ThesisExportRegistry.register(
     Stage(

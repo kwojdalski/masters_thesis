@@ -7,7 +7,6 @@ data:
   feature_config: "src/configs/feature_sets/hft_lob_features_state_space.yaml"
 
 research:
-  horizon: 1
+  horizons: [1]
   top_k: 12
-  corr_threshold: 0.85
   output_dir: "output/experiments/aapl_hft_lob_state_space/feature_research"

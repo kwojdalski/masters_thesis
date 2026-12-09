@@ -36,6 +36,7 @@ import yaml
 
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.trainers.checkpointing import evaluated_steps
 
 logger = get_logger(__name__)
 
@@ -65,13 +66,14 @@ def _write_json(path: Path, payload: object) -> None:
     )
 
 
+# Distinguishes "nothing evaluated yet" from a failed export.
+EXIT_NO_RESULTS = 3
+
+
 def _load_results_json(path: Path) -> dict:
     """Load results.json, tolerating Python-style NaN/Infinity tokens."""
     raw = path.read_text(encoding="utf-8")
-    raw = re.sub(r"\bNaN\b", "null", raw)
-    raw = re.sub(r"\bInfinity\b", "null", raw)
-    raw = re.sub(r"\b-Infinity\b", "null", raw)
-    return json.loads(raw)
+    return json.loads(raw, parse_constant=lambda _token: None)
 
 
 # Split preference, most-preferred first.  Anything other than "test" is a
@@ -188,10 +190,7 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
     def _load_json(path: Path) -> dict | None:
         try:
             raw = path.read_text(encoding="utf-8")
-            raw = re.sub(r"\bNaN\b", "null", raw)
-            raw = re.sub(r"\bInfinity\b", "null", raw)
-            raw = re.sub(r"\b-Infinity\b", "null", raw)
-            return json.loads(raw)
+            return json.loads(raw, parse_constant=lambda _token: None)
         except Exception:
             return None
 
@@ -535,7 +534,7 @@ def main() -> int:
             args.scenario or args.output_dir,
             primary_dir,
         )
-        return 1
+        return EXIT_NO_RESULTS
 
     logger.info("reading results from {}", results_file)
 
@@ -643,7 +642,10 @@ def main() -> int:
     plot_search_dirs: list[Path] = [eval_dir]
     if args.plots_dir:
         plot_search_dirs.insert(0, args.plots_dir.resolve())
-    plot_search_dirs.append(repo_root / "eval_results")
+    # Per-symbol evaluation writes its plots one level down. The shared
+    # eval_results/ directory is not searched: it holds whichever scenario was
+    # evaluated last, and three snapshots got the same scenario's plots from it.
+    plot_search_dirs.extend(sorted((eval_dir / "per_symbol").glob("*/")))
 
     plots = _find_plots(plot_search_dirs)
     if plots:
@@ -654,6 +656,23 @@ def main() -> int:
             "uv run python src/cli.py evaluate -c {}",
             args.scenario or args.output_dir,
         )
+
+    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
+    if (
+        benchmark_table is not None
+        and benchmark_split != "test"
+        and not args.allow_split_fallback
+    ):
+        # H5 is evaluated for metrics only, so its directories hold just the
+        # train/val tables left by training. The metrics are still exportable.
+        logger.warning(
+            "benchmark tables in {} are {!r}-split; leaving them out because they "
+            "are not the out-of-sample comparison. Evaluate with --per-symbol and "
+            "benchmarks, or pass --allow-split-fallback, to include them.",
+            eval_dir,
+            benchmark_split,
+        )
+        benchmark_table = None
 
     # --------------------------------------------------------------------------
     # Write thesis snapshot
@@ -688,7 +707,10 @@ def main() -> int:
         # max_steps from the YAML is the requested budget; a launch-time
         # override leaves no trace there. Record what the run actually reached
         # so the snapshot cannot contradict the prose (#797).
-        trained_steps = _trained_steps_from_checkpoints(eval_dir)
+        # The directory may also hold a longer run than the evaluated one.
+        trained_steps = evaluated_steps(eval_dir)
+        if trained_steps is None:
+            trained_steps = _trained_steps_from_checkpoints(eval_dir)
         hyperparams["max_steps_configured"] = hyperparams.get("max_steps")
         hyperparams["trained_steps"] = trained_steps
         if trained_steps is not None:
@@ -707,18 +729,8 @@ def main() -> int:
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
 
-    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
     statistical_tests_file: str | None = None
     if benchmark_table is not None:
-        if benchmark_split != "test" and not args.allow_split_fallback:
-            logger.error(
-                "benchmark tables in {} are {!r}-split; refusing to publish them as "
-                "the out-of-sample comparison. Re-run evaluate with --per-symbol, "
-                "or pass --allow-split-fallback.",
-                eval_dir,
-                benchmark_split,
-            )
-            return 1
         if benchmark_split != source_split:
             logger.warning(
                 "benchmark table split {!r} does not match the metrics split {!r} — "

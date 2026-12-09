@@ -3,6 +3,7 @@
 from typing import Any
 
 import torch
+from tensordict.nn import set_composite_lp_aggregate
 from torch.optim import Adam
 from torchrl.data import Bounded
 from torchrl.objectives import SACLoss, SoftUpdate
@@ -124,6 +125,10 @@ class SACTrainer(BaseTrainer):
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
         """Factory for SAC actor and Q-value networks."""
+        # The actor fixes this flag when it is built and SACLoss requires it on.
+        # Setting it in the trainer constructor came too late, so SAC only
+        # started if a TD3 or DDPG trainer had been built in the same process.
+        set_composite_lp_aggregate(True).set()
         actor = create_sac_actor(
             n_obs,
             n_act,

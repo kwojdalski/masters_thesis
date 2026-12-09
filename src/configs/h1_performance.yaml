@@ -12,19 +12,19 @@
 
 agents:
   - label: "TD3"
-    log_dir: logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+    log_dir: output/experiments/td3_hft_lob_state_space_pooled_streaming_selected_dsr
     algorithm: TD3
     primary: true
   - label: "DDPG"
-    log_dir: logs/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr
+    log_dir: output/experiments/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr
     algorithm: DDPG
     primary: false
   - label: "PPO"
-    log_dir: logs/ppo_hft_lob_state_space_pooled_streaming_selected_dsr
+    log_dir: output/experiments/ppo_hft_lob_state_space_pooled_streaming_selected_dsr
     algorithm: PPO
     primary: false
   - label: "Random"
-    log_dir: logs/random_hft_lob_state_space_pooled_streaming_selected_dsr
+    log_dir: output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr
     algorithm: RANDOM
     primary: false
 
@@ -35,5 +35,5 @@ benchmarks:
     label: "TWAP"
   - name: vwap
     label: "VWAP"
-  - name: random
+  - name: random_actions
     label: "Random"

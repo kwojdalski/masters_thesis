@@ -31,7 +31,7 @@ flowchart LR
         direction TB
         S10["<b>10</b> eval<br/><i>needs mlflow</i>"]
         S15["<b>15</b> peek (copies scratch)<br/><i>needs peek-scratch</i>"]
-        S20["<b>20</b> feature-stats, feature-correlations,<br/>tick-breakeven, observation-sample<br/><i>needs prepared-data</i>"]
+        S20["<b>20</b> feature-stats, feature-correlations,<br/>tick-breakeven<br/><i>needs prepared-data</i>"]
         S30["<b>30</b> algo-comparison-plots,<br/>rollout-plots<br/><i>needs mlflow</i>"]
         S90["<b>90</b> value-macros<br/><i>needs snapshot - the only CI-runnable stage</i>"]
     end

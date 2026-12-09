@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 from gym_trading_env.downloader import download
+from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
 from trading_rl.data_loading import MemmapPaths
@@ -89,20 +90,44 @@ def load_feature_pipeline_state_from_checkpoint(
     return state if state else None
 
 
+_SYMBOL_STATES = "__by_symbol__"
+
+
+def with_symbol_states(
+    state: dict | None, by_symbol: dict[str, dict | None]
+) -> dict | None:
+    """Attach every symbol's scaler state to the representative symbol's.
+
+    Each symbol is normalised with its own statistics. Saving only one symbol's
+    meant that the others were evaluated with foreign ones.
+    """
+    if not state:
+        return state
+    return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
+
+
 def build_feature_pipeline_with_state(
-    feature_config: str | Path,
+    feature_config: Any,
     *,
     feature_pipeline_state: dict[str, dict[str, float]] | None = None,
     checkpoint_path: str | Path | None = None,
+    symbol: str | None = None,
 ) -> FeaturePipelineRestoreResult:
-    """Build a FeaturePipeline and restore training-time scaler state when available.
+    """Restore training-time scaler state into a FeaturePipeline when available.
+
+    ``feature_config`` is a pipeline or the path of a feature file. With
+    ``symbol``, that symbol's own statistics are used if they were saved.
 
     The checkpoint serialization detail lives here so evaluation callers do not
     each need to know how feature scaler state is stored on disk.
     """
     from trading_rl.features import FeaturePipeline
 
-    pipeline = FeaturePipeline.from_yaml(str(feature_config))
+    pipeline = (
+        feature_config
+        if isinstance(feature_config, FeaturePipeline)
+        else FeaturePipeline.from_yaml(str(feature_config))
+    )
 
     state_source = "provided"
     state = feature_pipeline_state
@@ -111,11 +136,12 @@ def build_feature_pipeline_with_state(
         state = load_feature_pipeline_state_from_checkpoint(checkpoint_path)
 
     if state:
+        state = state.get(_SYMBOL_STATES, {}).get(symbol) or state
         restore_pipeline_state(pipeline, state)
         return FeaturePipelineRestoreResult(
             pipeline=pipeline,
             restored=True,
-            state_size=len(state),
+            state_size=len(set(state) - {_SYMBOL_STATES}),
             source=state_source,
         )
 
@@ -142,6 +168,12 @@ def dump_pipeline_state(pipeline: Any) -> dict[str, dict] | None:
         scaler = getattr(feature, "scaler", None)
         if scaler is not None and hasattr(scaler, "state_dict"):
             state[name] = scaler.state_dict()
+        elif isinstance(scaler, StandardScaler):
+            state[name] = (
+                {"mean": float(scaler.mean_[0]), "scale": float(scaler.scale_[0])}
+                if hasattr(scaler, "mean_")
+                else {}
+            )
     return state if state else None
 
 

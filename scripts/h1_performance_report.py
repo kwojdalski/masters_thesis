@@ -24,7 +24,7 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from trading_rl.evaluation.results_io import SplitEntry, basis_warning, load_split_entry
+from trading_rl.evaluation.results_io import SplitEntry, basis_warning, load_run_entry
 
 _DEFAULT_CONFIG = Path("src/configs/h1_performance.yaml")
 
@@ -56,7 +56,7 @@ def load_results(log_dir: Path, split: str) -> SplitEntry:
     The whole entry is averaged, not just ``metrics``, so the ``benchmarks``
     sub-tree the agent is scored against is on the same basis as the agent row.
     """
-    return load_split_entry(log_dir / "results.json", split)
+    return load_run_entry(log_dir, split)
 
 
 def fmt(key: str, val: Any, fmt_str: str) -> str:

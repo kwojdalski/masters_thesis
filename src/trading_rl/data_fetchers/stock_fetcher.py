@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from trading_rl.constants import MBOAction
 from trading_rl.data_fetchers.base import BaseMarketDataFetcher
 
 
@@ -293,7 +295,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
     ) -> pd.DataFrame:
         required_cols = {"open", "high", "low", "close", "volume"}
         if required_cols.issubset(df.columns):
-            return self._ensure_datetime_index(df)
+            return self._resample_bars(self._ensure_datetime_index(df), timeframe)
 
         working = self._ensure_datetime_index(df)
         if not isinstance(working.index, pd.DatetimeIndex):
@@ -301,6 +303,13 @@ class StockDataFetcher(BaseMarketDataFetcher):
 
         if schema not in {"trades", "tbbo", "quotes", "mbp-1", "mbp-10"}:
             raise ValueError(f"Cannot aggregate unsupported Databento schema: {schema}")
+
+        if schema in {"mbp-1", "mbp-10"} and "action" in working.columns:
+            # Every book event has a price and size; only trades belong in a bar.
+            working = working[working["action"].astype(str) == MBOAction.TRADE]
+        if working.empty:
+            self.logger.warning("no trades to aggregate schema={}", schema)
+            return pd.DataFrame(columns=sorted(required_cols), index=working.index)
 
         working = self._add_price_column(working)
         frames = []
@@ -356,14 +365,41 @@ class StockDataFetcher(BaseMarketDataFetcher):
         )
 
     @staticmethod
+    def _pandas_frequency(timeframe: str) -> str:
+        """pandas reads "5m" as five month-ends; minutes are "min"."""
+        return re.sub(r"^(\d+)m$", r"\1min", timeframe)
+
+    @classmethod
+    def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
+        how = {
+            "open": "first",
+            "high": "max",
+            "low": "min",
+            "close": "last",
+            "volume": "sum",
+        }
+        frequency = cls._pandas_frequency(timeframe)
+        if "symbol" not in bars.columns:
+            return bars.resample(frequency).agg(how).dropna()
+        frames = [
+            group.resample(frequency).agg(how).dropna().assign(symbol=symbol)
+            for symbol, group in bars.groupby("symbol", sort=False)
+        ]
+        return pd.concat(frames).sort_index()
+
+    @staticmethod
     def _resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        timeframe = StockDataFetcher._pandas_frequency(timeframe)
         price_bars = df["price"].resample(timeframe).ohlc()
         if "volume" in df.columns:
             volume = df["volume"].resample(timeframe).sum()
         else:
             volume = df["price"].resample(timeframe).count()
-        ohlcv = price_bars.assign(volume=volume)
-        return ohlcv.ffill().dropna()
+        # Nothing traded in an empty bar: it stays at the previous close.
+        close = price_bars["close"].ffill()
+        price_bars = price_bars.apply(lambda column: column.fillna(close))
+        return price_bars.assign(volume=volume).dropna()
 
     def _save_stock_data(
         self,

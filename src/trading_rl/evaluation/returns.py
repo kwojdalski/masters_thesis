@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from logger import get_logger
-from trading_rl.constants import RewardType
+from trading_rl.constants import EnvBackend, RewardType
 
 logger = get_logger(__name__)
 
@@ -150,6 +150,70 @@ class RewardSeries:
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
+
+
+def is_anytrading_backend(backend: Any) -> bool:
+    """Whether this is one of the gym_anytrading backends."""
+    return str(backend).lower() in {
+        EnvBackend.GYM_ANYTRADING_FOREX,
+        EnvBackend.GYM_ANYTRADING_STOCKS,
+    }
+
+
+def _find_attribute(env: Any, name: str, max_depth: int = 12) -> Any | None:
+    """First non-None attribute *name* down a TorchRL/gymnasium wrapper stack."""
+    for _ in range(max_depth):
+        value = vars(env).get(name) if hasattr(env, "__dict__") else None
+        if value is not None:
+            return value
+        inner = getattr(env, "_env", None) or getattr(env, "env", None)
+        if inner is None or inner is env:
+            return None
+        env = inner
+    return None
+
+
+def first_traded_row(env: Any) -> int:
+    """Rows an environment consumes as its first observation before trading.
+
+    gym_anytrading starts after one observation window. Benchmarks have to start
+    there too, or they describe other prices than the agent's.
+    """
+    return int(_find_attribute(env, "_start_tick") or 0)
+
+
+def extract_anytrading_return_series(env: Any, n_steps: int) -> ReturnSeries | None:
+    """Portfolio value path tracked by AnyTradingLogReturnWrapper."""
+    values = _find_attribute(env, "portfolio_values")
+    if values is None or len(values) < 2:
+        return None
+    return ReturnSeries(
+        np.asarray(values[: n_steps + 1], dtype=float),
+        ReturnKind.EQUITY,
+        name="strategy",
+        includes_initial=True,
+    )
+
+
+def is_broker_backend(backend: Any) -> bool:
+    """Whether strategy returns of this backend come from broker values."""
+    return str(backend).lower() == EnvBackend.TRADINGENV
+
+
+def align_benchmark_to_broker_returns(benchmark_returns: np.ndarray) -> np.ndarray:
+    """Shift a benchmark to the step at which the broker records the same move.
+
+    The broker's value is read when it rebalances, so the price move following
+    action ``t`` shows up in strategy return ``t + 1`` and return 0 is only the
+    entry cost. Pairing that with an unshifted benchmark compares different price
+    moves: an always-long agent got a beta near 0 on one-step bars.
+    """
+    benchmark_returns = np.asarray(benchmark_returns, dtype=float)
+    return (
+        np.r_[0.0, benchmark_returns[:-1]]
+        if benchmark_returns.size
+        else (benchmark_returns)
+    )
 
 
 def _find_broker(env, max_depth: int = 8):

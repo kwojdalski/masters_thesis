@@ -12,8 +12,8 @@ import pandas as pd
 import yaml
 
 from logger import get_logger
-from trading_rl.constants import SplitName
-from trading_rl.data_loading import MemmapPaths, load_memmap_paths
+from trading_rl.constants import EvalSymbolSelection, SplitName
+from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 from trading_rl.features.base import NormalizationMethod
 
 logger = get_logger(__name__)
@@ -24,6 +24,12 @@ logger = get_logger(__name__)
 _SPLIT_SIZE_KEYS: frozenset[str] = frozenset(
     {"train_size", "validation_size", "test_size"}
 )
+
+
+def _epsilon_signature(feature_config: Any) -> dict[str, float]:
+    """Key entry for a non-default epsilon; empty otherwise, so old keys hold."""
+    epsilon = getattr(feature_config, "normalization_epsilon", 1e-4)
+    return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
 
 
 def _sig_without_sizes(sig: dict) -> dict:
@@ -57,6 +63,22 @@ def _data_source_signature(config: Any) -> list[dict[str, Any]]:
     return signature
 
 
+def _eval_symbol_signature(config: Any) -> dict[str, str]:
+    """Which symbol val/test hold, where that cannot be changed after loading.
+
+    Per-day caches keep a file per symbol and are switched on load. Empty for the
+    default selection, so existing caches stay valid.
+    """
+    selection = getattr(config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST)
+    if (
+        getattr(config.data, "val_data_paths", None)
+        or not getattr(config.data, "data_paths", None)
+        or selection == EvalSymbolSelection.FIRST
+    ):
+        return {}
+    return {"eval_symbol": f"{selection}:{getattr(config, 'seed', None)}"}
+
+
 def _config_cache_signature(config: Any) -> dict[str, Any]:
     feature_config = getattr(config.data, "feature_config", None)
     feature_groups = getattr(config.data, "feature_groups", None)
@@ -85,7 +107,15 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
         # signature (unlike env.feature_columns/include_position_feature below,
         # which are selection settings applied at env build time).
         "filter_lob_levels": getattr(config.data, "filter_lob_levels", None),
+        # Only present when set, so caches written before the option existed
+        # stay valid for the configs that built them.
+        **(
+            {"filter_lob_keep_trades": True}
+            if getattr(config.data, "filter_lob_keep_trades", False)
+            else {}
+        ),
         "warmup_rows": getattr(config.data, "warmup_rows", None),
+        **_eval_symbol_signature(config),
         "max_rows_per_file": getattr(config.data, "max_rows_per_file", None),
         # env.feature_columns and include_position_feature are selection settings
         # applied at env build time — they do not affect how data is prepared, so
@@ -142,7 +172,7 @@ def _memmap_cache_compatible(
         return True
     if not memmap_dir.exists():
         return False
-    paths = load_memmap_paths(memmap_dir)
+    paths = load_memmap_paths(memmap_dir, memmap_limits(config.data)[0])
     if not paths:
         return False
 
@@ -174,6 +204,23 @@ def _memmap_cache_compatible(
         )
         return False
     return True
+
+
+def prepared_splits_match_config(config: Any, prepared_dir: Path) -> bool:
+    """Whether prepared splits were built with this config's data settings.
+
+    Split sizes are ignored: callers slice. A directory without metadata predates
+    the check and is accepted, as it is for training.
+    """
+    metadata_path = _prepared_cache_metadata_path(prepared_dir)
+    if not metadata_path.exists():
+        return True
+    try:
+        cached = json.loads(metadata_path.read_text()).get("config_signature", {})
+    except json.JSONDecodeError:
+        return False
+    expected = _config_cache_signature(config)
+    return _sig_without_sizes(cached) == _sig_without_sizes(expected)
 
 
 def _prepared_cache_compatible(
@@ -311,16 +358,28 @@ def _load_prepared_pipeline_state(prepared_dir: Path, logger: Any) -> dict | Non
         ) from exc
 
 
+def _depends_on_train_rows(method: str, reset_on_session_break: bool) -> bool:
+    """Whether transformed values depend on which rows the scaler was fitted on.
+
+    Running statistics do unless they restart at every session: they carry the
+    training rows into the transform.
+    """
+    return method == NormalizationMethod.GLOBAL or (
+        method == NormalizationMethod.RUNNING and not reset_on_session_break
+    )
+
+
 def _pipeline_uses_global(feature_pipeline: Any) -> bool:
-    """Return True if any normalised feature in the pipeline uses GLOBAL normalization."""
+    """Return True if any normalised feature depends on the training rows."""
     return any(
-        fc.normalize and fc.normalization_method == NormalizationMethod.GLOBAL
+        fc.normalize
+        and _depends_on_train_rows(fc.normalization_method, fc.reset_on_session_break)
         for fc in feature_pipeline.feature_configs
     )
 
 
 def _yaml_uses_global(feature_config_path: str) -> bool:
-    """Return True if any normalised feature in the yaml config uses GLOBAL normalization."""
+    """Return True if any normalised feature in the yaml depends on the training rows."""
     try:
         with open(feature_config_path) as f:
             cfg = yaml.safe_load(f)
@@ -337,7 +396,7 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
                 if global_default
                 else NormalizationMethod.RUNNING,
             )
-            if method == NormalizationMethod.GLOBAL:
+            if _depends_on_train_rows(method, fc.get("reset_on_session_break", True)):
                 return True
     except Exception as exc:
         logger.warning(
@@ -349,41 +408,9 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
     return False
 
 
-def _memmap_feature_hash(
-    feature_pipeline: Any | None, feature_config_path: str | None
-) -> str:
-    """Stable hash of the feature pipeline config for memmap cache invalidation.
-
-    Covers only the pipeline structure, not per-file data, so the same hash
-    applies to all symbols processed under the same config.  The hash changes
-    whenever any feature parameter changes, which is the condition under which
-    cached memmaps must be regenerated.
-    """
-    if feature_pipeline is not None:
-        pipeline_repr = [
-            {
-                "name": fc.name,
-                "feature_type": fc.feature_type,
-                "params": fc.params,
-                "normalize": fc.normalize,
-                "normalization_method": fc.normalization_method,
-                "rolling_window": fc.rolling_window,
-                "reset_on_session_break": fc.reset_on_session_break,
-                "session_break_threshold_hours": fc.session_break_threshold_hours,
-                "use_time_weights": fc.use_time_weights,
-                "output_name": fc.output_name,
-                "domain": str(fc.domain),
-            }
-            for fc in feature_pipeline.feature_configs
-        ]
-        return hashlib.md5(
-            json.dumps(pipeline_repr, sort_keys=True).encode(), usedforsecurity=False
-        ).hexdigest()[:16]
-    if feature_config_path and Path(feature_config_path).exists():
-        return hashlib.md5(
-            Path(feature_config_path).read_bytes(), usedforsecurity=False
-        ).hexdigest()[:16]
-    return "no_features"
+def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
+    """Cache-key fragment for the LOB filter; unchanged when keep_trades is off."""
+    return f"lob{levels}" + ("+trades" if keep_trades else "")
 
 
 def _feature_cache_key(
@@ -393,6 +420,7 @@ def _feature_cache_key(
     filter_lob_levels: int | None = None,
     train_size: int | None = None,
     max_rows_per_file: int | None = None,
+    filter_lob_keep_trades: bool = False,
 ) -> str:
     """Compute a cache key that changes whenever feature inputs change.
 
@@ -406,8 +434,8 @@ def _feature_cache_key(
     boundary moves — omitting it would cause stale cached features to be returned
     after a train_size change, encoding lookahead bias into val/test rows.
 
-    filter_lob_levels is included because it changes the raw row set before
-    feature computation.
+    filter_lob_levels and filter_lob_keep_trades are included because they change
+    the raw row set before feature computation.
     """
     file_mtime = Path(data_path).stat().st_mtime_ns
     uses_global = False
@@ -426,6 +454,7 @@ def _feature_cache_key(
                 "use_time_weights": fc.use_time_weights,
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
+                **_epsilon_signature(fc),
             }
             for fc in feature_pipeline.feature_configs
         ]
@@ -445,7 +474,8 @@ def _feature_cache_key(
         f"|train{train_size}" if (uses_global and train_size is not None) else ""
     )
     raw = (
-        f"{Path(data_path).name}|{file_mtime}|lob{filter_lob_levels}"
+        f"{Path(data_path).name}|{file_mtime}"
+        f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
         f"|maxrows{max_rows_per_file}|{config_sig}{train_suffix}"
     )
     key = hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()

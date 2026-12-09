@@ -5,6 +5,7 @@ Prevents redundant downloads and implements daily rate limiting.
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,8 @@ class DownloadTracker:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.cache_file = self.cache_dir / "download_history.json"
         self.rate_limit_hours = rate_limit_hours
+        # Parallel downloads share one tracker.
+        self._lock = threading.Lock()
         self.cache = self._load_cache()
 
     def _load_cache(self) -> dict[str, Any]:
@@ -131,6 +134,14 @@ class DownloadTracker:
             return True, "No previous download found"
 
         download_info = self.cache[param_hash]
+        missing = [
+            entry["path"]
+            for entry in download_info.get("output_files", [])
+            if not Path(entry["path"]).exists()
+        ]
+        if missing:
+            return True, f"Output file missing: {', '.join(missing)}"
+
         last_download = self._parse_timestamp(download_info["timestamp"])
         time_since_download = datetime.now(UTC) - last_download
 
@@ -210,7 +221,7 @@ class DownloadTracker:
                     }
                 )
 
-        self.cache[param_hash] = {
+        entry = {
             "symbols": symbols,
             "start_date": start_date,
             "end_date": end_date,
@@ -223,8 +234,9 @@ class DownloadTracker:
             "output_files": file_info,
             "rows_downloaded": rows_downloaded,
         }
-
-        self._save_cache()
+        with self._lock:
+            self.cache[param_hash] = entry
+            self._save_cache()
         logger.info(
             "record download n_symbols={} n_rows={}", len(symbols), rows_downloaded
         )

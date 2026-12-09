@@ -346,6 +346,16 @@ class TestCreateStreamingEnv:
         assert result == "streaming-tradingenv"
         assert calls == [(["memmap"], 12, params)]
 
+    def test_every_backend_is_registered_with_existing_builders(self):
+        """A new EnvBackend must come with its construction methods (#496)."""
+        from trading_rl.constants import EnvBackend
+
+        builders = AlgorithmicEnvironmentBuilder._BACKENDS
+        assert set(builders) == set(EnvBackend)
+        for entry in builders.values():
+            for name in filter(None, (entry.in_memory, entry.streaming)):
+                assert callable(getattr(AlgorithmicEnvironmentBuilder, name))
+
     def test_create_streaming_env_rejects_unsupported_backend(self):
         params = _params("PPO", EnvBackend.GYM_ANYTRADING_FOREX)
 

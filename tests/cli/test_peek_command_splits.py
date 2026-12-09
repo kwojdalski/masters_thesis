@@ -1,0 +1,76 @@
+"""Every column of a peek split row must describe the same data (#893)."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+from rich.console import Console
+
+from cli.commands.peek_command import PeekCommand
+from trading_rl.data_loading import save_symbol_memmap
+
+
+def _frame(start: str, n: int, gap: str) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"close": np.arange(n, dtype=float)},
+        index=pd.date_range(start, periods=n, freq=gap),
+    )
+
+
+@pytest.fixture
+def command() -> PeekCommand:
+    return PeekCommand(Console(file=io.StringIO()))
+
+
+def _dataset() -> SimpleNamespace:
+    """Staging frames whose one-second gaps must never reach a streamed row."""
+    frame = _frame("2026-03-02 14:30", 5, "1s")
+    return SimpleNamespace(train_df=frame, val_df=frame, test_df=frame)
+
+
+def test_streamed_rows_take_gaps_and_span_from_the_streamed_files(
+    command: PeekCommand, tmp_path: Path
+) -> None:
+    memmap_dir, prepared = tmp_path / "memmap", tmp_path / "prepared"
+    memmap_dir.mkdir()
+    prepared.mkdir()
+    # Two days: the overnight break between the files is not an event gap.
+    save_symbol_memmap(_frame("2026-02-26 14:30", 11, "10ms"), memmap_dir, "0")
+    save_symbol_memmap(_frame("2026-02-27 14:30", 11, "30ms"), memmap_dir, "1")
+    for split in ("val", "test"):
+        for symbol, start, gap in (
+            ("AAPL", "2026-03-02 14:30:01", "2ms"),
+            ("MSFT", "2026-03-02 14:30:00", "4ms"),
+        ):
+            _frame(start, 11, gap).to_parquet(
+                prepared / f"{split}_{symbol}_prepared.parquet"
+            )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            memmap_dir=str(memmap_dir),
+            prepared_data_dir=str(prepared),
+            data_paths=["day1", "day2"],
+            val_data_paths=["day3"],
+        )
+    )
+
+    rows = command._print_splits(_dataset(), config).set_index("split")
+
+    assert rows["rows"].to_dict() == {"train": 22, "val": 22, "test": 22}
+    assert rows.loc["train", "mean_delta_s"] == pytest.approx(0.020)
+    assert rows.loc["val", "mean_delta_s"] == pytest.approx(0.003)
+    assert rows.loc["test", "median_delta_s"] == pytest.approx(0.003)
+    assert rows.loc["val", "first_timestamp"] == "2026-03-02 14:30:00"
+    assert rows.loc["val", "last_timestamp"].startswith("2026-03-02 14:30:01.02")
+
+
+def test_non_streaming_rows_still_use_the_frames(command: PeekCommand) -> None:
+    rows = command._print_splits(_dataset()).set_index("split")
+
+    assert rows.loc["train", "rows"] == 5
+    assert rows.loc["train", "mean_delta_s"] == pytest.approx(1.0)

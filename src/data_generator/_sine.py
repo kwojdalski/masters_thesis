@@ -39,9 +39,7 @@ def generate_sine_wave_pattern(
     rng = np.random.default_rng(seed)
     total_samples = n_periods * samples_per_period
     t = np.linspace(0, 2 * np.pi * n_periods, total_samples)
-    dates = pd.date_range(
-        start=pd.to_datetime(start_date), periods=total_samples, freq=freq
-    )
+    dates = pd.date_range(start=start_date, periods=total_samples, freq=freq)
 
     trend = trend_slope * np.arange(total_samples)
     base_prices = base_price + trend + amplitude * np.sin(t)
@@ -199,8 +197,10 @@ def generate_hft_sine_wave_lob(
 
     is_bid_side = sides == "B"
     row_idx = np.arange(n_events)
+    # A quote event sits on its own side of the book. For a trade, side is the
+    # aggressor: a buyer pays the ask and a seller hits the bid.
     event_prices = np.where(
-        is_bid_side, bid_px[row_idx, depths], ask_px[row_idx, depths]
+        is_bid_side ^ is_trade, bid_px[row_idx, depths], ask_px[row_idx, depths]
     )
 
     sizes = rng.integers(100, 1001, n_events, dtype=np.uint32)

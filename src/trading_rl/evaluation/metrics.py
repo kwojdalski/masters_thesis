@@ -98,6 +98,15 @@ _NAN = float("nan")
 # in 969k steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
 
+# Returns and drawdowns no larger than this are float round-off, not P&L. The
+# broker recomputes NLV at every rebalance, so rebalancing at an unchanged price
+# still moves it by about one ulp (1e-16 relative). Testing against exactly zero
+# counted those steps as wins and losses, at a rate set by how often the policy
+# rebalances: on AAPL the non-zero share read 21% for TD3 and 45% for PPO when
+# the price moved on 12.35% of steps for both (#855). Recorded rollouts have
+# nothing between 1e-15 and 1e-11, so the cutoff separates the two cleanly.
+_RETURN_EPS = 1e-12
+
 
 @dataclass
 class MetricReport:
@@ -310,11 +319,14 @@ def _drawdown_series(equity: np.ndarray) -> np.ndarray:
 
 def _drawdown_stats(drawdowns: np.ndarray) -> tuple[float, float, int, int]:
     max_dd = float(np.min(drawdowns)) if drawdowns.size else np.nan
-    avg_dd = float(np.mean(drawdowns[drawdowns < 0])) if np.any(drawdowns < 0) else 0.0
+    if max_dd > -_RETURN_EPS:
+        max_dd = 0.0
+    # An equity curve back at its peak up to round-off is not under water.
+    is_dd = drawdowns < -_RETURN_EPS
+    avg_dd = float(np.mean(drawdowns[is_dd])) if np.any(is_dd) else 0.0
     trough_idx = int(np.argmin(drawdowns)) if drawdowns.size else -1
 
-    if drawdowns.size and np.any(drawdowns < 0):
-        is_dd = drawdowns < 0
+    if np.any(is_dd):
         # Assign a unique id to each contiguous run by counting the number of
         # times the series is *not* in drawdown up to each point.  Elements
         # within the same drawdown run share the same group_id.
@@ -330,7 +342,7 @@ def _drawdown_stats(drawdowns: np.ndarray) -> tuple[float, float, int, int]:
     recovery_time = np.nan
     if trough_idx >= 0:
         post = drawdowns[trough_idx:]
-        recovered = np.where(post >= 0)[0]
+        recovered = np.where(post >= -_RETURN_EPS)[0]
         if recovered.size > 0:
             recovery_time = int(recovered[0])
 
@@ -433,6 +445,7 @@ def build_metric_report(
     if _can_annualize:
         annual_vol = sigma * np.sqrt(periods_per_year)
         downside = np.minimum(r - rf_per_period, 0.0)
+        downside[downside > -_RETURN_EPS] = 0.0
         _dd_raw = float(np.sqrt(np.mean(np.square(downside))))
         # A count, not a magnitude: _dd_raw == 0.0 with _downside_bars == 0 means
         # every bar cleared the risk-free rate, so Sortino is undefined because
@@ -504,10 +517,12 @@ def build_metric_report(
     # whatever its sign, made money that step -- the position side is already
     # baked into the strategy return series upstream.
     if _r_finite.size:
-        wins = _r_finite[_r_finite > 0]
-        losses = _r_finite[_r_finite < 0]
-        hit_rate = float(np.mean(_r_finite > 0))
-        lose_rate = float(np.mean(_r_finite < 0))
+        is_win = _r_finite > _RETURN_EPS
+        is_loss = _r_finite < -_RETURN_EPS
+        wins = _r_finite[is_win]
+        losses = _r_finite[is_loss]
+        hit_rate = float(np.mean(is_win))
+        lose_rate = float(np.mean(is_loss))
         expectancy = float(np.mean(_r_finite))
     else:
         wins = losses = np.array([])
@@ -525,11 +540,14 @@ def build_metric_report(
     # resolution the denominator averages over a handful of losing bars
     # (downside_bars is ~2 of ~237 on the H1 policies) and the ratio degenerates,
     # the same failure the _r_finite switch was made to avoid. Generalises
-    # profit_factor, and equals it exactly when rf_per_period == 0 -- which only
-    # holds if both are measured on the same series (#811).
+    # profit_factor, and equals it when the risk-free rate is zero -- which only
+    # holds if both are measured on the same series (#811). The threshold must be
+    # per raw step too: rf_per_period is per reporting bar, thousands of steps
+    # long on tick data (#895).
     if _r_finite.size:
-        _gains = float(np.mean(np.maximum(_r_finite - rf_per_period, 0.0)))
-        _losses_omega = float(np.mean(np.maximum(rf_per_period - _r_finite, 0.0)))
+        rf_per_step = risk_free_rate_annual / max(_orig_ppy, 1)
+        _gains = float(np.mean(np.maximum(_r_finite - rf_per_step, 0.0)))
+        _losses_omega = float(np.mean(np.maximum(rf_per_step - _r_finite, 0.0)))
         omega_ratio = _safe_div(_gains, _losses_omega)
     else:
         omega_ratio = np.nan
@@ -538,8 +556,12 @@ def build_metric_report(
         actions_arr = np.asarray(actions, dtype=float)
         if actions_arr.size == _r_orig.size:
             actions_arr = actions_arr[np.isfinite(_r_orig)]
-    elif benchmark_position_side is not None and r.size > 0:
-        actions_arr = np.full(r.size, float(benchmark_position_side), dtype=float)
+    elif benchmark_position_side is not None and _r_finite.size > 0:
+        # One entry per raw step, as for an agent. Sizing this by reporting bars
+        # gave buy-and-hold a holding period in bars beside the agent's in steps.
+        actions_arr = np.full(
+            _r_finite.size, float(benchmark_position_side), dtype=float
+        )
     else:
         actions_arr = np.array([])
     turnover = _turnover(actions_arr)

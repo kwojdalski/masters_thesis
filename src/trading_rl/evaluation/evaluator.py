@@ -22,7 +22,15 @@ import pandas as pd
 import torch
 
 from logger import get_logger
-from trading_rl.constants import BenchmarkName, EnvBackend, EnvMode, RewardType
+from trading_rl.constants import (
+    BenchmarkName,
+    EnvBackend,
+    EnvMode,
+    RewardType,
+    TradePosition,
+)
+from trading_rl.continuous_action_wrapper import executed_positions
+from trading_rl.envs.latency import held_actions
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.plots import (
     build_equity_plot_data,
@@ -35,7 +43,11 @@ from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
     RewardSeries,
+    align_benchmark_to_broker_returns,
+    extract_anytrading_return_series,
     extract_tradingenv_return_series,
+    is_anytrading_backend,
+    is_broker_backend,
 )
 
 logger = get_logger(__name__)
@@ -52,6 +64,8 @@ class EvaluatorEnvConfig:
     borrow_interest_rate: float = 0.0
     initial_portfolio_value: float = 10000.0
     price_column: str = "close"  # Price column for environment
+    continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
+    action_every_n_steps: int = 1
 
 
 @dataclass(frozen=True)
@@ -125,6 +139,10 @@ class StrategyEvaluatorConfig:
             borrow_interest_rate=getattr(env, "borrow_interest_rate", 0.0),
             initial_portfolio_value=getattr(env, "initial_portfolio_value", 10_000.0),
             price_column=price_column,
+            continuous_action_thresholds=tuple(
+                getattr(env, "continuous_action_thresholds", (-0.33, 0.33))
+            ),
+            action_every_n_steps=getattr(env, "action_every_n_steps", 1),
         )
 
         return cls(
@@ -547,6 +565,12 @@ class StrategyEvaluator:
             if series is not None:
                 return series
 
+        # A shaped reward (DSR) is not a return; the wrapper keeps the value path.
+        if is_anytrading_backend(self.config.backend):
+            series = extract_anytrading_return_series(env, max_steps)
+            if series is not None:
+                return series
+
         # Extract reward-stream returns for log_return
         if self.config.reward_type == RewardType.LOG_RETURN:
             rewards = rollout["next", "reward"].detach().cpu().numpy()[:max_steps]
@@ -588,6 +612,11 @@ class StrategyEvaluator:
             )
         else:
             benchmark_simple_returns = np.array([])
+
+        if is_broker_backend(self.config.backend):
+            benchmark_simple_returns = align_benchmark_to_broker_returns(
+                benchmark_simple_returns
+            )
 
         actions_array = np.asarray(positions, dtype=float) if positions else None
 
@@ -641,10 +670,20 @@ class StrategyEvaluator:
             # here would flatten the asset axis together with the timestep axis
             # for multi-asset weight vectors, pairing individual asset components
             # with unrelated timesteps downstream (metrics, rollout artifact).
-            actions_array = np.asarray(action_tensor, dtype=float)
+            actions_array = held_actions(
+                np.asarray(action_tensor, dtype=float),
+                self.config.env.action_every_n_steps,
+            )
             if actions_array.ndim > 1 and actions_array.shape[-1] > 1:
                 return actions_array[:max_steps].tolist()
             return actions_array.reshape(-1)[:max_steps].tolist()
+
+        if self.config.backend == EnvBackend.GYM_TRADING_CONTINUOUS:
+            return executed_positions(
+                np.asarray(action_tensor)[:max_steps],
+                self.config.env.positions or list(TradePosition),
+                list(self.config.env.continuous_action_thresholds),
+            ).tolist()
 
         if action_tensor.ndim > 1 and action_tensor.shape[-1] > 1:
             action_tensor = action_tensor.argmax(dim=-1)

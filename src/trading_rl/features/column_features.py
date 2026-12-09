@@ -30,7 +30,8 @@ class ColumnDiffFeature(Feature):
         return [self._column_name()]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        return df[self._column_name()].diff().fillna(0)
+        # Book sizes are unsigned: an integer difference wraps at zero.
+        return df[self._column_name()].astype(float).diff().fillna(0)
 
 
 @register_feature("column_value")

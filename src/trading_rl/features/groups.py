@@ -223,6 +223,7 @@ class FeatureGroupResolver:
             reset_on_session_break=d.get("reset_on_session_break", True),
             session_break_threshold_hours=d.get("session_break_threshold_hours", 1.0),
             use_time_weights=d.get("use_time_weights", False),
+            normalization_epsilon=d.get("normalization_epsilon", 1e-4),
             output_name=d.get("output_name"),
             domain=d.get("domain", "shared"),
         )

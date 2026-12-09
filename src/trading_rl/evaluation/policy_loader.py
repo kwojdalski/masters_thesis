@@ -21,26 +21,29 @@ Usage::
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 
 class PolicyLoader:
     """Reconstruct a trained actor from a checkpoint file.
 
-    Supports PPO, TD3, and DDPG checkpoints produced by the trainers in
+    Supports PPO, recurrent PPO, TD3, DDPG, and SAC checkpoints produced by the trainers in
     ``trading_rl.trainers``.  The checkpoint must contain the architecture
     metadata saved since the decoupling refactor (``algorithm``, ``n_obs``,
     ``n_act``, ``actor_hidden_dims``).
     """
 
     @staticmethod
-    def from_checkpoint(path: str, device: str = "cpu") -> Any:
+    def from_checkpoint(
+        path: str, device: str = "cpu", obs_ndim: int | None = None
+    ) -> Any:
         """Load and return an actor network ready for inference.
 
         Args:
             path: Path to a ``.pt`` checkpoint file.
             device: Torch device string (``"cpu"``, ``"cuda"``, etc.).
+            obs_ndim: Dimensions of one observation, for checkpoints that do not
+                record it (2 for gym_anytrading's [window, feature]).
 
         Returns:
             Actor module with weights loaded, set to ``eval()`` mode.
@@ -52,11 +55,14 @@ class PolicyLoader:
         import torch
 
         checkpoint = torch.load(path, map_location=device, weights_only=True)
+        if checkpoint.get("obs_ndim") is None:
+            checkpoint["obs_ndim"] = obs_ndim or 1
         return PolicyLoader._build_actor(checkpoint, device)
 
     @staticmethod
     def _build_actor(checkpoint: dict, device: str) -> Any:
         import torch
+        from torchrl.data import Bounded
 
         for key in ("algorithm", "n_obs", "n_act"):
             if checkpoint.get(key) is None:
@@ -71,17 +77,39 @@ class PolicyLoader:
         hidden_dims: list[int] | None = checkpoint.get("actor_hidden_dims")
         state_dict: dict = checkpoint["actor_state_dict"]
 
+        action_low = checkpoint.get("action_low")
+        action_high = checkpoint.get("action_high")
+        spec = None
+        if action_low is not None and action_high is not None:
+            spec = Bounded(
+                low=torch.tensor(action_low, dtype=torch.float32),
+                high=torch.tensor(action_high, dtype=torch.float32),
+            )
+
         if algorithm == "ppo":
-            actor = PolicyLoader._build_ppo_actor(n_obs, n_act, hidden_dims, state_dict)
+            actor = PolicyLoader._build_ppo_actor(
+                n_obs,
+                n_act,
+                hidden_dims,
+                state_dict,
+                spec,
+                obs_ndim=checkpoint.get("obs_ndim") or 1,
+            )
+        elif algorithm == "sac":
+            from trading_rl.models import create_sac_actor
+
+            actor = create_sac_actor(n_obs, n_act, hidden_dims=hidden_dims, spec=spec)
+        elif algorithm == "recurrent_ppo":
+            from trading_rl.models import create_recurrent_ppo_actor
+
+            actor = create_recurrent_ppo_actor(
+                n_obs,
+                n_act,
+                hidden_dims=hidden_dims,
+                spec=spec,
+                gru_num_layers=sum("gru.weight_ih_l" in key for key in state_dict),
+            )
         elif algorithm in ("td3", "ddpg"):
-            action_low = checkpoint.get("action_low")
-            action_high = checkpoint.get("action_high")
-            spec = None
-            if action_low is not None and action_high is not None:
-                spec = SimpleNamespace(
-                    low=torch.tensor(action_low, dtype=torch.float32),
-                    high=torch.tensor(action_high, dtype=torch.float32),
-                )
             actor = PolicyLoader._build_continuous_actor(
                 n_obs, n_act, hidden_dims, spec
             )
@@ -115,16 +143,20 @@ class PolicyLoader:
         n_act: int,
         hidden_dims: list[int] | None,
         state_dict: dict,
+        spec: Any | None = None,
+        obs_ndim: int = 1,
     ) -> Any:
         if PolicyLoader._is_continuous_ppo(state_dict):
             from trading_rl.models import create_continuous_ppo_actor
 
             return create_continuous_ppo_actor(
-                n_obs, n_act, hidden_dims=hidden_dims, spec=None
+                n_obs, n_act, hidden_dims=hidden_dims, spec=spec
             )
         from trading_rl.models import create_ppo_actor
 
-        return create_ppo_actor(n_obs, n_act, hidden_dims=hidden_dims, spec=None)
+        return create_ppo_actor(
+            n_obs, n_act, hidden_dims=hidden_dims, spec=None, obs_ndim=obs_ndim
+        )
 
     @staticmethod
     def _build_continuous_actor(

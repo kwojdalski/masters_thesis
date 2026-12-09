@@ -18,10 +18,6 @@ from rich.text import Text
 # the training/evaluation stack (torch, torchrl, the statistical-test registry).
 from logger import setup_logging as _setup_root_logging
 
-# Mirror of trading_rl.config.EXPERIMENT_OUTPUT_DIR, inlined to avoid importing
-# the trading_rl package (and its heavy transitive deps) at CLI startup.
-_EXPERIMENT_OUTPUT_DIR = Path(os.environ.get("EXPERIMENT_OUTPUT_DIR", "logs"))
-
 # Ensure matplotlib can cache fonts to a writable directory
 if "MPLCONFIGDIR" in os.environ:
     Path(os.environ["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
@@ -99,10 +95,11 @@ console = Console()
 
 @app.command(name="checkpoints")
 def checkpoints(
-    log_dir: Path = typer.Option(  # noqa: B008
-        _EXPERIMENT_OUTPUT_DIR,
+    log_dir: Path | None = typer.Option(  # noqa: B008
+        None,
         "--log-dir",
-        help="Root directory to scan for checkpoints",
+        help="Root directory to scan for checkpoints "
+        "(default: EXPERIMENT_OUTPUT_DIR, where runs are written)",
     ),
     delete: str | None = typer.Option(
         None, "--delete", help="Delete checkpoints matching regex"
@@ -115,6 +112,13 @@ def checkpoints(
 ):
     """List checkpoints grouped by experiment with size, mtime, and step."""
     from cli.commands import CheckpointsCommand, CheckpointsParams
+
+    if log_dir is None:
+        # Read here rather than copied to module level: a copy kept pointing at
+        # logs/ after #821 moved runs, so --delete-all targeted the old ones.
+        from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+
+        log_dir = EXPERIMENT_OUTPUT_DIR
 
     CheckpointsCommand(console).execute(
         CheckpointsParams(
@@ -206,6 +210,7 @@ def generate_data(
     ),
     samples_per_period: int | None = typer.Option(
         None,
+        "--samples-per-period",
         "--samples-per_period",
         help="Samples per sine wave period",
         show_default=False,
@@ -328,11 +333,6 @@ def train(
         "--from-last-checkpoint",
         help="Resume from the most recent checkpoint for the experiment",
     ),
-    mlflow_run_id: str | None = typer.Option(
-        None,
-        "--mlflow-run-id",
-        help="Resume training into an existing MLflow run ID",
-    ),
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
@@ -391,7 +391,7 @@ def train(
         _configure_logging(verbose, log_regex)
 
     if trials > 1:
-        if from_checkpoint or from_last_checkpoint or mlflow_run_id or additional_steps:
+        if from_checkpoint or from_last_checkpoint or additional_steps:
             raise typer.BadParameter(
                 "Checkpoint resume options are only supported for single-run training."
             )
@@ -409,13 +409,18 @@ def train(
 
     from cli.commands import TrainingCommand, TrainingParams
 
+    if clear_cache:
+        from trading_rl.cache_utils import clear_all_caches
+
+        clear_all_caches()
+        console.print("[green]Caches cleared.[/green]")
+
     params = TrainingParams(
         config_file=config_file,
         config_overrides=config_override,
         experiment_name=experiment_name,
         from_checkpoint=from_checkpoint,
         from_last_checkpoint=from_last_checkpoint,
-        mlflow_run_id=mlflow_run_id,
         additional_steps=additional_steps,
         interactive=interactive,
     )
@@ -945,7 +950,11 @@ def validate_guardrails(
     from rich.markup import escape as _escape
 
     from trading_rl import ExperimentConfig
-    from trading_rl.config_guardrails_checks import Severity, check_config_guardrails
+    from trading_rl.config_guardrails_checks import (
+        Finding,
+        Severity,
+        check_config_guardrails,
+    )
 
     def _check_one(config_path: Path) -> tuple[list, list, str]:
         """Return (fatals, warns, scenario_name) for a single config path."""
@@ -955,7 +964,14 @@ def validate_guardrails(
                 config_path, command=command, overrides=config_override
             )
         except Exception as exc:
-            return [], [], f"[red]LOAD ERROR[/red] {_escape(str(exc))}"
+            # A config that does not load has not passed.
+            load_error = Finding(
+                severity=Severity.FATAL,
+                parameter="config",
+                message=f"Config does not load: {exc}",
+                suggestion="Fix the config or the override, then check again.",
+            )
+            return [load_error], [], str(config_path)
         findings = check_config_guardrails(cfg)
         fatals = [f for f in findings if f.severity == Severity.FATAL]
         warns = [f for f in findings if f.severity == Severity.WARN]

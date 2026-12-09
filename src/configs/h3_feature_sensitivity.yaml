@@ -17,17 +17,17 @@
 
 scenarios:
   - label: "Minimal (3 features)"
-    log_dir: logs/td3_h3_features_minimal
+    log_dir: output/experiments/td3_h3_features_minimal
     n_features: 3
     description: "spread_bps, book_pressure_l0, microprice"
     baseline: false
   - label: "Selected (10 features)"
-    log_dir: logs/td3_h3_features_selected
+    log_dir: output/experiments/td3_h3_features_selected
     n_features: 10
     description: "IC-selected microstructure features"
     baseline: true
   - label: "Full (33 features)"
-    log_dir: logs/td3_h3_features_full
+    log_dir: output/experiments/td3_h3_features_full
     n_features: 33
     description: "All LOB microstructure features"
     baseline: false

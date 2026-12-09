@@ -31,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -274,6 +275,8 @@ class RunArgs:
     # a DataFrame for the pooled data) on top of its replay buffer and torch
     # runtime, so running all of them at once (4 for H2) exhausts memory (#517).
     max_parallel: int = 2
+    # When this invocation started training; None if it did not train.
+    trained_since: float | None = None
     experiment_set: ExperimentSet = field(
         default_factory=lambda: _load_experiment_set("full")
     )
@@ -430,6 +433,11 @@ def _run_parallel_jobs(
 # ---------------------------------------------------------------------------
 
 
+def _cli(args: RunArgs) -> list[str]:
+    """Base CLI command. --verbose is global, so it precedes the subcommand."""
+    return [*_CLI, "--verbose"] if args.verbose else list(_CLI)
+
+
 def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
     _con.print(
         f"\n[bold]Pre-flight:[/bold] checking guardrails for [cyan]{len(scenarios)}[/cyan] scenario(s)"
@@ -441,9 +449,15 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
         log = _log_file(scenario, "guardrails", args)
         log.parent.mkdir(parents=True, exist_ok=True)
         _con.print(f"  Checking [cyan]{escape(scenario)}[/cyan]...")
-        cmd = [*_CLI, "validate", "guardrails", "-c", scenario]
-        if args.verbose:
-            cmd.append("--verbose")
+        cmd = [
+            *_cli(args),
+            "validate",
+            "guardrails",
+            "-c",
+            scenario,
+            # Check the config that will be trained, not the bare scenario.
+            *_override_flags(list(args.overrides)),
+        ]
         with log.open("w") as fh:
             result = subprocess.run(  # noqa: S603 — cmd built internally from _CLI + scenario names, not external input
                 cmd, cwd=_REPO_ROOT, stdout=fh, stderr=fh, check=False
@@ -487,10 +501,13 @@ def _train_all(
             f"logging.log_dir={args.experiment_set.output_root / _scenario_name(scenario)}",
             *overrides,
         ]
-        cmd = [*_CLI, "train", "-c", scenario, *_override_flags(scenario_overrides)]
-        if args.verbose:
-            cmd.append("--verbose")
-        return cmd
+        return [
+            *_cli(args),
+            "train",
+            "-c",
+            scenario,
+            *_override_flags(scenario_overrides),
+        ]
 
     if args.parallel:
         _run_parallel_jobs(
@@ -506,19 +523,39 @@ def _train_all(
             _con.print("  [green]done.[/green]")
 
 
+def _checkpoint_flags(output_dir: Path, args: RunArgs) -> list[str]:
+    """Name the checkpoint this invocation just trained.
+
+    The directory is reused between runs and ``evaluate`` picks the most-trained
+    file in it, which after a shorter run is an older policy.
+    """
+    if args.trained_since is None:
+        return []
+    fresh = [
+        path
+        for path in output_dir.rglob("*_checkpoint*.pt")
+        if path.stat().st_mtime >= args.trained_since
+    ]
+    if not fresh:
+        raise typer.BadParameter(f"Training left no checkpoint in {output_dir}")
+    newest = max(fresh, key=lambda path: path.stat().st_mtime)
+    return ["--checkpoint", str(newest)]
+
+
 def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> None:
     overrides = list(args.overrides)
 
     def _cmd(scenario: str) -> list[str]:
         output_dir = str(args.experiment_set.output_root / _scenario_name(scenario))
         scenario_overrides = [f"logging.log_dir={output_dir}", *overrides]
-        cmd = [
-            *_CLI,
+        return [
+            *_cli(args),
             "evaluate",
             "-c",
             scenario,
             "--output-dir",
             output_dir,
+            *_checkpoint_flags(Path(output_dir), args),
             # Every pooled scenario sets data.val_data_paths, and without this
             # flag `evaluate` skips val/test entirely and reports the TRAIN
             # split instead -- silently turning in-sample numbers into the
@@ -533,9 +570,6 @@ def _evaluate_all(scenarios: list[str], eval_only: list[str], args: RunArgs) -> 
             *[flag for only in eval_only for flag in ("--only", only)],
             *_override_flags(scenario_overrides),
         ]
-        if args.verbose:
-            cmd.append("--verbose")
-        return cmd
 
     if args.parallel:
         _run_parallel_jobs(
@@ -619,6 +653,7 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             extra.append(f"training.max_steps={args.dev_steps}")
         if skip_guardrails:
             extra.append("training.skip_guardrails=true")
+        args.trained_since = time.time()
         _train_all(scenarios, args, extra_overrides=extra)
         _con.print()
 

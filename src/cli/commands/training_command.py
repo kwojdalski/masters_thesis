@@ -31,7 +31,6 @@ class TrainingParams:
     additional_steps: int | None = None  # Additional steps when resuming
     from_checkpoint: Path | None = None  # Path to checkpoint alias
     from_last_checkpoint: bool = False  # Resume from most recent checkpoint
-    mlflow_run_id: str | None = None  # Resume MLflow run by ID
     interactive: bool = False
 
 

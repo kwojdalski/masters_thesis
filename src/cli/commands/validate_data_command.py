@@ -156,7 +156,12 @@ class ValidateDataCommand(BaseCommand):
                     lob_label,
                     "LOB deltas",
                     lambda: validator.check_lob_delta(
-                        dataset.train_df, dataset.val_df, dataset.test_df
+                        dataset.train_df,
+                        dataset.val_df,
+                        dataset.test_df,
+                        trades_kept=getattr(
+                            config.data, "filter_lob_keep_trades", False
+                        ),
                     ),
                 )
             )

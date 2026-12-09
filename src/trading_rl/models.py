@@ -1,10 +1,18 @@
 """Neural network models for trading RL."""
 
+import math
+from itertools import pairwise
 from typing import Any
 
 import torch
 import torch.nn as nn
-from tensordict.nn import InteractionType, NormalParamExtractor, TensorDictModule
+from tensordict import TensorDictBase
+from tensordict.nn import (
+    InteractionType,
+    NormalParamExtractor,
+    TensorDictModule,
+    TensorDictModuleBase,
+)
 from torch import distributions as d
 from torchrl.modules import MLP, ProbabilisticActor, ValueOperator
 from torchrl.modules.distributions import TanhNormal
@@ -515,75 +523,103 @@ def create_sac_qvalue_network(
     return create_td3_qvalue_network(n_obs, n_act, hidden_dims=hidden_dims)
 
 
-class _GRUActorNet(nn.Module):
-    """GRU-based network backbone for recurrent stochastic actor.
+# Hidden state of the recurrent policy. The environment carries it from step to
+# step (see AlgorithmicEnvironmentBuilder), so rollouts record what the policy knew.
+RECURRENT_STATE_KEY = "recurrent_state"
 
-    Processes observation sequences in temporal order and outputs the (loc, scale)
-    parameters of a TanhNormal distribution for each time step.
+
+def recurrent_state_shape(
+    hidden_dims: list[int] | None, gru_num_layers: int
+) -> tuple[int, int]:
+    """Shape (layers, width) of the hidden state; hidden_dims[0] is the GRU width."""
+    return gru_num_layers, (hidden_dims or [64])[0]
+
+
+class _GRUActorBackbone(TensorDictModuleBase):
+    """GRU from observation and hidden state to the action distribution.
+
+    A tensordict without batch dimension is one environment step. The module
+    continues from ``recurrent_state``, or from zero where ``is_init`` is set, and
+    writes the new state to ``("next", "recurrent_state")``.
+
+    One batch dimension is a rollout in time order. It is replayed from its first
+    recorded state and restarts at each ``is_init``, which gives exactly the
+    distributions the policy acted with. Rows without a recorded state, as passed
+    by the explainability tools, are scored independently from a zero state.
     """
 
-    def __init__(
-        self,
-        n_obs: int,
-        n_act: int,
-        gru_hidden_dim: int,
-        num_layers: int,
-    ) -> None:
+    def __init__(self, n_obs: int, n_act: int, state_shape: tuple[int, int]) -> None:
         super().__init__()
-        self.gru = nn.GRU(n_obs, gru_hidden_dim, num_layers, batch_first=True)
-        self.head = nn.Linear(gru_hidden_dim, n_act * 2)
+        self.in_keys = ["observation"]
+        self.out_keys = ["loc", "scale"]
+        self.state_shape = state_shape
+        num_layers, width = state_shape
+        self.gru = nn.GRU(n_obs, width, num_layers)
+        self.head = nn.Linear(width, n_act * 2)
         self._extractor = NormalParamExtractor()
 
         # Small output-layer init — keeps the initial policy near-neutral.
         nn.init.uniform_(self.head.weight, -3e-3, 3e-3)
         nn.init.zeros_(self.head.bias)
 
-    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # obs arrives as (n_obs,), (T, n_obs), or (B, T, n_obs) from TorchRL.
-        was_1d = obs.dim() == 1
-        was_2d = obs.dim() == 2
-        if was_1d:
-            obs = obs.unsqueeze(0).unsqueeze(0)  # → (1, 1, n_obs)
-        elif was_2d:
-            obs = obs.unsqueeze(0)  # → (1, T, n_obs)
-        gru_out, _ = self.gru(obs)  # (B, T, gru_hidden_dim)
-        if was_1d:
-            gru_out = gru_out.squeeze(0).squeeze(0)  # → (gru_hidden_dim,)
-        elif was_2d:
-            gru_out = gru_out.squeeze(0)  # → (T, gru_hidden_dim)
-        return self._extractor(self.head(gru_out))  # (loc, scale) pair
+    def _replay(
+        self, obs: torch.Tensor, state: torch.Tensor, is_init: torch.Tensor
+    ) -> torch.Tensor:
+        """Run the GRU over a rollout, restarting at episode starts."""
+        starts = [0, *(is_init[1:].nonzero().flatten() + 1).tolist(), len(obs)]
+        outputs = []
+        for begin, end in pairwise(starts):
+            first = torch.zeros_like(state[0]) if is_init[begin] else state[begin]
+            output, _ = self.gru(obs[begin:end], first.contiguous())
+            outputs.append(output)
+        return torch.cat(outputs)
+
+    def forward(self, tensordict: TensorDictBase) -> TensorDictBase:
+        obs = tensordict["observation"]
+        state = tensordict.get(RECURRENT_STATE_KEY, None)
+        is_init = tensordict.get("is_init", None)
+
+        if tensordict.batch_dims == 0:
+            if state is None or (is_init is not None and bool(is_init.any())):
+                state = obs.new_zeros(self.state_shape)
+            output, new_state = self.gru(obs.unsqueeze(0), state)
+            output = output.squeeze(0)
+            tensordict.set(("next", RECURRENT_STATE_KEY), new_state)
+        elif tensordict.batch_dims == 1:
+            if state is None:
+                zeros = obs.new_zeros(
+                    self.state_shape[0], len(obs), self.state_shape[1]
+                )
+                output = self.gru(obs.unsqueeze(0), zeros)[0].squeeze(0)
+            else:
+                output = self._replay(obs, state, is_init.reshape(-1))
+        else:
+            raise ValueError(
+                "recurrent PPO expects single steps or one rollout, got batch size "
+                f"{tuple(tensordict.batch_size)}"
+            )
+
+        loc, scale = self._extractor(self.head(output))
+        tensordict.set("loc", loc)
+        tensordict.set("scale", scale)
+        return tensordict
 
 
-class _GRUValueNet(nn.Module):
-    """GRU-based network backbone for recurrent state-value critic.
-
-    Processes observation sequences in temporal order and outputs a scalar
-    V(s) estimate for each time step.
-    """
+class _RecurrentValueNet(nn.Module):
+    """State value from the observation and the policy's recorded hidden state."""
 
     def __init__(
-        self,
-        n_obs: int,
-        gru_hidden_dim: int,
-        num_layers: int,
+        self, n_obs: int, hidden_dims: list[int], state_shape: tuple[int, int]
     ) -> None:
         super().__init__()
-        self.gru = nn.GRU(n_obs, gru_hidden_dim, num_layers, batch_first=True)
-        self.head = nn.Linear(gru_hidden_dim, 1)
+        self.mlp = MLP(
+            in_features=n_obs + math.prod(state_shape),
+            out_features=1,
+            num_cells=hidden_dims,
+        )
 
-    def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        was_1d = obs.dim() == 1
-        was_2d = obs.dim() == 2
-        if was_1d:
-            obs = obs.unsqueeze(0).unsqueeze(0)
-        elif was_2d:
-            obs = obs.unsqueeze(0)
-        gru_out, _ = self.gru(obs)
-        if was_1d:
-            gru_out = gru_out.squeeze(0).squeeze(0)
-        elif was_2d:
-            gru_out = gru_out.squeeze(0)
-        return self.head(gru_out)
+    def forward(self, obs: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+        return self.mlp(torch.cat([obs, state.flatten(-2)], dim=-1))
 
 
 def create_recurrent_ppo_actor(
@@ -598,28 +634,16 @@ def create_recurrent_ppo_actor(
     Args:
         n_obs: Flattened observation dimension.
         n_act: Action dimension.
-        hidden_dims: Network width per layer; hidden_dims[0] is used as the GRU
-            hidden size. Defaults to [64, 32] (GRU hidden = 64).
+        hidden_dims: hidden_dims[0] is the GRU hidden size. Defaults to 64.
         spec: Action spec from the environment.
         gru_num_layers: Number of stacked GRU layers.
 
     Returns:
         ProbabilisticActor with TanhNormal distribution and return_log_prob=True.
     """
-    logger.info("build recurrent_ppo actor")
-
-    if hidden_dims is None:
-        hidden_dims = [64, 32]
-    gru_hidden_dim = hidden_dims[0]
-
-    net = _GRUActorNet(n_obs, n_act, gru_hidden_dim, gru_num_layers)
-    module = TensorDictModule(
-        net,
-        in_keys=["observation"],
-        out_keys=["loc", "scale"],
-    )
+    state_shape = recurrent_state_shape(hidden_dims, gru_num_layers)
     actor = ProbabilisticActor(
-        module=module,
+        module=_GRUActorBackbone(n_obs, n_act, state_shape),
         distribution_class=TanhNormal,
         distribution_kwargs=_tanh_normal_kwargs_from_spec(spec),
         in_keys=["loc", "scale"],
@@ -629,45 +653,27 @@ def create_recurrent_ppo_actor(
         default_interaction_type=InteractionType.RANDOM,
         return_log_prob=True,
     )
-    logger.info(
-        "build recurrent_ppo actor complete gru_hidden_dim={} gru_num_layers={}",
-        gru_hidden_dim,
-        gru_num_layers,
-    )
+    logger.info("build recurrent_ppo actor complete state_shape={}", state_shape)
     return actor
 
 
 def create_recurrent_ppo_value_network(
     n_obs: int,
-    hidden_dims: list[int] | None = None,
-    gru_num_layers: int = 1,
+    hidden_dims: list[int] | None,
+    state_shape: tuple[int, int],
 ) -> ValueOperator:
-    """Create a GRU-backed state-value critic for RecurrentPPO.
+    """Create the RecurrentPPO critic.
 
-    Args:
-        n_obs: Flattened observation dimension.
-        hidden_dims: hidden_dims[0] is the GRU hidden size. Defaults to [64, 32, 16].
-        gru_num_layers: Number of stacked GRU layers.
-
-    Returns:
-        ValueOperator estimating V(s) for each step in the episode rollout.
+    It has no recurrence of its own. The actor's hidden state is recorded with
+    each step and summarises the episode so far, so V can be evaluated row by row,
+    also for the next state in the advantage estimate.
     """
-    logger.info("build recurrent_ppo value network")
-
-    if hidden_dims is None:
-        hidden_dims = [64, 32, 16]
-    gru_hidden_dim = hidden_dims[0]
-
     value_net = ValueOperator(
-        _GRUValueNet(n_obs, gru_hidden_dim, gru_num_layers),
-        in_keys=["observation"],
+        _RecurrentValueNet(n_obs, hidden_dims or [64, 32], state_shape),
+        in_keys=["observation", RECURRENT_STATE_KEY],
         out_keys=["state_value"],
     )
-    logger.info(
-        "build recurrent_ppo value network complete gru_hidden_dim={} gru_num_layers={}",
-        gru_hidden_dim,
-        gru_num_layers,
-    )
+    logger.info("build recurrent_ppo value network hidden_dims={}", hidden_dims)
     return value_net
 
 

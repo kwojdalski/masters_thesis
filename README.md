@@ -110,7 +110,7 @@ Common commands:
 | Command | Purpose |
 | --- | --- |
 | `uv run python src/cli.py scenarios` | List available scenario configs |
-| `uv run python src/cli.py data generate --sine-wave --n-periods 8 --samples-per_period 250 --output-file data/raw/synthetic/sine_wave.parquet` | Generate synthetic sine-wave data |
+| `uv run python src/cli.py data generate --sine-wave --n-periods 8 --samples-per-period 250 --output-file data/raw/synthetic/sine_wave.parquet` | Generate synthetic sine-wave data |
 | `uv run python src/cli.py train --scenario sine_wave/ppo_no_trend` | Train a single agent |
 | `uv run python src/cli.py train --scenario sine_wave/ppo_no_trend --trials 3` | Run multiple trials |
 | `uv run python src/cli.py train --config sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000` | Resume from last checkpoint |

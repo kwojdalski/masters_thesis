@@ -361,6 +361,17 @@ def split_for_latency(df: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFr
     return feature_df, price_df
 
 
+def held_actions(actions: np.ndarray, every_n: int) -> np.ndarray:
+    """Actions in force at each step of an episode under an ActionThrottle.
+
+    A rollout records what the policy proposed, also on steps where the previous
+    decision was still held.
+    """
+    if every_n <= 1 or len(actions) == 0:
+        return actions
+    return actions[np.arange(len(actions)) // every_n * every_n]
+
+
 class ActionThrottle:
     """Hold a position between decisions, modelling a finite decision rate.
 

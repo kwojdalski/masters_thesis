@@ -147,10 +147,8 @@ def run_all_statistical_tests(
                     max_len,
                     min_len,
                 )
-            # random_returns_mean (pointwise mean across trials at each
-            # timestep) is a fine POINT ESTIMATE for the benchmark comparison
-            # table below, but it must never back a hypothesis test: averaging
-            # ~n_trials independent random draws before testing collapses the
+            # The pointwise mean across trials must not stand in for the random
+            # policy, in a test or in the comparison table: averaging ~n_trials independent random draws before testing collapses the
             # baseline's true variance by ~sqrt(n_trials), making almost any
             # strategy look "significantly" better than random regardless of
             # actual skill (issue #474). Significance tests instead compare
@@ -158,9 +156,6 @@ def run_all_statistical_tests(
             # genuine per-trial variance -- none of t_test/mann_whitney/
             # permutation_test/sharpe_bootstrap/sortino_bootstrap require
             # equal-length strategy/baseline samples.
-            random_returns_mean = np.mean(
-                [t[:min_len] for t in random_baseline_trials], axis=0
-            )
             random_returns_flat = np.concatenate(
                 [np.asarray(t[:min_len], dtype=float) for t in random_baseline_trials]
             )
@@ -189,7 +184,6 @@ def run_all_statistical_tests(
                     random_baseline_trials, periods_per_year=periods_per_year
                 )
             )
-            benchmark_returns_map[BenchmarkName.RANDOM_ACTIONS] = random_returns_mean
             all_results["baselines"].append(random_results)
             _status(f"  [{idx}/{n_baselines}] {BenchmarkName.RANDOM_ACTIONS} done")
         except Exception as e:
@@ -203,6 +197,7 @@ def run_all_statistical_tests(
         benchmark_returns=benchmark_returns_map,
         periods_per_year=periods_per_year,
         risk_free_rate_annual=0.0,
+        random_trials=random_baseline_trials,
     )
 
     _status("statistical tests complete")
