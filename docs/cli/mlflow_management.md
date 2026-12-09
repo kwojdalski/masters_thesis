@@ -4,32 +4,32 @@ These commands manage MLflow experiments, runs, checkpoints, and artifacts. Use 
 
 ## Table of Contents
 
-- [checkpoints](#checkpoints)
-- [experiments](#experiments)
-- [artifacts](#artifacts)
+- [checkpoint](#checkpoint)
+- [experiment](#experiment)
+- [artifact](#artifact)
 
 ---
 
-## checkpoints
+## checkpoint
 
 List checkpoints grouped by experiment with size, modification time, and step number. Supports deletion.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py checkpoints
-uv run python src/cli.py checkpoints --log-dir <path>
+uv run python src/cli.py checkpoint list
+uv run python src/cli.py checkpoint list --log-dir <path>
 ```
 
 ### Options
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--log-dir` | | `logs` | Root directory to scan for checkpoints |
-| `--delete` | | | Delete checkpoints matching regex |
-| `--delete-all` | | `false` | Delete all checkpoints |
-| `--force` | | `false` | Delete without confirmation |
-| `--dry-run` | | `false` | Show what would be deleted |
+| `--log-dir` | | `output/experiments` | Root directory to scan for checkpoints |
+| `PATTERN` | | | `remove`: delete what matches this regex |
+| `--all` | | `false` | `remove`: delete everything instead of a `PATTERN` |
+| `--yes` | `-y` | `false` | `remove`: do not ask for confirmation |
+| `--dry-run` | | `false` | `remove`: show what would be deleted |
 
 ### Output Columns
 
@@ -45,35 +45,35 @@ uv run python src/cli.py checkpoints --log-dir <path>
 
 ```bash
 # List all checkpoints
-uv run python src/cli.py checkpoints
+uv run python src/cli.py checkpoint list
 
 # Scan custom directory
-uv run python src/cli.py checkpoints --log-dir custom_logs
+uv run python src/cli.py checkpoint list --log-dir custom_logs
 
 # Dry run deletion
-uv run python src/cli.py checkpoints --delete ".*_step_5000.pt$" --dry-run
+uv run python src/cli.py checkpoint remove ".*_step_5000.pt$" --dry-run
 
 # Delete old checkpoints (up to step 5000)
-uv run python src/cli.py checkpoints --delete ".*_step_[0-4]...\.pt$"
+uv run python src/cli.py checkpoint remove ".*_step_[0-4]...\.pt$"
 
 # Delete with confirmation
-uv run python src/cli.py checkpoints --delete "sine_wave.*" --delete-all
+uv run python src/cli.py checkpoint remove "sine_wave.*"
 
 # Force delete without confirmation
-uv run python src/cli.py checkpoints --delete-all --force
+uv run python src/cli.py checkpoint remove --all --yes
 ```
 
 ---
 
-## experiments
+## experiment
 
 List available MLflow experiments or permanently delete them. Supports soft-delete and purging.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py experiments
-uv run python src/cli.py experiments --tracking-uri <uri>
+uv run python src/cli.py experiment list
+uv run python src/cli.py experiment list --tracking-uri <uri>
 ```
 
 ### Options
@@ -81,11 +81,10 @@ uv run python src/cli.py experiments --tracking-uri <uri>
 | Option | Short | Default | Description |
 |---|---|---|---|
 | `--tracking-uri` | | `sqlite:///mlflow.db` | MLflow tracking URI |
-| `--delete` | | | Permanently delete experiments matching regex |
-| `--delete-all` | | `false` | Permanently delete all experiments |
-| `--purge` | | `false` | Remove soft-deleted experiments from SQLite DB |
-| `--force` | | `false` | Skip confirmation prompt |
-| `--dry-run` | | `false` | Show what would be deleted |
+| `PATTERN` | | | `remove`: delete what matches this regex |
+| `--all` | | `false` | `remove`: delete everything instead of a `PATTERN` |
+| `--yes` | `-y` | `false` | `remove`: do not ask for confirmation |
+| `--dry-run` | | `false` | `remove`: show what would be deleted |
 
 ### Output Columns
 
@@ -97,44 +96,44 @@ uv run python src/cli.py experiments --tracking-uri <uri>
 | creation_time | When experiment was created |
 | runs | Number of runs in experiment |
 
-### Soft Delete vs Purge
+### Remove vs Prune
 
 - **Delete**: Experiments are marked as deleted (`lifecycle_stage = deleted`) but remain in the database
-- **Purge**: Permanently removes soft-deleted experiments from the SQLite database (requires `--purge` with `sqlite:///` tracking URI)
+- **Purge**: Permanently removes soft-deleted experiments from the SQLite database (`experiment prune`, requires a `sqlite:///` tracking URI)
 
 ### Examples
 
 ```bash
 # List all experiments
-uv run python src/cli.py experiments
+uv run python src/cli.py experiment list
 
 # List experiments from remote server
-uv run python src/cli.py experiments --tracking-uri http://localhost:5000
+uv run python src/cli.py experiment list --tracking-uri http://localhost:5000
 
 # Dry run deletion
-uv run python src/cli.py experiments --delete "sine_wave" --dry-run
+uv run python src/cli.py experiment remove "sine_wave" --dry-run
 
 # Delete experiments matching pattern
-uv run python src/cli.py experiments --delete "pooled.*"
+uv run python src/cli.py experiment remove "pooled.*"
 
 # Purge soft-deleted experiments
-uv run python src/cli.py experiments --delete-all --purge --force
+uv run python src/cli.py experiment prune --yes
 
 # Delete all experiments (dangerous)
-uv run python src/cli.py experiments --delete-all
+uv run python src/cli.py experiment remove --all
 ```
 
 ---
 
-## artifacts
+## artifact
 
 List MLflow artifacts grouped by experiment and run. Supports filtering and deletion.
 
 ### Usage
 
 ```bash
-uv run python src/cli.py artifacts
-uv run python src/cli.py artifacts --tracking-uri <uri>
+uv run python src/cli.py artifact list
+uv run python src/cli.py artifact list --tracking-uri <uri>
 ```
 
 ### Options
@@ -143,13 +142,13 @@ uv run python src/cli.py artifacts --tracking-uri <uri>
 |---|---|---|---|
 | `--tracking-uri` | | `sqlite:///mlflow.db` | MLflow tracking URI |
 | `--experiment` | | | Filter experiments by regex |
-| `--run-id` | | | List artifacts for a specific run id |
+| `RUN_ID` | | | `list`: only this run; with `remove`, use `--run-id` |
 | `--prefix` | | | Only list artifacts under this path prefix |
-| `--delete` | | | Delete artifacts matching regex |
-| `--delete-all` | | `false` | Delete all artifacts for selected runs |
-| `--force` | | `false` | Delete without confirmation |
-| `--dry-run` | | `false` | Show what would be deleted |
-| `--max-runs` | | `50` | Maximum runs to show per experiment |
+| `PATTERN` | | | `remove`: delete what matches this regex |
+| `--all` | | `false` | `remove`: delete everything instead of a `PATTERN` |
+| `--yes` | `-y` | `false` | `remove`: do not ask for confirmation |
+| `--dry-run` | | `false` | `remove`: show what would be deleted |
+| `--limit` | `-n` | `50` | Maximum runs to show per experiment |
 
 ### Output Structure
 
@@ -173,25 +172,25 @@ Artifacts are displayed grouped by experiment and run:
 
 ```bash
 # List all artifacts
-uv run python src/cli.py artifacts
+uv run python src/cli.py artifact list
 
 # Filter by experiment
-uv run python src/cli.py artifacts --experiment "sine_wave"
+uv run python src/cli.py artifact list --experiment "sine_wave"
 
 # List specific run
-uv run python src/cli.py artifacts --run-id 1234567890abcdef
+uv run python src/cli.py artifact list 1234567890abcdef
 
 # Filter by path prefix
-uv run python src/cli.py artifacts --prefix "checkpoints"
+uv run python src/cli.py artifact list --prefix "checkpoints"
 
 # Delete plots
-uv run python src/cli.py artifacts --delete ".*\.png$" --delete-all
+uv run python src/cli.py artifact remove ".*\.png$"
 
 # Dry run deletion
-uv run python src/cli.py artifacts --delete ".*checkpoint.*" --dry-run
+uv run python src/cli.py artifact remove ".*checkpoint.*" --dry-run
 
 # Use remote MLflow
-uv run python src/cli.py artifacts --tracking-uri http://localhost:5000
+uv run python src/cli.py artifact list --tracking-uri http://localhost:5000
 ```
 
 ---
@@ -202,40 +201,40 @@ uv run python src/cli.py artifacts --tracking-uri http://localhost:5000
 
 ```bash
 # 1. List experiments to identify old ones
-uv run python src/cli.py experiments
+uv run python src/cli.py experiment list
 
 # 2. Dry run deletion to verify
-uv run python src/cli.py experiments --delete "old_experiment_.*" --dry-run
+uv run python src/cli.py experiment remove "old_experiment_.*" --dry-run
 
 # 3. Delete confirmed
-uv run python src/cli.py experiments --delete "old_experiment_.*" --force
+uv run python src/cli.py experiment remove "old_experiment_.*" --yes
 
 # 4. Purge soft-deleted from DB
-uv run python src/cli.py experiments --delete-all --purge --force
+uv run python src/cli.py experiment prune --yes
 ```
 
 ### Find and Remove Large Artifacts
 
 ```bash
 # 1. List all artifacts to find large ones
-uv run python src/cli.py artifacts
+uv run python src/cli.py artifact list
 
 # 2. Delete specific large artifacts
-uv run python src/cli.py artifacts --run-id 1234567890abcdef --delete-all
+uv run python src/cli.py artifact remove --run-id 1234567890abcdef --all
 
 # 3. Or delete by pattern
-uv run python src/cli.py artifacts --delete ".*\.pt$" --delete-all
+uv run python src/cli.py artifact remove ".*\.pt$"
 ```
 
 ### Checkpoint Management
 
 ```bash
 # 1. List checkpoints with sizes
-uv run python src/cli.py checkpoints
+uv run python src/cli.py checkpoint list
 
 # 2. Delete early checkpoints (keep only recent)
-uv run python src/cli.py checkpoints --delete ".*_step_[0-4]...\.pt$" --dry-run
-uv run python src/cli.py checkpoints --delete ".*_step_[0-4]...\.pt$" --force
+uv run python src/cli.py checkpoint remove ".*_step_[0-4]...\.pt$" --dry-run
+uv run python src/cli.py checkpoint remove ".*_step_[0-4]...\.pt$" --yes
 ```
 
 ## Related Commands

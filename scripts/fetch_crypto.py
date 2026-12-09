@@ -16,6 +16,7 @@ import typer
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from cli.legacy import renamed
 from logger import get_logger
 
 logger = get_logger(__name__)
@@ -45,7 +46,7 @@ def parse_date(date_str: str) -> datetime.datetime:
         raise typer.BadParameter(f"Invalid date format: {date_str}") from e
 
 
-@app.command()
+@app.command(cls=renamed({"--output-dir": "--output"}))
 def download_crypto(
     exchange: Annotated[
         str,
@@ -75,7 +76,7 @@ def download_crypto(
     ] = "2024-01-01",
     output_dir: Annotated[
         str,
-        typer.Option("--output-dir", "-o", help="Output directory"),
+        typer.Option("--output", "-o", help="Output directory"),
     ] = "data/raw/crypto",
     interactive: Annotated[
         bool,

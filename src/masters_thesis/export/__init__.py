@@ -1,7 +1,7 @@
 """Single entry point for moving artifacts into the thesis snapshot.
 
     uv run thesis-export              # every stage whose inputs are present
-    uv run thesis-export --list       # what exists, and what this machine can run
+    uv run thesis-export list        # what exists, and what this machine can run
     uv run thesis-export -s value-macros -s peek
     uv run thesis-export --dry-run
 
@@ -21,7 +21,9 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from typer.core import TyperGroup
 
+from cli.legacy import renamed
 from masters_thesis.export import stages as _stages  # noqa: F401  (registers stages)
 from masters_thesis.export.registry import (
     Requirement,
@@ -30,6 +32,7 @@ from masters_thesis.export.registry import (
 )
 
 app = typer.Typer(
+    cls=renamed({"--list": ("list",)}, base=TyperGroup),
     add_completion=False,
     help="Export experiment artifacts into thesis/qmd/results.",
 )
@@ -64,12 +67,6 @@ _StageOpt = Annotated[
         help="Run only these stages (repeatable). Default: every runnable stage.",
     ),
 ]
-_ListOpt = Annotated[
-    bool,
-    typer.Option(
-        "--list", help="Show stages and what this machine can run, then exit."
-    ),
-]
 _DryRunOpt = Annotated[
     bool, typer.Option("--dry-run", help="Report what would run without running it.")
 ]
@@ -78,16 +75,21 @@ _StrictOpt = Annotated[
 ]
 
 
+@app.command("list")
+def list_stages() -> None:
+    """Show the stages and what this machine can run."""
+    _print_listing()
+
+
 @app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     stage: _StageOpt = None,
-    list_only: _ListOpt = False,
     dry_run: _DryRunOpt = False,
     strict: _StrictOpt = False,
 ) -> None:
-    if list_only:
-        _print_listing()
-        raise typer.Exit(0)
+    if ctx.invoked_subcommand:
+        return
 
     if stage:
         try:

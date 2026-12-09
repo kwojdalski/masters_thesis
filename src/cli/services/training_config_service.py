@@ -79,12 +79,12 @@ class TrainingConfigService:
         request: TrainingConfigRequest, load_config: ConfigLoader
     ) -> ExperimentConfig:
         if request.config_file and request.scenario:
-            raise ValueError("Cannot specify both --config and --scenario.")
+            raise ValueError("Give a scenario or a config file, not both.")
         source: str | Path | None = request.config_file or request.scenario
         if source is not None:
             return load_config(source, "train", request.config_overrides)
         if request.config_overrides:
-            raise ValueError("--config-override requires --config or --scenario.")
+            raise ValueError("--config-override needs a SCENARIO.")
         return ExperimentConfig()
 
     @staticmethod

@@ -65,11 +65,11 @@ flowchart TD
 
 | Stage | CLI command | Key config |
 |---|---|---|
-| Feature research | `cli.py feature-research --scenario <name>` | `data.train_size`, `research.horizons`, `research.top_k` |
+| Feature research | `cli.py feature select <name>` | `data.train_size`, `research.horizons`, `research.top_k` |
 | Data preparation | runs automatically inside `train` | `data.prepared_data_dir`, `data.memmap_dir` |
-| Training | `cli.py train --scenario <name>` | `training.max_steps`, `training.algorithm` |
+| Training | `cli.py train <name>` | `training.max_steps`, `training.algorithm` |
 | Evaluation (inline) | runs automatically at end of `train` | `statistical_testing.enabled` |
-| Evaluation (standalone) | `cli.py evaluate -c <scenario> --only metrics --only plots` | `--split`, `--output-dir`, `--checkpoint` |
+| Evaluation (standalone) | `cli.py evaluate <scenario> --only metrics --only plots` | `--split`, `--output`, `--checkpoint` |
 | Thesis export | `scripts/export_all_to_thesis.py --hypothesis h1 h2 h3` | scenario dirs under `thesis/qmd/results/` |
 
 ## Key numbers (pooled HFT scenario)

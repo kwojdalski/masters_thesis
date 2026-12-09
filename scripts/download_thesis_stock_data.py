@@ -26,6 +26,7 @@ from dotenv import find_dotenv, load_dotenv
 from rich.console import Console
 from rich.table import Table
 
+from cli.legacy import renamed
 from logger import get_logger, setup_logging
 
 load_dotenv(find_dotenv())
@@ -142,7 +143,7 @@ def fetch_command(job: ThesisStockDownload, output_dir: Path, force: bool) -> li
         job.dataset,
         "--schema",
         job.schema,
-        "--output-dir",
+        "--output",
         str(output_dir),
         "--sequential",
     ]
@@ -200,13 +201,11 @@ def filter_command(input_file: Path, output_file: Path) -> list[str]:
     ]
 
 
-@app.command()
+@app.command(cls=renamed({"--output-dir": "--output", "--skip-filter": "--no-filter"}))
 def main(
     output_dir: Annotated[
         Path,
-        typer.Option(
-            "--output-dir", "-o", help="Output directory for downloaded files."
-        ),
+        typer.Option("--output", "-o", help="Output directory for downloaded files."),
     ] = DEFAULT_OUTPUT_DIR,
     skip_existing: Annotated[
         bool,
@@ -227,7 +226,7 @@ def main(
     skip_filter: Annotated[
         bool,
         typer.Option(
-            "--skip-filter",
+            "--no-filter",
             help="Only download raw data; do not create *_us_hours.parquet files.",
         ),
     ] = False,

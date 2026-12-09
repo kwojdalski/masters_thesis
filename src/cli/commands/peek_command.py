@@ -45,9 +45,9 @@ class PeekCommand(BaseCommand):
         _log = _get_logger(__name__)
 
         if params.scenario and params.config_file:
-            raise typer.BadParameter("Cannot specify both --config and --scenario.")
+            raise typer.BadParameter("Give a scenario or a config file, not both.")
         if not params.scenario and not params.config_file:
-            raise typer.BadParameter("Provide --scenario or --config.")
+            raise typer.BadParameter("Give a SCENARIO.")
 
         if params.scenario:
             search = [
@@ -557,7 +557,7 @@ class PeekCommand(BaseCommand):
 
         if len(feat_cols) > n_features:
             self.console.print(
-                f"  [dim]… {len(feat_cols) - n_features} more features hidden (use --top {len(feat_cols)} to show all)[/dim]"
+                f"  [dim]… {len(feat_cols) - n_features} more features hidden (use --limit {len(feat_cols)} to show all)[/dim]"
             )
 
         return pd.DataFrame(export_rows)

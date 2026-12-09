@@ -58,9 +58,7 @@ class ExperimentCommand(BaseCommand):
         """Load and configure experiment parameters."""
         # Validate that only one of config_file or scenario is provided
         if params.config_file and params.scenario:
-            raise typer.BadParameter(
-                "Cannot specify both --config and --scenario. Use one or the other."
-            )
+            raise typer.BadParameter("Give a scenario or a config file, not both.")
 
         # Create config and override with CLI parameters
         if params.config_file:
@@ -79,9 +77,7 @@ class ExperimentCommand(BaseCommand):
             )
         else:
             if params.config_overrides:
-                raise typer.BadParameter(
-                    "--config-override requires --config or --scenario."
-                )
+                raise typer.BadParameter("--config-override needs a SCENARIO.")
             config = ExperimentConfig()
 
         # Determine effective experiment name (CLI override wins, otherwise config file)

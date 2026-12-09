@@ -7,32 +7,32 @@ cli: CLI Entry Points {
   style.fill: "#f0f9ff"
   style.stroke: "#0369a1"
 
-  cli_fr: "feature-research\nuv run python src/cli.py feature-research\n  --config <yaml>" {
+  cli_fr: "feature select\nuv run python src/cli.py feature select\n  --config <yaml>" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_prepare: "prepare-data\nuv run python src/cli.py prepare-data\n  --scenario <name>  [--config-override key=value]\n  Rich progress bar; caches result to data/prepared/" {
+  cli_prepare: "data prepare\nuv run python src/cli.py data prepare\n  <scenario>  [--config-override key=value]\n  Rich progress bar; caches result to data/prepared/" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_peek_dataset: "peek dataset\nuv run python src/cli.py peek dataset\n  --scenario <name>\n  [--corr]    feature vs log-return correlation table\n  [--export]  write splits/feature_stats/correlations to reports/peek/\n  Inspect prepared dataset: shapes · splits · columns" {
+  cli_peek_dataset: "data preview\nuv run python src/cli.py data preview\n  <scenario>\n  [--corr]    feature vs log-return correlation table\n  [--export]  write splits/feature_stats/correlations to reports/peek/\n  Inspect prepared dataset: shapes · splits · columns" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_peek_configs: "peek configs\nuv run python src/cli.py peek configs\n  [--top <n>]    number of configs to show (default 20)\n  [--filter <s>] substring filter on path\n  [--dir <path>] search directory (default src/configs)\n  Lists YAML configs sorted by mtime: algorithm · reward · backend" {
+  cli_peek_configs: "config list\nuv run python src/cli.py config list\n  [--limit <n>]    number of configs to show (default 20)\n  [--filter <s>] substring filter on path\n  [--dir <path>] search directory (default src/configs)\n  Lists YAML configs sorted by mtime: algorithm · reward · backend" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_train: "train\nuv run python src/cli.py train\n  [--config <yaml>]  [--config-override key=value]\n  [--trials <n>]  [--name <experiment>]\n  [--from-checkpoint <ckpt>]  [--from-last-checkpoint]\n  [--mlflow-run-id <id>]  [--additional-steps <n>]\n  [--interactive]" {
+  cli_train: "train\nuv run python src/cli.py train\n  <scenario>  [--config-override key=value]\n  [--trials <n>]  [--name <experiment>]\n  [--from-checkpoint <ckpt>]  [--from-last-checkpoint]\n  [--additional-steps <n>]\n  [--interactive]" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_evaluate: "evaluate\nuv run python src/cli.py evaluate\n  --scenario <name> | --config <yaml>\n  [--split train|val|test|all]  (default: all)\n  [--data-path <arbitrary.parquet>]\n  [--checkpoint <ckpt>]  [--only metrics|benchmarks|plots|stats]\n  [--save-rollout]  [--no-mlflow]\n  → {split}_rollout.parquet" {
+  cli_evaluate: "evaluate\nuv run python src/cli.py evaluate\n  <scenario>\n  [--split train|val|test|all]  (default: all)\n  [--input <arbitrary.parquet>]\n  [--checkpoint <ckpt>]  [--only metrics|benchmarks|plots|stats]\n  [--save-rollout]  [--no-mlflow]\n  → {split}_rollout.parquet" {
     shape: step
     style.fill: "#e0f2fe"
   }
@@ -42,17 +42,17 @@ cli: CLI Entry Points {
     style.fill: "#e0f2fe"
   }
 
-  cli_validate_config: "validate config\nuv run python src/cli.py validate config\n  --scenario <name>  config wiring + data dependencies" {
+  cli_validate_config: "config check\nuv run python src/cli.py config check\n  <scenario>  config wiring + data dependencies" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_validate_data: "validate data\nuv run python src/cli.py validate data\n  --scenario <name>  [--verbose] [--transpose]\n  checks: NaN · Inf · duplicate index · zero-variance features\n          LOB delta (unchanged order books across levels)\n          temporal order · index overlap · split-size vs config" {
+  cli_validate_data: "data check\nuv run python src/cli.py data check\n  <scenario>  [--details] [--transpose]\n  checks: NaN · Inf · duplicate index · zero-variance features\n          LOB delta (unchanged order books across levels)\n          temporal order · index overlap · split-size vs config" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_validate_guardrails: "validate guardrails\nuv run python src/cli.py validate guardrails\n  -c <scenario>  [--verbose]\n  Runs all 50 pure-function config guardrail checks\n  prints FATAL/WARN findings; exits non-zero on any FATAL\n  Used by thesis-experiments as pre-flight step 0" {
+  cli_validate_guardrails: "guardrail check\nuv run python src/cli.py guardrail check\n  <scenario>\n  Runs all 50 pure-function config guardrail checks\n  prints FATAL/WARN findings; exits non-zero on any FATAL\n  Used by thesis-experiments as pre-flight step 0" {
     shape: step
     style.fill: "#e0f2fe"
   }
@@ -62,32 +62,32 @@ cli: CLI Entry Points {
     style.fill: "#e0f2fe"
   }
 
-  cli_collect_results: "collect-results\nuv run python src/cli.py collect-results\n  --algorithm <algo> --dir <eval_dir>\n  Merge per-algorithm evaluation results into unified thesis directory" {
+  cli_collect_results: "result collect\nuv run python src/cli.py result collect\n  --algorithm <algo> --dir <eval_dir>\n  Merge per-algorithm evaluation results into unified thesis directory" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_checkpoints: "checkpoints\nuv run python src/cli.py checkpoints\n  [--delete <regex>]  [--delete-all]  [--dry-run]\n  List/delete checkpoints by experiment · size · mtime · step" {
+  cli_checkpoints: "checkpoint\nuv run python src/cli.py checkpoint list|remove\n  remove: <regex> | --all  [--dry-run]  [--yes]\n  List/delete checkpoints by experiment · size · mtime · step" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_experiments: "experiments\nuv run python src/cli.py experiments\n  [--delete <regex>]  [--delete-all]  [--dry-run]\n  List/delete MLflow experiments" {
+  cli_experiments: "experiment\nuv run python src/cli.py experiment list|remove\n  remove: <regex> | --all  [--dry-run]  [--yes]\n  List/delete MLflow experiments" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_scenarios: "scenarios\nuv run python src/cli.py scenarios\n  [--delete <regex>]  [--delete-all]  [--dry-run]\n  List/delete scenario configurations" {
+  cli_scenarios: "scenario\nuv run python src/cli.py scenario list|remove\n  remove: <regex> | --all  [--dry-run]  [--yes]\n  List/delete scenario configurations" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_artifacts: "artifacts\nuv run python src/cli.py artifacts\n  [--experiment <regex>]  [--run-id <id>]\n  [--delete <regex>]  [--delete-all]  [--dry-run]\n  List/delete MLflow artifacts by experiment · run · prefix" {
+  cli_artifacts: "artifact\nuv run python src/cli.py artifact list|remove\n  [<run_id>]  [--experiment <regex>]\n  remove: <regex> | --all  [--dry-run]  [--yes]\n  List/delete MLflow artifacts by experiment · run · prefix" {
     shape: step
     style.fill: "#e0f2fe"
   }
 
-  cli_data_generate: "data generate\nuv run python src/cli.py data generate\n  [--scenario <name>]  [--source-dir <dir>]  [--output-dir <dir>]\n  [--source-file <f>]  [--output-file <f>]\n  [--sine-wave]  [--upward-drift]  [--copy]\n  [--start-date YYYY-MM-DD]  [--end-date YYYY-MM-DD]\n  Generate or copy synthetic price data from parquets" {
+  cli_data_generate: "data generate\nuv run python src/cli.py data generate\n  [<scenario>]  [--kind sine-wave|upward-drift]\n  [--input <f>]  [--output <path>]\n  [--start-date YYYY-MM-DD]  [--end-date YYYY-MM-DD]\n  Generate synthetic price data (see also data list, data copy)" {
     shape: step
     style.fill: "#e0f2fe"
   }

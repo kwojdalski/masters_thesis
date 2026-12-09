@@ -11,7 +11,7 @@ The experiment system can train PPO, DDPG, or TD3 agents on trading environments
 ``` mermaid
 flowchart TD
     A[CLI: python src/cli.py train] --> B[TrainingCommand / ExperimentCommand.execute]
-    B --> C{--config provided?}
+    B --> C{SCENARIO given?}
     C -->|Yes| D[Load scenario config<br/>from path or shorthand]
     C -->|No| E[Load default config]
     D --> F[Params validation]
@@ -188,15 +188,15 @@ Configuration dataclass containing all experiment parameters: - **DataConfig**: 
 ### Basic Single Run
 
 ``` bash
-uv run python src/cli.py train --scenario sine_wave/ppo_no_trend
+uv run python src/cli.py train sine_wave/ppo_no_trend
 ```
 
-`--scenario` accepts a `group/name` shorthand (resolved under `src/configs/scenarios`) or a full directory path. `--config` still works for a legacy single-file YAML.
+`SCENARIO` is a `group/name` shorthand (resolved under `src/configs/scenarios`), a directory path, or a path to a YAML file.
 
 ### Multiple Trials
 
 ``` bash
-uv run python src/cli.py train --scenario sine_wave/ppo_no_trend --trials 3 --name "sweep_run"
+uv run python src/cli.py train sine_wave/ppo_no_trend --trials 3 --name "sweep_run"
 ```
 
 ### PPO/DDPG/TD3 Selection
@@ -208,7 +208,7 @@ uv run python src/cli.py train --scenario sine_wave/ppo_no_trend --trials 3 --na
 
 ``` bash
 uv run python src/cli.py train \
-  --config sine_wave/ppo_no_trend \
+  sine_wave/ppo_no_trend \
   --trials 5 \
   --name "upward_drift_test" \
   --config-override training.max_steps=50000
@@ -218,7 +218,7 @@ uv run python src/cli.py train \
 
 -   `--trials N`: Run N independent trials (default 1); checkpoint resume is only available for single runs
 -   `--clear-cache`: Clear data processing cache before running
--   `--config-override/-o`: Apply OmegaConf dotlist overrides (repeatable)
+-   `--config-override`: Apply OmegaConf dotlist overrides (repeatable)
 -   `--from-checkpoint <path>`: Resume from a specific checkpoint file
 -   `--from-last-checkpoint`: Resume from the most recent checkpoint for the experiment
 -   `--additional-steps N`: Extra steps to train when resuming a checkpoint
@@ -231,8 +231,8 @@ Training automatically calls `evaluate_all_splits()` at the end of each run. For
 
 ``` bash
 uv run python src/cli.py evaluate \
-  -c pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
-  --output-dir logs/my_eval \
+  pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \
+  --output logs/my_eval \
   --split test \
   --only metrics \
   --only benchmarks \
@@ -243,15 +243,15 @@ uv run python src/cli.py evaluate \
 
 | Option | Description |
 |---|---|
-| `-c / --scenario <scenario>` | Scenario identifier (e.g. `pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr`) |
-| `--output-dir <path>` | Directory for results and plots (default: `./eval_results`) |
+| `SCENARIO` | Scenario identifier (e.g. `pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr`) |
+| `--output <path>` | Directory for results and plots (default: `./eval_results`) |
 | `--split all\|train\|val\|test` | Which data split to evaluate (default: `all`) |
 | `--only <component>` | Restrict to specific components: `metrics`, `benchmarks`, `plots`, `stats`. Repeatable. |
 | `--no-mlflow` | Skip MLflow logging |
 | `--checkpoint <path>` | Explicit checkpoint path; auto-discovered when omitted |
 | `--verbose / -v` | Enable DEBUG logging |
 
-After evaluation, `--output-dir` contains:
+After evaluation, `--output` contains:
 
 - `results.json` — per-split metrics for all symbols
 - `benchmark_tables/test_benchmark_table.json` and `.png`
@@ -271,8 +271,8 @@ Three shell scripts in `scripts/` automate the full train → evaluate → repor
 All three scripts accept the same flags:
 
 ``` bash
---skip-train      # evaluate only (checkpoints must already exist)
---skip-eval       # train only, skip evaluate + report + export
+--no-train      # evaluate only (checkpoints must already exist)
+--no-evaluate   # train only, skip evaluate + report + export
 --parallel        # run all variants concurrently (background jobs)
 --verbose / -v    # enable DEBUG logging
 ```
@@ -291,7 +291,7 @@ After evaluation, export results as Quarto thesis snapshots with:
 ``` bash
 # Single scenario
 uv run python scripts/export_eval_to_thesis.py \
-  --scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+  pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr
 
 # All scenarios for one or more hypotheses
 uv run python scripts/export_all_to_thesis.py                     # all hypotheses
@@ -303,23 +303,23 @@ Snapshots land in `thesis/qmd/results/{experiment_name}/latest_finished/` and co
 
 ## Experiments Command
 
-The `experiments` command lists, soft-deletes, and permanently purges MLflow experiments stored in the local SQLite DB.
+The `experiment` commands list, remove and prune MLflow experiments stored in the local SQLite DB.
 
 ``` bash
 # List all experiments
-uv run python src/cli.py experiments
+uv run python src/cli.py experiment list
 
 # Soft-delete experiments whose name contains the given substring
-uv run python src/cli.py experiments --delete "selected_dsr"
+uv run python src/cli.py experiment remove "selected_dsr"
 
 # Permanently remove already-soft-deleted experiments (shows confirmation prompt)
-uv run python src/cli.py experiments --purge
-uv run python src/cli.py experiments --purge --delete "selected_dsr"  # filtered
-uv run python src/cli.py experiments --purge --dry-run               # preview only
-uv run python src/cli.py experiments --purge --force                 # skip prompt
+uv run python src/cli.py experiment prune
+uv run python src/cli.py experiment prune "selected_dsr"  # filtered
+uv run python src/cli.py experiment prune --dry-run               # preview only
+uv run python src/cli.py experiment prune --yes                 # skip prompt
 ```
 
-Use case: MLflow raises `Cannot set a deleted experiment as the active experiment`. Soft-deleting blocks name reuse for new runs; `--purge` frees the name permanently.
+Use case: MLflow raises `Cannot set a deleted experiment as the active experiment`. Soft-deleting blocks name reuse for new runs; `experiment prune` frees the name permanently.
 
 ## Output Structure
 
@@ -327,7 +327,7 @@ Use case: MLflow raises `Cannot set a deleted experiment as the active experimen
 logs/
 ├── <experiment>_train.log              # training stdout (parallel mode)
 ├── <experiment>_eval.log              # evaluate stdout (parallel mode)
-├── <experiment>/                       # evaluate --output-dir target
+├── <experiment>/                       # evaluate --output target
 │   ├── results.json                    # per-split metrics for all symbols
 │   ├── benchmark_tables/
 │   │   ├── test_benchmark_table.json

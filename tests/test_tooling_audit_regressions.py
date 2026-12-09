@@ -117,7 +117,7 @@ def test_runner_commands_are_accepted_by_the_cli(app, monkeypatch, tmp_path) -> 
 def test_guardrails_fail_for_a_config_that_does_not_load(app) -> None:
     scenario = "pooled/td3_h2_fees_0_dsr"
     result = CliRunner().invoke(
-        app, ["validate", "guardrails", "-c", scenario, "-o", "training.bogus=1"]
+        app, ["guardrail", "check", scenario, "--config-override", "training.bogus=1"]
     )
 
     assert result.exit_code == 1

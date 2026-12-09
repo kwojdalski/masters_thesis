@@ -59,7 +59,7 @@ def test_ppo_anytrading_forex():
 
     Reproduces the CLI command:
     LOG_LEVEL=DEBUG python src/cli.py train \\
-      --config synthetic/upward_trend_ppo
+      synthetic/upward_trend_ppo
 
     Backend: gym_anytrading.forex (discrete: 2 actions [short=0, long=1])
     Algorithm: PPO (works with both discrete and continuous)
@@ -99,7 +99,7 @@ def test_ppo_tradingenv():
 
     Reproduces the CLI command:
     LOG_LEVEL=DEBUG python src/cli.py train \\
-      --config src/configs/scenarios/sine_wave/ppo_no_trend_tradingenv.yaml
+      src/configs/scenarios/sine_wave/ppo_no_trend_tradingenv.yaml
 
     Backend: tradingenv (continuous portfolio allocation)
     Algorithm: PPO (works with both discrete and continuous)
@@ -135,7 +135,7 @@ def test_ddpg_continuous():
 
     Reproduces the CLI command:
     LOG_LEVEL=DEBUG python src/cli.py train \\
-      --config synthetic/upward_trend_ddpg_tradingenv
+      synthetic/upward_trend_ddpg_tradingenv
 
     Backend: tradingenv (continuous portfolio allocation)
     Algorithm: DDPG (requires continuous action space)
@@ -171,7 +171,7 @@ def test_td3_continuous():
 
     Reproduces the CLI command:
     LOG_LEVEL=DEBUG python src/cli.py train \\
-      --config sine_wave/td3_no_trend
+      sine_wave/td3_no_trend
 
     Backend: gym_trading_env.continuous (continuous actions)
     Algorithm: TD3 (requires continuous action space)

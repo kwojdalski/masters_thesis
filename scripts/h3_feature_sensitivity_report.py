@@ -270,7 +270,7 @@ def main() -> None:
         )
         for sc in scenarios:
             console.print(
-                f"  [dim]uv run python src/cli.py train --scenario pooled/{Path(sc.get('log_dir', '')).name}[/dim]"
+                f"  [dim]uv run python src/cli.py train pooled/{Path(sc.get('log_dir', '')).name}[/dim]"
             )
         sys.exit(0)
 

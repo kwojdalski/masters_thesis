@@ -36,11 +36,11 @@ for i in $(seq 1 $NUM_TRIALS); do
 
     # Run experiment
     uv run python src/cli.py train \
-        --config "$CONFIG_NAME" \
-        -o seed=$RANDOM_SEED \
-        -o data.train_size=50000 \
-        -o data.validation_size=10000 \
-        -o data.test_size=10000 \
+        "$CONFIG_NAME" \
+        --config-override seed=$RANDOM_SEED \
+        --config-override data.train_size=50000 \
+        --config-override data.validation_size=10000 \
+        --config-override data.test_size=10000 \
         2>&1 | tee "$OUTPUT_DIR/trial_${i}_seed_${RANDOM_SEED}.log"
 
     echo "   Finished: $(date)"

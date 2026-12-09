@@ -29,8 +29,8 @@ Usage:
 
     # Or name the run directly.
     uv run python scripts/export_rollout_plots_to_thesis.py \\
-        --experiment-name pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
-        --run-id d7c200923b694f1c81e0ef7186ab0c00
+        d7c200923b694f1c81e0ef7186ab0c00 \\
+        --experiment-name pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr
 """
 
 from __future__ import annotations
@@ -42,6 +42,11 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+
+from cli.legacy import POSITIONAL, rename_options
+
+_RENAMED = {"--run-id": POSITIONAL}
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "thesis" / "qmd" / "src"))
@@ -86,13 +91,13 @@ def _artifact_plot_dir(run_id: str) -> Path | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--experiment-name", required=True)
-    ap.add_argument("--run-id", default=None, help="skip lookup and use this run")
+    ap.add_argument("run_id", nargs="?", help="skip lookup and use this run")
     ap.add_argument("--checkpoint-step", type=int, default=None)
     ap.add_argument("--stride", type=int, default=DEFAULT_STRIDE)
     ap.add_argument(
         "--splits", default="test", help="comma-separated split subdirectories"
     )
-    args = ap.parse_args()
+    args = ap.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
     run_id = args.run_id or _resolve_run(args.experiment_name, args.checkpoint_step)
     if run_id is None:

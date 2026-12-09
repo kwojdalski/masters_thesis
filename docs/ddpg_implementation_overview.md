@@ -15,9 +15,9 @@
 ```mermaid
 flowchart TD
     subgraph CLI_Commands
-        A[python src/cli.py experiment]
+        A[python src/cli.py train]
         A1[ExperimentCommand.execute]
-        A2[--scenario or --config]
+        A2[SCENARIO]
         A3[--generate-data flag]
     end
 

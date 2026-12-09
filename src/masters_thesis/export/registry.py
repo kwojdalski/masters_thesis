@@ -46,7 +46,7 @@ class Requirement(Enum):
 
     MLFLOW = "mlflow"
     PREPARED_DATA = "prepared-data"
-    # reports/peek/, written by `cli.py peek dataset --export`. Distinct from
+    # reports/peek/, written by `cli.py data preview --export`. Distinct from
     # PREPARED_DATA: the peek stage copies that scratch output rather than
     # recomputing from the prepared parquet, so having the data is not enough
     # -- the peek command must actually have been run.

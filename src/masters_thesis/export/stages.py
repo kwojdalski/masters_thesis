@@ -59,7 +59,7 @@ ThesisExportRegistry.register(
 
 # Order 15, ahead of the order-20 group, and the reason is a genuine overlap.
 # This stage does not compute anything: it copies four files out of
-# reports/peek/<scenario>/, the gitignored scratch that `cli.py peek dataset
+# reports/peek/<scenario>/, the gitignored scratch that `cli.py data preview
 # --export` writes. Two of those four -- correlations.csv and
 # feature_stats.csv -- are also produced, from the memmaps directly, by the
 # feature-correlations and feature-stats stages below. Sorting inside a group
@@ -70,14 +70,14 @@ ThesisExportRegistry.register(
 # computed stages authoritative and leaves peek owning only the two files
 # nothing else writes: raw_file_inventory.json and splits.json.
 #
-# It also means this stage is only as fresh as the last `peek dataset
+# It also means this stage is only as fresh as the last `data preview
 # --export`, which is not part of the pipeline. That is the remaining
 # staleness hole a manifest would surface.
 ThesisExportRegistry.register(
     Stage(
         name="peek",
         description="Split sizes, timestamp ranges and the raw file inventory",
-        command=_script("export_peek_to_thesis.py", "--scenario", _H1_SCENARIO),
+        command=_script("export_peek_to_thesis.py", _H1_SCENARIO),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
     )
@@ -91,7 +91,6 @@ ThesisExportRegistry.register(
         description="Raw file inventory behind the appendix table",
         command=_script(
             "export_peek_to_thesis.py",
-            "--scenario",
             _H1_SCENARIO.removesuffix("_dsr"),
             # Not the feature tables: the scratch copies are older than the ones
             # the feature stages compute.
