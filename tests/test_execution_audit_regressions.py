@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+import typer
 from rich.console import Console
 
 from cli.commands.data_generator_command import (
@@ -362,3 +363,48 @@ def test_end_date_covers_the_whole_day(tmp_path: Path, tz: str | None) -> None:
 
     assert _last("2024-03-31") == "2024-03-31 23:00"
     assert _last("2024-03-31 05:00") == "2024-03-31 05:00"
+
+
+def _generate_kind(tmp_path: Path, **kwargs):
+    params = DataGenerationParams(
+        output_file=str(tmp_path / "out.parquet"),
+        start_date=kwargs.pop("start_date", None),
+        end_date=kwargs.pop("end_date", None),
+    )
+    sine = SineWaveParams(enabled=kwargs.pop("sine", False))
+    drift = UpwardDriftParams(
+        enabled=kwargs.pop("drift", False), base_price=kwargs.pop("base_price", None)
+    )
+    command = DataGeneratorCommand(Console(file=io.StringIO()))
+    return command, params, sine, drift
+
+
+@pytest.mark.parametrize("kind", ["sine", "drift"])
+def test_data_generate_kind_honours_start_date(tmp_path: Path, kind: str) -> None:
+    command, params, sine, drift = _generate_kind(
+        tmp_path, start_date="2020-01-01", **{kind: True}
+    )
+    command.execute(params, sine, drift, params.start_date)
+
+    frame = pd.read_parquet(tmp_path / "out.parquet")
+    assert str(frame.index[0].date()) == "2020-01-01"
+
+
+def test_data_generate_upward_drift_honours_base_price(tmp_path: Path) -> None:
+    command, params, sine, drift = _generate_kind(
+        tmp_path, drift=True, base_price=100.0
+    )
+    command.execute(params, sine, drift)
+
+    frame = pd.read_parquet(tmp_path / "out.parquet")
+    assert frame["close"].iloc[0] < 1000.0
+
+
+def test_data_generate_kind_rejects_end_date(tmp_path: Path) -> None:
+    command, params, sine, drift = _generate_kind(
+        tmp_path, sine=True, end_date="2020-02-01"
+    )
+    # handle_error converts the BadParameter into a failed command.
+    with pytest.raises(typer.Exit):
+        command.execute(params, sine, drift)
+    assert not (tmp_path / "out.parquet").exists()

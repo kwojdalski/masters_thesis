@@ -468,6 +468,7 @@ def data_generate(
 
     upward_drift_params = UpwardDriftParams(
         enabled=kind == SyntheticKind.UPWARD_DRIFT,
+        base_price=base_price,
         drift_samples=drift_samples,
         drift_rate=drift_rate,
         drift_volatility=drift_volatility,
