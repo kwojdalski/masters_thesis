@@ -107,3 +107,13 @@ def test_validate_per_symbol_formats_only_prices_as_dollars():
     df["price"] = df["size"]
     text = vps.format_per_symbol_analysis(vps.analyze_column_by_symbol(df, "price"))
     assert "Price range: $" in text
+
+
+def test_fetch_crypto_reports_the_pickle_gym_trading_env_writes():
+    """Issue #1112: the script looked for .parquet; the library writes .pkl."""
+    from scripts import fetch_crypto
+
+    assert (
+        fetch_crypto.downloaded_filename("binance", "BTC/USDT", "1h")
+        == "binance-BTCUSDT-1h.pkl"
+    )

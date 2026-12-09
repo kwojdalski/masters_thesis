@@ -36,6 +36,15 @@ def check_dependencies():
         raise typer.Exit(code=1) from None
 
 
+def downloaded_filename(exchange: str, symbol: str, timeframe: str) -> str:
+    """File name gym_trading_env.downloader writes for one symbol.
+
+    The library pickles each frame (``df.to_pickle``), so the suffix is
+    ``.pkl``; the project loader reads ``.pkl`` directly.
+    """
+    return f"{exchange}-{symbol.replace('/', '')}-{timeframe}.pkl"
+
+
 def parse_date(date_str: str) -> datetime.datetime:
     """Parse date string to datetime."""
     try:
@@ -180,9 +189,7 @@ def download_crypto(
         # Show downloaded files
         logger.info("\nDownloaded files:")
         for symbol in symbols_list:
-            # gym_trading_env saves as: {exchange}-{symbol}-{timeframe}.parquet
-            symbol_safe = symbol.replace("/", "")
-            filename = f"{exchange}-{symbol_safe}-{timeframe}.parquet"
+            filename = downloaded_filename(exchange, symbol, timeframe)
             file_path = output_path / filename
             if file_path.exists():
                 logger.info(f"  {filename}")
@@ -190,12 +197,11 @@ def download_crypto(
                 logger.warning(f"  {filename} (not found)")
 
         logger.info("\nNext steps:")
-        example_symbol = symbols_list[0].replace("/", "")
-        example_file = f"{exchange}-{example_symbol}-{timeframe}.parquet"
+        example_file = downloaded_filename(exchange, symbols_list[0], timeframe)
 
         typer.echo("\n1. Inspect the data:")
         typer.echo(
-            f"   python -c \"import pandas as pd; df = pd.read_parquet('{output_path}/{example_file}'); "
+            f"   python -c \"import pandas as pd; df = pd.read_pickle('{output_path}/{example_file}'); "
             f'print(df.info()); print(df.head())"'
         )
 
