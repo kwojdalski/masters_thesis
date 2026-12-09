@@ -63,8 +63,13 @@ updates before the corresponding action could reach the market. The
 queue-weighted-midpoint divergence is a contemporaneous imbalance measure, not
 a validated one-step forecast. Its useful horizon has not been estimated here.
 Zero latency nevertheless gives the policy access to the freshest possible
-state and may overstate how much short-lived information remains tradable. A
-latency sweep is required to quantify that effect.
+state and may overstate how much short-lived information remains tradable.
+Together with mid-price valuation, this leaves two readings of the separation
+from the random policy in @sec-h1-algorithm-comparison that the present
+evidence cannot distinguish: a genuine short-horizon forecast, or a
+frictionless, instantaneous response to a contemporaneous imbalance that a
+real venue would not deliver in time to trade on. A latency sweep is required
+to separate them.
 
 The second is the absence of any effect of the agent's own trading on the
 book. @sec-simulation-assumptions defends this on position-size grounds: at
