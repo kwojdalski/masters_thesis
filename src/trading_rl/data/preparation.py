@@ -24,6 +24,7 @@ from trading_rl.data.cache import (
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
     _write_prepared_pipeline_state,
+    pipeline_anchors_to_splits,
 )
 from trading_rl.data.hft import (
     _deduplicate_hft_index_single,
@@ -1251,6 +1252,11 @@ def prepare_data(
             train_size=cfg.train_size,
             max_rows_per_file=cfg.max_rows_per_file,
             filter_lob_keep_trades=cfg.filter_lob_keep_trades,
+            episode_starts=(
+                (cfg.train_size, cfg.validation_size, cfg.test_size)
+                if pipeline_anchors_to_splits(feature_pipeline, cfg.feature_config_path)
+                else None
+            ),
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
         _full_cache = _cache_entry / _ALL_ROWS_FILE
@@ -1375,6 +1381,9 @@ def prepare_data(
     # All rows, not only those up to test_end: the cache key has no split sizes,
     # so a truncated frame would be served to configs asking for more.
     full_df_raw = df.copy()
+    # Contiguous frames have no session gap, so tell split-anchored features
+    # (trend) where val and test begin; 0 is the frame start anyway.
+    full_df_raw.attrs["episode_starts"] = [train_size, val_end]
     logger.info("transform full dataset n_rows={}", len(full_df_raw))
     full_features = pipeline.transform(full_df_raw)
     full_df = pd.concat([full_df_raw, full_features], axis=1)

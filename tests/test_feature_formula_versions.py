@@ -125,3 +125,44 @@ def test_shipped_feature_sets_pin_the_old_session_zscore_warmup():
         str(_CONFIGS / "feature_sets" / "hft_lob_features_causal.yaml")
     )
     assert {fc.normalization_min_periods for fc in pipeline.feature_configs} == {1}
+
+
+def _prepare_trend(tmp_path, **params):
+    import numpy as np
+
+    from trading_rl.data_utils import PrepareDataConfig, prepare_data
+
+    close = 100 * np.exp(0.01 * np.arange(300))
+    df = pd.DataFrame(
+        {"open": close, "high": close, "low": close, "close": close, "volume": 1.0},
+        index=pd.date_range("2020-01-01", periods=300, freq="1min"),
+    )
+    path = str(tmp_path / "d.parquet")
+    df.to_parquet(path)
+    pipeline = FeaturePipeline(
+        [
+            FeatureConfig(
+                name="trend", feature_type="trend", normalize=False, params=params
+            )
+        ]
+    )
+    return prepare_data(
+        path,
+        PrepareDataConfig(
+            train_size=100,
+            validation_size=100,
+            test_size=100,
+            feature_cache_dir=None,
+        ),
+        feature_pipeline=pipeline,
+    )
+
+
+def test_trend_restarts_at_each_split_on_contiguous_data(tmp_path):
+    """Issue #1107."""
+    train, val, test = _prepare_trend(tmp_path)
+    assert [d["feature_trend"].iloc[0] for d in (train, val, test)] == pytest.approx(
+        [1.0, 1.0, 1.0]
+    )
+    legacy_val = _prepare_trend(tmp_path, legacy_formula=True)[1]
+    assert legacy_val["feature_trend"].iloc[0] > 2.0

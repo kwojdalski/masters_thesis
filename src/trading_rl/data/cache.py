@@ -487,6 +487,30 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
         return True
 
 
+def pipeline_anchors_to_splits(
+    feature_pipeline: Any | None, feature_config_path: str | None
+) -> bool:
+    """True when a feature restarts at the train/val/test starts (non-legacy trend)."""
+    if feature_pipeline is not None:
+        configs = list(feature_pipeline.feature_configs)
+    elif feature_config_path and Path(feature_config_path).exists():
+        try:
+            from trading_rl.features.pipeline import FeaturePipeline
+
+            configs = list(
+                FeaturePipeline.from_yaml(feature_config_path).feature_configs
+            )
+        except Exception:
+            return True
+    else:
+        return True  # the default pipeline contains trend
+    return any(
+        fc.feature_type == "trend"
+        and not (fc.params or {}).get("legacy_formula", False)
+        for fc in configs
+    )
+
+
 def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
     """Cache-key fragment for the LOB filter; unchanged when keep_trades is off."""
     return f"lob{levels}" + ("+trades" if keep_trades else "")
@@ -500,8 +524,12 @@ def _feature_cache_key(
     train_size: int | None = None,
     max_rows_per_file: int | None = None,
     filter_lob_keep_trades: bool = False,
+    episode_starts: tuple[int, ...] | None = None,
 ) -> str:
     """Compute a cache key that changes whenever feature inputs change.
+
+    episode_starts (split start rows) is keyed only for pipelines whose features
+    anchor to them (trend), so other caches stay shared across split sizes.
 
     For session-aware causal normalizers (RUNNING with reset_on_session_break=True),
     split sizes are excluded: the feature value at tick t depends only on prior ticks
@@ -558,6 +586,7 @@ def _feature_cache_key(
         f"{Path(data_path).name}|{file_mtime}"
         f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
         f"|maxrows{max_rows_per_file}|{config_sig}{train_suffix}"
+        + (f"|episodes{list(episode_starts)}" if episode_starts else "")
     )
     key = hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
     logger.trace("feature cache key raw={} key={}", raw, key)

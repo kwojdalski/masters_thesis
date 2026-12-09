@@ -31,6 +31,8 @@ features:
   - <<: *norm_false
     name: "trend"
     feature_type: "trend"
+    params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1107)
 
   - <<: *norm_true
     name: "simple_return"

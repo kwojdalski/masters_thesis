@@ -84,7 +84,14 @@ class TrendFeature(Feature):
       training frame like "global"
     - "rolling": causal rolling window z-score — no look-ahead bias
     - "global": StandardScaler fit on training data — mild look-ahead (train set only)
+
+    Contiguous data has no time gap, so prepare_data() also passes the
+    train/val/test start rows in ``df.attrs["episode_starts"]`` and the ratio
+    restarts at 1.0 there (#1107). ``params.legacy_formula: true`` restores
+    anchoring to the first row of the frame (session breaks only).
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["close"]
@@ -97,6 +104,11 @@ class TrendFeature(Feature):
         session_starts = detect_session_breaks(
             df.index, threshold_hours=self.config.session_break_threshold_hours
         )
+        if not self.config.params.get("legacy_formula", False):
+            extra = df.attrs.get("episode_starts") or []
+            session_starts = sorted(
+                {*session_starts, *(int(i) for i in extra if 0 <= int(i) < len(df))}
+            )
         result = pd.Series(index=close.index, dtype=float)
         for i, start_idx in enumerate(session_starts):
             end_idx = (

@@ -11,6 +11,8 @@ features:
   - name: "trend"
     feature_type: "trend"
     normalize: false  # Already min-max normalized in compute()
+    params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1107)
 
 # Pin: checkpoints trained with this set saw the old session-aware running
 # z-score, which scales tick two of every session by 1/sqrt(epsilon) (#1056).
