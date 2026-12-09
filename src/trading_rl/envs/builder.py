@@ -635,11 +635,14 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
 
 
 def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -> None:
-    """Fail when latency or decision throttling is set on a backend ignoring it.
+    """Fail when an execution setting is set on a backend that ignores it.
 
-    Only the tradingenv builders honour these settings. The others ran at zero
-    latency, deciding every tick, while the run was labelled as the latency or
-    decision-rate arm.
+    Only the tradingenv builders honour latency, decision throttling, the
+    action penalty, bid/ask fills and the position feature. The others ran at
+    zero latency, deciding every tick, unpenalised and filled at mid, while the
+    run was labelled as the latency / penalised / bid-ask arm. obs_clip is not
+    checked: it has a non-None default, so a set value cannot be told from an
+    untouched one here.
     """
     p = params.streaming
     latency = {
@@ -651,8 +654,15 @@ def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -
     set_params = {k: v for k, v in latency.items() if v}
     if p.action_every_n_steps != 1:
         set_params["action_every_n_steps"] = p.action_every_n_steps
+    te = params.trading_env
+    if te.action_penalty_lambda:
+        set_params["action_penalty_lambda"] = te.action_penalty_lambda
+    if te.execution_price != "mid":
+        set_params["execution_price"] = te.execution_price
+    if te.include_position_feature:
+        set_params["include_position_feature"] = te.include_position_feature
     if set_params:
         raise ValueError(
             f"{set_params} not supported for {backend} backends. "
-            "Use the tradingenv backend for latency and decision throttling."
+            "Use the tradingenv backend for these execution settings."
         )
