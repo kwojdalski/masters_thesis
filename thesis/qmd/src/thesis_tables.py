@@ -757,8 +757,9 @@ def lob_events_table(df: pd.DataFrame) -> None:
     """
     # Window starts run through len(df) - 12 inclusive: the exclusive bound
     # never scored the final window and skipped the loop on exactly 12 rows.
+    # Every start is scored; a stride of 5 missed the busiest window (#1155).
     best_start, best_score = 0, 0
-    for i in range(0, len(df) - 11, 5):
+    for i in range(0, len(df) - 11):
         w = df.iloc[i : i + 12]
         score = (w["ask_px_00"].diff().abs() > 0).sum() + (
             w["bid_px_00"].diff().abs() > 0
