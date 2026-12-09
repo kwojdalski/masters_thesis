@@ -35,3 +35,24 @@ def test_split_preference_beats_newer_mtime(tmr, tmp_path):
     _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 3.05}, 1000)
     _write(tmp_path / "evaluation_data/val/metrics.json", {"r": 9.0}, 3000)
     assert tmr.load_latest_evaluation_report(str(tmp_path)) == {"r": 3.05}
+
+
+def _parquet(path: Path) -> None:
+    import pandas as pd
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"split": [path.parent.name]}).to_parquet(path)
+
+
+def test_per_symbol_plot_data_prefers_test_over_val(tmr, tmp_path):
+    """X1: val_<SYM>/ sorted after test_<SYM>/ and won the files[-1] pick."""
+    plots = tmp_path / "evaluation_plots"
+    _parquet(plots / "test_AAPL" / "t1_rewards_data.parquet")
+    _parquet(plots / "val_AAPL" / "t2_rewards_data.parquet")
+    (plots / "val_AAPL" / "t2_plot_meta.json").write_text('{"split": "val"}')
+    (plots / "test_AAPL" / "t1_plot_meta.json").write_text('{"split": "test"}')
+
+    data = tmr.find_evaluation_plot_data(str(tmp_path))
+
+    assert data["rewards"]["split"].iloc[0] == "test_AAPL"
+    assert data["split"] == "test"

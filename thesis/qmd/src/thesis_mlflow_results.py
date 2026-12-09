@@ -239,16 +239,32 @@ def find_evaluation_plot_data(
 
     result: dict[str, Any] = {}
 
-    def _find_parquets(name: str) -> list[Path]:
-        # Prefer split subdirs (test > val > train) then root then any subdir.
+    def _split_ordered(pattern: str) -> list[Path]:
+        # Pooled split subdirs (test > val > train), then the root, then the
+        # per-symbol <split>_<SYMBOL>/ dirs evaluate --per-symbol writes, still
+        # in split order. Those used to be reached only by the recursive glob,
+        # whose path sort put val_<SYM>/ after test_<SYM>/, so files[-1] showed
+        # a validation rollout as the out-of-sample figure.
         for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob(f"*_{name}_data.parquet"))
+            hits = sorted((plot_dir / split).glob(pattern))
             if hits:
                 return hits
-        hits = sorted(plot_dir.glob(f"*_{name}_data.parquet"))
+        hits = sorted(plot_dir.glob(pattern))
         if hits:
             return hits
-        return sorted(plot_dir.glob(f"**/*_{name}_data.parquet"))
+        for split in ("test", "val", "train"):
+            hits = sorted(
+                p
+                for d in sorted(plot_dir.glob(f"{split}_*"))
+                if d.is_dir()
+                for p in d.glob(pattern)
+            )
+            if hits:
+                return hits
+        return sorted(plot_dir.glob(f"**/{pattern}"))
+
+    def _find_parquets(name: str) -> list[Path]:
+        return _split_ordered(f"*_{name}_data.parquet")
 
     for frame_name in ("rewards", "actions", "actions_ma", "equity"):
         files = _find_parquets(frame_name)
@@ -261,15 +277,7 @@ def find_evaluation_plot_data(
             except Exception as exc:
                 _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
 
-    def _find_meta_json() -> list[Path]:
-        for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob("*_plot_meta.json"))
-            if hits:
-                return hits
-        hits = sorted(plot_dir.glob("*_plot_meta.json"))
-        return hits or sorted(plot_dir.glob("**/*_plot_meta.json"))
-
-    meta_files = _find_meta_json()
+    meta_files = _split_ordered("*_plot_meta.json")
     if meta_files:
         try:
             with open(meta_files[-1], encoding="utf-8") as f:
