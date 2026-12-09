@@ -17,7 +17,7 @@ $1/\eta = 100$ events (@eq-dsr), the rolling
 order-flow features look back 50 events, and feature selection scored
 forward-return proxies at 10, 50 and 200 events over 1,000-event IC windows
 (@eq-app-proxy-target). The discount horizon of 10 events is the shortest of
-these. At the pooled test split's median inter-event gap of about 33
+these. At the AAPL test split's median inter-event gap of about 33
 microseconds (@tbl-dataset-splits), 10, 50, 100 and 1,000 events span roughly
 0.3, 1.7, 3.3 and 33 milliseconds; at the mean gap of about 15 milliseconds,
 which quiet periods dominate, they span roughly 0.15, 0.8, 1.5 and 15 seconds.

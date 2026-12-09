@@ -57,9 +57,12 @@ spread-aware policy would learn.
 Two further assumptions in @sec-simulation-assumptions bear on the same
 question and have not been quantified here. The first is zero latency: the
 agent acts on an observation with no transport, decision, or matching-engine
-delay. The median inter-event gap on the test split is roughly 33
-microseconds, so a few-hundred-microsecond round trip spans multiple order-book
-updates before the corresponding action could reach the market. The
+delay. The median inter-event gap is roughly 33 microseconds on the processed
+AAPL test split (@tbl-dataset-splits, whose $969{,}219$ test rows are AAPL's)
+and ranges from about 39 microseconds (AAPL) to 305 microseconds (META) in the
+six instruments' raw test files (@tbl-raw-file-inventory). On the more active
+instruments a few-hundred-microsecond round trip therefore spans several
+order-book updates before the corresponding action could reach the market. The
 queue-weighted-midpoint divergence is a contemporaneous imbalance measure, not
 a validated one-step forecast. Its useful horizon has not been estimated here.
 Zero latency nevertheless gives the policy access to the freshest possible
