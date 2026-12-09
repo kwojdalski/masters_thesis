@@ -235,3 +235,40 @@ def test_training_written_results_are_refused(tmp_path: Path, monkeypatch) -> No
         (results_root / "test_experiment" / "latest_finished" / "run.json").read_text()
     )
     assert run["source"]["type"] == "training_final_eval"
+
+
+def test_training_benchmark_table_is_not_paired_with_evaluate_metrics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #987: benchmark_tables/ is training's pooled table."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(
+        eval_dir,
+        {
+            "test_AAPL": {"metrics": {"total_return": 0.1}},
+            "test_MSFT": {"metrics": {"total_return": 0.2}},
+        },
+        "cli/commands/evaluate_command.py",
+    )
+    bench = eval_dir / "benchmark_tables" / "test_benchmark_table.json"
+    bench.parent.mkdir()
+    bench.write_text(json.dumps({"rows": [{"name": "Strategy", "sharpe": 4.33}]}))
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    (snapshot / "statistical_tests.json").write_text("{}")
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    assert not (snapshot / "statistical_tests.json").exists()
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["files"]["statistical_tests"] is None
+
+    table, split = export_eval_to_thesis._load_benchmark_table(
+        eval_dir, include_training_tables=True
+    )
+    assert split == "test" and table is not None

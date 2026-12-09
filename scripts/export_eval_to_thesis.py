@@ -172,7 +172,9 @@ def _per_symbol_summary(results: dict) -> dict:
     }
 
 
-def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
+def _load_benchmark_table(
+    eval_dir: Path, *, include_training_tables: bool = False
+) -> tuple[dict | None, str | None]:
     """Load benchmark table(s) and convert to the statistical_tests format.
 
     Handles two layouts produced by different versions of the evaluate CLI:
@@ -187,6 +189,11 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
 
     Returns ``(table, source_split)``.  ``source_split`` lets the caller refuse
     to publish a train-split benchmark comparison as an out-of-sample one.
+
+    ``benchmark_tables/`` is written only by training's final evaluation, over
+    one pooled series. It is read only when ``include_training_tables`` is set,
+    i.e. when results.json came from the same training run; beside evaluate
+    output it is an older table describing different data.
     """
 
     def _convert_rows(rows: list[dict]) -> list[dict]:
@@ -255,7 +262,10 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
 
         return {"benchmark_comparison_table": converted}, split_prefix
 
-    # --- Fall back to the old aggregated layout (benchmark_tables/<split>_…) ---
+    if not include_training_tables:
+        return None, None
+
+    # --- Training's aggregated layout (benchmark_tables/<split>_…) ---
     for split in _SPLIT_PREFERENCE:
         bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
         if bench_path.exists():
@@ -698,7 +708,9 @@ def main() -> int:
             args.scenario or args.input,
         )
 
-    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
+    benchmark_table, benchmark_split = _load_benchmark_table(
+        eval_dir, include_training_tables=from_training
+    )
     if (
         benchmark_table is not None
         and benchmark_split != "test"
@@ -786,6 +798,9 @@ def main() -> int:
         logger.info(
             "benchmark table: {} strategies from {!r} split", n_rows, benchmark_split
         )
+    else:
+        # A table from an earlier export would otherwise sit beside new metrics.
+        (snapshot_dir / "statistical_tests.json").unlink(missing_ok=True)
 
     source_type = "training_final_eval" if from_training else "evaluate_cli"
     run_json: dict = {
