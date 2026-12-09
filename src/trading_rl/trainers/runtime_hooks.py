@@ -417,10 +417,9 @@ class TrainerRuntimeHooks:
                                 step_number,
                             )
                 except Exception:
-                    logger.warning(
+                    logger.opt(exception=True).warning(
                         "temp eval: progression history collect failed split={}",
                         split_ctx.split,
-                        exc_info=True,
                     )
 
                 tracker = self._active_tracker()
@@ -500,10 +499,9 @@ class TrainerRuntimeHooks:
                                     len(_prog_history),
                                 )
                         except Exception:
-                            logger.error(
+                            logger.opt(exception=True).error(
                                 "temp eval: progression plot failed split={}",
                                 split_ctx.split,
-                                exc_info=True,
                             )
 
                     tracker.log_metric(
@@ -548,11 +546,10 @@ class TrainerRuntimeHooks:
                                 step_number,
                             )
                         except Exception:
-                            logger.warning(
+                            logger.opt(exception=True).warning(
                                 "temp eval: metrics table failed split={} step={}",
                                 split_ctx.split,
                                 step_number,
-                                exc_info=True,
                             )
                     if hook.config.training.temp_eval.log_data:
                         last_result = last_eval_result
@@ -606,7 +603,7 @@ class TrainerRuntimeHooks:
             except Exception as exc:
                 failures = self._eval_consecutive_failures.get(split_ctx.split, 0) + 1
                 self._eval_consecutive_failures[split_ctx.split] = failures
-                logger.error(
+                logger.opt(exception=True).error(
                     "temp eval failed split={} step={} elapsed_s={:.2f} (failure {}/{})",
                     split_ctx.split,
                     step_number,
@@ -833,7 +830,7 @@ class TrainerRuntimeHooks:
             )
         except Exception as exc:
             self._explainability_consecutive_failures += 1
-            logger.error(
+            logger.opt(exception=True).error(
                 "Temporary explainability failed at step {} (failure {}/{})",
                 step_number,
                 self._explainability_consecutive_failures,

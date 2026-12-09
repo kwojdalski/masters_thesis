@@ -168,7 +168,7 @@ class IpcServer:
             try:
                 self._handle_one(conn)
             except Exception:
-                logger.debug("ipc request handling raised", exc_info=True)
+                logger.opt(exception=True).debug("ipc request handling raised")
             finally:
                 conn.close()
 
