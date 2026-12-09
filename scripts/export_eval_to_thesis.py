@@ -38,6 +38,7 @@ import yaml
 from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.evaluation.asset_meta import load_asset_meta
 from trading_rl.trainers.checkpointing import evaluated_steps
 
 _RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
@@ -73,6 +74,12 @@ def _write_json(path: Path, payload: object) -> None:
 
 # Distinguishes "nothing evaluated yet" from a failed export.
 EXIT_NO_RESULTS = 3
+
+# results.json generators (the "generator" field of its .meta.json sidecar).
+# Training writes a results.json into the same directory as evaluate, holding
+# one pooled series per split from its own final evaluation; it is not the
+# per-symbol evaluate output the thesis tables are built from.
+_TRAINING_RESULTS_GENERATOR = "pipeline/experiment_runner.py"
 
 
 def _load_results_json(path: Path) -> dict:
@@ -477,6 +484,15 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--allow-training-results",
+        action="store_true",
+        help=(
+            "Export a results.json written by training's final evaluation "
+            "rather than by the evaluate command. Off by default: it is one "
+            "pooled series, not the per-symbol evaluation the other snapshots hold."
+        ),
+    )
+    p.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -565,6 +581,28 @@ def main() -> int:
             results_time,
             newer_checkpoint,
             checkpoint_time,
+        )
+
+    results_generator = (load_asset_meta(results_file) or {}).get("generator")
+    from_training = results_generator == _TRAINING_RESULTS_GENERATOR
+    if from_training:
+        if not args.allow_training_results:
+            logger.error(
+                "results.json in {} was written by training ({}), not by evaluate; "
+                "refusing to export it as an evaluation snapshot",
+                eval_dir,
+                results_generator,
+            )
+            logger.error(
+                "run evaluate first:  uv run python src/cli.py evaluate {} "
+                "--output {} --per-symbol, or pass --allow-training-results",
+                args.scenario or args.input,
+                primary_dir,
+            )
+            return 1
+        logger.warning(
+            "exporting training-written results.json by explicit override: it is "
+            "one pooled series and NOT comparable with per-symbol evaluate snapshots"
         )
 
     try:
@@ -749,6 +787,7 @@ def main() -> int:
             "benchmark table: {} strategies from {!r} split", n_rows, benchmark_split
         )
 
+    source_type = "training_final_eval" if from_training else "evaluate_cli"
     run_json: dict = {
         "run_id": None,
         "run_name": experiment_name,
@@ -762,7 +801,8 @@ def main() -> int:
         "experiment_name": experiment_name,
         "experiment_id": None,
         "source": {
-            "type": "evaluate_cli",
+            "type": source_type,
+            "results_generator": results_generator,
             "eval_output_dir": str(eval_dir),
             "results_file": str(results_file),
             "results_file_mtime_utc": results_mtime,
@@ -785,7 +825,7 @@ def main() -> int:
         "experiment_name": experiment_name,
         "exported_at_utc": now,
         "source": {
-            "type": "evaluate_cli",
+            "type": source_type,
             "eval_output_dir": str(eval_dir),
         },
         "files": {},

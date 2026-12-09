@@ -25,6 +25,7 @@ def _args(
         thesis_results_root=results_root,
         allow_split_fallback=False,
         allow_stale_results=allow_stale,
+        allow_training_results=False,
         verbose=False,
     )
 
@@ -201,3 +202,36 @@ training:
     assert hp["max_steps"] == 500_000
     assert hp["trained_steps"] == 500_000
     assert hp["max_steps_configured"] == 3_000_000
+
+
+def _write_results(eval_dir: Path, payload: dict, generator: str | None) -> Path:
+    eval_dir.mkdir(parents=True, exist_ok=True)
+    results_file = eval_dir / "results.json"
+    results_file.write_text(json.dumps(payload))
+    if generator is not None:
+        (eval_dir / "results.json.meta.json").write_text(
+            json.dumps({"generator": generator})
+        )
+    return results_file
+
+
+def test_training_written_results_are_refused(tmp_path: Path, monkeypatch) -> None:
+    """Issue #974."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(
+        eval_dir,
+        {"test": {"metrics": {"total_return": 0.1}}},
+        "pipeline/experiment_runner.py",
+    )
+    results_root = tmp_path / "thesis-results"
+    args = _args(eval_dir, results_root, allow_stale=False)
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+    assert export_eval_to_thesis.main() == 1
+    assert not results_root.exists()
+
+    args.allow_training_results = True
+    assert export_eval_to_thesis.main() == 0
+    run = json.loads(
+        (results_root / "test_experiment" / "latest_finished" / "run.json").read_text()
+    )
+    assert run["source"]["type"] == "training_final_eval"
