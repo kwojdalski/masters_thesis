@@ -25,6 +25,8 @@ class SACTrainer(BaseTrainer):
     temperature parameter alpha is tuned automatically via a third optimizer.
     """
 
+    _value_net_state_is_redundant = True
+
     def __init__(
         self,
         actor: Any,
@@ -170,7 +172,7 @@ class SACTrainer(BaseTrainer):
                 self.config.max_grad_norm,
             )
         self.optimizer_value.step()
-        self.sac_loss.qvalue_network_params.to_module(self.value_net)
+        self.sac_loss.qvalue_network_params[0].to_module(self.value_net)
 
         value_loss = loss_vals["loss_qvalue"].item()
         self.logs["loss_value"].append(value_loss)
@@ -278,7 +280,7 @@ class SACTrainer(BaseTrainer):
         if target_value is not None and "target_value_params_state" in checkpoint:
             target_value.load_state_dict(checkpoint["target_value_params_state"])
         self.sac_loss.actor_network_params.to_module(self.actor)
-        self.sac_loss.qvalue_network_params.to_module(self.value_net)
+        self.sac_loss.qvalue_network_params[0].to_module(self.value_net)
         log_alpha_val = checkpoint.get("log_alpha")
         if log_alpha_val is not None:
             with torch.no_grad():

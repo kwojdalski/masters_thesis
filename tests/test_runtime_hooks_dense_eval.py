@@ -53,3 +53,21 @@ def test_noise_from_a_zero_baseline_does_not_trigger_dense_mode():
 def test_eval_failures_are_counted_per_split():
     hooks, _ = _hooks()
     assert hooks._eval_consecutive_failures == {}
+
+
+def test_explainability_failure_log_includes_the_traceback():
+    from loguru import logger as loguru_logger
+
+    hooks, _ = _hooks()
+    messages: list[str] = []
+    sink_id = loguru_logger.add(lambda m: messages.append(str(m)), level="ERROR")
+    try:
+        # The hook lacks every attribute the run needs, so the body raises.
+        hooks._run_temporary_explainability(5, SimpleNamespace())
+    finally:
+        loguru_logger.remove(sink_id)
+
+    joined = "".join(messages)
+    assert "Temporary explainability failed" in joined
+    assert "Traceback" in joined
+    assert "AttributeError" in joined

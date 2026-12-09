@@ -137,6 +137,10 @@ def _trainer(
     trainer.runtime_hooks = _RuntimeHooks()
     trainer.health_monitor = _FakeHealthMonitor()
     trainer.optimization_calls = []
+    trainer.episode_stats_callbacks = []
+    trainer.episode_stats = SimpleNamespace(
+        process_batch=lambda _data, cb: trainer.episode_stats_callbacks.append(cb)
+    )
     return trainer
 
 
@@ -291,3 +295,58 @@ def test_resume_without_buffer_refills_before_training() -> None:
 
     # 3, 6 collected since the resume: training starts once 6 > 5.
     assert [call[0] for call in trainer.optimization_calls] == [1, 2, 3]
+
+
+def test_resume_at_max_steps_trains_no_extra_batch() -> None:
+    trainer = _trainer([_batch(10)], max_steps=100)
+    trainer.total_count = 100
+
+    trainer._run_training_loop()
+
+    assert trainer.optimization_calls == []
+    assert trainer.total_count == 100
+
+
+def test_checkpoint_prefix_assignment_reaches_checkpoint_manager(tmp_path) -> None:
+    from trading_rl.trainers.checkpointing import CheckpointManager
+
+    trainer = object.__new__(_LoopTrainer)
+    trainer.checkpoint_manager = CheckpointManager(
+        checkpoint_dir=tmp_path, checkpoint_prefix="current", interval=10
+    )
+    saved: list[str] = []
+
+    trainer.checkpoint_prefix = "resumed"
+    trainer.checkpoint_manager.maybe_save(10, saved.append)
+
+    assert trainer.checkpoint_prefix == "resumed"
+    assert saved[0].endswith("resumed_checkpoint_step_10.pt")
+
+
+def test_network_stats_trace_line_contains_values() -> None:
+    from loguru import logger as loguru_logger
+
+    messages: list[str] = []
+    sink_id = loguru_logger.add(lambda m: messages.append(str(m)), level="TRACE")
+    try:
+        base_module._log_network_stats(
+            loguru_logger, "td3", torch.nn.Linear(2, 1), torch.nn.Linear(2, 1)
+        )
+    finally:
+        loguru_logger.remove(sink_id)
+
+    line = "".join(messages)
+    assert "%" not in line
+    assert "actor_n_params=3" in line
+    assert "critic_n_params=3" in line
+
+
+def test_episode_stats_run_without_a_callback() -> None:
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=6)
+
+    trainer._run_training_loop()
+
+    assert len(trainer.episode_stats_callbacks) == 2
+    assert all(
+        hasattr(cb, "log_episode_stats") for cb in trainer.episode_stats_callbacks
+    )

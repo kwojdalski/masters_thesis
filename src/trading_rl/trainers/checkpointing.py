@@ -209,6 +209,14 @@ class CheckpointManager:
 
     # --- Policy --------------------------------------------------------------
 
+    @property
+    def prefix(self) -> str | None:
+        return self._prefix
+
+    @prefix.setter
+    def prefix(self, value: str | None) -> None:
+        self._prefix = value
+
     def continue_from(self, path: str | Path) -> None:
         """Treat a periodic checkpoint of this run as the latest one after a resume.
 
