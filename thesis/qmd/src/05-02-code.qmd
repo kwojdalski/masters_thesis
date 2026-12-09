@@ -59,7 +59,7 @@ entropy bonuses rather than explicit noise injection.
 \REQUIRE Experiment specification (dataset, feature set, hyperparameters)
 \ENSURE Processed train/validation/test environments ready for algorithm-specific training
 \STATE Load and validate experiment specification; check paths and split feasibility
-\STATE Load L3 order book dataset; sort chronologically
+\STATE Load MBP-10 (market-by-price, ten levels) order book dataset; sort chronologically
 \STATE Split data into train / validation / test subsets (chronological)
 \STATE Initialise and validate feature pipeline on training split
 \STATE Transform each split chronologically with causal session-aware normalization
