@@ -372,7 +372,8 @@ METRIC_META: list[MetricMeta] = [
         "Alpha",
         ".4f",
         "Benchmark",
-        "Intercept from an OLS regression of strategy returns on benchmark returns. "
+        "Annualised intercept (per-bar intercept x periods per year) from an OLS regression "
+        "of strategy returns on benchmark returns. "
         "Positive alpha indicates returns in excess of what beta alone predicts.",
     ),
     MetricMeta(
@@ -388,7 +389,8 @@ METRIC_META: list[MetricMeta] = [
         "Tracking Error",
         ".4f",
         "Benchmark",
-        "Standard deviation of the difference between strategy and benchmark bar returns. "
+        "Annualised standard deviation of the difference between strategy and benchmark "
+        "bar returns: per-bar std x sqrt(periods per year). "
         "Low values indicate the strategy closely follows the benchmark.",
         is_pct=True,
     ),
