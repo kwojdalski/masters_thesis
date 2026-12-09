@@ -268,9 +268,8 @@ any monotone relationship, including non-linear but rank-preserving ones.
 The top-of-book imbalance features carry a modest but genuine marginal signal.
 Best-level order-count imbalance has a Spearman correlation of $0.26$ with the
 next mid-price move, and best-level book pressure, queue-weighted-midpoint
-divergence, and instantaneous OFI each sit near $0.17$. These values are stable
-across all six instruments (per-symbol Spearman between $0.14$ and $0.33$ for
-order-count imbalance) and carry the sign expected when queue imbalance predicts
+divergence, and instantaneous OFI each sit near $0.17$. These pooled values
+carry the sign expected when queue imbalance predicts
 which side of the book depletes first, the mechanism set out in @sec-ch-literature-review
 [@Cont2014; @Stoikov2018]. The matching Pearson correlations are smaller
 (all below $0.17$), so the relationship is monotone rather than linear. Below these
