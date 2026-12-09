@@ -92,3 +92,28 @@ def test_exploration_noise_too_large_check_reads_nested_exploration_noise_std() 
     findings = _findings_for(config, "training.exploration_noise_std")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
+
+
+def test_undersized_batches_are_warnings_not_fatal() -> None:
+    # Off-policy buffers sample with replacement and PPO's sampler returns the
+    # whole rollout, so none of these configs crash (#969).
+    td3 = ExperimentConfig()
+    td3.training.algorithm = "TD3"
+    td3.training.init_rand_steps = 0
+    td3.training.sample_size = 128
+    td3.training.buffer_size = 64
+    for param in (
+        "training.sample_size / training.init_rand_steps",
+        "training.sample_size / training.buffer_size",
+    ):
+        findings = _findings_for(td3, param)
+        assert len(findings) == 1
+        assert findings[0].severity == Severity.WARN
+
+    ppo = ExperimentConfig()
+    ppo.training.algorithm = "PPO"
+    ppo.training.sample_size = 256
+    ppo.training.frames_per_batch = 200
+    findings = _findings_for(ppo, "training.sample_size / training.frames_per_batch")
+    assert len(findings) == 1
+    assert findings[0].severity == Severity.WARN
