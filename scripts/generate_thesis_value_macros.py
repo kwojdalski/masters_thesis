@@ -102,6 +102,10 @@ def _latex_sci(value: float) -> str:
     """
     import math
 
+    # log10(0) raises, and a zero hyperparameter (e.g. weight_decay: 0) is
+    # legitimate; it must not abort the whole macro file.
+    if value == 0:
+        return "0"
     exponent = math.floor(math.log10(abs(value)))
     mantissa = value / (10**exponent)
     rounded = round(mantissa)
