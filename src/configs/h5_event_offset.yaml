@@ -11,11 +11,17 @@
 # delay per symbol and cannot on its own support a claim about latency budgets.
 # The microsecond ladder carries that claim.
 #
-# Run order to reproduce:
-#   uv run python src/cli.py train pooled/td3_h5_events_k1_dsr
-#   uv run python src/cli.py train pooled/td3_h5_events_k2_dsr
-#   uv run python src/cli.py train pooled/td3_h5_events_k4_dsr
-#   uv run python src/cli.py train pooled/td3_h5_events_k8_dsr
+# Run training + evaluation with:
+#   uv run thesis-experiments h5e
+#
+# The log_dirs below are where thesis-experiments writes. A bare
+# `cli.py train pooled/td3_h5_events_k1_dsr` writes to output/experiments/pooled_td3_h5_events_k1_dsr
+# instead (the scenario path prefix becomes part of the name), so a manual run
+# needs the directory pinned for train and evaluate alike, e.g.:
+#   uv run python src/cli.py train pooled/td3_h5_events_k1_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h5_events_k1_dsr
+#   uv run python src/cli.py evaluate pooled/td3_h5_events_k1_dsr --output output/experiments/td3_h5_events_k1_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h5_events_k1_dsr
 
 axes:
   - name: event_offset
