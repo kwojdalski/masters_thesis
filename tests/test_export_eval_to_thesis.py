@@ -348,3 +348,27 @@ def test_log_config_artifact_writes_effective_config_to_log_dir(
     artifacts_config.log_config_artifact(config)
     saved = yaml.safe_load((tmp_path / "run" / "effective_config.yaml").read_text())
     assert saved["training"]["max_steps"] == 1234
+
+
+def test_per_symbol_plots_are_not_exported_as_scenario_plots(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1026: AAPL's plots stood unlabelled for the six-symbol mean."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(eval_dir, {"test_AAPL": {"metrics": {"total_return": 0.1}}}, None)
+    for name in ("reward", "action", "portfolio_value"):
+        path = eval_dir / "per_symbol" / "AAPL" / f"test_AAPL_{name}_plot.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["evaluation_plots"] == {}
+    assert not (snapshot / "plots").exists()

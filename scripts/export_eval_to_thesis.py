@@ -750,14 +750,21 @@ def main() -> int:
     plot_search_dirs: list[Path] = [eval_dir]
     if args.plots_dir:
         plot_search_dirs.insert(0, args.plots_dir.resolve())
-    # Per-symbol evaluation writes its plots one level down. The shared
-    # eval_results/ directory is not searched: it holds whichever scenario was
-    # evaluated last, and three snapshots got the same scenario's plots from it.
-    plot_search_dirs.extend(sorted((eval_dir / "per_symbol").glob("*/")))
+    # The shared eval_results/ directory is not searched: it holds whichever
+    # scenario was evaluated last, and three snapshots got the same scenario's
+    # plots from it. per_symbol/<SYM>/ is not searched either: the first
+    # symbol in sort order (AAPL) would stand, unlabelled, for a scenario whose
+    # metrics are the mean over every symbol.
 
     plots = _find_plots(plot_search_dirs)
     if plots:
         logger.info("found plots: {}", list(plots))
+    elif any((eval_dir / "per_symbol").glob("*/test_*_plot.png")):
+        logger.warning(
+            "only per-symbol plots exist under {}; not exporting one symbol's "
+            "plots as the scenario's evaluation figures",
+            eval_dir / "per_symbol",
+        )
     else:
         logger.warning(
             "no plots found — run evaluate without --only to include them: "
