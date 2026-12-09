@@ -401,6 +401,10 @@ def _cumulative_log_returns_for_plot(
 class BaseTrainer(ABC):
     """Common utilities shared by RL trainers."""
 
+    # True when value_net holds only a view of critic params that network_state
+    # already stores (twin-critic trainers), so its own state_dict is not reloaded.
+    _value_net_state_is_redundant = False
+
     def __init__(
         self,
         actor: Any,
@@ -882,7 +886,12 @@ class BaseTrainer(ABC):
         # Backward-compat: restore visible module weights when present.
         if checkpoint.actor_state_dict:
             self.actor.load_state_dict(checkpoint.actor_state_dict)
-        if checkpoint.value_net_state_dict:
+        # Twin-critic trainers keep the critic params in network_state; the
+        # visible value_net dict is redundant there and may be shape-incompatible
+        # (stacked twin critics vs. a pre-first-update snapshot).
+        if checkpoint.value_net_state_dict and not (
+            self._value_net_state_is_redundant and checkpoint.network_state
+        ):
             self.value_net.load_state_dict(checkpoint.value_net_state_dict)
 
         self.total_count = checkpoint.total_count
