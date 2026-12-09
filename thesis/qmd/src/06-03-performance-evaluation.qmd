@@ -294,7 +294,9 @@ are worth stating explicitly.
 
 The test window shows very little net directional movement. Averaged across the
 six instruments, buy-and-hold returned $-0.18\%$, TWAP and VWAP roughly
-$+0.06\%$ and $0.00\%$, and a random-action policy $+0.07\%$. Against these, the
+$+0.06\%$ and $0.00\%$, and the random-action benchmark scored inside the TD3
+run $+0.07\%$ (the separately run random agent in @tbl-h1-algo-comparison
+returns $+0.25\%$). Against these, the
 TD3 agent averaged $+305\%$, three to four orders of magnitude above every
 passive benchmark in absolute terms. Because the underlying instruments barely
 moved over the window, that difference cannot be attributed to directional
