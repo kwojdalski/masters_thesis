@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -308,6 +309,7 @@ def _run_training_phase(
     logger.info("start training")
     _tag_interrupted(False)
     interrupted = False
+    t0 = time.time()
     try:
         logs = trainer.train(callback=mlflow_callback)
     except KeyboardInterrupt:
@@ -318,6 +320,13 @@ def _run_training_phase(
             "Running final evaluation on current model state..."
         )
         logs = dict(trainer.logs)
+        # train() appends the duration only on a normal return, and a resumed
+        # run restores the earlier segment's entry, which would be reported as
+        # this segment's. Copy the list so the trainer's own logs stay as saved.
+        logs["training_duration_s"] = [
+            *logs.get("training_duration_s", []),
+            time.time() - t0,
+        ]
     except Exception:
         # The post-training teardown is never reached when training raises;
         # release the IPC socket and hook eval envs for in-process callers.

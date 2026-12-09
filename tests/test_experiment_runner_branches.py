@@ -155,7 +155,9 @@ def test_execute_single_experiment_finalizes_after_training_interrupt(
     assert result["interrupted"] is True
     assert trainer.callbacks == ["mlflow"]
     assert calls["metrics"][0]["interrupted"] is True
-    assert calls["metrics"][0]["logs"] == trainer.logs
+    # The interrupted segment's own elapsed time is appended (#1152).
+    assert calls["metrics"][0]["logs"]["training_duration_s"][:1] == [0.25]
+    assert len(calls["metrics"][0]["logs"]["training_duration_s"]) == 2
     assert calls["saved_json"] == 1
 
 
@@ -491,3 +493,18 @@ def test_periodic_eval_rolls_out_exactly_temp_eval_max_steps(monkeypatch):
     ctx = trainer.eval_kwargs["splits"][0]
     assert len(ctx.df) == 9
     assert ctx.max_steps == 8
+
+
+def test_interrupted_training_reports_its_own_duration():
+    """#1152: the restored earlier-segment duration is not this run's."""
+    trainer = _Trainer(interrupt_training=True)
+    runtime = SimpleNamespace(
+        logger=_Logger(),
+        training_bundle=SimpleNamespace(trainer=trainer, mlflow_callback=None),
+        prepared_dataset=SimpleNamespace(feature_pipeline_state=None),
+    )
+    result = runner._run_training_phase(runtime=runtime)
+    durations = result.logs["training_duration_s"]
+    assert result.interrupted
+    assert len(durations) == 2 and durations[-1] != 0.25
+    assert trainer.logs["training_duration_s"] == [0.25]
