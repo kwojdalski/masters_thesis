@@ -80,6 +80,11 @@ def _deduplicate_hft_index_single(
             f"but {split_name} split has index type {type(df.index).__name__}."
         )
     min_gap_ns = _HFT_MIN_TIMESTAMP_GAP_NS
+    if df.index.unit != "ns":
+        # view("i8") counts in the index's own unit: a parquet datetime64[us]
+        # index would be read as nanoseconds and land in January 1970.
+        df = df.copy(deep=False)
+        df.index = df.index.as_unit("ns")
     index = df.index
     index_ns_raw = index.view("i8")
     old_min_gap_ns = (
