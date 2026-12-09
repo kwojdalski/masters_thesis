@@ -99,3 +99,36 @@ def test_streaming_reset_finds_the_only_long_symbol() -> None:
             # Several resets per seed cross queue refills, which is where short
             # files used to be drawn back to back and trip the error.
             assert [env._next_symbol_idx() for _ in range(6)] == [1] * 6
+
+
+def test_anytrading_warns_that_feature_columns_are_ignored() -> None:
+    from tests.test_env_builder import _params
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder
+
+    n = 60
+    close = 100 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.ones(n),
+            "feature_a": np.arange(n, dtype=float),
+        },
+        index=pd.date_range("2024", periods=n, freq="min"),
+    )
+    messages: list[str] = []
+
+    class _Logger:
+        def warning(self, msg, *args):
+            messages.append(msg.format(*args))
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+
+    builder = AlgorithmicEnvironmentBuilder()
+    builder.logger = _Logger()
+    builder._create_anytrading_env(df, _params("PPO"), "gym_anytrading.forex")
+
+    assert any("feature_a" in m and "ignores" in m for m in messages)

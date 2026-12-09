@@ -500,6 +500,19 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
         from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
+        # gym_anytrading builds its own (Close, diff(Close)) observation window
+        # and never reads engineered columns; say so rather than let the run
+        # be read as feature-driven.
+        ignored = [c for c in df.columns if str(c).startswith("feature_")]
+        if ignored:
+            self.logger.warning(
+                "{} ignores engineered feature columns {}: observations are raw "
+                "(Close, diff(Close)) windows. Use the tradingenv or "
+                "gym_trading_env backend for feature-driven runs.",
+                backend,
+                ignored,
+            )
+
         env_id = self._ANYTRADING_ENV_IDS[backend]
         base_env = gym.make(env_id, df=df, frame_bound=anytrading_frame(env_id, df))
         base_env = apply_anytrading_reward(
