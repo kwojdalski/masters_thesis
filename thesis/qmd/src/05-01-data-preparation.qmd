@@ -146,7 +146,7 @@ order across episodes, so the agent never sees a fixed day-order sequence and
 cannot exploit calendar artifacts.
 
 **Validation and test data.** The 6 day-4 files (one per symbol) are held out
-entirely from training. Each file is split 50/50 at its chronological midpoint
+entirely from training. Each file is split 50/50 by event count (the boundary falls between 16:51 and 17:19 UTC)
 into a validation half and a test half; the six validation halves and six test
 halves are concatenated separately to form the pooled validation and test sets.
 This design ensures that evaluation data covers the same six securities but
