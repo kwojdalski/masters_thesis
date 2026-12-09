@@ -317,3 +317,21 @@ def test_checkpoint_prefix_assignment_reaches_checkpoint_manager(tmp_path) -> No
 
     assert trainer.checkpoint_prefix == "resumed"
     assert saved[0].endswith("resumed_checkpoint_step_10.pt")
+
+
+def test_network_stats_trace_line_contains_values() -> None:
+    from loguru import logger as loguru_logger
+
+    messages: list[str] = []
+    sink_id = loguru_logger.add(lambda m: messages.append(str(m)), level="TRACE")
+    try:
+        base_module._log_network_stats(
+            loguru_logger, "td3", torch.nn.Linear(2, 1), torch.nn.Linear(2, 1)
+        )
+    finally:
+        loguru_logger.remove(sink_id)
+
+    line = "".join(messages)
+    assert "%" not in line
+    assert "actor_n_params=3" in line
+    assert "critic_n_params=3" in line

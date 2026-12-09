@@ -118,8 +118,8 @@ def _log_network_stats(
     c_abs, c_norm, c_gnorm, c_n = _stats(critic)
     log.trace(
         "{} network_stats "
-        "actor_abs_sum=%.4f actor_norm=%.4f actor_grad_norm=%.4f actor_n_params=%d "
-        "critic_abs_sum=%.4f critic_norm=%.4f critic_grad_norm=%.4f critic_n_params=%d",
+        "actor_abs_sum={:.4f} actor_norm={:.4f} actor_grad_norm={:.4f} actor_n_params={} "
+        "critic_abs_sum={:.4f} critic_norm={:.4f} critic_grad_norm={:.4f} critic_n_params={}",
         algo,
         a_abs,
         a_norm,
