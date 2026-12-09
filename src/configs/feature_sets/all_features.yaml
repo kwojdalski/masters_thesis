@@ -216,6 +216,7 @@ features:
     name: "bbands_20"
     feature_type: "bbands"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints
       period: 20
       nbdevup: 2
       nbdevdn: 2
@@ -235,6 +236,7 @@ features:
     name: "adosc_3_10"
     feature_type: "adosc"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints
       fastperiod: 3
       slowperiod: 10
 

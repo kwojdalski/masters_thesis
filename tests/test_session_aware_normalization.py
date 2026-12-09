@@ -110,3 +110,13 @@ def test_time_weighted_running_normalization_rejects_infinite_values():
     # poisoned (inf/NaN) scaler state.
     assert result.iloc[2] != pytest.approx(0.0)
     assert np.isfinite(result.iloc[2])
+
+
+def test_time_weighted_first_row_does_not_get_a_one_second_weight():
+    """Issue #957: first tick of a session weighs a median gap, not 1 s."""
+    from trading_rl.features.base import _time_gap_weights
+
+    index = pd.date_range("2024-01-02 09:30", periods=5, freq="1ms")
+    weights = _time_gap_weights(index)
+    assert weights == pytest.approx([0.001] * 5)
+    assert _time_gap_weights(index[:1]) == pytest.approx([1.0])

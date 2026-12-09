@@ -12,7 +12,9 @@ from trading_rl.feature_research.service import (
     _build_score_table,
     _build_sharpe_proxy_target,
     _compute_ic_series,
+    _drop_warmup,
     _score_feature_at_horizon,
+    _score_single_symbol,
     _select_features,
     run_feature_research,
 )
@@ -555,3 +557,78 @@ class TestSignificanceCounts:
         artifacts = run_feature_research(config=config)
         assert (artifacts.scores["n_files_significant"] == 1).all()
         assert (artifacts.scores["pct_files_significant"] == 100.0).all()
+
+
+class TestSingleFileSignificance:
+    """Issue #1046: a single file is not significant for every feature."""
+
+    def _config(self, tmp_path, threshold: float):
+        helper = TestSignificanceCounts()
+        p = tmp_path / "single.parquet"
+        helper._write_parquet(p, seed=5)
+        config = helper._make_config(tmp_path, [p], threshold=threshold)
+        config.data.data_paths = None
+        config.data.data_path = str(p)
+        config.data.train_size = 80
+        config.data.validation_size = 20
+        return config
+
+    def test_high_threshold_marks_nothing_significant(self, tmp_path):
+        artifacts = run_feature_research(config=self._config(tmp_path, 99.0))
+        assert (artifacts.scores["n_files_significant"] == 0).all()
+        assert (artifacts.scores["pct_files_significant"] == 0.0).all()
+
+
+class TestFeatureResearchCacheKey:
+    """Issue #984: a corrected feature formula must not hit a stale cache."""
+
+    def test_formula_version_changes_the_cache_entry(self, tmp_path, monkeypatch):
+        from trading_rl.feature_research import service
+
+        helper = TestSignificanceCounts()
+        p = tmp_path / "a.parquet"
+        helper._write_parquet(p, seed=3)
+        config = helper._make_config(tmp_path, [p])
+        config.data.data_paths = None
+        config.data.data_path = str(p)
+        config.data.train_size = 80
+        config.data.validation_size = 20
+        cache = tmp_path / "cache"
+        config.data.feature_cache_dir = str(cache)
+
+        _score_single_symbol(str(p), config)
+        assert len(list(cache.glob("fr_*"))) == 1
+        _score_single_symbol(str(p), config)
+        assert len(list(cache.glob("fr_*"))) == 1
+
+        monkeypatch.setattr(
+            service, "_formula_signature", lambda fc: {"formula_version": 9}
+        )
+        _score_single_symbol(str(p), config)
+        assert len(list(cache.glob("fr_*"))) == 2
+
+
+class TestWarmupRows:
+    """Issue #1043: research scores the rows training keeps."""
+
+    def test_drop_warmup_skips_leading_rows_of_features_and_prices(self):
+        feats = pd.DataFrame({"f": np.arange(10.0)})
+        prices = pd.DataFrame({"close": np.arange(10.0)})
+        f, pr = _drop_warmup(feats, prices, 3, "sym")
+        assert list(f["f"]) == list(range(3, 10))
+        assert list(pr["close"]) == list(range(3, 10))
+
+    def test_drop_warmup_is_a_noop_for_zero_or_oversized(self):
+        feats = pd.DataFrame({"f": np.arange(5.0)})
+        prices = pd.DataFrame({"close": np.arange(5.0)})
+        assert len(_drop_warmup(feats, prices, 0, "s")[0]) == 5
+        assert len(_drop_warmup(feats, prices, 5, "s")[0]) == 5
+
+    def test_experiment_warmup_reaches_the_research_config(self):
+        from trading_rl.config import ExperimentConfig
+
+        experiment = ExperimentConfig()
+        experiment.data.warmup_rows = 123
+        experiment.data.feature_config = "x.yaml"
+        research = FeatureResearchConfig.from_experiment_config(experiment)
+        assert research.data.warmup_rows == 123

@@ -121,6 +121,7 @@ features:
     name: "bbands_20"
     feature_type: "bbands"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints
       period: 20
       nbdevup: 2
       nbdevdn: 2  # Mean reversion signal

@@ -316,7 +316,11 @@ class BBANDSFeature(Feature):
         period: Lookback period (default: 20)
         nbdevup: Upper band deviation (default: 2)
         nbdevdn: Lower band deviation (default: 2)
+        legacy_formula: a flat window (zero-width bands) reads as the lower band
+            (-1) instead of the middle (0)
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["close"]
@@ -334,7 +338,18 @@ class BBANDSFeature(Feature):
         )
 
         # Return %B: position within bands (0 = lower, 1 = upper)
-        percent_b = (df["close"].values - lower) / (upper - lower + 1e-8)
+        if self.config.params.get("legacy_formula", False):
+            percent_b = (df["close"].values - lower) / (upper - lower + 1e-8)
+        else:
+            # Flat window: bands collapse onto the close, which is mid-band
+            # (0.5), not the lower band.
+            width = upper - lower
+            with np.errstate(divide="ignore", invalid="ignore"):
+                percent_b = np.where(
+                    width > 0, (df["close"].values - lower) / width, 0.5
+                )
+            # Keep the TA-Lib warm-up NaN so fillna(0) below treats it as before.
+            percent_b = np.where(np.isnan(width), np.nan, percent_b)
         # Normalize to [-1, 1] range (0.5 = middle band)
         return pd.Series((percent_b - 0.5) * 2, index=df.index).fillna(0)
 
@@ -402,7 +417,11 @@ class ADOSCFeature(Feature):
     Parameters:
         fastperiod: Fast period (default: 3)
         slowperiod: Slow period (default: 10)
+        legacy_formula: divide by the current bar's volume instead of the
+            rolling volume sum
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["high", "low", "close", "volume"]
@@ -419,8 +438,14 @@ class ADOSCFeature(Feature):
             fastperiod=fastperiod,
             slowperiod=slowperiod,
         )
-        # Normalize by volume
-        return pd.Series(adosc / (df["volume"].values + 1e-8), index=df.index).fillna(0)
+        if self.config.params.get("legacy_formula", False):
+            return pd.Series(
+                adosc / (df["volume"].values + 1e-8), index=df.index
+            ).fillna(0)
+        # ADOSC is on a multi-bar volume scale; one bar's volume (possibly 0)
+        # as divisor makes it jump, so use the rolling sum like OBV/AD.
+        volume_norm = df["volume"].rolling(window=slowperiod, min_periods=1).sum()
+        return pd.Series(adosc / (volume_norm.values + 1e-8), index=df.index).fillna(0)
 
 
 # =============================================================================

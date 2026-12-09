@@ -329,3 +329,67 @@ def test_willr_warmup_rows_are_neutral(monkeypatch):
         FeatureConfig(name="w", feature_type="willr", params={})
     ).compute(df)
     assert list(out) == pytest.approx([-0.5, -0.5, -0.2])
+
+
+def _talib_feature_class(monkeypatch, fake, class_name):
+    import sys
+
+    from trading_rl.features.registry import FeatureRegistry
+
+    monkeypatch.setattr(FeatureRegistry, "_registry", dict(FeatureRegistry._registry))
+    monkeypatch.setitem(sys.modules, "talib", fake)
+    monkeypatch.delitem(
+        sys.modules, "trading_rl.features.talib_features", raising=False
+    )
+    import trading_rl.features.talib_features as module
+
+    return getattr(module, class_name)
+
+
+def test_bbands_flat_window_is_mid_band(monkeypatch):
+    """Issue #956: zero-width bands read 0 (middle), not -1 (lower band)."""
+    import types
+
+    close = np.array([100.0] * 4)
+    nan = np.nan
+    fake = types.SimpleNamespace(
+        BBANDS=lambda c, **kw: (
+            np.array([nan, 100.0, 102.0, 100.0]),
+            np.array([nan, 100.0, 100.0, 100.0]),
+            np.array([nan, 100.0, 98.0, 100.0]),
+        )
+    )
+    cls = _talib_feature_class(monkeypatch, fake, "BBANDSFeature")
+    df = pd.DataFrame({"close": close})
+    new = cls(FeatureConfig(name="b", feature_type="bbands", params={})).compute(df)
+    assert list(new) == pytest.approx([0.0, 0.0, 0.0, 0.0])
+    legacy = cls(
+        FeatureConfig(name="b", feature_type="bbands", params={"legacy_formula": True})
+    ).compute(df)
+    assert legacy.iloc[1] == pytest.approx(-1.0)
+
+
+def test_adosc_zero_volume_bar_does_not_explode(monkeypatch):
+    """Issue #993: normalise by a rolling volume sum, not the current bar."""
+    import types
+
+    fake = types.SimpleNamespace(
+        ADOSC=lambda h, lo, c, v, fastperiod, slowperiod: np.array(
+            [np.nan, 5000.0, 5000.0]
+        )
+    )
+    cls = _talib_feature_class(monkeypatch, fake, "ADOSCFeature")
+    df = pd.DataFrame(
+        {
+            "high": [1.0] * 3,
+            "low": [0.0] * 3,
+            "close": [0.5] * 3,
+            "volume": [100, 100, 0],
+        }
+    )
+    out = cls(FeatureConfig(name="a", feature_type="adosc", params={})).compute(df)
+    assert out.abs().max() < 100
+    legacy = cls(
+        FeatureConfig(name="a", feature_type="adosc", params={"legacy_formula": True})
+    ).compute(df)
+    assert legacy.iloc[2] > 1e10
