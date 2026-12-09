@@ -50,21 +50,46 @@ class RollingOFIFeature(LOBFeature):
 
 @register_feature("queue_depletion")
 class QueueDepletionFeature(LOBFeature):
-    """Queue depletion rate at the best bid or ask."""
+    """Queue depletion rate at the best bid or ask.
+
+    The share of the previous best queue that is gone: the size drop while the
+    best price is unchanged, 1 when the price moved away from the mid (the
+    queue was emptied), and 0 when it improved (a new queue, nothing depleted).
+    ``params.legacy_formula: true`` restores the size-only version, which
+    ignored the price and read an emptied queue as 0.
+    """
+
+    FORMULA_VERSION = 2
+
+    def _side(self) -> str:
+        return self._p("side", "bid").lower()
 
     def _sz_col(self) -> str:
-        side = self._p("side", "bid").lower()
-        if side == "ask":
+        if self._side() == "ask":
             return self._p("ask_size_col", "ask_sz_00")
         return self._p("bid_size_col", "bid_sz_00")
 
+    def _px_col(self) -> str:
+        if self._side() == "ask":
+            return self._p("ask_price_col", "ask_px_00")
+        return self._p("bid_price_col", "bid_px_00")
+
     def required_columns(self) -> list[str]:
-        return [self._sz_col()]
+        if self._p("legacy_formula", False):
+            return [self._sz_col()]
+        return [self._sz_col(), self._px_col()]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         sz = df[self._sz_col()].astype(float)
         prev = sz.shift(1)
-        return safe_divide(np.maximum(prev - sz, 0.0), prev).fillna(0.0)
+        same_level = safe_divide(np.maximum(prev - sz, 0.0), prev).fillna(0.0)
+        if self._p("legacy_formula", False):
+            return same_level
+        px = df[self._px_col()].astype(float)
+        move = px.diff()
+        moved_away = move < 0 if self._side() == "bid" else move > 0
+        improved = move > 0 if self._side() == "bid" else move < 0
+        return same_level.mask(moved_away, 1.0).mask(improved, 0.0)
 
 
 @register_feature("inter_event_time")

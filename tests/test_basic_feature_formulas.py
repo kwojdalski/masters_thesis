@@ -244,3 +244,27 @@ def test_rsi_matches_wilder_ewm_formula_exactly() -> None:
     np.testing.assert_allclose(result.to_numpy(), expected.to_numpy(), rtol=1e-10)
     assert result.iloc[1] == pytest.approx(1.0, abs=3e-8)
     assert result.iloc[2] < result.iloc[1]
+
+
+def test_queue_depletion_accounts_for_best_price_moves():
+    """Issue #903: an emptied queue reads 1, a price improvement 0."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame(
+        {"bid_px_00": [100, 100, 99.99, 100], "bid_sz_00": [100, 40, 500, 50]}
+    )
+    fixed = FeatureRegistry.create(
+        FeatureConfig(name="q", feature_type="queue_depletion", params={"side": "bid"})
+    )
+    legacy = FeatureRegistry.create(
+        FeatureConfig(
+            name="q",
+            feature_type="queue_depletion",
+            params={"side": "bid", "legacy_formula": True},
+        )
+    )
+    assert list(fixed.compute(df)) == pytest.approx([0, 0.6, 1.0, 0.0])
+    assert list(legacy.compute(df)) == pytest.approx([0, 0.6, 0.0, 0.9])

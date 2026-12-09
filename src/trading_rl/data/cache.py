@@ -32,6 +32,21 @@ def _epsilon_signature(feature_config: Any) -> dict[str, float]:
     return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
 
 
+def _formula_signature(feature_config: Any) -> dict[str, int]:
+    """Key entry for a feature whose formula was corrected; empty otherwise.
+
+    A feature class bumps ``FORMULA_VERSION`` when its output changes, so
+    features cached under the old formula are not served again. A config that
+    pins ``params.legacy_formula: true`` keeps the old output and the old key.
+    """
+    from trading_rl.features.registry import FeatureRegistry
+
+    feature_class = FeatureRegistry._registry.get(feature_config.feature_type)
+    version = getattr(feature_class, "FORMULA_VERSION", 1)
+    legacy = bool((feature_config.params or {}).get("legacy_formula", False))
+    return {} if version == 1 or legacy else {"formula_version": version}
+
+
 def _sig_without_sizes(sig: dict) -> dict:
     return {k: v for k, v in sig.items() if k not in _SPLIT_SIZE_KEYS}
 
@@ -455,6 +470,7 @@ def _feature_cache_key(
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
                 **_epsilon_signature(fc),
+                **_formula_signature(fc),
             }
             for fc in feature_pipeline.feature_configs
         ]

@@ -203,3 +203,18 @@ def test_clear_all_caches_removes_existing_cache_dir(tmp_path) -> None:
     clear_all_caches(str(cache_dir))
 
     assert not cache_dir.exists()
+
+
+def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
+    """Issue #903: features cached under the old formula are not reused."""
+    from trading_rl.data.cache import _formula_signature
+    from trading_rl.features.base import FeatureConfig
+
+    fixed = FeatureConfig(name="q", feature_type="queue_depletion", params={})
+    pinned = FeatureConfig(
+        name="q", feature_type="queue_depletion", params={"legacy_formula": True}
+    )
+    plain = FeatureConfig(name="r", feature_type="log_return", params={})
+    assert _formula_signature(fixed) == {"formula_version": 2}
+    assert _formula_signature(pinned) == {}
+    assert _formula_signature(plain) == {}

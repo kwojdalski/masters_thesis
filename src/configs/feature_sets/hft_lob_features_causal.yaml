@@ -215,6 +215,7 @@ features:
     domain: "hft"
     params:
       side: "bid"
+      legacy_formula: true  # keep inputs of existing checkpoints (#903)
       bid_size_col: "bid_sz_00"
 
   - name: "hft_ask_queue_depletion"
@@ -225,6 +226,7 @@ features:
     domain: "hft"
     params:
       side: "ask"
+      legacy_formula: true  # keep inputs of existing checkpoints (#903)
       ask_size_col: "ask_sz_00"
 
   - name: "hft_signed_trade_flow_50"
