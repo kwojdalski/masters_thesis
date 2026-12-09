@@ -137,6 +137,10 @@ def _trainer(
     trainer.runtime_hooks = _RuntimeHooks()
     trainer.health_monitor = _FakeHealthMonitor()
     trainer.optimization_calls = []
+    trainer.episode_stats_callbacks = []
+    trainer.episode_stats = SimpleNamespace(
+        process_batch=lambda _data, cb: trainer.episode_stats_callbacks.append(cb)
+    )
     return trainer
 
 
@@ -335,3 +339,14 @@ def test_network_stats_trace_line_contains_values() -> None:
     assert "%" not in line
     assert "actor_n_params=3" in line
     assert "critic_n_params=3" in line
+
+
+def test_episode_stats_run_without_a_callback() -> None:
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=6)
+
+    trainer._run_training_loop()
+
+    assert len(trainer.episode_stats_callbacks) == 2
+    assert all(
+        hasattr(cb, "log_episode_stats") for cb in trainer.episode_stats_callbacks
+    )

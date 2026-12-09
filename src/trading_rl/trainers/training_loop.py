@@ -9,6 +9,7 @@ from typing import Any
 from logger import get_logger, is_level_enabled, log_banner
 from trading_rl.profiler import get_profiler
 from trading_rl.signals import sigint_as_keyboard_interrupt
+from trading_rl.trainers.episode_stats import NullEpisodeStatsCallback
 
 logger = get_logger(__name__)
 
@@ -78,6 +79,12 @@ class TrainingLoop:
                 trainer.total_count,
                 trainer.config.max_steps,
             )
+
+        episode_stats_callback = (
+            trainer.callback
+            if hasattr(trainer.callback, "log_episode_stats")
+            else NullEpisodeStatsCallback()
+        )
 
         _profiler = get_profiler()
         with sigint_as_keyboard_interrupt():
@@ -150,10 +157,9 @@ class TrainingLoop:
                     with _profiler.stage("periodic_hooks", 2):
                         trainer.runtime_hooks.maybe_run(trainer.total_count)
 
-                    if trainer.callback and hasattr(
-                        trainer.callback, "log_episode_stats"
-                    ):
-                        trainer._log_episode_stats(data, trainer.callback)
+                    # Always run: the health monitor is fed and the env's per-episode
+                    # queues are drained from here, callback or not.
+                    trainer._log_episode_stats(data, episode_stats_callback)
 
                     finding = trainer.health_monitor.check()
                     if finding is not None:
