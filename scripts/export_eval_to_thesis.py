@@ -347,15 +347,55 @@ def _effective_config_path(eval_dir: Path) -> Path:
     return eval_dir / _EFFECTIVE_CONFIG_FILE
 
 
+def _find_mlflow_effective_config(
+    experiment_name: str, repo_root: Path, trained_steps: int | None
+) -> tuple[Path, str] | None:
+    """The effective config MLflow logged for this experiment, if any.
+
+    ``log_config_artifact()`` has always uploaded the resolved config (CLI
+    overrides included) as ``config/effective_config_*.yaml``; only runs from
+    after #1024 also leave a copy beside their checkpoints. Several runs of one
+    experiment can disagree (#816), so prefer one whose ``max_steps`` equals
+    the steps actually trained, then the most recent. Returns (path, run_id).
+    Adapted from #818.
+    """
+    candidates: list[tuple[float, Path, str, object]] = []
+    for path in repo_root.glob("mlruns/*/*/artifacts/config/effective_config_*.yaml"):
+        raw = _read_yaml(path)
+        if raw is None or raw.get("experiment_name") != experiment_name:
+            continue
+        max_steps = (raw.get("training") or {}).get("max_steps")
+        # mlruns/<experiment_id>/<run_id>/artifacts/config/<file>
+        candidates.append((path.stat().st_mtime, path, path.parents[2].name, max_steps))
+    if not candidates:
+        return None
+    matching = [
+        c for c in candidates if trained_steps is not None and c[3] == trained_steps
+    ]
+    pool = sorted(matching or candidates, key=lambda c: c[0])
+    if len(pool) > 1:
+        logger.warning(
+            "{} MLflow effective configs match {!r}; using the most recent (run {})",
+            len(pool),
+            experiment_name,
+            pool[-1][2],
+        )
+    return pool[-1][1], pool[-1][2]
+
+
 def _load_run_hyperparams(
-    scenario: str | None, repo_root: Path, eval_dir: Path
+    scenario: str | None,
+    repo_root: Path,
+    eval_dir: Path,
+    experiment_name: str | None = None,
+    trained_steps: int | None = None,
 ) -> dict | None:
     """Hyperparameters the evaluated run was trained with.
 
-    Prefers the effective config training saved beside its checkpoints, which
-    includes launch overrides and experiment-set overrides. Falls back to the
-    scenario train.yaml as it is now, which can differ from what ran; the
-    ``hyperparams_source`` key records which one was used.
+    In order: the effective config training saved beside its checkpoints; the
+    effective config MLflow logged for the experiment (the only record for runs
+    trained before the first existed); the scenario train.yaml as it is now,
+    which can differ from what ran. ``hyperparams_source`` records which.
     """
     effective = _effective_config_path(eval_dir)
     raw = _read_yaml(effective)
@@ -363,6 +403,15 @@ def _load_run_hyperparams(
         hyperparams = _hyperparams_from_config(raw)
         hyperparams["hyperparams_source"] = str(effective)
         return hyperparams
+    if experiment_name:
+        found = _find_mlflow_effective_config(experiment_name, repo_root, trained_steps)
+        if found is not None:
+            path, run_id = found
+            raw = _read_yaml(path)
+            if raw is not None:
+                hyperparams = _hyperparams_from_config(raw)
+                hyperparams["hyperparams_source"] = f"mlflow_effective_config:{run_id}"
+                return hyperparams
     hyperparams = _load_scenario_hyperparams(scenario, repo_root)
     if hyperparams is not None:
         logger.warning(
@@ -818,16 +867,18 @@ def main() -> int:
     if not (snapshot_dir / "latest_metrics.json").exists():
         _write_json(snapshot_dir / "latest_metrics.json", {})
 
-    hyperparams = _load_run_hyperparams(args.scenario, repo_root, eval_dir)
+    # The directory may also hold a longer run than the evaluated one.
+    trained_steps = evaluated_steps(eval_dir)
+    if trained_steps is None:
+        trained_steps = _trained_steps_from_checkpoints(eval_dir)
+    hyperparams = _load_run_hyperparams(
+        args.scenario, repo_root, eval_dir, experiment_name, trained_steps
+    )
     hyperparams_file: str | None = None
     if hyperparams is not None:
         # max_steps from the YAML is the requested budget; a launch-time
         # override leaves no trace there. Record what the run actually reached
         # so the snapshot cannot contradict the prose (#797).
-        # The directory may also hold a longer run than the evaluated one.
-        trained_steps = evaluated_steps(eval_dir)
-        if trained_steps is None:
-            trained_steps = _trained_steps_from_checkpoints(eval_dir)
         hyperparams["max_steps_configured"] = hyperparams.get("max_steps")
         hyperparams["trained_steps"] = trained_steps
         if trained_steps is not None:

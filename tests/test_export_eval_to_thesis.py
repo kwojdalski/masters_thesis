@@ -372,3 +372,30 @@ def test_per_symbol_plots_are_not_exported_as_scenario_plots(
     run = json.loads((snapshot / "run.json").read_text())
     assert run["evaluation_plots"] == {}
     assert not (snapshot / "plots").exists()
+
+
+def test_hyperparams_fall_back_to_the_mlflow_effective_config(tmp_path: Path) -> None:
+    """Runs trained before effective_config.yaml was written beside checkpoints
+    still have the resolved config in MLflow; prefer it over train.yaml (#818)."""
+    import yaml
+
+    eval_dir = tmp_path / "output" / "exp"
+    eval_dir.mkdir(parents=True)
+
+    def _logged(run_id: str, max_steps: int, weight_decay: float) -> None:
+        path = tmp_path / "mlruns" / "1" / run_id / "artifacts" / "config"
+        path.mkdir(parents=True)
+        config = {
+            "experiment_name": "pooled_exp",
+            "training": {"max_steps": max_steps, "actor_weight_decay": weight_decay},
+        }
+        (path / "effective_config_abc.yaml").write_text(yaml.safe_dump(config))
+
+    _logged("run_short", 1000, 0.0)
+    _logged("run_full", 3000, 2e-6)
+
+    hyperparams = export_eval_to_thesis._load_run_hyperparams(
+        None, tmp_path, eval_dir, "pooled_exp", trained_steps=3000
+    )
+    assert hyperparams["hyperparams_source"] == "mlflow_effective_config:run_full"
+    assert hyperparams["max_steps"] == 3000
