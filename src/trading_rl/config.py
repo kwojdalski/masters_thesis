@@ -1137,6 +1137,9 @@ class ExperimentConfig:
                 config.metrics.enabled = [
                     MetricName(v) for v in metrics_dict["enabled"]
                 ]
+            unknown_keys.extend(
+                f"metrics.{key}" for key in metrics_dict if key != "enabled"
+            )
 
         known = {f.name for f in dataclasses.fields(cls)} | _NON_CONFIG_SECTIONS
         unknown_keys.extend(str(key) for key in config_dict if key not in known)

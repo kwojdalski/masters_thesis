@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import BenchmarkName
 
@@ -22,3 +24,9 @@ def test_legacy_benchmark_false_removes_from_enabled_list() -> None:
         {"benchmarks": {"enabled": ["buy_and_hold", "twap"], "twap": False}}
     )
     assert config.benchmarks.enabled == [BenchmarkName.BUY_AND_HOLD]
+
+
+def test_misspelt_metrics_key_is_rejected() -> None:
+    # `enable` instead of `enabled` used to load and keep every metric (#1019).
+    with pytest.raises(ValueError, match=r"metrics\.enable\b"):
+        ExperimentConfig.from_dict({"metrics": {"enable": ["sharpe_ratio"]}})
