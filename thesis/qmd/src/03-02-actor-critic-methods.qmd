@@ -282,7 +282,10 @@ rewards are noisy and the critic must separate genuine market signal from
 approximation artifacts. TD3 is therefore not chosen as a generally superior
 trading method, but as the algorithm whose structural properties (off-policy
 replay, deterministic actor, explicit overestimation corrections) most
-directly match this thesis's simulation design.
+directly match this thesis's simulation design. Whether those corrections
+matter on this data is an empirical question, which
+@sec-implications-and-recommendations takes up in light of the algorithm
+comparison in @sec-h1-algorithm-comparison.
 
 This choice should be read together with the trading constraints discussed in
 @sec-ch-literature-review, which motivate continuous exposure control, off-policy learning
