@@ -165,3 +165,11 @@ def test_train_tables_are_labelled_when_the_scenario_streams(tmp_path: Path) -> 
 
     assert _train_label(plain) == "train"
     assert "first training file" in _train_label(streaming)
+
+
+def test_explicit_skip_zero_disables_warmup_skipping() -> None:
+    from cli.commands.peek_command import resolve_effective_skip
+
+    assert resolve_effective_skip(None, 30) == 30
+    assert resolve_effective_skip(0, 30) == 0
+    assert resolve_effective_skip(5, 30) == 5

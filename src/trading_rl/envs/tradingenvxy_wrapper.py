@@ -25,7 +25,7 @@ from tradingenv.transmitter import Transmitter
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import ActionPenaltyType, RewardType
-from trading_rl.data_loading import MemmapPaths
+from trading_rl.data_loading import MemmapPaths, memmap_window_index
 from trading_rl.envs.latency import (
     ActionThrottle,
     LatencyModel,
@@ -139,6 +139,52 @@ def _with_held_actions(env: TransformedEnv, every_n: int) -> TransformedEnv:
     return env
 
 
+class _HoldAwareBoxPortfolio(BoxPortfolio):
+    """BoxPortfolio that accepts out-of-bounds weights on a no-trade step.
+
+    A short drifts past -1 as the price rises, so the broker's current weights
+    can leave [low, high]; the stock bound check would reject the very action
+    that means "do not trade". The flag is set only for held steps, so policy
+    actions are still bounds-checked.
+    """
+
+    hold_next: bool = False
+
+    def contains(self, x):
+        if self.hold_next:
+            return np.asarray(x).shape == self.shape
+        return super().contains(x)
+
+
+def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
+    """Target weights equal to the broker's current weights, so nothing is traded.
+
+    A held short drifts away from its target as the price moves; re-sending the
+    original target on every held step rebalanced it back and paid the fee each
+    tick although the throttle promises to hold the position (#1054).
+    """
+    weights = trading_env.broker.holdings_weights()
+    contracts = trading_env.action_space.contracts
+    like = np.asarray(like)
+    return np.array([weights.get(c, 0.0) for c in contracts], dtype=like.dtype).reshape(
+        like.shape
+    )
+
+
+def reject_borrow_interest(rate: float | None) -> None:
+    """Refuse a non-zero borrow rate: tradingenv has no short-borrow cost model.
+
+    BrokerFees only models proportional and fixed fees, so a borrow-cost
+    sensitivity run would silently match the zero-rate one (#1068).
+    """
+    if rate:
+        raise ValueError(
+            f"env.borrow_interest_rate={rate} is not supported by the tradingenv "
+            "backend (shorts carry no borrow cost there). Use 0.0 or a "
+            "gym_trading_env backend."
+        )
+
+
 class GymnasiumTradingEnvWrapper(gym.Env):
     """Gymnasium-compatible wrapper for TradingEnv (old Gym API).
 
@@ -212,11 +258,15 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         """Step and return (observation, reward, terminated, truncated, info) tuple."""
         # Finite decision rate: between decisions the previous position is
         # held rather than re-chosen (see ActionThrottle).
+        held = self._throttle.next_is_held
         action = self._throttle.filter(action)
         action_value = float(np.asarray(action).flat[0])
         penalty = self._compute_action_penalty(action_value)
+        self._env.action_space.hold_next = held
         try:
-            obs, reward, done, info = self._env.step(action)
+            obs, reward, done, info = self._env.step(
+                _no_trade_action(self._env, action) if held else action
+            )
         except EndOfEpisodeError:
             _raise_unless_bankrupt(self._env)
             # Portfolio went bankrupt — end the episode with a penalty reward.
@@ -362,6 +412,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             TransformedEnv: TorchRL-compatible environment
         """
         config = config or self.config
+        reject_borrow_interest(
+            getattr(getattr(config, "env", None), "borrow_interest_rate", 0.0)
+        )
 
         # Observations should come only from feature pipeline outputs.
         if feature_columns is None:
@@ -371,17 +424,29 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         # Pop explicit override kwargs before they leak into TradingEnv(**kwargs).
         include_position_feature_override = kwargs.pop("include_position_feature", None)
         obs_clip_override = kwargs.pop("obs_clip", None)
-        action_penalty_lambda = float(kwargs.pop("action_penalty_lambda", 0.0))
-        action_penalty_type = kwargs.pop(
+        # Explicit kwargs win (the builder passes them); otherwise fall back to
+        # config.env so the public create_environment(df, config) path does not
+        # silently drop them (#1064).
+        env_cfg_defaults = getattr(config, "env", None)
+
+        def _from_config(name: str, default: Any) -> Any:
+            return (
+                kwargs.pop(name)
+                if name in kwargs
+                else getattr(env_cfg_defaults, name, default)
+            )
+
+        action_penalty_lambda = float(_from_config("action_penalty_lambda", 0.0))
+        action_penalty_type = _from_config(
             "action_penalty_type", ActionPenaltyType.QUADRATIC
         )
-        execution_price = kwargs.pop("execution_price", "mid")
+        execution_price = _from_config("execution_price", "mid")
         # The builder resolves latency from config and passes it explicitly;
         # fall back to resolving from config for direct callers.
         latency_ticks_override = kwargs.pop("latency_ticks", None)
-        action_every_n_steps = int(kwargs.pop("action_every_n_steps", 1) or 1)
-        bid_column = kwargs.pop("bid_column", "bid_px_00")
-        ask_column = kwargs.pop("ask_column", "ask_px_00")
+        action_every_n_steps = int(_from_config("action_every_n_steps", 1) or 1)
+        bid_column = _from_config("bid_column", "bid_px_00")
+        ask_column = _from_config("ask_column", "ask_px_00")
 
         # Backward compatibility with legacy list-style parameter.
         legacy_price_columns = kwargs.pop("price_columns", None)
@@ -522,7 +587,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
 
         logger.trace("building stock contracts n_price_columns={}", len(price_columns))
         stocks = [Stock(col) for col in price_columns]
-        action_space = BoxPortfolio(stocks, low=-1.0, high=1.0)
+        action_space = _HoldAwareBoxPortfolio(stocks, low=-1.0, high=1.0)
         logger.trace("action space built low=-1.0 high=1.0")
 
         logger.trace("building CustomFeature n_static={}", len(static_feature_columns))
@@ -604,6 +669,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             obs_clip=obs_clip,
             action_penalty_lambda=action_penalty_lambda,
             action_penalty_type=action_penalty_type,
+            # Same cadence as HeldActionTransform: the env needs it to know which
+            # steps are held so it can skip the rebalance.
+            action_every_n_steps=action_every_n_steps,
             reward_scale=reward_scale,
         )
 
@@ -701,7 +769,7 @@ class StreamingTradingEnvXY(gym.Env):
         self._throttle = ActionThrottle(action_every_n_steps)
 
         stocks = [Stock(price_column)]
-        self.action_space = BoxPortfolio(stocks, low=-1.0, high=1.0)
+        self.action_space = _HoldAwareBoxPortfolio(stocks, low=-1.0, high=1.0)
         n_obs = len(feature_columns) + len(self._runtime_feature_columns)
         self.observation_space = gym.spaces.Box(
             low=-np.inf, high=np.inf, shape=(n_obs,), dtype=np.float32
@@ -781,7 +849,7 @@ class StreamingTradingEnvXY(gym.Env):
         finally:
             del data_mm, index_mm
         try:
-            index = pd.DatetimeIndex(window_index)
+            index = memmap_window_index(window_index)
         except (ValueError, OverflowError) as e:
             logger.warning(
                 "Could not parse timestamps dtype={} error={}, using RangeIndex",
@@ -813,7 +881,7 @@ class StreamingTradingEnvXY(gym.Env):
             )
         ]
         common_kwargs = {
-            "action_space": BoxPortfolio(stocks, low=-1.0, high=1.0),
+            "action_space": _HoldAwareBoxPortfolio(stocks, low=-1.0, high=1.0),
             "state": features,
             "reward": reward or self._make_reward(symbol),
             "initial_cash": self._initial_cash,
@@ -997,10 +1065,14 @@ class StreamingTradingEnvXY(gym.Env):
 
     def step(self, action):
         # Finite decision rate; same ActionThrottle the evaluation wrapper uses.
+        held = self._throttle.next_is_held
         action = self._throttle.filter(action)
         action_val = float(np.asarray(action).flat[0])
+        self._inner_env.action_space.hold_next = held
         try:
-            obs, reward, done, info = self._inner_env.step(action)
+            obs, reward, done, info = self._inner_env.step(
+                _no_trade_action(self._inner_env, action) if held else action
+            )
         except EndOfEpisodeError:
             _raise_unless_bankrupt(self._inner_env)
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)

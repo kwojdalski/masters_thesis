@@ -255,6 +255,28 @@ def _replace_array(path: Path, array: np.ndarray) -> None:
         temporary.unlink(missing_ok=True)
 
 
+# No market timestamp precedes this; a smaller int64 is a row counter that
+# save_symbol_memmap stored for an index without timestamps.
+_EARLIEST_REAL_TIMESTAMP_NS = pd.Timestamp("2000-01-01").value
+
+
+def memmap_window_index(index_ns: np.ndarray) -> pd.Index:
+    """Index for a memmap window: timestamps, or a RangeIndex for a row counter.
+
+    ``pd.DatetimeIndex`` accepts a counter 0..N-1 as nanoseconds since 1970 and
+    yields 1 ns steps, which makes time-based latency read thousands of rows
+    per microsecond.
+    """
+    index_ns = np.asarray(index_ns)
+    if (
+        index_ns.dtype.kind in "iu"
+        and len(index_ns)
+        and int(index_ns.max()) < _EARLIEST_REAL_TIMESTAMP_NS
+    ):
+        return pd.RangeIndex(len(index_ns))
+    return pd.DatetimeIndex(index_ns)
+
+
 def save_symbol_memmap(
     df: pd.DataFrame,
     output_dir: Path,

@@ -464,3 +464,32 @@ def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> N
 
     assert split == "test"
     assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
+
+
+def test_run_json_records_the_mlflow_run_behind_the_hyperparams(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """When MLflow's logged effective config supplies the hyperparameters,
+    run.json names that run instead of null (#816)."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps({"test": {"metrics": {"total_return": 0.1}}})
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=True),
+    )
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_load_run_hyperparams",
+        lambda *a, **k: {"hyperparams_source": "mlflow_effective_config:abc123"},
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    run_json = json.loads(
+        (results_root / "test_experiment" / "latest_finished" / "run.json").read_text()
+    )
+    assert run_json["run_id"] == "abc123"

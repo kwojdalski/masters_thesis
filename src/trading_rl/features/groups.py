@@ -114,7 +114,18 @@ class FeatureGroupResolver:
             len(data["groups"]),
             yaml_path,
         )
-        return cls(groups=data["groups"])
+        # Top-level normalisation settings are defaults for every feature entry.
+        defaults = {
+            key: data[key]
+            for key in ("normalization_min_periods", "legacy_time_weights")
+            if key in data
+        }
+        groups = data["groups"]
+        for group in groups.values():
+            group["features"] = [
+                {**defaults, **feat} for feat in group.get("features", [])
+            ]
+        return cls(groups=groups)
 
     def list_groups(self) -> list[str]:
         """Return the names of all available feature groups."""
@@ -224,6 +235,8 @@ class FeatureGroupResolver:
             session_break_threshold_hours=d.get("session_break_threshold_hours", 1.0),
             use_time_weights=d.get("use_time_weights", False),
             normalization_epsilon=d.get("normalization_epsilon", 1e-4),
+            normalization_min_periods=d.get("normalization_min_periods", 10),
+            legacy_time_weights=d.get("legacy_time_weights", False),
             output_name=d.get("output_name"),
             domain=d.get("domain", "shared"),
         )

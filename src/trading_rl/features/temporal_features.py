@@ -7,6 +7,28 @@ from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
 
 
+def _hour_fraction(df: pd.DataFrame, params: dict | None) -> np.ndarray:
+    """Time of day as a fraction of 24 h, optionally in exchange local time.
+
+    ``params.exchange_tz`` (e.g. "America/New_York") converts the index first, so
+    the same exchange time keeps one encoding across DST changes; a naive index
+    is taken as UTC. ``params.fractional_hours: true`` adds the minutes. The
+    defaults (UTC, whole hours) are the original encoding, which checkpoints
+    trained so far saw.
+    """
+    params = params or {}
+    index = df.index
+    tz = params.get("exchange_tz")
+    if tz:
+        if index.tz is None:
+            index = index.tz_localize("UTC")
+        index = index.tz_convert(tz)
+    hour = np.asarray(index.hour, dtype=float)
+    if params.get("fractional_hours", False):
+        hour = hour + np.asarray(index.minute, dtype=float) / 60.0
+    return hour / 24.0
+
+
 @register_feature("hour_sin")
 class HourSinFeature(Feature):
     """Sine component of hour-of-day cyclical encoding.
@@ -34,8 +56,7 @@ class HourSinFeature(Feature):
             raise ValueError("hour_sin requires DataFrame with DatetimeIndex")
 
         # Extract hour and convert to fraction of day [0, 1)
-        hour = df.index.hour
-        hour_fraction = hour / 24.0
+        hour_fraction = _hour_fraction(df, self.config.params)
 
         # Apply sine transformation
         return pd.Series(
@@ -68,8 +89,7 @@ class HourCosFeature(Feature):
             raise ValueError("hour_cos requires DataFrame with DatetimeIndex")
 
         # Extract hour and convert to fraction of day [0, 1)
-        hour = df.index.hour
-        hour_fraction = hour / 24.0
+        hour_fraction = _hour_fraction(df, self.config.params)
 
         # Apply cosine transformation
         return pd.Series(

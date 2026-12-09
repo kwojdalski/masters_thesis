@@ -501,7 +501,9 @@ def build_metric_report(
     # to 0. total_return is unchanged (compounding is associative).
     equity = _equity_curve(_r_finite)
     total_return = float(equity[-1] - 1.0)
-    if _should_compute_annualized_growth(periods_per_year):
+    # Same gate as the annualised Sharpe/Sortino: compounding a few bars out to a
+    # year gave 3000%+ CAGR and Calmar on a 5-day window (#1073).
+    if _should_compute_annualized_growth(periods_per_year) and not _too_short:
         years = max(r.size / periods_per_year, 1e-12)
         cagr = _annualized_return_from_equity(float(equity[-1]), years)
     else:
@@ -640,7 +642,12 @@ def build_metric_report(
             cov = np.cov(rs, bs, ddof=1)
             var_b = cov[1, 1]
             beta = _safe_div(cov[0, 1], var_b)
-            if ppy_paired > 0:
+            # Annualised relative metrics need the same minimum window as the
+            # annualised Sharpe; beta is scale-free so it stays (#1074).
+            paired_too_short = (
+                ppy_paired > 0 and rs.size / ppy_paired < _MIN_ANNUALIZATION_YEARS
+            )
+            if ppy_paired > 0 and not paired_too_short:
                 rf_per_period_paired = risk_free_rate_annual / max(ppy_paired, 1)
                 alpha = (
                     np.mean(rs)

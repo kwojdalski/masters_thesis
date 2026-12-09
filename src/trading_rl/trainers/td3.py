@@ -37,6 +37,8 @@ class TD3Loss(TorchRLTd3Loss):
 class TD3Trainer(BaseTrainer):
     """Trainer for TD3 algorithm on trading environments."""
 
+    _value_net_state_is_redundant = True
+
     def __init__(
         self,
         actor: Any,
@@ -96,6 +98,14 @@ class TD3Trainer(BaseTrainer):
             sigma_end=config.td3.exploration_noise_std,
             annealing_num_steps=config.max_steps,
         )
+
+        if not (config.td3.delay_actor or config.td3.delay_qvalue):
+            # TorchRL then builds no target parameters, so SoftUpdate would fail
+            # with an opaque error; TD3 without target networks is not TD3.
+            raise ValueError(
+                "TD3 requires at least one target network: set td3.delay_actor "
+                "and/or td3.delay_qvalue to true."
+            )
 
         # TD3 uses two critics; configure loss and optimizers
         self.td3_loss = TD3Loss(
@@ -201,7 +211,7 @@ class TD3Trainer(BaseTrainer):
                 self.config.max_grad_norm,
             )
         self.optimizer_value.step()
-        self.td3_loss.qvalue_network_params.to_module(self.value_net)
+        self.td3_loss.qvalue_network_params[0].to_module(self.value_net)
 
         value_loss = loss_vals["loss_qvalue"].item()
         self.logs["loss_value"].append(value_loss)
@@ -294,7 +304,7 @@ class TD3Trainer(BaseTrainer):
             checkpoint["target_value_params_state"]
         )
         self.td3_loss.actor_network_params.to_module(self.actor)
-        self.td3_loss.qvalue_network_params.to_module(self.value_net)
+        self.td3_loss.qvalue_network_params[0].to_module(self.value_net)
         self.optimizer_actor.load_state_dict(checkpoint["optimizer_actor_state_dict"])
         self.optimizer_value.load_state_dict(checkpoint["optimizer_value_state_dict"])
 

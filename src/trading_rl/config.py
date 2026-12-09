@@ -204,7 +204,10 @@ class EnvConfig:
     initial_portfolio_value: float = (
         DEFAULT_INITIAL_PORTFOLIO_VALUE  # Starting portfolio value for logging
     )
-    backend: str = EnvBackend.GYM_ANYTRADING_FOREX  # Backend type: gym_trading_env.discrete, gym_trading_env.continuous, gym_anytrading.forex, gym_anytrading.stocks, tradingenv
+    # The default positions [-1, 0, 1] are three-way, which gym_anytrading
+    # rejects in validate_actions, so the default config must not select it
+    # (#1069). Every shipped train.yaml sets its backend explicitly.
+    backend: str = EnvBackend.GYM_TRADING_DISCRETE  # Backend type: gym_trading_env.discrete, gym_trading_env.continuous, gym_anytrading.forex, gym_anytrading.stocks, tradingenv
 
     # TradingEnv-specific configuration (optional)
     price_column: str | None = (
@@ -216,6 +219,12 @@ class EnvConfig:
     include_position_feature: bool = (
         False  # Append runtime feature_position from TradingEnv broker state
     )
+    # gym_anytrading backends only. True feeds the engineered feature_* columns
+    # (env.feature_columns, else every feature_* column) into the observation
+    # window; False keeps the library's own (Close, diff(Close)) window. The
+    # two give different observation shapes, so a checkpoint trained with one
+    # cannot run under the other: configs of existing runs pin False (#981).
+    anytrading_use_features: bool = True
 
     # Streaming episode length: rows per episode when StreamingTradingEnv is used.
     # Each reset() loads exactly this many rows from a random position in a random
@@ -1041,6 +1050,18 @@ class ExperimentConfig:
         """
         config = cls()
         unknown_keys: list[str] = []
+
+        # YAML turns a header with no children (`benchmarks:`) into None; treat
+        # it as an empty section (defaults) instead of crashing without context.
+        _sections = {
+            "data", "env", "network", "training", "evaluation", "logging",
+            "tracking", "explainability", "statistical_testing", "profiling",
+            "benchmarks", "metrics",
+        }  # fmt: skip
+        config_dict = {
+            k: ({} if v is None and k in _sections else v)
+            for k, v in config_dict.items()
+        }
 
         if "experiment_name" in config_dict:
             config.experiment_name = config_dict["experiment_name"]

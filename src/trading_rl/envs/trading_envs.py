@@ -13,7 +13,8 @@ from logger import get_logger
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
-from trading_rl.rewards import reward_function
+from trading_rl.envs.builder import _neutral_position
+from trading_rl.rewards import _INVALID_VALUATION_PENALTY, reward_function
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,22 @@ def validate_actions(backend: Backend, positions: list[int] | None) -> None:
                 f"but positions={positions}. Please set env.positions to {allowed}."
             )
         logger.debug("validate actions backend={} positions={}", backend, positions)
+
+
+class BankruptcyPenaltyWrapper(gym.Wrapper):
+    """Give a ruined gym_trading_env step the invalid-valuation penalty.
+
+    The library marks ``done`` when portfolio value falls to zero or below and
+    then skips ``reward_function`` for that step, leaving the pre-filled reward
+    of 0. Ruin therefore paid more than any losing step (log return < 0) and
+    the penalty branch of ``reward_function`` was unreachable for it (#1063).
+    """
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        if terminated and float(info.get("portfolio_valuation", 1.0)) <= 0:
+            reward = _INVALID_VALUATION_PENALTY
+        return obs, reward, terminated, truncated, info
 
 
 class DiscreteActionWrapper(gym.ActionWrapper):
@@ -171,27 +188,18 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 f"backends (only {RewardType.LOG_RETURN!r} is). Use the tradingenv "
                 "backend for differential_sharpe support."
             )
-        return gym.make(
+        base_env = gym.make(
             "TradingEnv",
             name=config.env.name,
             df=df,  # Already split in prepare_data()
             positions=config.env.positions,
-            # Flat/neutral start (TradePosition.HOLD == 0) — gym_trading_env's
-            # 'random' default draws from global np.random (unseeded by
-            # reset(seed=...)), giving un-chosen opening exposure and breaking
-            # seed reproducibility. positions[0] is SHORT, not neutral (#437).
-            # Falls back to positions[0] (rather than a bare 0) when there's
-            # no HOLD entry, since gym_trading_env requires initial_position
-            # to be a member of positions — a HOLD-less config like
-            # [SHORT, LONG] would otherwise fail that assertion.
-            initial_position=next(
-                (int(p) for p in config.env.positions if int(p) == 0),
-                int(config.env.positions[0]),
-            ),
+            # Flat start: 'random' draws from unseeded global np.random (#437).
+            initial_position=_neutral_position(config.env.positions),
             trading_fees=config.env.trading_fees,
             borrow_interest_rate=config.env.borrow_interest_rate,
             reward_function=reward_function,
         )
+        return BankruptcyPenaltyWrapper(base_env)
 
     def _build_env(
         self, df: pd.DataFrame, config: ExperimentConfig, *, continuous: bool
@@ -259,6 +267,43 @@ def anytrading_frame(
     return window, len(df)
 
 
+def apply_anytrading_features(
+    base_env: gym.Env,
+    df: pd.DataFrame,
+    feature_columns: list[str] | None,
+    obs_clip: float | None,
+) -> list[str]:
+    """Replace a gym_anytrading env's (Close, diff(Close)) window with features.
+
+    The library builds ``signal_features`` once in ``_process_data`` from the
+    price column only, so the engineered feature_* columns never reached the
+    policy (#981). Returns the columns used, or an empty list (env untouched)
+    when the frame has none.
+    """
+    columns = list(feature_columns or []) or [
+        c for c in df.columns if str(c).startswith("feature_")
+    ]
+    columns = [c for c in columns if c in df.columns]
+    if not columns:
+        return []
+    env = base_env.unwrapped
+    start = env.frame_bound[0] - env.window_size
+    features = df[columns].to_numpy(dtype="float32")[start : env.frame_bound[1]]
+    if obs_clip is not None:
+        features = features.clip(-obs_clip, obs_clip)
+    if len(features) != len(env.prices):
+        raise ValueError(
+            f"feature rows ({len(features)}) do not match price rows "
+            f"({len(env.prices)}) in the gym_anytrading frame"
+        )
+    env.signal_features = features
+    env.shape = (env.window_size, features.shape[1])
+    env.observation_space = gym.spaces.Box(
+        low=-float("inf"), high=float("inf"), shape=env.shape, dtype="float32"
+    )
+    return columns
+
+
 class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
     """Shared factory for gym-anytrading environments (forex-v0, stocks-v0).
 
@@ -298,6 +343,13 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
             env_config = self.config.env
+            if df is not None and getattr(env_config, "anytrading_use_features", True):
+                apply_anytrading_features(
+                    base_env,
+                    df,
+                    getattr(env_config, "feature_columns", None),
+                    getattr(env_config, "obs_clip", None),
+                )
             base_env = apply_anytrading_reward(
                 base_env,
                 str(getattr(env_config, "reward_type", RewardType.LOG_RETURN)),
@@ -421,5 +473,7 @@ def create_environment(
         )
     else:
         # gym_anytrading backends (forex, stocks)
+        # positions is only an action-set check; gym.make rejects it (#1066).
+        kwargs.pop("positions", None)
         factory = get_environment_factory(backend, config=config, **kwargs)
         return factory.make(df, **kwargs)

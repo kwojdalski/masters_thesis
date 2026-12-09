@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import gymnasium as gym
 import numpy as np
 import pandas as pd
 import pytest
@@ -35,6 +36,10 @@ def _df() -> pd.DataFrame:
             "volume": [1000.0, 1100.0],
         }
     )
+
+
+class _StubEnv(gym.Env):
+    pass
 
 
 def _config(backend: str, positions: list[int] | None = None) -> SimpleNamespace:
@@ -192,15 +197,17 @@ def test_custom_factory_passes_reward_function_to_gym_trading_env(monkeypatch) -
     df = _df()
     config = _config("gym_trading_env.discrete", positions=[-1, 0, 1])
 
+    base = _StubEnv()
+
     def fake_make(env_id, **kwargs):
         calls.append({"env_id": env_id, "kwargs": kwargs})
-        return "base-env"
+        return base
 
     monkeypatch.setattr(trading_envs.gym, "make", fake_make)
 
     env = CustomTradingEnvironmentFactory(config)._create_base_environment(df, config)
 
-    assert env == "base-env"
+    assert env.env is base
     assert calls == [
         {
             "env_id": "TradingEnv",
@@ -289,12 +296,11 @@ def test_custom_factory_defaults_to_log_return_when_reward_type_unset() -> None:
     del config.env.reward_type
 
     calls: list[dict] = []
+    base = _StubEnv()
 
     def fake_make(env_id, **kwargs):
         calls.append(kwargs)
-        return "base-env"
-
-    import gymnasium as gym
+        return base
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(gym, "make", fake_make)
@@ -302,5 +308,31 @@ def test_custom_factory_defaults_to_log_return_when_reward_type_unset() -> None:
             _df(), config
         )
 
-    assert env == "base-env"
+    assert env.env is base
     assert calls[0]["reward_function"] is reward_function
+
+
+def test_bankruptcy_step_gets_penalty_not_zero_1063() -> None:
+    from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
+    from trading_rl.rewards import _INVALID_VALUATION_PENALTY
+
+    df = pd.DataFrame(
+        {"close": [1.0, 1.0, 3.0, 3.0, 3.0, 3.0]},
+        index=pd.date_range("2024-01-01", periods=6, freq="min"),
+    )
+    env = BankruptcyPenaltyWrapper(
+        gym.make(
+            "TradingEnv",
+            df=df,
+            positions=[-1, 0, 1],
+            initial_position=0,
+            reward_function=reward_function,
+        )
+    )
+    env.reset()
+    env.step(0)  # short
+    _, reward, terminated, _, info = env.step(0)  # price triples against it
+
+    assert info["portfolio_valuation"] <= 0
+    assert terminated
+    assert reward == _INVALID_VALUATION_PENALTY

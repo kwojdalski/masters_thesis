@@ -865,10 +865,13 @@ def data_preview(
     n_features: int = typer.Option(
         20, "--limit", "-n", help="Max feature rows to show in stats table"
     ),
-    skip_rows: int = typer.Option(
-        0,
+    skip_rows: int | None = typer.Option(
+        None,
         "--skip",
-        help="Skip first N rows before computing feature stats (excludes indicator warm-up)",
+        help=(
+            "Skip first N rows before computing feature stats. Omit to skip the "
+            "auto-detected indicator warm-up; --skip 0 keeps every row."
+        ),
     ),
     show_correlations: bool = typer.Option(
         False,

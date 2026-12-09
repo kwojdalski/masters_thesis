@@ -24,7 +24,7 @@ from trading_rl.envs.latency import resolve_total_latency_ticks
 from trading_rl.models import RECURRENT_STATE_KEY, recurrent_state_shape
 
 
-def _neutral_position(positions: list[int]) -> int:
+def _neutral_position(positions: list[float]) -> float:
     """Return the flat/neutral (HOLD == 0) entry of a positions list.
 
     ``positions`` defaults to ``[SHORT(-1), HOLD(0), LONG(1)]``, so indexing
@@ -34,7 +34,9 @@ def _neutral_position(positions: list[int]) -> int:
     member of `positions` — falling back to a bare 0 would violate that for
     a HOLD-less config like `[SHORT, LONG]`.
     """
-    return next((int(p) for p in positions if int(p) == 0), int(positions[0]))
+    # No int() cast: truncating -0.5 to 0 returned a value that is not a member
+    # of positions, which gym_trading_env rejects (#1065).
+    return next((p for p in positions if p == 0), positions[0])
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ class TradingEnvParams:
     execution_price: str = "mid"
     bid_column: str = "bid_px_00"
     ask_column: str = "ask_px_00"
+    anytrading_use_features: bool = True
 
 
 @dataclass(frozen=True)
@@ -156,6 +159,7 @@ class EnvBuildParams:
             execution_price=getattr(env, "execution_price", "mid"),
             bid_column=getattr(env, "bid_column", "bid_px_00"),
             ask_column=getattr(env, "ask_column", "ask_px_00"),
+            anytrading_use_features=getattr(env, "anytrading_use_features", True),
         )
         gym_trading = GymTradingEnvParams(
             continuous_action_thresholds=getattr(
@@ -411,8 +415,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         _backend: str,
     ) -> TransformedEnv:
         """Create an in-memory TradingEnvXY environment."""
-        from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
+        from trading_rl.envs.tradingenvxy_wrapper import (
+            TradingEnvXYFactory,
+            reject_borrow_interest,
+        )
 
+        reject_borrow_interest(params.common.borrow_interest_rate)
         factory = TradingEnvXYFactory()
         return factory.make(
             df=df,
@@ -447,6 +455,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """Create an in-memory gym_trading_env environment."""
         _reject_unsupported_execution_params(params, "gym_trading")
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
+        from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
         base_env = gym.make(
@@ -461,7 +470,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(base_env)
+        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
 
         if continuous:
             env = TransformedEnv(
@@ -488,6 +497,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         from trading_rl.envs.trading_envs import (
             DiscreteActionWrapper,
             anytrading_frame,
+            apply_anytrading_features,
         )
 
         rename_map = {
@@ -500,21 +510,29 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
         from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
-        # gym_anytrading builds its own (Close, diff(Close)) observation window
-        # and never reads engineered columns; say so rather than let the run
-        # be read as feature-driven.
-        ignored = [c for c in df.columns if str(c).startswith("feature_")]
-        if ignored:
-            self.logger.warning(
-                "{} ignores engineered feature columns {}: observations are raw "
-                "(Close, diff(Close)) windows. Use the tradingenv or "
-                "gym_trading_env backend for feature-driven runs.",
-                backend,
-                ignored,
-            )
-
         env_id = self._ANYTRADING_ENV_IDS[backend]
         base_env = gym.make(env_id, df=df, frame_bound=anytrading_frame(env_id, df))
+        if params.trading_env.anytrading_use_features:
+            feature_columns = apply_anytrading_features(
+                base_env,
+                df,
+                params.trading_env.feature_columns,
+                params.trading_env.obs_clip,
+            )
+        else:
+            feature_columns = []
+        if not feature_columns:
+            # Legacy window: raw (Close, diff(Close)); say so rather than let
+            # the run be read as feature-driven.
+            ignored = [c for c in df.columns if str(c).startswith("feature_")]
+            if ignored:
+                self.logger.warning(
+                    "{} ignores engineered feature columns {}: observations are "
+                    "raw (Close, diff(Close)) windows. Set "
+                    "env.anytrading_use_features=true to feed them.",
+                    backend,
+                    ignored,
+                )
         base_env = apply_anytrading_reward(
             base_env,
             str(params.common.reward_type),
@@ -556,6 +574,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """Create a memmap-backed gym_trading_env environment."""
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
         from trading_rl.envs.streaming_env import StreamingTradingEnv
+        from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
 
         continuous = self._resolve_backend(params) == EnvBackend.GYM_TRADING_CONTINUOUS
 
@@ -575,7 +594,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(base_env)
+        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
 
         if continuous:
             env = TransformedEnv(
@@ -599,9 +618,14 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
     ) -> TransformedEnv:
         from trading_rl.envs.latency import make_latency_model
         from trading_rl.envs.tradingenvxy_wrapper import (
+            RUNTIME_POSITION_FEATURE,
+            SUPPORTED_RUNTIME_FEATURES,
             StreamingTradingEnvXY,
             _with_held_actions,
+            reject_borrow_interest,
         )
+
+        reject_borrow_interest(params.common.borrow_interest_rate)
 
         feature_columns = params.trading_env.feature_columns
         if not feature_columns:
@@ -609,9 +633,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
                 c for c in memmap_paths[0].columns if c.startswith("feature_")
             ]
 
-        runtime_cols = (
-            ["feature_position"] if params.trading_env.include_position_feature else []
-        )
+        # Classify by name, as the in-memory factory does: a feature_position
+        # listed without include_position_feature would otherwise be read from
+        # the memmap, where it does not exist (#1067).
+        runtime_cols = [c for c in feature_columns if c in SUPPORTED_RUNTIME_FEATURES]
+        if (
+            params.trading_env.include_position_feature
+            and RUNTIME_POSITION_FEATURE not in runtime_cols
+        ):
+            runtime_cols.append(RUNTIME_POSITION_FEATURE)
         # feature_position lives in the env at runtime, not in the memmap data
         static_feature_columns = [c for c in feature_columns if c not in runtime_cols]
 
@@ -639,6 +669,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             exec_latency=make_latency_model(
                 params.streaming.exec_latency_ticks, params.streaming.exec_latency_us
             ),
+            action_every_n_steps=params.streaming.action_every_n_steps,
         )
         env = GymWrapper(base_env)
         with warnings.catch_warnings():

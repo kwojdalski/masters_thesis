@@ -1430,6 +1430,10 @@ class FeatureSelector:
                 entry["params"] = cfg.params
             if cfg.normalization_epsilon != 1e-4:
                 entry["normalization_epsilon"] = cfg.normalization_epsilon
+            if cfg.normalization_min_periods != 10:
+                entry["normalization_min_periods"] = cfg.normalization_min_periods
+            if cfg.legacy_time_weights:
+                entry["legacy_time_weights"] = True
             if cfg.output_name and cfg.output_name != f"feature_{cfg.name}":
                 entry["output_name"] = cfg.output_name
             features.append(entry)

@@ -22,6 +22,17 @@ from trading_rl.continuous_action_wrapper import executed_positions
 logger = get_logger(__name__)
 
 
+class NullEpisodeStatsCallback:
+    """Per-run stand-in so episode accounting runs without a logging callback.
+
+    Episode completion also feeds the health monitor and drains the env's
+    per-episode queues, so it must not depend on a callback being attached.
+    """
+
+    def log_episode_stats(self, **_kwargs: Any) -> None:
+        return None
+
+
 def _extreme_action_threshold(action_spec: Any) -> float:
     """Magnitude threshold counted as "extreme" (pinned near the action bound).
 

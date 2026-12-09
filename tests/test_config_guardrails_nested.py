@@ -36,7 +36,9 @@ def test_td3_noise_vs_clip_check_reads_nested_policy_noise_and_clip() -> None:
     config.training.td3.policy_noise = 0.6
     config.training.td3.noise_clip = 0.3
 
-    findings = _findings_for(config, "training.policy_noise / training.noise_clip")
+    findings = _findings_for(
+        config, "training.td3.policy_noise / training.td3.noise_clip"
+    )
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
 
@@ -46,7 +48,7 @@ def test_ppo_clip_epsilon_check_reads_nested_clip_epsilon() -> None:
     config.training.algorithm = "PPO"
     config.training.ppo.clip_epsilon = 0.9
 
-    findings = _findings_for(config, "training.clip_epsilon")
+    findings = _findings_for(config, "training.ppo.clip_epsilon")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
 
@@ -58,7 +60,7 @@ def test_no_exploration_check_reads_nested_exploration_noise_std() -> None:
     config.training.init_rand_steps = 0
 
     findings = _findings_for(
-        config, "training.exploration_noise_std / training.init_rand_steps"
+        config, "training.td3.exploration_noise_std / training.init_rand_steps"
     )
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
@@ -69,7 +71,7 @@ def test_ppo_entropy_bonus_check_reads_nested_entropy_bonus() -> None:
     config.training.algorithm = "PPO"
     config.training.ppo.entropy_bonus = 0.5
 
-    findings = _findings_for(config, "training.entropy_bonus")
+    findings = _findings_for(config, "training.ppo.entropy_bonus")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
 
@@ -79,7 +81,7 @@ def test_ppo_vf_coef_check_reads_nested_vf_coef() -> None:
     config.training.algorithm = "PPO"
     config.training.ppo.vf_coef = 2.0
 
-    findings = _findings_for(config, "training.vf_coef")
+    findings = _findings_for(config, "training.ppo.vf_coef")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
 
@@ -89,7 +91,7 @@ def test_exploration_noise_too_large_check_reads_nested_exploration_noise_std() 
     config.training.algorithm = "TD3"
     config.training.td3.exploration_noise_std = 1.5
 
-    findings = _findings_for(config, "training.exploration_noise_std")
+    findings = _findings_for(config, "training.td3.exploration_noise_std")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
 
@@ -117,3 +119,36 @@ def test_undersized_batches_are_warnings_not_fatal() -> None:
     findings = _findings_for(ppo, "training.sample_size / training.frames_per_batch")
     assert len(findings) == 1
     assert findings[0].severity == Severity.WARN
+
+
+def test_td3_exploration_noise_reports_a_single_suppressible_finding() -> None:
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.td3.exploration_noise_std = 2.0
+
+    findings = _findings_for(config, "training.td3.exploration_noise_std")
+    assert len(findings) == 1
+
+    config.disabled_guardrails = ["check_exploration_noise_too_large"]
+    assert _findings_for(config, "training.td3.exploration_noise_std") == []
+
+
+def test_every_finding_parameter_names_a_real_config_key() -> None:
+    import re
+    from pathlib import Path
+
+    import trading_rl.config_guardrails_checks as checks
+
+    source = Path(checks.__file__).read_text()
+    literals = re.findall(r'parameter\s*=\s*"([^"]+)"', source)
+    assert literals
+    unresolved = []
+    for literal in literals:
+        for token in re.findall(r"[A-Za-z_][\w.]*", literal):
+            obj = ExperimentConfig()
+            for part in token.split("."):
+                if not hasattr(obj, part):
+                    unresolved.append(token)
+                    break
+                obj = getattr(obj, part)
+    assert not unresolved, sorted(set(unresolved))

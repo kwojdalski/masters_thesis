@@ -18,6 +18,8 @@ env:
   trading_fees: 0.0
   borrow_interest_rate: 0.0
   backend: gym_anytrading.forex
+  # Pinned: checkpoints were trained on the (Close, diff(Close)) window, #981.
+  anytrading_use_features: false
   reward_type: log_return
   reward_eta: 0.01
 network:

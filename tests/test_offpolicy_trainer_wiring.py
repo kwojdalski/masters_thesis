@@ -253,3 +253,78 @@ def test_ddpg_build_models_and_real_loss_accept_expected_tensordict(
     assert torch.isfinite(losses["loss_actor"])
     assert torch.isfinite(losses["loss_value"])
     assert losses["pred_value"].shape == torch.Size([4])
+
+
+def _build_td3(monkeypatch, config=None) -> TD3Trainer:
+    _patch_base_init(monkeypatch)
+    n_obs, n_act = 3, 1
+    env = SimpleNamespace(action_spec=_action_spec(n_act))
+    actor, value_net = TD3Trainer.build_models(n_obs, n_act, _network_cfg(), env)
+    return TD3Trainer(
+        actor,
+        value_net,
+        env,
+        config or _td3_config(),
+        n_obs=n_obs,
+        n_act=n_act,
+        actor_hidden_dims=[8],
+        value_hidden_dims=[8],
+    )
+
+
+def test_td3_rejects_config_without_any_target_network(monkeypatch) -> None:
+    cfg = _td3_config()
+    cfg.td3.delay_actor = False
+    cfg.td3.delay_qvalue = False
+
+    with pytest.raises(ValueError, match="target network"):
+        _build_td3(monkeypatch, cfg)
+
+
+def test_td3_value_net_stays_single_critic_and_pre_update_state_loads(
+    monkeypatch,
+) -> None:
+    trainer = _build_td3(monkeypatch)
+    # Snapshot taken before any critic update (e.g. Ctrl-C during warmup).
+    saved_value_state = {
+        k: v.clone() for k, v in trainer.value_net.state_dict().items()
+    }
+    network_state = trainer._get_checkpoint_network_state()
+
+    trainer._load_checkpoint_network_state(network_state)
+
+    trainer.value_net.load_state_dict(saved_value_state)
+    q_in = TensorDict(
+        {"observation": torch.randn(4, 3), "action": torch.zeros(4, 1)},
+        batch_size=[4],
+    )
+    assert trainer.value_net(q_in)["state_action_value"].shape == torch.Size([4, 1])
+
+
+def test_restore_skips_redundant_value_net_state_when_network_state_present(
+    monkeypatch,
+) -> None:
+    trainer = _build_td3(monkeypatch)
+    checkpoint = SimpleNamespace(
+        network_state=trainer._get_checkpoint_network_state(),
+        actor_state_dict=None,
+        # Stacked twin-critic shapes from an older checkpoint would not load.
+        value_net_state_dict={"bogus.weight": torch.zeros(2, 8, 4)},
+        total_count=0,
+        total_episodes=0,
+        replay_buffer_max_step_count=0,
+        last_optimization_step=None,
+        logs={},
+        mlflow_run_id=None,
+        mlflow_run_name=None,
+        mlflow_tracking_uri=None,
+        mlflow_experiment_id=None,
+        mlflow_experiment_name=None,
+    )
+    trainer.logs = {}
+    trainer.checkpoint_manager = SimpleNamespace(_last_checkpoint_step=0)
+
+    try:
+        trainer._restore(checkpoint)
+    except RuntimeError as exc:  # would be the state_dict mismatch
+        pytest.fail(f"value_net state_dict must not be loaded: {exc}")

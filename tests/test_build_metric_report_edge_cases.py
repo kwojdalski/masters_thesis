@@ -79,7 +79,8 @@ class TestBuildMetricReportEdgeCases:
 
         # Should filter infinite values and compute on finite ones only
         assert np.isfinite(report["total_return"])
-        assert np.isfinite(report["annualized_return_cagr"])
+        # Under the minimum window: not annualised (#1073).
+        assert np.isnan(report["annualized_return_cagr"])
         assert (
             report["max_drawdown"] >= -1.0
         )  # Should be finite and not worse than -100%
@@ -91,7 +92,8 @@ class TestBuildMetricReportEdgeCases:
 
         # Should filter NaN values and compute on finite ones only
         assert np.isfinite(report["total_return"])
-        assert np.isfinite(report["annualized_return_cagr"])
+        # Under the minimum window: not annualised (#1073).
+        assert np.isnan(report["annualized_return_cagr"])
         assert report["max_drawdown"] >= -1.0
 
     def test_mixed_signs_sharpe_correct(self):
@@ -247,7 +249,8 @@ class TestBuildMetricReportEdgeCases:
 
         # Should compute basic metrics correctly
         assert np.isfinite(report["total_return"])
-        assert np.isfinite(report["annualized_return_cagr"])
+        # Under the minimum window: not annualised (#1073).
+        assert np.isnan(report["annualized_return_cagr"])
         assert np.isfinite(report["sharpe_ratio"])
 
     def test_very_long_series_metrics(self):

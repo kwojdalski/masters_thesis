@@ -262,8 +262,13 @@ def calculate_benchmark_dsr(
     max_steps=None,
     price_column: str = "close",
     initial_portfolio_value: float = DEFAULT_INITIAL_PORTFOLIO_VALUE,
+    scale: float = 1.0,
 ):
-    """Calculate differential Sharpe ratio for a benchmark trading strategy."""
+    """Calculate differential Sharpe ratio for a benchmark trading strategy.
+
+    ``scale`` multiplies every DSR term, matching ``env.reward_scale`` so the
+    curve shares units with the agent's rewards.
+    """
     try:
         benchmark_name = BenchmarkName(strategy)
     except ValueError as exc:
@@ -334,7 +339,7 @@ def calculate_benchmark_dsr(
         b_t = (1 - eta) * b_t + eta * (r_t**2)
         dsr_values.append(dsr)
 
-    cumulative_dsr = np.cumsum(dsr_values)
+    cumulative_dsr = np.cumsum(dsr_values) * scale
     logger.debug(
         "Calculated {} DSR benchmark: {} steps, final DSR: {}, final portfolio: ${}",
         strategy,
@@ -352,8 +357,12 @@ def calculate_twap_dsr(
     max_steps=None,
     price_column: str = "close",
     initial_portfolio_value: float = DEFAULT_INITIAL_PORTFOLIO_VALUE,
+    scale: float = 1.0,
 ):
-    """Calculate DSR for TWAP strategy (linear position buildup from 0 to 1)."""
+    """Calculate DSR for TWAP strategy (linear position buildup from 0 to 1).
+
+    ``scale`` multiplies every DSR term, matching ``env.reward_scale``.
+    """
     if price_column not in df_prices.columns:
         if "close" in df_prices.columns:
             logger.warning(
@@ -406,7 +415,7 @@ def calculate_twap_dsr(
         b_t = (1 - eta) * b_t + eta * (r_t**2)
         dsr_values.append(dsr)
 
-    cumulative_dsr = np.cumsum(dsr_values)
+    cumulative_dsr = np.cumsum(dsr_values) * scale
     logger.debug(
         "Calculated TWAP DSR benchmark: {} steps, final DSR: {}, final portfolio: ${}",
         len(cumulative_dsr),

@@ -108,6 +108,9 @@ class StrategyEvaluatorConfig:
     show_reward_benchmarks: bool = (
         False  # Show benchmark reward curves on the reward plot
     )
+    # Reward units of the agent's curve, so benchmark reward curves share them.
+    reward_eta: float = 0.01
+    reward_scale: float = 1.0
 
     @classmethod
     def from_experiment_config(cls, config: Any) -> StrategyEvaluatorConfig:
@@ -152,6 +155,8 @@ class StrategyEvaluatorConfig:
             periods_per_year=periods_per_year,
             env=eval_env,
             benchmarks=benchmark_set,
+            reward_eta=float(getattr(env, "reward_eta", 0.01)),
+            reward_scale=float(getattr(env, "reward_scale", 1.0)),
         )
 
 
@@ -546,6 +551,16 @@ class StrategyEvaluator:
         )
         return rollout
 
+    def _equity_value_source(self) -> str:
+        """Name the origin of the plotted equity path, mirroring _extract_return_series."""
+        if self.config.backend.lower() == EnvBackend.TRADINGENV:
+            return "broker NLV"
+        if is_anytrading_backend(self.config.backend):
+            return "the environment's own portfolio value"
+        if self.config.reward_type == RewardType.LOG_RETURN:
+            return "compounded log-return rewards"
+        return "environment returns"
+
     def _extract_return_series(
         self, env: Any, rollout: Any, max_steps: int
     ) -> ReturnSeries | None:
@@ -803,6 +818,9 @@ class StrategyEvaluator:
                     training_episodes=self.config.training_episodes,
                     show_benchmarks=self.config.show_reward_benchmarks,
                     benchmark_price_column=self.config.price_column,
+                    reward_eta=self.config.reward_eta,
+                    reward_scale=self.config.reward_scale,
+                    positions=self.config.env.positions,
                 )
                 logger.trace(
                     "evaluate_split: build_rollout_plot_data elapsed_s={:.2f}",
@@ -831,6 +849,9 @@ class StrategyEvaluator:
                         date_str=rollout_data["date_str"],
                         allocation_ma_window=rollout_data.get("allocation_ma_window")
                         or self.config.allocation_ma_window,
+                        actions_are_positions=rollout_data.get(
+                            "actions_are_positions", False
+                        ),
                     )
 
             if "portfolio_value" in enabled:
@@ -854,6 +875,7 @@ class StrategyEvaluator:
                             training_steps=self.config.training_steps,
                             training_episodes=self.config.training_episodes,
                             benchmarks=self.config.benchmarks,
+                            value_source=self._equity_value_source(),
                         )
                         plots["_equity_plot_data"] = equity_data
                         plots["portfolio_value_plot"] = plot_equity_curve(
@@ -869,6 +891,7 @@ class StrategyEvaluator:
                             stride=equity_data["stride"],
                             symbols=equity_data["symbols"],
                             n_total_symbols=equity_data["n_total_symbols"],
+                            value_source=equity_data["value_source"],
                         )
                         logger.trace(
                             "evaluate_split: portfolio_value_plot elapsed_s={:.2f}",

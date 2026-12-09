@@ -10,6 +10,7 @@ from loguru import logger
 
 from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
+    _MIN_ANNUALIZATION_YEARS,
     _RETURN_EPS,
     _drawdown_series,
     _equity_curve,
@@ -244,7 +245,11 @@ def _performance_summary(
 
     equity = np.cumprod(1.0 + r)
     total_return = float(equity[-1] - 1.0)
-    if 0 < periods_per_year <= 252:
+    # Too-short windows are not annualised, as in build_metric_report (#1073).
+    if (
+        0 < periods_per_year <= 252
+        and r.size / periods_per_year >= _MIN_ANNUALIZATION_YEARS
+    ):
         years = max(r.size / periods_per_year, 1e-12)
         log_eq = np.log(max(float(equity[-1]), 1e-12))
         cagr = float(np.expm1(np.clip(log_eq / years, -50.0, 50.0)))
@@ -402,24 +407,37 @@ def compute_random_baseline_returns(
 def summarize_random_baseline_trials(
     random_trials: list[np.ndarray],
     periods_per_year: int = 252,
-) -> dict[str, float]:
+) -> dict[str, float | str]:
     """Compute summary statistics across random baseline trials.
 
-    Applies the same bar aggregation as build_metric_report so the reported
-    Sharpe is on the same scale as the strategy's sharpe_ratio.
+    ``random_trials_sharpe_*`` applies the same bar aggregation as
+    build_metric_report, so it is on the scale of the strategy's per-bar
+    ``sharpe_ratio``. The bootstrap Sharpe in the same result dict is computed
+    on raw steps, roughly sqrt(steps_per_bar) smaller (#1078), so the per-step
+    figures are reported too, and each scale is named in a ``*_unit`` key.
     """
     trial_sharpes: list[float] = []
+    trial_step_sharpes: list[float] = []
     for trial in random_trials:
-        r, _ = aggregate_to_reporting_frequency(
-            trial[np.isfinite(trial)], periods_per_year
-        )
+        finite = trial[np.isfinite(trial)]
+        r, _ = aggregate_to_reporting_frequency(finite, periods_per_year)
         sigma = float(np.std(r, ddof=1)) if r.size > 1 else 0.0
         trial_sharpes.append(sharpe_raw(float(np.mean(r)), sigma))
+        step_sigma = float(np.std(finite, ddof=1)) if finite.size > 1 else 0.0
+        trial_step_sharpes.append(
+            sharpe_raw(float(np.mean(finite)) if finite.size else np.nan, step_sigma)
+        )
+
+    def _mean(values: list[float]) -> float:
+        return float(np.nanmean(values)) if values else float("nan")
+
+    def _std(values: list[float]) -> float:
+        return float(np.nanstd(values)) if values else float("nan")
+
     return {
-        "random_trials_sharpe_mean": float(np.nanmean(trial_sharpes))
-        if trial_sharpes
-        else float("nan"),
-        "random_trials_sharpe_std": float(np.nanstd(trial_sharpes))
-        if trial_sharpes
-        else float("nan"),
+        "random_trials_sharpe_mean": _mean(trial_sharpes),
+        "random_trials_sharpe_std": _std(trial_sharpes),
+        "random_trials_sharpe_unit": "per_reporting_bar",
+        "random_trials_sharpe_per_step_mean": _mean(trial_step_sharpes),
+        "random_trials_sharpe_per_step_std": _std(trial_step_sharpes),
     }

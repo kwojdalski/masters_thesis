@@ -118,8 +118,8 @@ def _log_network_stats(
     c_abs, c_norm, c_gnorm, c_n = _stats(critic)
     log.trace(
         "{} network_stats "
-        "actor_abs_sum=%.4f actor_norm=%.4f actor_grad_norm=%.4f actor_n_params=%d "
-        "critic_abs_sum=%.4f critic_norm=%.4f critic_grad_norm=%.4f critic_n_params=%d",
+        "actor_abs_sum={:.4f} actor_norm={:.4f} actor_grad_norm={:.4f} actor_n_params={} "
+        "critic_abs_sum={:.4f} critic_norm={:.4f} critic_grad_norm={:.4f} critic_n_params={}",
         algo,
         a_abs,
         a_norm,
@@ -400,6 +400,10 @@ def _cumulative_log_returns_for_plot(
 
 class BaseTrainer(ABC):
     """Common utilities shared by RL trainers."""
+
+    # True when value_net holds only a view of critic params that network_state
+    # already stores (twin-critic trainers), so its own state_dict is not reloaded.
+    _value_net_state_is_redundant = False
 
     def __init__(
         self,
@@ -875,6 +879,21 @@ class BaseTrainer(ABC):
             network_state=self._get_checkpoint_network_state(),
         )
 
+    @property
+    def checkpoint_prefix(self) -> str | None:
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None:
+            return manager.prefix
+        return self.__dict__.get("_checkpoint_prefix")
+
+    @checkpoint_prefix.setter
+    def checkpoint_prefix(self, value: str | None) -> None:
+        # Forwarded so periodic/interrupt files follow a resume-time rename.
+        self.__dict__["_checkpoint_prefix"] = value
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None:
+            manager.prefix = value
+
     def _restore(self, checkpoint: TrainingCheckpoint) -> None:
         """Restore training state from a snapshot."""
         self._load_checkpoint_network_state(checkpoint.network_state)
@@ -882,7 +901,12 @@ class BaseTrainer(ABC):
         # Backward-compat: restore visible module weights when present.
         if checkpoint.actor_state_dict:
             self.actor.load_state_dict(checkpoint.actor_state_dict)
-        if checkpoint.value_net_state_dict:
+        # Twin-critic trainers keep the critic params in network_state; the
+        # visible value_net dict is redundant there and may be shape-incompatible
+        # (stacked twin critics vs. a pre-first-update snapshot).
+        if checkpoint.value_net_state_dict and not (
+            self._value_net_state_is_redundant and checkpoint.network_state
+        ):
             self.value_net.load_state_dict(checkpoint.value_net_state_dict)
 
         self.total_count = checkpoint.total_count
@@ -945,6 +969,10 @@ class BaseTrainer(ABC):
         from pathlib import Path
 
         checkpoint = self.checkpoint_manager.load(path)
+        # Periodic files of the resumed run carry the checkpoint's experiment
+        # name, which may differ from the current config's.
+        if self.checkpoint_prefix is not None and checkpoint.mlflow_experiment_name:
+            self.checkpoint_prefix = checkpoint.mlflow_experiment_name
         self.checkpoint_manager.continue_from(path)
 
         if is_level_enabled("TRACE"):

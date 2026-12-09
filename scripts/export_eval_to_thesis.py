@@ -983,8 +983,15 @@ def main() -> int:
         (snapshot_dir / "statistical_tests.json").unlink(missing_ok=True)
 
     source_type = "training_final_eval" if from_training else "evaluate_cli"
+    # The MLflow run is known only when its logged effective config supplied
+    # the hyperparameters; record it so the snapshot traces back to it (#816).
+    source = (hyperparams or {}).get("hyperparams_source") or ""
+    mlflow_prefix = "mlflow_effective_config:"
+    source_run_id = (
+        source[len(mlflow_prefix) :] if source.startswith(mlflow_prefix) else None
+    )
     run_json: dict = {
-        "run_id": None,
+        "run_id": source_run_id,
         "run_name": experiment_name,
         # Not "FINISHED": this script exports an evaluate-CLI results file and
         # has no way to confirm the training run completed. start_time is

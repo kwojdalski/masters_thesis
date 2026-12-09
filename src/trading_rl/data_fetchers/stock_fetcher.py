@@ -388,18 +388,35 @@ class StockDataFetcher(BaseMarketDataFetcher):
         ]
         return pd.concat(frames).sort_index()
 
+    # Empty bins are kept flat only across short gaps. A longer stretch with no
+    # trades is a closed market (night, weekend), and flat zero-volume bars
+    # there would feed hours of synthetic zero returns to the features.
+    _MAX_FLAT_FILL = pd.Timedelta(hours=4)
+
     @staticmethod
-    def _resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    def _resample_ohlcv(
+        df: pd.DataFrame, timeframe: str, max_flat_fill: pd.Timedelta | None = None
+    ) -> pd.DataFrame:
+        max_flat_fill = max_flat_fill or StockDataFetcher._MAX_FLAT_FILL
         timeframe = StockDataFetcher._pandas_frequency(timeframe)
-        price_bars = df["price"].resample(timeframe).ohlc()
+        resampler = df["price"].resample(timeframe)
+        price_bars = resampler.ohlc()
+        traded = resampler.count() > 0
         if "volume" in df.columns:
             volume = df["volume"].resample(timeframe).sum()
         else:
-            volume = df["price"].resample(timeframe).count()
+            volume = resampler.count()
         # Nothing traded in an empty bar: it stays at the previous close.
         close = price_bars["close"].ffill()
         price_bars = price_bars.apply(lambda column: column.fillna(close))
-        return price_bars.assign(volume=volume).dropna()
+        try:
+            width = pd.Timedelta(pd.tseries.frequencies.to_offset(timeframe))
+        except (ValueError, TypeError):
+            return price_bars.assign(volume=volume).dropna()
+        run_id = (traded != traded.shift()).cumsum()
+        run_length = (~traded).astype(int).groupby(run_id).transform("sum")
+        closed = ~traded & (run_length * width > max_flat_fill)
+        return price_bars.assign(volume=volume)[~closed].dropna()
 
     def _save_stock_data(
         self,

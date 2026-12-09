@@ -34,6 +34,9 @@ class _FunctionalParams:
     def to_module(self, _module) -> None:
         self.to_module_calls += 1
 
+    def __getitem__(self, _idx):
+        return self
+
 
 class _PpoLoss:
     def __init__(self) -> None:

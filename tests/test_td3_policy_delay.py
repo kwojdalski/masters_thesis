@@ -47,6 +47,9 @@ class _FakeParams:
     def to_module(self, _module) -> None:
         self.to_module_calls += 1
 
+    def __getitem__(self, _idx):
+        return self
+
 
 class _FakeTd3Loss:
     def __init__(self) -> None:
