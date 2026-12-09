@@ -89,3 +89,19 @@ def test_export_name_of_a_scenario_file_is_its_directory(tmp_path: Path) -> None
     assert _scenario_export_name(scenario) == "td3"
     assert _scenario_export_name(train) == "td3"
     assert _scenario_export_name(other) == "custom"
+
+
+def test_scenario_status_skips_evaluation_runs() -> None:
+    from cli.commands.peek_command import _latest_training_run
+
+    def run(name: str, tags: dict) -> SimpleNamespace:
+        return SimpleNamespace(name=name, data=SimpleNamespace(tags=tags))
+
+    runs = [
+        run("eval", {"run_type": "evaluation"}),
+        run("train", {}),
+        run("older", {"run_type": "training"}),
+    ]
+
+    assert _latest_training_run(runs).name == "train"
+    assert _latest_training_run(runs[:1]) is None

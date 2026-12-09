@@ -47,6 +47,16 @@ def _scenario_export_name(config_path: Path) -> str:
     return config_path.name
 
 
+def _latest_training_run(runs: list) -> Any:
+    """First run that is not an evaluation run.
+
+    ``evaluate`` logs into the same experiment, so the newest run is often an
+    evaluation with no training metrics. Filtered client-side because a SQL
+    ``!=`` on tags would also drop runs that carry no run_type tag.
+    """
+    return next((r for r in runs if r.data.tags.get("run_type") != "evaluation"), None)
+
+
 class PeekCommand(BaseCommand):
     """Show a prepared dataset summary: splits, feature stats, memmap inventory."""
 
@@ -164,9 +174,9 @@ class PeekCommand(BaseCommand):
                 runs = client.search_runs(
                     exp.experiment_id,
                     order_by=["start_time DESC"],
-                    max_results=1,
+                    max_results=50,
                 )
-                run = runs[0] if runs else None
+                run = _latest_training_run(runs)
         except Exception as exc:
             logger.debug("failed to fetch latest mlflow run: {}", exc)
 
