@@ -257,3 +257,21 @@ def test_runtime_hooks_count_cadence_from_the_resumed_step():
     hooks.resume_at(1_000_000)
     assert hooks._evaluation.last_step == 1_000_000
     assert hooks._explainability.last_step == 1_000_000
+
+
+def test_resumed_run_draws_a_different_random_stream():
+    """Issue #910: resuming at step N must not replay the stream from step 0."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume, _resume_seed
+    from trading_rl.pipeline.training import set_seed
+
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    set_seed(42)
+    fresh = torch.rand(3)
+    _reseed_for_resume(SimpleNamespace(seed=42), 1_000_000, log)
+    resumed = torch.rand(3)
+    assert not torch.equal(fresh, resumed)
+    assert _resume_seed(42, 1_000_000) == _resume_seed(42, 1_000_000)
