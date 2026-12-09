@@ -107,8 +107,23 @@ def migrate_split_dir(scenario_dir: Path) -> None:
 
     with open(train_path) as f:
         train_config = yaml.safe_load(f) or {}
+    eval_config: dict = {}
+    if evaluate_path.exists():
+        with open(evaluate_path) as f:
+            eval_config = yaml.safe_load(f) or {}
 
+    # evaluate.yaml's feature keys move to observation.yaml too; stripping them
+    # without extracting them deleted the evaluation's feature list. A key whose
+    # value differs from train.yaml's stays in evaluate.yaml as an override.
     features = build_observation_yaml(train_config)
+    kept_in_eval: dict = {}
+    for section, values in build_observation_yaml(eval_config).items():
+        for key, value in values.items():
+            target = features.setdefault(section, {})
+            if key not in target:
+                target[key] = value
+            elif target[key] != value:
+                kept_in_eval.setdefault(section, {})[key] = value
     if features:
         write_yaml(observation_path, features)
 
@@ -116,11 +131,10 @@ def migrate_split_dir(scenario_dir: Path) -> None:
     stripped_train = strip_observation_from(train_config)
     write_yaml(train_path, stripped_train)
 
-    # Strip feature keys from evaluate.yaml too (if it exists)
     if evaluate_path.exists():
-        with open(evaluate_path) as f:
-            eval_config = yaml.safe_load(f) or {}
         stripped_eval = strip_observation_from(eval_config)
+        for section, values in kept_in_eval.items():
+            stripped_eval.setdefault(section, {}).update(values)
         write_yaml(evaluate_path, stripped_eval)
 
 
