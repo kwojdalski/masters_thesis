@@ -7,7 +7,7 @@ import os
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -145,8 +145,14 @@ class _HHMMSSElapsedColumn(ProgressColumn):
         )
 
 
+# What the global options last asked for, so that the hidden per-command copies
+# add to it instead of resetting it.
+_requested_logging: dict[str, Any] = {"verbose": False, "log_regex": None}
+
+
 def _configure_logging(verbose: bool, log_regex: str | None) -> None:
     """Configure logging based on CLI context."""
+    _requested_logging.update(verbose=verbose, log_regex=log_regex)
     env_level = os.environ.get("LOG_LEVEL", "").upper()
     if env_level not in {"TRACE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         env_level = ""
@@ -508,7 +514,10 @@ def train(
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
-        help="Additional steps to train when resuming (requires --from-checkpoint)",
+        help=(
+            "Additional steps to train when resuming "
+            "(requires --from-checkpoint or --from-last-checkpoint)"
+        ),
     ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v", hidden=True, help="Use the global option instead"
@@ -561,7 +570,10 @@ def train(
     """
 
     if verbose or log_regex:
-        _configure_logging(verbose, log_regex)
+        _configure_logging(
+            verbose or _requested_logging["verbose"],
+            log_regex or _requested_logging["log_regex"],
+        )
 
     if trials > 1:
         if from_checkpoint or from_last_checkpoint or additional_steps:
