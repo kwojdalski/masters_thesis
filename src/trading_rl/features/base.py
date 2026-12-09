@@ -25,7 +25,9 @@ class NormalizationMethod(StrEnum):
 
     GLOBAL = "global"  # StandardScaler on full dataset (fast, potential lookahead bias)
     ROLLING = "rolling"  # Rolling window z-score (causal, slower)
-    RUNNING = "running"  # Running mean/std (Welford's algorithm, causal, stable)
+    RUNNING = (
+        "running"  # Welford mean/std; causal only with reset_on_session_break=True
+    )
     NONE = "none"  # No normalization (let network handle it)
 
 
@@ -493,7 +495,10 @@ class FeatureConfig:
         normalization_method: How to normalize:
             - "global": StandardScaler on full dataset (fast, potential lookahead bias)
             - "rolling": Rolling window z-score (causal, slower, adapts to regimes)
-            - "running": Running mean/std (Welford's algorithm, causal, stable, used in Stable Baselines/RLLib)
+            - "running": Running mean/std (Welford's algorithm, stable, used in Stable Baselines/RLLib).
+              Causal only with reset_on_session_break=True (per-session online stats);
+              with reset_on_session_break=False it is a train-fit mode: the stats
+              are frozen on the whole training frame, like "global"
             - "none": No normalization (let network handle it)
         rolling_window: Window size for rolling normalization (only used when method="rolling")
         reset_on_session_break: For running/rolling normalization, reset stats at session boundaries
@@ -520,7 +525,7 @@ class FeatureConfig:
     normalize: bool = True
     normalization_method: str = (
         NormalizationMethod.RUNNING
-    )  # Default to running (causal)
+    )  # Default to running (causal with the default session reset)
     rolling_window: int = 1000
     reset_on_session_break: bool = True  # Reset stats at overnight/weekend gaps
     session_break_threshold_hours: float = 1.0  # 1 hour gap = session break
