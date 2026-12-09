@@ -15,3 +15,21 @@ def test_log_training_parameters_supports_unbounded_train_size(monkeypatch):
     log_training_parameters(config)
 
     assert logged["data_train_size"] == "all"
+
+
+def test_log_training_parameters_logs_nested_algorithm_settings(monkeypatch):
+    """Issue #914: PPO/TD3/SAC settings live in nested configs."""
+    logged = {}
+    monkeypatch.setattr(
+        "trading_rl.callbacks.artifacts_config.mlflow.log_param",
+        lambda key, value: logged.__setitem__(key, value),
+    )
+    config = ExperimentConfig()
+    config.seed = 1
+    config.training.ppo.entropy_bonus = 0.05
+
+    log_training_parameters(config)
+
+    assert logged["training_ppo_entropy_bonus"] == 0.05
+    assert "training_gamma" in logged
+    assert any(key.startswith("training_td3_") for key in logged)

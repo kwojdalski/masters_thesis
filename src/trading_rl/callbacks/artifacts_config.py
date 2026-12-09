@@ -134,17 +134,22 @@ def log_training_parameters(config) -> None:
         mlflow.log_param("training_eval_interval", int(config.training.eval_interval))
         mlflow.log_param("training_log_interval", int(config.training.log_interval))
 
-        for attr, cast in (
-            ("tau", float),
-            ("clip_epsilon", float),
-            ("entropy_bonus", float),
-            ("vf_coef", float),
-            ("ppo_epochs", int),
-        ):
+        for attr in ("tau", "gamma"):
             if hasattr(config.training, attr):
                 mlflow.log_param(
-                    f"training_{attr}", cast(getattr(config.training, attr))
+                    f"training_{attr}", float(getattr(config.training, attr))
                 )
+        # Algorithm settings live in nested configs (training.ppo.entropy_bonus,
+        # training.td3.policy_noise, ...); looking them up flat logged none.
+        import dataclasses
+
+        for name in ("ppo", "td3", "sac"):
+            sub = getattr(config.training, name, None)
+            if sub is None or not dataclasses.is_dataclass(sub):
+                continue
+            for key, value in dataclasses.asdict(sub).items():
+                if isinstance(value, bool | int | float | str) or value is None:
+                    mlflow.log_param(f"training_{name}_{key}", value)
 
         mlflow.log_param("logging_log_dir", str(config.logging.log_dir))
         mlflow.log_param("logging_log_level", str(config.logging.log_level))
