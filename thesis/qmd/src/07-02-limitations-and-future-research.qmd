@@ -147,7 +147,7 @@ zero-fee runs reported in @sec-ch-results converged to a constant, saturated
 position: the 3-feature and 33-feature runs of Hypothesis 3 and the log-return
 run of Hypothesis 4. So did an earlier log-return baseline that preceded the
 formal hypothesis tests and is not reported in @sec-ch-results. Each records turnover
-of order $10^{-5}$ with zero position changes and sits at $100\%$ long or
+of order $10^{-6}$ to $10^{-5}$ with zero position changes and sits at $100\%$ long or
 $100\%$ short for the entire evaluation. Three saturate at the upper bound and
 one at the lower. The bound a run settles at does not track the factor it
 varies: the 3-feature and 33-feature runs of Hypothesis 3 differ only in
