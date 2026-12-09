@@ -41,8 +41,8 @@ simulator) under a set of explicit simulation assumptions.
 **State.** The state $s_t$ is a snapshot of the environment at time $t$ that contains
 sufficient information for the agent to select an action. In the HFT setting,
 the state is a vector of engineered microstructure features derived
-from the limit order book: imbalance measures, spread, order flow signals, and
-temporal encodings. States can be terminal, ending an episode, or
+from the limit order book: imbalance measures, depth slopes, fair-value and
+order-flow signals. States can be terminal, ending an episode, or
 non-terminal, continuing the interaction sequence. The Markov property requires
 that the distribution of the next state and reward depend only on $(s_t, a_t)$
 and not on earlier history,

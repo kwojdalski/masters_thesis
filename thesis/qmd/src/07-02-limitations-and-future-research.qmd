@@ -71,7 +71,8 @@ book. @sec-simulation-assumptions defends this on position-size grounds: at
 this scale, trades are small relative to displayed depth, so walking the book
 is not a concern. That defense addresses price impact from order size, but not
 a separate channel: the features the policy conditions on (order-flow
-imbalance, queue depletion, queue-weighted-midpoint divergence) are themselves signatures
+imbalance, rolling OFI, signed trade flow, queue-weighted-midpoint
+divergence) are themselves signatures
 of recent trading in the book, and the agent changes position on roughly a
 quarter of all order-book events ($233{,}082$ of $969{,}218$ on AAPL; turnover
 of roughly 0.4-0.5 across instruments in the Hypothesis 1 agent). A real venue would reflect each fill back into queue depth and
