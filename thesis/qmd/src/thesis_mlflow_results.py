@@ -161,15 +161,20 @@ def _load_latest_json_artifact(
     if not root.exists():
         return None
 
+    # Take the first split (in preference order) that has any file. Pooling
+    # every split into one mtime race let a validation file, or a single
+    # symbol's test_<SYM>/ output, stand in for the pooled test metrics.
+    # Per-symbol directories are deliberately not searched: they are one
+    # instrument, never the scenario's pooled figure.
     candidate_paths: list[Path] = []
     for split in preferred_splits:
         split_dir = root / split
         if split_dir.exists():
-            candidate_paths.extend(split_dir.glob("*.json"))
+            candidate_paths = list(split_dir.glob("*.json"))
+            if candidate_paths:
+                break
     if not candidate_paths:
-        candidate_paths.extend(root.glob("*.json"))
-    if not candidate_paths:
-        candidate_paths.extend(root.glob("*/*.json"))
+        candidate_paths = list(root.glob("*.json"))
 
     path = _latest_file(sorted(candidate_paths))
     if path is None:
@@ -390,11 +395,20 @@ def find_exported_plot_data(
             if isinstance(recorded.get("runs"), dict):
                 provenance["runs"] = list(recorded["runs"])
                 provenance["checkpoint_step"] = recorded.get("checkpoint_step")
-            for key in ("n_obs", "symbols"):
+            for key in ("n_obs", "symbols", "split"):
                 if recorded.get(key) is not None:
                     provenance[key] = recorded[key]
         except Exception as exc:
             _log_fallback("reading exported rollout provenance", exc)
+
+    # Whether the rollout is the checkpoint behind the results tables is
+    # something to check, not assume: a re-export from an earlier checkpoint
+    # would otherwise be captioned as the table's own.
+    trained = load_experiment_hyperparams(experiment_name).get("trained_steps")
+    steps = provenance.get("training_steps")
+    provenance["same_checkpoint_as_tables"] = (
+        None if trained is None or steps is None else int(trained) == int(steps)
+    )
 
     return data, provenance
 
@@ -665,7 +679,10 @@ def format_statistical_significance_summary(
                     "Test": str(test_name).replace("_", " ").title(),
                     "Benchmark": baseline_name.replace("_", " ").title(),
                     "p-value": float(p_value),
-                    "Significant (p < 0.05)": ("Yes" if bool(significant) else "No"),
+                    # The verdict uses the run's configured confidence_level
+                    # (and CI-based tests do not threshold p at all), so the
+                    # header must not state a fixed 0.05 cut-off.
+                    "Significant": ("Yes" if bool(significant) else "No"),
                 }
             )
 
@@ -818,6 +835,26 @@ def _serialize_run_payload_for_export(
     return run_json
 
 
+# Entries this exporter owns. Sibling exporters write peek/, evaluation_plots*/
+# and similar into the same directory, so a blanket wipe destroyed them.
+_SNAPSHOT_OWNED_ENTRIES = (
+    "latest_running",
+    "latest_finished",
+    "runs_overview.parquet",
+    "runs_overview.json",
+    "manifest.json",
+)
+
+
+def _clear_snapshot_outputs(output_dir: Path) -> None:
+    for name in _SNAPSHOT_OWNED_ENTRIES:
+        child = output_dir / name
+        if child.is_dir():
+            shutil.rmtree(child)
+        elif child.exists():
+            child.unlink()
+
+
 def export_experiment_snapshot(
     experiment_name: str, output_root: Path | None = None
 ) -> Path:
@@ -832,12 +869,7 @@ def export_experiment_snapshot(
     snapshot = _load_experiment_snapshot_from_mlflow(experiment_name)
     runs_df = _runs_overview_table_from_mlflow(experiment_name)
 
-    # Refresh directory contents while preserving the top-level directory itself.
-    for child in output_dir.iterdir():
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
+    _clear_snapshot_outputs(output_dir)
 
     if not runs_df.empty:
         _parquet_path = output_dir / "runs_overview.parquet"
@@ -994,6 +1026,15 @@ def _supplement_run_from_export(
 
 
 def load_experiment_snapshot(experiment_name: str) -> ExperimentSnapshot:
+    snapshot = _load_experiment_snapshot_impl(experiment_name)
+    # show_table_meta needs to know which export the tables were read from.
+    for run in (snapshot.latest_finished, snapshot.latest_running):
+        if run is not None:
+            run["_experiment_name"] = experiment_name
+    return snapshot
+
+
+def _load_experiment_snapshot_impl(experiment_name: str) -> ExperimentSnapshot:
     # Prefer live MLflow so renders always reflect the latest finished run.
     # Fall back to the static export when the database is unavailable (CI, offline).
     try:
@@ -1369,35 +1410,42 @@ def find_observation_sample(
     Returns the largest matching file as a DataFrame, or ``None`` if nothing is found.
     """
 
-    def _find_in_dir(directory: Path) -> Path | None:
+    def _find_in_dir(directory: Path, *, qualified: bool) -> Path | None:
         if not directory.exists():
             return None
-        candidates: list[Path] = []
-        if symbol:
-            candidates = list(
-                directory.glob(f"{split}_{symbol}_observations_head_*.parquet")
-            )
-        if not candidates:
-            candidates = list(directory.glob(f"{split}_observations_head_*.parquet"))
+        pattern = (
+            f"{split}_{symbol}_observations_head_*.parquet"
+            if qualified
+            else f"{split}_observations_head_*.parquet"
+        )
+        candidates = list(directory.glob(pattern))
         if not candidates:
             return None
         return max(candidates, key=lambda p: p.stat().st_size)
 
-    eval_results_dir = _repo_root() / "eval_results" / "evaluation_data"
-    path = _find_in_dir(eval_results_dir)
-
-    if path is None and artifact_uri is not None:
+    search_dirs: list[Path] = [_repo_root() / "eval_results" / "evaluation_data"]
+    if artifact_uri is not None:
         artifact_dir = _artifact_dir_from_uri(artifact_uri)
         if artifact_dir is not None:
-            path = _find_in_dir(artifact_dir / "evaluation_data" / split)
-            if path is None:
-                path = _find_in_dir(artifact_dir / "evaluation_data")
+            search_dirs.append(artifact_dir / "evaluation_data" / split)
+            search_dirs.append(artifact_dir / "evaluation_data")
+    search_dirs.append(
+        _repo_root() / "thesis" / "qmd" / "results" / "observation_samples"
+    )
 
-    if path is None:
-        snapshot_dir = (
-            _repo_root() / "thesis" / "qmd" / "results" / "observation_samples"
-        )
-        path = _find_in_dir(snapshot_dir)
+    # Exhaust every directory for the symbol-qualified file before accepting a
+    # pooled one. Otherwise a local eval_results/ pooled head would shadow the
+    # committed per-symbol snapshot, so local and CI renders show different
+    # events and a pooled file is captioned as one symbol.
+    path = None
+    passes = (True, False) if symbol else (False,)
+    for qualified in passes:
+        for directory in search_dirs:
+            path = _find_in_dir(directory, qualified=qualified)
+            if path is not None:
+                break
+        if path is not None:
+            break
 
     if path is None:
         return None
@@ -1427,9 +1475,18 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
     if not hp:
         return []
 
+    # A key absent from hyperparams.json (older export, or an algorithm without
+    # that knob) must not be shown as a typed-in default as if it were the
+    # run's value. The default keeps the formatting below from failing; the
+    # affected rows are overwritten with a dash afterwards.
+    missing: set[str] = set()
+
     def _get(key: str, default: Any) -> Any:
         val = hp.get(key)
-        return val if val is not None else default
+        if val is None:
+            missing.add(key)
+            return default
+        return val
 
     actor_dims = fmt_network_dims(_get("actor_hidden_dims", [128, 64]))
     value_dims = fmt_network_dims(_get("value_hidden_dims", [128, 64]))
@@ -1475,7 +1532,9 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
     buffer_size = _get("buffer_size", 100_000)
     loss_fn = _get("loss_function", "smooth_l1")
 
-    return [
+    fee_str = "0.000" if trading_fees == 0 else fmt_scientific(float(trading_fees))
+
+    rows = [
         (
             "Asset and data",
             "AAPL, MSFT, TSLA, META, AMZN, and AVGO; ten-level limit order book observations during regular U.S. trading hours",
@@ -1500,7 +1559,11 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
         ("Episode length", f"{episode_len:,} event-time steps (streaming)"),
         ("Action", "Target portfolio exposure in [-1, 1]"),
         ("Reward", f"{fmt_reward_type(reward_type)} with eta = {reward_eta}"),
-        ("Transaction fee", f"{trading_fees:.3f} in the baseline setting"),
+        (
+            "Transaction fee",
+            # Fixed-point rounds the H2 fee levels (1e-6 to 1e-4) to "0.000".
+            f"{fee_str} in the baseline setting",
+        ),
         ("Algorithm", algorithm),
         ("Network widths", network_dims),
         ("Learning rates", lr_str),
@@ -1522,6 +1585,32 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
             "Compute environment",
             "Apple M3 MacBook (November 2023) with 18 GB unified memory",
         ),
+    ]
+
+    row_keys = {
+        "Episode length": {"streaming_episode_length"},
+        "Reward": {"reward_type", "reward_eta"},
+        "Transaction fee": {"trading_fees"},
+        "Algorithm": {"algorithm"},
+        "Network widths": {"actor_hidden_dims", "value_hidden_dims"},
+        "Learning rates": {"actor_lr", "value_lr"},
+        "Weight decay": {"actor_weight_decay", "value_weight_decay"},
+        "Discount factor": {"gamma"},
+        "Target update": {"tau"},
+        "Policy delay": {"policy_delay"},
+        "Target policy noise": {"policy_noise", "noise_clip"},
+        "Exploration noise": {"exploration_noise_std"},
+        "Total training steps": {"max_steps"},
+        "Initial random steps": {"init_rand_steps"},
+        "Frames per batch": {"frames_per_batch"},
+        "Optimisation steps per batch": {"optim_steps_per_batch"},
+        "Mini-batch size": {"sample_size"},
+        "Replay buffer size": {"buffer_size"},
+        "Loss function": {"loss_function"},
+    }
+    return [
+        (label, "—" if row_keys.get(label, set()) & missing else spec)
+        for label, spec in rows
     ]
 
 
@@ -1724,18 +1813,37 @@ def show_table_meta(data: dict[str, Any], *, audit: bool = False) -> None:
             parts.append(f"source: {generator}")
         table_note(note="  |  ".join(parts))
     else:
-        # Fallback: render-time commit + export timestamp from finished dict
+        # The tables read the exported snapshot (load_scenario_metrics tier 1),
+        # not the newest live MLflow run, so describe the exported run. The
+        # live run dict can be a different (later) evaluation entirely.
+        exp_name = data.get("_experiment_name")
+        exported_run = None
+        if exp_name:
+            try:
+                exported = _load_experiment_snapshot_from_export(exp_name)
+                exported_run = exported.latest_finished if exported else None
+            except Exception as exc:
+                _log_fallback(f"reading export provenance for {exp_name!r}", exc)
+        run = exported_run or data
         try:
             from trading_rl.evaluation.asset_meta import _git_commit
 
             commit = _git_commit()[:8]
         except Exception:
             commit = "unknown"
-        source = data.get("source") or {}
+        source = run.get("source") or {}
         exported_at = (
-            source.get("exported_at_utc") or str(data.get("start_time", ""))[:19]
+            source.get("exported_at_utc") or str(run.get("start_time", ""))[:19]
         )
-        parts = [f"commit: {commit}"]
+        parts = []
+        if exp_name:
+            parts.append(f"scenario: {exp_name}")
+        if run.get("run_name"):
+            parts.append(f"run: {run['run_name']}")
+        if source.get("results_file_mtime_utc"):
+            parts.append(f"results written: {source['results_file_mtime_utc'][:19]}")
         if exported_at:
             parts.append(f"exported: {exported_at[:19]}")
+        # HEAD at render time, which is not the commit that produced the numbers.
+        parts.append(f"rendered at commit: {commit}")
         table_note(note="  |  ".join(parts))

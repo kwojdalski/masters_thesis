@@ -55,10 +55,14 @@ RESULTS_TABLE_COLS: list[tuple[str, str, str]] = [
 # Keys absent here default to "higher is better"; % Long / % Short have no
 # directional preference and are left to that default since their delta rows
 # are secondary.
+# max_drawdown is stored as a negative number (-0.0065 is a 0.65% drawdown), so
+# a larger value is the shallower drawdown and therefore better. Marking it
+# False would invert any colouring or ranking built on this map.
+# fmt_delta currently prints the raw signed difference and ignores direction.
 RESULTS_TABLE_HIGHER_BETTER: dict[str, bool] = {
     "total_return": True,
     "annualized_volatility": False,
-    "max_drawdown": False,
+    "max_drawdown": True,
     "sharpe_ratio": True,
     "win_rate": True,
     "lose_rate": False,
