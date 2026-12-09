@@ -131,7 +131,9 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
 
     prefix = f"{split}_"
     per_symbol = [
-        (key[len(prefix) :], entry)
+        # Training writes "<split>__SYM", evaluate writes "<split>_SYM"; both
+        # must name the same symbol or basis_warning flags comparable rows.
+        (key[len(prefix) :].lstrip("_"), entry)
         for key, entry in data.items()
         if key.startswith(prefix) and entry
     ]
