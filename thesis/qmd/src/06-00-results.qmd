@@ -327,7 +327,7 @@ random policy does not, so a learnable microstructure signal is present in this
 window. What the comparison does not establish is that the edge is economically
 large. Expressed per decision rather than per window, the TD3 agent's edge is a
 mean log return of roughly $1.6$ to $3.6 \times 10^{-6}$ per step across the six
-instruments (approximately $0.016$ to $0.036$ basis points, itemised in
+instruments (approximately $0.016$ to $0.036$ basis points, itemized in
 @tbl-h1-per-symbol). This edge holds over sessions in which buy-and-hold on the
 same instruments ranged from $-0.68\%$ (MSFT) to $+1.07\%$ (AVGO), that is,
 sessions with no material directional move to capture. The headline cumulative figures are the

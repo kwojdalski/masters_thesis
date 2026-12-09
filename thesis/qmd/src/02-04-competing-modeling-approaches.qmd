@@ -67,7 +67,7 @@ position changes directly. In the reported experiments that property is
 exercised only by the Hypothesis 2 fee sweep
 (@sec-h2-transaction-cost-sensitivity). The frictionless Hypothesis 1 runs
 behind the headline figures set the cost term to zero
-(@sec-execution-model-signal-friction), so cost internalisation is a property
+(@sec-execution-model-signal-friction), so cost internalization is a property
 of the framework rather than of those runs.
 
 Unsupervised and semi-supervised methods are set aside here. Neither produces
