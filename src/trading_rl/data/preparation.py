@@ -162,6 +162,28 @@ class PrepareDataConfig:
         )
 
 
+def _drop_incomplete_rows(df: pd.DataFrame, label: str, logger: Any) -> pd.DataFrame:
+    """``dropna()`` that reports how many rows went and which columns caused it.
+
+    Dropped LOB rows leave gaps that diff/lag features read as consecutive
+    events, so the count must be visible.
+    """
+    nan_counts = df.isna().sum()
+    nan_counts = nan_counts[nan_counts > 0]
+    cleaned = df.dropna()
+    if nan_counts.empty:
+        return cleaned
+    logger.warning(
+        "drop rows with NaN source={} before={} after={} dropped={} columns={}",
+        label,
+        len(df),
+        len(cleaned),
+        len(df) - len(cleaned),
+        nan_counts.to_dict(),
+    )
+    return cleaned
+
+
 def resolve_feature_pipeline(config: Any, logger: Any) -> Any:
     """Return a FeaturePipeline built from feature_groups or feature_config
     YAML, or None if neither is set.
@@ -385,7 +407,7 @@ def _per_symbol_worker(
         df = load_trading_data(path)
         if max_rows_per_file is not None:
             df = df.iloc[:max_rows_per_file]
-        df = df.dropna()
+        df = _drop_incomplete_rows(df, path, _logger)
         if filter_lob_levels is not None:
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
@@ -1299,7 +1321,7 @@ def prepare_data(
     df = load_trading_data(data_path)
     if cfg.max_rows_per_file is not None:
         df = df.iloc[: cfg.max_rows_per_file]
-    df = df.dropna()
+    df = _drop_incomplete_rows(df, str(data_path), logger)
     if cfg.filter_lob_levels is not None:
         from trading_rl.data.lob_filters import filter_unchanged_lob
 
