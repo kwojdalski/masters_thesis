@@ -238,9 +238,12 @@ outcome of any learned decision.
 The failures are therefore not evidence that three features carry too little
 signal or that thirty-three carry too much noise. They are the same
 optimization failure documented for the log-return run in Hypothesis 4 below,
-and the two runs saturate at *opposite* bounds, which is what unstable
-optimization landing arbitrarily looks like rather than a systematic response
-to feature count. A genuine feature-quality effect would be visible as a
+and the two runs saturate at *opposite* bounds. That rules out a directional
+effect of feature count, in which fewer or more features push the policy the
+same way; it does not rule out a stability effect, in which an extreme feature
+count in either direction destabilises this training setup. Every scenario
+configuration also uses the same seed (42), so this evidence cannot separate a
+configuration that fails under any seed from one that fails under this seed. A genuine feature-quality effect would be visible as a
 difference between trained policies, not as the difference between one trained
 policy and two that never left their initial bound.
 
@@ -342,7 +345,9 @@ runs of Hypothesis 3 both saturate under the Differential Sharpe objective, the
 minimal run fully long and the 33-feature run fully short. A single frozen run
 could be attributed to seed or budget; the same collapse recurring across three
 scenarios that differ in both reward and feature count points at the
-optimization rather than at any one design choice.
+optimization rather than at any one design choice. All three runs share the
+configured seed and the 500,000-step budget, however, so the recurrence does
+not exclude a failure specific to that seed or budget.
 
 Hypothesis 4 is therefore not settled by this run. What can be said is narrower
 than a performance comparison: under an identical configuration and a matched
