@@ -34,7 +34,10 @@ def test_per_symbol_dirs_are_not_taken_as_pooled(tmr, tmp_path):
 def test_split_preference_beats_newer_mtime(tmr, tmp_path):
     _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 3.05}, 1000)
     _write(tmp_path / "evaluation_data/val/metrics.json", {"r": 9.0}, 3000)
-    assert tmr.load_latest_evaluation_report(str(tmp_path)) == {"r": 3.05}
+    assert tmr.load_latest_evaluation_report(str(tmp_path)) == {
+        "r": 3.05,
+        "__source_split__": "test",
+    }
 
 
 def _parquet(path: Path) -> None:
@@ -67,3 +70,29 @@ def test_final_plots_are_found_under_their_split_dir(tmr, tmp_path):
         path.write_bytes(b"png")
 
     assert tmr.find_evaluation_plots(str(tmp_path))["rewards"] == final
+
+
+def test_mlflow_tier_honours_requested_split_and_warns(tmr, tmp_path, monkeypatch):
+    """X10: the MLflow tier ignored ``split`` and never warned on a mismatch."""
+    from types import SimpleNamespace
+
+    _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 1.0}, 1000)
+    _write(tmp_path / "evaluation_data/val/metrics.json", {"r": 2.0}, 1000)
+    run = {"artifact_uri": str(tmp_path), "evaluation_report": {"r": 1.0}}
+    monkeypatch.setattr(tmr, "thesis_results_root", lambda: tmp_path / "none")
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_mlflow",
+        lambda name: SimpleNamespace(latest_finished=run),
+    )
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        tmr, "_logger", SimpleNamespace(warning=warnings.append), raising=False
+    )
+
+    assert tmr.load_scenario_metrics("scen", split="val")["r"] == 2.0
+    assert warnings == []
+
+    (tmp_path / "evaluation_data/val/metrics.json").unlink()
+    assert tmr.load_scenario_metrics("scen", split="val")["r"] == 1.0
+    assert len(warnings) == 1 and "'test' split" in warnings[0]
