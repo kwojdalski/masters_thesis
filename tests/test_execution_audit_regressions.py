@@ -362,3 +362,34 @@ def test_end_date_covers_the_whole_day(tmp_path: Path, tz: str | None) -> None:
 
     assert _last("2024-03-31") == "2024-03-31 23:00"
     assert _last("2024-03-31 05:00") == "2024-03-31 05:00"
+
+
+def test_failed_nlv_extraction_does_not_fall_back_to_scaled_reward(monkeypatch) -> None:
+    """On tradingenv the reward is scaled and clipped; treating it as a log
+    return after a failed NLV extraction (bankruptcy) gave bogus metrics
+    (issue #978)."""
+    from tensordict import TensorDict
+
+    from trading_rl.evaluation import evaluator as evaluator_module
+
+    monkeypatch.setattr(
+        evaluator_module, "extract_tradingenv_return_series", lambda env, n: None
+    )
+    rollout = TensorDict(
+        {"next": TensorDict({"reward": torch.tensor([[-9.0], [-9.0]])}, [2])}, [2]
+    )
+
+    def extract(backend: str):
+        evaluator = StrategyEvaluator(
+            env_factory=None,
+            policy=None,
+            config=StrategyEvaluatorConfig(
+                backend=backend,
+                reward_type="log_return",
+                max_steps=2,
+                enable_plots=False,
+            ),
+        )
+        return evaluator._extract_return_series(object(), rollout, 2)
+
+    assert extract("tradingenv") is None

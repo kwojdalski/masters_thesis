@@ -571,8 +571,12 @@ class StrategyEvaluator:
             if series is not None:
                 return series
 
-        # Extract reward-stream returns for log_return
-        if self.config.reward_type == RewardType.LOG_RETURN:
+        # Extract reward-stream returns for log_return. Not on tradingenv: its
+        # reward carries env.reward_scale and clipping, so when the NLV path is
+        # unusable (bankruptcy) the metrics must be NaN, not a scaled reward.
+        if self.config.reward_type == RewardType.LOG_RETURN and not is_broker_backend(
+            self.config.backend
+        ):
             rewards = rollout["next", "reward"].detach().cpu().numpy()[:max_steps]
             return RewardSeries(rewards, self.config.reward_type).to_return_series()
 

@@ -128,7 +128,7 @@ def compute_strategy_simple_returns_for_split(
         if return_series is not None:
             return return_series.to_simple().values
 
-    if reward_type == RewardType.LOG_RETURN:
+    if reward_type == RewardType.LOG_RETURN and not is_broker_backend(backend):
         strategy_log_returns = (
             rollout["next", "reward"]
             .detach()

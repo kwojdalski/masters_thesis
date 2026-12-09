@@ -20,6 +20,7 @@ from trading_rl.evaluation.metrics import (
 from trading_rl.evaluation.returns import (
     ReturnSeries,
     RewardSeries,
+    _find_broker,
     extract_tradingenv_return_series,
 )
 from trading_rl.signals import sigint_as_keyboard_interrupt
@@ -371,7 +372,7 @@ def compute_random_baseline_returns(
             if series is not None:
                 random_returns.append(series.to_simple().values)
                 continue
-            if reward_type != RewardType.LOG_RETURN:
+            if reward_type != RewardType.LOG_RETURN or _find_broker(env) is not None:
                 logger.warning(
                     "random baseline trial {}: NLV extraction failed; trial skipped",
                     trial,
