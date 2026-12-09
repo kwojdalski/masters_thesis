@@ -9,6 +9,7 @@ import numpy as np
 from scipy import stats
 
 from logger import get_logger
+from trading_rl.evaluation.metrics import _RETURN_EPS
 
 logger = get_logger(__name__)
 
@@ -54,6 +55,9 @@ def _sortino_ratio(returns: np.ndarray, risk_free_rate: float = 0.0) -> float:
     # Using std(negative_returns) is wrong — it centres around the loss mean
     # rather than zero, returning 0 when all losses are equal (NaN Sortino).
     downside = np.minimum(excess_returns, 0.0)
+    # Broker round-off "losses" (~1e-16) are not downside: dividing by them
+    # gave Sortino ratios near 1e15.
+    downside[downside > -_RETURN_EPS] = 0.0
     downside_dev = float(np.sqrt(np.mean(np.square(downside))))
     return _safe_div(float(np.mean(excess_returns)), downside_dev)
 

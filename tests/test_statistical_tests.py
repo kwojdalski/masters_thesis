@@ -118,3 +118,14 @@ def test_permutation_p_value_is_never_zero():
     market = np.random.default_rng(0).normal(0, 0.01, 200)
     result = PermutationMeanTest().run(market + 1, market, n_permutations=200, seed=0)
     assert result["p_value"] == 1 / 201
+
+
+def test_sortino_ignores_round_off_downside():
+    """Issue #915: one -1e-16 'loss' must not make Sortino ~1e15."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import _sortino_ratio
+
+    r = np.abs(np.random.default_rng(0).normal(0, 0.01, 100))
+    r[5] = -1e-16
+    assert np.isnan(_sortino_ratio(r))
