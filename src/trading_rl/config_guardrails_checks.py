@@ -1310,6 +1310,11 @@ def _check_no_neutral_position(config: ExperimentConfig) -> Finding | None:
 
 def _check_temp_eval_shorter_than_final(config: ExperimentConfig) -> Finding | None:
     """WARN: temp_eval.max_steps < eval_steps → periodic eval runs fewer steps than final eval."""
+    # Without a positive interval no periodic eval runs (experiment_runner),
+    # so its step cap cannot matter.
+    interval = config.training.temp_eval.interval
+    if interval is None or interval <= 0:
+        return None
     temp_max = config.training.temp_eval.max_steps
     final_steps = _effective_eval_steps(config)
     if final_steps is not None and temp_max < final_steps:

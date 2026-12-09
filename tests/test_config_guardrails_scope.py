@@ -28,3 +28,25 @@ def test_effective_training_steps_still_fires_for_off_policy() -> None:
     config.training.max_steps = 5_500
     config.training.init_rand_steps = 5_000
     assert EFFECTIVE_STEPS in _parameters(config)
+
+
+TEMP_EVAL = "training.temp_eval.max_steps / evaluation.eval_steps"
+
+
+def _long_eval_config(interval: int | None) -> ExperimentConfig:
+    return ExperimentConfig.from_dict(
+        {
+            "seed": 1,
+            "evaluation": {"eval_steps": 300_000},
+            "training": {"max_steps": 1_000_000, "temp_eval": {"interval": interval}},
+        }
+    )
+
+
+def test_temp_eval_check_skipped_when_periodic_eval_disabled() -> None:
+    # interval=None means no periodic eval runs at all (#1016).
+    assert TEMP_EVAL not in _parameters(_long_eval_config(None))
+
+
+def test_temp_eval_check_fires_when_periodic_eval_enabled() -> None:
+    assert TEMP_EVAL in _parameters(_long_eval_config(10_000))
