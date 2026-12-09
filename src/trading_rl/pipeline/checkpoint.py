@@ -242,6 +242,9 @@ def setup_checkpoint_resumption(
     if mlflow.active_run():
         MLflowTrainingCallback.log_parameter_faq_artifact()
         MLflowTrainingCallback.log_training_parameters(config)
+        if additional_steps:
+            # The param keeps the original budget (MLflow forbids changing it).
+            mlflow.set_tag("training_max_steps_resumed", str(trainer.config.max_steps))
         MLflowTrainingCallback.log_config_artifact(config)
         if getattr(getattr(config, "logging", None), "log_data_overviews", False):
             MLflowTrainingCallback.log_raw_data_overview(train_df, config)

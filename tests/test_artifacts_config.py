@@ -69,3 +69,22 @@ def test_source_scenario_yaml_is_logged(monkeypatch):
     assert sources == [
         "src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/train.yaml"
     ]
+
+
+def test_log_training_parameters_survives_changed_resumed_param(tmp_path):
+    """#1151: a changed training_max_steps must not abort the later params."""
+    import mlflow
+
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'm.db'}")
+    mlflow.set_experiment("t")
+    config = ExperimentConfig()
+    config.seed = 1
+    config.training.max_steps = 1000
+    with mlflow.start_run() as run:
+        log_training_parameters(config)
+    config.training.max_steps = 1500
+    with mlflow.start_run(run_id=run.info.run_id):
+        log_training_parameters(config)
+    params = mlflow.get_run(run.info.run_id).data.params
+    assert params["training_max_steps"] == "1000"
+    assert "logging_log_dir" in params
