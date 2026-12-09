@@ -667,6 +667,7 @@ def format_statistical_significance_summary(
         if not isinstance(baseline_result, dict) or "error" in baseline_result:
             continue
         baseline_name = str(baseline_result.get("baseline", "unknown"))
+        symbol = baseline_result.get("symbol")
         for test_name, test_result in baseline_result.items():
             if not isinstance(test_result, dict):
                 continue
@@ -676,6 +677,7 @@ def format_statistical_significance_summary(
                 continue
             rows.append(
                 {
+                    "Symbol": str(symbol) if symbol else None,
                     "Test": str(test_name).replace("_", " ").title(),
                     "Benchmark": baseline_name.replace("_", " ").title(),
                     "p-value": float(p_value),
@@ -690,7 +692,11 @@ def format_statistical_significance_summary(
         return pd.DataFrame()
 
     frame = pd.DataFrame(rows)
-    frame = frame.sort_values(["Benchmark", "Test"], ignore_index=True)
+    frame = frame.sort_values(
+        ["Symbol", "Benchmark", "Test"], ignore_index=True, na_position="last"
+    )
+    if frame["Symbol"].isna().all():
+        frame = frame.drop(columns="Symbol")
     frame["p-value"] = frame["p-value"].map(lambda x: f"{x:.4f}")
     return frame
 
