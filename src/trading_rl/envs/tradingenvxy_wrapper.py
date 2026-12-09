@@ -839,10 +839,27 @@ class StreamingTradingEnvXY(gym.Env):
 
     def _next_symbol_idx(self) -> int:
         if not self._symbol_queue:
-            order = list(range(len(self._memmap_paths)))
+            # Only files long enough for a full window are ever queued. Drawing
+            # from all files and counting skips made reset() raise "no symbol
+            # has enough rows" whenever short files were drawn back to back
+            # across a queue refill, although a valid file existed.
+            order = [
+                i
+                for i, mp in enumerate(self._memmap_paths)
+                if mp.n_rows >= self._episode_length
+            ]
+            if not order:
+                raise RuntimeError(
+                    f"No symbol files have enough rows for episode_length={self._episode_length}. "
+                    "Reduce episode_length or provide longer data files."
+                )
             self._symbol_rng.shuffle(order)
             self._symbol_queue = order
-        return self._symbol_queue.pop()
+        idx = self._symbol_queue.pop()
+        if self._memmap_paths[idx].n_rows < self._episode_length:
+            # Stale entry (queue prefilled before episode_length was known).
+            return self._next_symbol_idx()
+        return idx
 
     def reset(self, *, seed=None, options=None):
         if seed is not None:
@@ -883,24 +900,8 @@ class StreamingTradingEnvXY(gym.Env):
             self._persistent_dsr.reset(persist_moments=True)
         # New episode: forget the held action so the first step is a decision.
         self._throttle.reset()
-        attempts = 0
-        while True:
-            file_idx = self._next_symbol_idx()
-            mp = self._memmap_paths[file_idx]
-            if mp.n_rows >= self._episode_length:
-                break
-            logger.warning(
-                "StreamingTradingEnvXY: skipping symbol {} ({} rows < episode_length {})",
-                file_idx,
-                mp.n_rows,
-                self._episode_length,
-            )
-            attempts += 1
-            if attempts >= len(self._memmap_paths):
-                raise RuntimeError(
-                    f"No symbol files have enough rows for episode_length={self._episode_length}. "
-                    "Reduce episode_length or provide longer data files."
-                )
+        file_idx = self._next_symbol_idx()
+        mp = self._memmap_paths[file_idx]
         max_start = mp.n_rows - self._episode_length
         # Use max_start + 1 to include final valid start position (numpy.integers is exclusive)
         start = int(self._symbol_rng.integers(0, max_start + 1))

@@ -77,3 +77,25 @@ def test_ddpg_has_a_separate_target_actor(monkeypatch) -> None:
     after = list(loss.target_actor_network_params.values(True, True))
     # The target must not follow the online actor until the soft update runs.
     assert all(torch.equal(b, a) for b, a in zip(before, after, strict=True))
+
+
+def test_streaming_reset_finds_the_only_long_symbol() -> None:
+    from types import SimpleNamespace
+
+    from trading_rl.envs.streaming_env import StreamingTradingEnv
+    from trading_rl.envs.tradingenvxy_wrapper import StreamingTradingEnvXY
+
+    for cls in (StreamingTradingEnv, StreamingTradingEnvXY):
+        env = object.__new__(cls)
+        env._memmap_paths = [
+            SimpleNamespace(n_rows=50),
+            SimpleNamespace(n_rows=500),
+            SimpleNamespace(n_rows=50),
+        ]
+        env._episode_length = 100
+        for seed in range(50):
+            env._symbol_rng = np.random.default_rng(seed)
+            env._symbol_queue = []
+            # Several resets per seed cross queue refills, which is where short
+            # files used to be drawn back to back and trip the error.
+            assert [env._next_symbol_idx() for _ in range(6)] == [1] * 6
