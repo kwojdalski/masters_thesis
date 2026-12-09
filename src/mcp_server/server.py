@@ -401,7 +401,7 @@ def peek(
     config_file: str | None = None,
     config_override: list[str] | None = None,
     n_features: int = 20,
-    skip_rows: int = 0,
+    skip_rows: int | None = None,
     show_correlations: bool = False,
     export: bool = False,
 ) -> dict[str, Any]:
