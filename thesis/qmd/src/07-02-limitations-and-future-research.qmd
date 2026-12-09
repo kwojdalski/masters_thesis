@@ -5,7 +5,7 @@
 <!-- [PLACEHOLDER] -->
 
 The central limitation of the empirical setup is its execution model:
-mid-price-proxy valuation and reward computation, zero market impact, zero
+mid-price valuation and reward computation, zero market impact, zero
 latency, and no baseline fee. These assumptions materially favor a
 microstructure strategy. The implemented queue-weighted midpoint lies between
 the best bid and ask, so its divergence from the ordinary midpoint is bounded

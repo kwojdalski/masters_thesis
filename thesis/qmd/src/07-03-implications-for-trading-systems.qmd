@@ -54,7 +54,7 @@ evidence of held-out Sharpe performance conflates the two, and the separation
 is maintained throughout the evaluation reported in @sec-ch-results.
 
 **Transaction-cost sensitivity bounds what the result can support.** The
-execution model used here is a mid-price proxy and is optimistic relative to
+execution model used here values trades at the mid-price and is optimistic relative to
 executable bid and ask prices. Spread-crossing costs are of similar magnitude
 to the price moves the agent targets. The higher-fee retraining runs collapse
 to static positions (Section 6.2). The sweep establishes sensitivity, but not a

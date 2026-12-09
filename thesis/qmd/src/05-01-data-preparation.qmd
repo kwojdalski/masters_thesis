@@ -74,7 +74,9 @@ order-book event: a `timestamp` for ordering and temporal features; bid/ask
 price, resting size, and order count at each book level `NN` (00-09, feeding
 spread, imbalance, depth, and queue features respectively); and `action`, `side`,
 and `size` describing the event itself (used for signed trade-flow features).
-An auxiliary `close` series is used only for reward and portfolio valuation.
+An auxiliary `close` column, set to the mid-price
+$(\text{bid}_{00}+\text{ask}_{00})/2$ and carried forward over events with no
+two-sided quote, is used only for reward and portfolio valuation.
 Unless stated otherwise, all timestamps in this thesis are reported in UTC and
 all monetary values in US dollars.
 
@@ -298,9 +300,8 @@ economically interpretable and used only for reward and valuation computation.
 Mixing these two roles can produce invalid reward calculations or cause
 normalized prices to appear in financial metrics.
 
-In the current implementation, the auxiliary pricing series used for portfolio
-valuation plays the role of a mid-price proxy rather than an executable bid/ask
-quote. This simplifies reward accounting but makes the resulting backtest
+In the current implementation, portfolio valuation uses the mid-price rather than
+an executable bid/ask quote. This simplifies reward accounting but makes the resulting backtest
 performance optimistic relative to realistic spread-crossing execution.
 
 ### Dataset Split Summary {#sec-dataset-split-summary}
