@@ -9,8 +9,9 @@ passive benchmarks did not on this held-out window, under a comparison that
 zero-cost execution biases in its favour (@sec-h1-algorithm-comparison). That
 result is clear within the simulator but highly sensitive to its execution assumptions. The fee
 sweep shows that higher-fee policies collapse to static positions. It does not
-identify a precise break-even fee. Re-pricing that action path at the bid/ask reverses
-its sign (@sec-execution-realism). The qualitative character of
+identify a precise break-even fee. Re-pricing the frictionless Hypothesis 1 action path at the
+bid/ask, without retraining, reverses its sign on all six instruments
+(@sec-execution-realism). The qualitative character of
 the learned policy is consistent with a deliberate strategy rather than noise:
 turnover well below that of a random policy, responsive rather than static
 positioning, and a maximum drawdown materially shallower than that of passive

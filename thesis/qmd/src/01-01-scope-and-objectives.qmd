@@ -52,7 +52,7 @@ contributes on the order of a million steps, and a test of the null that the
 agent's mean per-step return equals a benchmark's rejects at effect sizes far
 below any tradable margin; the question that binds the result is therefore not
 whether the difference is distinguishable from zero but whether it exceeds the
-cost of trading on it. That is measured directly, by the transaction-cost
+cost of trading on it. That is assessed by the transaction-cost
 sweep in Section 6.2 and the fixed-path bid/ask repricing in Section 7.2.
 
 Each hypothesis is tested as a single-factor comparison. Scenarios differ only in

@@ -20,7 +20,8 @@ Sharpe ratio, and drawdown at once (Section 6.1). These results support a
 learnable relationship under the specified simulator. They do not establish
 deployable performance. In the transaction-cost sweep, the learned policies
 collapse at the higher fee levels (Section 6.2). Re-pricing the Hypothesis 1 action path at
-the bid/ask, on one instrument, reverses its sign (@sec-execution-realism). The strong frictionless
+the bid/ask, without retraining, reverses its sign on each of the six
+instruments (@sec-execution-realism). The strong frictionless
 figures are therefore conditional on favorable execution assumptions.
 Retraining and re-evaluating under explicit bid/ask execution with calibrated
 fees remains the outstanding test.
@@ -33,8 +34,8 @@ still slightly positive, but the policy is static and fully short. At 1 basis
 point, the policy is static and fully long, and its small negative return is
 passive drift. The sweep therefore shows cost-sensitive training outcomes. It
 does not establish the predicted sign threshold for a functioning policy.
-Re-pricing the Hypothesis 1 action path at the bid/ask, on one instrument,
-separately shows it is not robust to spread-crossing costs.
+Re-pricing the Hypothesis 1 action path at the bid/ask, on each of the six
+instruments, separately shows it is not robust to spread-crossing costs.
 
 **Hypothesis 3: a broader microstructure-aware feature set improves out-of-sample
 performance relative to a simpler snapshot-based state representation.** This
