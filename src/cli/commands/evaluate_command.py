@@ -23,6 +23,7 @@ from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
+    _sanitise_non_finite,
     build_bench_out,
     save_benchmark_table_artifact,
 )
@@ -162,7 +163,7 @@ class EvaluateCommand(BaseCommand):
                 out_json, all_results, checkpoint_path, meta.get("total_count")
             )
             with out_json.open("w", encoding="utf-8") as f:
-                json.dump(all_results, f, indent=2, default=_json_default)
+                _dump_json(all_results, f)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
             record_evaluated_checkpoint(
                 params.output_dir, checkpoint_path, meta.get("total_count")
@@ -843,7 +844,7 @@ class EvaluateCommand(BaseCommand):
                 with tempfile.NamedTemporaryFile(
                     mode="w", suffix=".json", delete=False
                 ) as f:
-                    json.dump(entry, f, indent=2, default=_json_default)
+                    _dump_json(entry, f)
                     f.flush()
                     mlflow.log_artifact(f.name, f"benchmarks/{split}/{bench_name}")
                     os.unlink(f.name)
@@ -1095,6 +1096,17 @@ def _merge_earlier_splits(
     if not isinstance(earlier, dict):
         return new_results
     return {**earlier, **new_results}
+
+
+def _dump_json(obj: Any, fp: Any) -> None:
+    """Write strict JSON: NaN/inf become null, as in the training results.json.
+
+    ``json.dump`` emits bare ``NaN`` tokens that other parsers reject, and it
+    never offers floats to ``default``. Round-trip first so objects converted
+    by ``_json_default`` (MetricReport, numpy scalars) are sanitised as well.
+    """
+    plain = json.loads(json.dumps(obj, default=_json_default))
+    json.dump(_sanitise_non_finite(plain), fp, indent=2, allow_nan=False)
 
 
 def _json_default(obj: Any) -> Any:
