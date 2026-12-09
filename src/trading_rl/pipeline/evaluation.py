@@ -269,6 +269,7 @@ def run_statistical_tests_for_split(
             config=config.statistical_testing,
             random_baseline_trials=random_trials,
             periods_per_year=periods_per_year,
+            broker_returns=is_broker_backend(config.env.backend),
         )
         MLflowTrainingCallback.log_statistical_tests(
             statistical_test_results,

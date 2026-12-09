@@ -9,6 +9,7 @@ import numpy as np
 from logger import get_logger
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
+from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
     compute_buy_and_hold_returns,
@@ -51,6 +52,7 @@ def run_all_statistical_tests(
     random_baseline_trials: list[np.ndarray] | None = None,
     periods_per_year: int = 252,
     status_fn: Any | None = None,
+    broker_returns: bool = False,
 ) -> dict[str, Any]:
     """Run all configured statistical significance tests against pre-built benchmarks.
 
@@ -63,6 +65,10 @@ def run_all_statistical_tests(
         random_baseline_trials: Pre-computed random-action return trials (one array
             per trial).  Pass ``None`` to skip the random baseline.
         periods_per_year: Annualisation factor for the benchmark comparison table.
+        broker_returns: Strategy returns come from broker values (tradingenv),
+            which record each price move one step later; the benchmarks are then
+            shifted to the same step before the paired tests. See
+            ``align_benchmark_to_broker_returns``.
 
     Returns:
         Dict with all test results organised by baseline.
@@ -92,6 +98,10 @@ def run_all_statistical_tests(
         try:
             _status(f"  [{i}/{n_baselines}] {spec.name} ...")
             baseline_returns = spec.compute_returns(max_steps)
+            if broker_returns:
+                # Paired tests are only meaningful when both series hold the same
+                # price move at the same index.
+                baseline_returns = align_benchmark_to_broker_returns(baseline_returns)
             benchmark_returns_map[spec.name] = baseline_returns
 
             # Align and clean before testing: scipy tests propagate NaN p-values

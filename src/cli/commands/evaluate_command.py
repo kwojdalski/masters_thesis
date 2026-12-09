@@ -487,6 +487,7 @@ class EvaluateCommand(BaseCommand):
                     random_baseline_trials=random_trials or None,
                     periods_per_year=periods_py,
                     status_fn=lambda msg: self.console.print(f"[dim]  {msg}[/dim]"),
+                    broker_returns=is_broker_backend(config.env.backend),
                 )
                 split_output["statistical_tests"] = stat_results
                 if mlflow_run_id:
