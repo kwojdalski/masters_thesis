@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from logger import get_logger as get_project_logger
+from trading_rl.callbacks._tmp import private_tmp_dir
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.metrics import MetricReport
 
@@ -159,7 +160,7 @@ def log_final_metrics(
         weights = final_metrics["portfolio_weights"]
         if weights:
             timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
-            temp_path = os.path.join(tempfile.gettempdir(), f"{timestamp}_weights.json")
+            temp_path = os.path.join(private_tmp_dir(), f"{timestamp}_weights.json")
             with open(temp_path, "w") as f:
                 f.write(json.dumps(weights[:100]))
             mlflow.log_artifact(temp_path, "portfolio_weights_data")

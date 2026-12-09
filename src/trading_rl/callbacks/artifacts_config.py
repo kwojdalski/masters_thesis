@@ -10,6 +10,7 @@ from pathlib import Path
 import mlflow
 
 from logger import get_logger as get_project_logger
+from trading_rl.callbacks._tmp import private_tmp_dir
 
 
 def _to_yaml_serializable(obj):
@@ -256,7 +257,7 @@ def log_parameter_faq_artifact() -> None:
 </body>
 </html>"""
 
-            temp_dir = tempfile.gettempdir()
+            temp_dir = private_tmp_dir()
             html_temp_path = os.path.join(temp_dir, "parameter_faq.html")
 
             with open(html_temp_path, "w", encoding="utf-8") as f:

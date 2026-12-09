@@ -33,3 +33,16 @@ def test_log_training_parameters_logs_nested_algorithm_settings(monkeypatch):
     assert logged["training_ppo_entropy_bonus"] == 0.05
     assert "training_gamma" in logged
     assert any(key.startswith("training_td3_") for key in logged)
+
+
+def test_artifacts_are_staged_in_a_private_directory():
+    """Issue #948: concurrent runs must not share fixed temp file names."""
+    import tempfile
+    from pathlib import Path
+
+    from trading_rl.callbacks._tmp import private_tmp_dir
+
+    path = Path(private_tmp_dir())
+    assert path.is_dir()
+    assert path != Path(tempfile.gettempdir())
+    assert private_tmp_dir() == str(path)
