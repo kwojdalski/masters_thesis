@@ -137,3 +137,28 @@ def test_dataset_stages_are_gated_on_the_tree_they_read(tmp_path: Path) -> None:
     assert ThesisExportRegistry.get("tick-breakeven").missing(tmp_path) == [
         Requirement.RAW_DATA
     ]
+
+
+def test_dry_run_reports_runnable_stage_as_would_run(tmp_path: Path) -> None:
+    """X24: a runnable stage in a dry run is not a skip for --strict."""
+    (tmp_path / "thesis" / "qmd" / "results").mkdir(parents=True)
+    stage = Stage(
+        name="snapshot-only",
+        description="test double",
+        command=("false",),  # must not execute in a dry run
+        requires=frozenset({Requirement.SNAPSHOT}),
+    )
+    result = stage.run(repo_root=tmp_path, dry_run=True)
+    assert result.status == "would-run"
+    assert result.ok
+
+
+def test_dry_run_strict_exits_zero_when_everything_is_runnable(monkeypatch) -> None:
+    from typer.testing import CliRunner
+
+    from masters_thesis import export
+
+    monkeypatch.setattr(Requirement, "satisfied", lambda self, repo_root=None: True)
+    result = CliRunner().invoke(export.app, ["--dry-run", "--strict"])
+    assert result.exit_code == 0, result.output
+    assert "would run" in result.output

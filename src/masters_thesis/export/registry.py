@@ -88,12 +88,12 @@ class StageResult:
     """Outcome of one stage: ran and succeeded, ran and failed, or skipped."""
 
     stage: str
-    status: str  # "ok" | "failed" | "skipped"
+    status: str  # "ok" | "failed" | "skipped" | "would-run" (dry run only)
     detail: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.status in ("ok", "skipped")
+        return self.status in ("ok", "skipped", "would-run")
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,10 @@ class Stage:
             names = ", ".join(r.value for r in missing)
             return StageResult(self.name, "skipped", f"missing {names}")
         if dry_run:
-            return StageResult(self.name, "skipped", "dry run")
+            # Not "skipped": every requirement is met, so the stage would run.
+            # Reporting it as skipped made `--dry-run --strict` exit 1 even
+            # when the whole pipeline was runnable.
+            return StageResult(self.name, "would-run", "dry run")
         proc = subprocess.run(  # noqa: S603 — command is a literal built in stages.py, not external input
             self.command, cwd=repo_root, capture_output=True, text=True
         )
