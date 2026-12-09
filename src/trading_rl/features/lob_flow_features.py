@@ -14,6 +14,9 @@ from trading_rl.features.registry import register_feature
 class OrderFlowImbalanceFeature(LOBFeature):
     """Best-level order flow imbalance."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())
 
@@ -31,6 +34,9 @@ class OrderFlowImbalanceFeature(LOBFeature):
 @register_feature("ofi_rolling")
 class RollingOFIFeature(LOBFeature):
     """Rolling signed order-flow imbalance over a fixed tick window."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())
@@ -59,7 +65,8 @@ class QueueDepletionFeature(LOBFeature):
     ignored the price and read an emptied queue as 0.
     """
 
-    FORMULA_VERSION = 2
+    FORMULA_VERSION = 3  # 3: computed per session (#925)
+    SESSION_LOCAL = True
 
     def _side(self) -> str:
         return self._p("side", "bid").lower()
@@ -96,6 +103,9 @@ class QueueDepletionFeature(LOBFeature):
 class InterEventTimeFeature(LOBFeature):
     """Log inter-event time between consecutive order book updates."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return []
 
@@ -121,7 +131,8 @@ class CancelToTradeRatioFeature(LOBFeature):
     ``params.legacy_formula: true`` restores the 0.
     """
 
-    FORMULA_VERSION = 2
+    FORMULA_VERSION = 3  # 3: computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action")]
@@ -142,6 +153,9 @@ class CancelToTradeRatioFeature(LOBFeature):
 @register_feature("ofi_multilevel")
 class MultiLevelOFIFeature(LOBFeature):
     """Multi-level order flow imbalance."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         n = int(self._p("levels", 3))
@@ -207,6 +221,9 @@ class MultiLevelOFIFeature(LOBFeature):
 class TradeArrivalRateFeature(LOBFeature):
     """Rolling trade arrival rate."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action")]
 
@@ -220,6 +237,9 @@ class TradeArrivalRateFeature(LOBFeature):
 @register_feature("ofi_autocorrelation")
 class OFIAutocorrelationFeature(LOBFeature):
     """Rolling autocorrelation of order flow imbalance."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())

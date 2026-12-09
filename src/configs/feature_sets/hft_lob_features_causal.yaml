@@ -189,6 +189,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
       bid_size_col: "bid_sz_00"
@@ -201,6 +202,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 50
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -236,6 +238,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 50
       action_col: "action"
       side_col: "side"
@@ -248,6 +251,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       round_lot: 100
       action_col: "action"
@@ -260,6 +264,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       round_lot: 100
       action_col: "action"
@@ -272,6 +277,8 @@ features:
 
   - name: "hft_inter_event_time"
     feature_type: "inter_event_time"
+    params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
     normalize: true
     normalization_method: "running"
     reset_on_session_break: true
@@ -284,6 +291,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
 

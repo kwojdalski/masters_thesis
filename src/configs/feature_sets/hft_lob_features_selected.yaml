@@ -94,6 +94,7 @@ features:
 - name: hft_ofi
   feature_type: ofi
   params:
+    legacy_formula: true  # keep inputs of existing checkpoints (#925)
     bid_price_col: bid_px_00
     ask_price_col: ask_px_00
     bid_size_col: bid_sz_00
@@ -109,6 +110,7 @@ features:
 - name: hft_ofi_rolling_50
   feature_type: ofi_rolling
   params:
+    legacy_formula: true  # keep inputs of existing checkpoints (#925)
     window: 50
     bid_price_col: bid_px_00
     ask_price_col: ask_px_00
@@ -125,6 +127,7 @@ features:
 - name: hft_signed_trade_flow_50
   feature_type: signed_trade_flow
   params:
+    legacy_formula: true  # keep inputs of existing checkpoints (#925)
     window: 50
     action_col: action
     side_col: side

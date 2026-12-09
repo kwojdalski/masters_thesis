@@ -13,6 +13,9 @@ from trading_rl.features.registry import register_feature
 class SignedTradeFlowFeature(LOBFeature):
     """Rolling signed trade flow (cumulative delta)."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return list(self._trade_cols())
 
@@ -32,6 +35,9 @@ class SignedTradeFlowFeature(LOBFeature):
 class OddLotTradeRatioFeature(LOBFeature):
     """Rolling fraction of trades that are odd-lot sized."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action"), self._p("size_col", "size")]
 
@@ -50,6 +56,9 @@ class OddLotTradeRatioFeature(LOBFeature):
 @register_feature("odd_lot_imbalance")
 class OddLotImbalanceFeature(LOBFeature):
     """Rolling signed odd-lot flow imbalance."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return list(self._trade_cols())
@@ -75,6 +84,9 @@ class OddLotImbalanceFeature(LOBFeature):
 class VPINFeature(LOBFeature):
     """Volume-synchronized probability of informed trading."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return list(self._trade_cols())
 
@@ -95,6 +107,9 @@ class VPINFeature(LOBFeature):
 @register_feature("large_trade_ratio")
 class LargeTradeRatioFeature(LOBFeature):
     """Rolling fraction of large trades."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action"), self._p("size_col", "size")]

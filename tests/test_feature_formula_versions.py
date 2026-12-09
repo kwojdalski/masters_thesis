@@ -1,0 +1,72 @@
+"""Corrected feature formulas: per-session computation and config pins."""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import yaml
+
+import trading_rl.features  # noqa: F401  (registers the features)
+from trading_rl.features.base import FeatureConfig
+from trading_rl.features.registry import FeatureRegistry
+
+_CONFIGS = Path(__file__).resolve().parents[1] / "src" / "configs"
+
+
+def _two_sessions() -> pd.DataFrame:
+    index = pd.DatetimeIndex(
+        [
+            "2024-01-02 15:59:58",
+            "2024-01-02 15:59:59",
+            "2024-01-03 09:30:00",
+            "2024-01-03 09:30:01",
+        ]
+    )
+    return pd.DataFrame(
+        {
+            "bid_px_00": [100, 100, 103, 103],
+            "ask_px_00": [100.02, 100.02, 103.02, 103.02],
+        },
+        index=index,
+    )
+
+
+def _feature(feature_type: str, **params):
+    return FeatureRegistry.create(
+        FeatureConfig(name="f", feature_type=feature_type, params=params)
+    )
+
+
+def test_velocity_does_not_count_the_overnight_gap():
+    """Issue #925."""
+    df = _two_sessions()
+    assert list(_feature("mid_price_velocity").compute(df)) == pytest.approx(
+        [0, 0, 0, 0]
+    )
+    legacy = _feature("mid_price_velocity", legacy_formula=True).compute(df)
+    assert list(legacy) == pytest.approx([0, 0, 3, 0])
+
+
+def _walk(node, found):
+    if isinstance(node, dict):
+        feature_class = FeatureRegistry._registry.get(node.get("feature_type"))
+        if (
+            feature_class is not None
+            and getattr(feature_class, "FORMULA_VERSION", 1) > 1
+        ):
+            found.append(node)
+        for value in node.values():
+            _walk(value, found)
+    elif isinstance(node, list):
+        for value in node:
+            _walk(value, found)
+
+
+def test_shipped_configs_pin_the_formula_their_checkpoints_were_trained_with():
+    found: list[dict] = []
+    for path in _CONFIGS.rglob("*.yaml"):
+        _walk(yaml.safe_load(path.read_text()), found)
+    unpinned = [
+        n["name"] for n in found if not (n.get("params") or {}).get("legacy_formula")
+    ]
+    assert found and unpinned == []

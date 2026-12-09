@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+import itertools
+from typing import ClassVar
+
 import pandas as pd
 
 from trading_rl.constants import MBOAction, MBOSide
@@ -20,8 +24,53 @@ def safe_divide(
     return result
 
 
+def _per_session(compute):
+    """Run ``compute`` on each trading session separately.
+
+    Diffs, lags and rolling windows computed over a multi-day frame carry the
+    previous session into the next: the overnight gap became one tick of
+    "velocity" and yesterday's flow stayed in the rolling window.
+    ``params.legacy_formula: true`` computes over the whole frame as before.
+    """
+
+    @functools.wraps(compute)
+    def wrapper(self, df: pd.DataFrame) -> pd.Series:
+        if (
+            self._p("legacy_formula", False)
+            or not isinstance(df.index, pd.DatetimeIndex)
+            or len(df) < 2
+        ):
+            return compute(self, df)
+        from trading_rl.features.utils import detect_session_breaks
+
+        threshold = float(self._p("session_break_threshold_hours", 1.0))
+        bounds = [*detect_session_breaks(df.index, threshold), len(df)]
+        if len(bounds) <= 2:
+            return compute(self, df)
+        return pd.concat(
+            [
+                compute(self, df.iloc[a:b])
+                for a, b in itertools.pairwise(bounds)
+                if a < b
+            ]
+        )
+
+    return wrapper
+
+
 class LOBFeature(Feature):
-    """Base class for LOB features with convenience helpers."""
+    """Base class for LOB features with convenience helpers.
+
+    A subclass that sets ``SESSION_LOCAL = True`` has its ``compute`` run per
+    trading session (see ``_per_session``).
+    """
+
+    SESSION_LOCAL: ClassVar[bool] = False
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        if cls.__dict__.get("SESSION_LOCAL") and "compute" in cls.__dict__:
+            cls.compute = _per_session(cls.__dict__["compute"])
 
     def _p(self, key: str, default):
         """Shorthand for self.config.params.get(key, default)."""

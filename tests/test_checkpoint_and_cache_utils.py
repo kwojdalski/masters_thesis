@@ -215,7 +215,11 @@ def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
         name="q", feature_type="queue_depletion", params={"legacy_formula": True}
     )
     plain = FeatureConfig(name="r", feature_type="log_return", params={})
-    assert _formula_signature(fixed) == {"formula_version": 2}
+    from trading_rl.features.lob_flow_features import QueueDepletionFeature
+
+    version = QueueDepletionFeature.FORMULA_VERSION
+    assert version >= 2
+    assert _formula_signature(fixed) == {"formula_version": version}
     assert _formula_signature(pinned) == {}
     assert _formula_signature(plain) == {}
 

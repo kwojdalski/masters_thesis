@@ -127,6 +127,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       levels: 3
 
   # =============================================================================

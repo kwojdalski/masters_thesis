@@ -87,6 +87,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
 
@@ -205,6 +206,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
       bid_size_col: "bid_sz_00"
@@ -215,6 +217,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 10
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -226,6 +229,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 50
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -237,6 +241,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -249,6 +254,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       levels: 3
 
   - name: "hft_ofi_multilevel_5l"
@@ -256,6 +262,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       levels: 5
 
   - name: "hft_bid_queue_depletion"
@@ -281,6 +288,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 50
       action_col: "action"
       side_col: "side"
@@ -291,6 +299,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       action_col: "action"
       side_col: "side"
@@ -302,6 +311,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 100
       action_col: "action"
       side_col: "side"
@@ -312,6 +322,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 500
       action_col: "action"
       side_col: "side"
@@ -342,6 +353,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 100
       action_col: "action"
 
@@ -350,6 +362,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 500
       action_col: "action"
 
@@ -359,6 +372,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       threshold: 500
       action_col: "action"
@@ -370,6 +384,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 50
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -381,6 +396,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       window: 200
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
@@ -393,6 +409,8 @@ features:
 
   - name: "hft_inter_event_time"
     feature_type: "inter_event_time"
+    params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
     normalize: true
     domain: "hft"
 
