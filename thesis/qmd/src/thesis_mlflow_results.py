@@ -670,7 +670,10 @@ def format_statistical_significance_summary(
                     "Test": str(test_name).replace("_", " ").title(),
                     "Benchmark": baseline_name.replace("_", " ").title(),
                     "p-value": float(p_value),
-                    "Significant (p < 0.05)": ("Yes" if bool(significant) else "No"),
+                    # The verdict uses the run's configured confidence_level
+                    # (and CI-based tests do not threshold p at all), so the
+                    # header must not state a fixed 0.05 cut-off.
+                    "Significant": ("Yes" if bool(significant) else "No"),
                 }
             )
 
