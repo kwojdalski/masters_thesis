@@ -595,11 +595,26 @@ class BaseTrainer(ABC):
                     rewards.max(),
                 )
 
-            if (
-                torch.isnan(sample["next", "reward"]).any()
-                or torch.isinf(sample["next", "reward"]).any()
-            ):
-                self._record_skipped_batch("nan/inf in reward")
+            # One non-finite entry gives a NaN loss, clip_grad_norm_ then scales
+            # every gradient by NaN and Adam writes NaN into all parameters for
+            # good, so every tensor the losses read must be finite. Observations
+            # are not guaranteed finite: np.clip passes NaN through.
+            bad_key = next(
+                (
+                    name
+                    for name, key in (
+                        ("observation", "observation"),
+                        ("next observation", ("next", "observation")),
+                        ("action", "action"),
+                        ("reward", ("next", "reward")),
+                    )
+                    if (tensor := sample.get(key, None)) is not None
+                    and not torch.isfinite(tensor).all()
+                ),
+                None,
+            )
+            if bad_key is not None:
+                self._record_skipped_batch(f"nan/inf in {bad_key}")
                 continue
 
             done = sample["next", "done"]

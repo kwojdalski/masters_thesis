@@ -145,3 +145,22 @@ def test_anytrading_dsr_counts_the_first_step_return() -> None:
     assert dsr._prev_nlv == 0.98687
     assert dsr.A_t == pytest.approx(0.1 * np.log(0.98687))
     assert dsr.B_t == pytest.approx(0.1 * np.log(0.98687) ** 2)
+
+
+@pytest.mark.parametrize(
+    "key", ["observation", ("next", "observation"), "action", ("next", "reward")]
+)
+def test_offpolicy_step_skips_batches_with_non_finite_inputs(key) -> None:
+    from tests.test_ddpg_skipped_batches import _ddpg_sample, _optimization_trainer
+
+    sample = _ddpg_sample()
+    if key == ("next", "observation"):
+        sample[key] = torch.ones(4, 3)
+    sample[key][0, 0] = float("nan")
+    trainer = _optimization_trainer(sample)
+
+    trainer._optimization_step(batch_idx=0, max_length=4, buffer_len=4)
+
+    assert trainer.ddpg_loss.call_count == 0
+    assert trainer.skipped_batches == 2
+    assert trainer.successful_batches == 0
