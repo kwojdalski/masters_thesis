@@ -581,12 +581,6 @@ def train(
 
     from cli.commands import TrainingCommand, TrainingParams
 
-    if clear_cache:
-        from trading_rl.cache_utils import clear_all_caches
-
-        clear_all_caches()
-        console.print("[green]Caches cleared.[/green]")
-
     params = TrainingParams(
         config_file=Path(config_file) if config_file else None,
         config_overrides=config_override,
@@ -595,6 +589,7 @@ def train(
         from_last_checkpoint=from_last_checkpoint,
         additional_steps=additional_steps,
         interactive=interactive,
+        clear_cache=clear_cache,
     )
 
     TrainingCommand(console).execute(params)

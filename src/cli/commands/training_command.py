@@ -32,6 +32,8 @@ class TrainingParams:
     from_checkpoint: Path | None = None  # Path to checkpoint alias
     from_last_checkpoint: bool = False  # Resume from most recent checkpoint
     interactive: bool = False
+    # Cleared once the config is loaded, so its feature_cache_dir is known.
+    clear_cache: bool = False
 
 
 class TrainingCommand(BaseCommand):
@@ -64,6 +66,13 @@ class TrainingCommand(BaseCommand):
             )
             config = prepared.config
             params.checkpoint_path = prepared.checkpoint_path
+            if params.clear_cache:
+                from trading_rl.cache_utils import clear_configured_caches
+
+                cleared = clear_configured_caches(config)
+                self.console.print(
+                    f"[green]Caches cleared: {', '.join(cleared) or 'none'}[/green]"
+                )
             self._display_config_source(params)
             self._display_validation(prepared.validation)
 

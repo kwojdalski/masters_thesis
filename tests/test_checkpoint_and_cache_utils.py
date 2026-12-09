@@ -6,7 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from trading_rl.cache_utils import clear_all_caches, get_cache_info
+from trading_rl.cache_utils import (
+    clear_all_caches,
+    clear_configured_caches,
+    get_cache_info,
+)
 from trading_rl.pipeline.checkpoint import (
     _create_resumption_callback,
     _get_episode_count_from_trainer,
@@ -279,3 +283,24 @@ def test_resumed_run_draws_a_different_random_stream():
     resumed = torch.rand(3)
     assert not torch.equal(fresh, resumed)
     assert _resume_seed(42, 1_000_000) == _resume_seed(42, 1_000_000)
+
+
+def test_clear_configured_caches_targets_scenario_cache_dir(tmp_path) -> None:
+    # --clear-cache used to clear only the default dir and leave a scenario's
+    # own feature_cache_dir for the next run to reuse (#1017).
+    from types import SimpleNamespace
+
+    cache_dir = tmp_path / "feature_transformation_1s"
+    cache_dir.mkdir()
+    (cache_dir / "entry.parquet").write_bytes(b"x")
+    config = SimpleNamespace(data=SimpleNamespace(feature_cache_dir=str(cache_dir)))
+
+    assert clear_configured_caches(config) == [str(cache_dir)]
+    assert not cache_dir.exists()
+
+
+def test_clear_configured_caches_noop_when_cache_disabled() -> None:
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(data=SimpleNamespace(feature_cache_dir=None))
+    assert clear_configured_caches(config) == []
