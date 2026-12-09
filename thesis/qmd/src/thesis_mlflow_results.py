@@ -600,7 +600,11 @@ def _runs_overview_table_from_mlflow(experiment_name: str) -> pd.DataFrame:
                 "start_time": run["start_time"],
                 "end_time": run["end_time"],
                 "final_reward": latest.get("final_reward"),
-                "training_steps": latest.get("training_steps"),
+                # Logged as optimizer_steps since b6f1dacb; older runs logged
+                # the same count as training_steps (#1133).
+                "training_steps": latest.get(
+                    "optimizer_steps", latest.get("training_steps")
+                ),
                 "episode_reward": latest.get("episode_reward"),
                 "value_loss": latest.get("value_loss"),
             }
