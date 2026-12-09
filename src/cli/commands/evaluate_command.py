@@ -506,7 +506,16 @@ class EvaluateCommand(BaseCommand):
                         log_statistical_tests,
                     )
 
-                    log_statistical_tests(stat_results, split_prefix=split)
+                    log_statistical_tests(
+                        stat_results,
+                        split_prefix=split,
+                        log_to_research_artifacts=(
+                            config.statistical_testing.log_to_research_artifacts
+                        ),
+                        research_artifact_subdir=(
+                            config.statistical_testing.research_artifact_subdir
+                        ),
+                    )
 
         if params.save_rollout:
             self._save_rollout_data(result, split, split_df, split_out_dir)
@@ -614,10 +623,13 @@ class EvaluateCommand(BaseCommand):
             return pd.read_parquet(cache_path)
 
         # --- Compute from scratch ---
+        eval_fit = False
+        from trading_rl.data.preparation import _drop_incomplete_rows
+
         df = load_trading_data(str(data_path))
         if max_rows_per_file is not None:
             df = df.iloc[:max_rows_per_file]
-        df = df.dropna()
+        df = _drop_incomplete_rows(df, str(data_path), self.logger)
         self.console.print(
             f"[dim]  Loaded {len(df):,} rows from {data_path.name}[/dim]"
         )
@@ -661,6 +673,7 @@ class EvaluateCommand(BaseCommand):
                     "sanity checks; production eval should use prepared splits from training time."
                 )
                 pipeline.fit(df)
+                eval_fit = True
 
             features = pipeline.transform(df)
             df = pd.concat([df, features], axis=1)
@@ -673,7 +686,9 @@ class EvaluateCommand(BaseCommand):
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             df = _deduplicate_hft_index_single(df, stem, self.logger)
 
-        if cache_path is not None:
+        # Frames normalised with their own statistics must never be served to a
+        # caller that forbids fitting (the cache key does not tell them apart).
+        if cache_path is not None and not eval_fit:
             Path(feature_cache_dir).mkdir(parents=True, exist_ok=True)
             df.to_parquet(cache_path)
             self.console.print(f"[dim]  Cached → {cache_path.name}[/dim]")

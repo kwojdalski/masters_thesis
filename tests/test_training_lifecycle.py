@@ -223,3 +223,49 @@ def test_ppo_uses_the_configured_entropy_weight_and_plots_its_policy(
     plot = trainer._build_action_probabilities_plot(trainer.env, trainer.actor, 30)
     assert len(plot.data) == 30
     assert (plot.data["Upper"] > plot.data["Lower"]).all()
+
+
+def test_interrupt_in_later_split_keeps_finished_splits(monkeypatch):
+    """#1145: Ctrl-C while rolling out 'test' must carry train/val results."""
+    import pandas as pd
+    import pytest
+
+    from trading_rl.pipeline import evaluation as ev
+
+    done = ev.PipelineSplitResult(
+        final_reward=1.0,
+        last_positions=[],
+        evaluation_report=None,
+        eval_steps=3,
+        interrupted=False,
+    )
+
+    def fake_eval(*, split, **_kw):
+        if split == "test":
+            raise KeyboardInterrupt
+        return done
+
+    monkeypatch.setattr(ev, "evaluate_split", fake_eval)
+    monkeypatch.setattr(
+        ev.StrategyEvaluatorConfig,
+        "from_experiment_config",
+        staticmethod(
+            lambda c: type(
+                "C", (), {"reward_type": 0, "backend": 0, "periods_per_year": 1}
+            )()
+        ),
+    )
+    log = type("L", (), {"debug": lambda *a, **k: None})()
+    df = pd.DataFrame()
+    with pytest.raises(ev.EvaluationInterrupted) as ei:
+        ev.evaluate_all_splits(
+            trainer=None,
+            train_df=df,
+            val_df=df,
+            test_df=df,
+            config=None,
+            algorithm="x",
+            logs={},
+            logger=log,
+        )
+    assert set(ei.value.split_results) == {"train", "val"}

@@ -1272,8 +1272,11 @@ def create_metrics_table_figure(
     split: str | None = None,
     df: pd.DataFrame | None = None,
     max_steps: int | None = None,
+    enabled: frozenset[str] | None = None,
 ) -> matplotlib.figure.Figure:
     """Render a MetricReport as a matplotlib table figure.
+
+    ``enabled`` restricts the rows to the configured metrics (None shows all).
 
     All metrics are rendered in a single column regardless of row count.
     Uses the thesis font size so the PNG looks consistent with other evaluation plots.
@@ -1289,6 +1292,8 @@ def create_metrics_table_figure(
         first = True
         for meta in metas:
             if meta.key not in report_dict:
+                continue
+            if enabled is not None and meta.key not in enabled:
                 continue
             val = report_dict[meta.key]
             sec_label = section if first else ""

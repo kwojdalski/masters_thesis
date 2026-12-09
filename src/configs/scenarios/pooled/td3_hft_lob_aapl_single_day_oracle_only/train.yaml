@@ -26,6 +26,7 @@ env:
   obs_clip: 5.0
   reward_type: log_return
   reward_scale: 33333.333333333336
+  legacy_bankruptcy_reward: true
   feature_columns:
   - feature_future_close_vel
   - feature_position

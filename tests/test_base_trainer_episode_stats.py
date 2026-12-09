@@ -331,3 +331,87 @@ def test_get_current_episode_context_pops_fifo_in_completion_order() -> None:
     assert first == ("AAPL", "2024-01-01T00:00:00", "2024-01-01T00:00:04")
     assert second == ("MSFT", "2024-01-02T00:00:00", "2024-01-02T00:00:04")
     assert third == (None, None, None)
+
+
+class _PolicyHealthSpy:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def record_episode(self, actions, pct_extreme=None, policy_actions=None) -> None:
+        self.calls.append({"actions": actions, "policy_actions": policy_actions})
+
+
+def _tracker(env, health_monitor=None, policy_actions=None) -> EpisodeStatsTracker:
+    return EpisodeStatsTracker(
+        env=env,
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+        health_monitor=health_monitor,
+        policy_actions=policy_actions,
+    )
+
+
+def test_policy_actions_are_mapped_to_executed_positions_for_health_monitor() -> None:
+    """#1109: a raw output wiggling inside the dead zone is a flat position."""
+    from trading_rl.constants import EnvBackend
+
+    cb = _Callback()
+    cb.action_backend = EnvBackend.GYM_TRADING_CONTINUOUS
+    cb.action_positions = [-1, 0, 1]
+    cb.action_thresholds = [-0.33, 0.33]
+    spy = _PolicyHealthSpy()
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    _tracker(env, spy)._log_completed_episode(
+        episode_rewards=[0.0] * 4,
+        actions=[0.0, 0.0, 0.0, 0.0],
+        callback=cb,
+        policy_actions=[0.0, 0.004, 0.008, 0.01],
+    )
+    assert len(set(spy.calls[0]["policy_actions"])) == 1
+
+
+def test_anytrading_long_is_not_logged_as_short_with_shipped_positions() -> None:
+    """#1124: positions [-1, 0, 1] must not relabel index 1 (Long) as flat."""
+    from trading_rl.constants import EnvBackend
+
+    cb = _Callback()
+    cb.action_backend = EnvBackend.GYM_ANYTRADING_FOREX
+    cb.action_positions = [-1, 0, 1]
+    env = type("Env", (), {"action_spec": None})()
+    t = _tracker(env)
+    onehot = torch.tensor([[1.0, 0], [0, 1.0], [0, 1.0]])
+    logged = t.extract_logged_actions(onehot, cb)
+    assert t.executed_actions(logged, cb) == [-1, 1, 1]
+
+
+def test_policy_actions_keep_window_dims_for_multidim_observations() -> None:
+    """#1110: [T, window, features] observations must reach the actor intact."""
+    seen = {}
+
+    def policy(obs):
+        seen["shape"] = tuple(obs.shape)
+        return torch.zeros(obs.shape[0], 1)
+
+    class _Spec:
+        def __getitem__(self, key):
+            return type("S", (), {"shape": torch.Size([5, 3])})()
+
+    env = type(
+        "Env",
+        (),
+        {
+            "action_spec": Bounded(low=-1.0, high=1.0, shape=(1,)),
+            "observation_spec": _Spec(),
+        },
+    )()
+    tracker = _tracker(env, policy_actions=policy)
+    data = TensorDict({"observation": torch.zeros(4, 5, 3)}, batch_size=[4])
+    out = tracker._batch_policy_actions(data, _Callback(), 4)
+    assert seen["shape"] == (4, 5, 3)
+    assert out == [0.0] * 4

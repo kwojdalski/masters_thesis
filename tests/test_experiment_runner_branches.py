@@ -155,7 +155,9 @@ def test_execute_single_experiment_finalizes_after_training_interrupt(
     assert result["interrupted"] is True
     assert trainer.callbacks == ["mlflow"]
     assert calls["metrics"][0]["interrupted"] is True
-    assert calls["metrics"][0]["logs"] == trainer.logs
+    # The interrupted segment's own elapsed time is appended (#1152).
+    assert calls["metrics"][0]["logs"]["training_duration_s"][:1] == [0.25]
+    assert len(calls["metrics"][0]["logs"]["training_duration_s"]) == 2
     assert calls["saved_json"] == 1
 
 
@@ -436,3 +438,73 @@ def test_runtime_hooks_teardown_closes_enabled_hook_envs():
 
     assert eval_env.closed and expl_env.closed
     assert hooks._evaluation is None and hooks._explainability is None
+
+
+def test_periodic_eval_rolls_out_exactly_temp_eval_max_steps(monkeypatch):
+    """#1146: max_steps+1 rows, and no eval_fraction scaling of the budget."""
+
+    class _HookTrainer:
+        def setup_periodic_evaluation(self, **kwargs: Any) -> None:
+            self.eval_kwargs = kwargs
+
+        def setup_periodic_explainability(self, **kwargs: Any) -> None:
+            pass
+
+    df = pd.DataFrame({"close": [float(i) for i in range(20)]})
+    dataset = PreparedDataset(
+        train_df=df,
+        val_df=df,
+        test_df=df,
+        feature_columns=["close"],
+        price_column="close",
+        raw_columns=["close"],
+        feature_pipeline_state={},
+    )
+    trainer = _HookTrainer()
+    runtime = ExperimentRuntime(
+        logger=_Logger(),
+        effective_experiment_name="hooks",
+        prepared_dataset=dataset,
+        training_bundle=TrainingBundle(
+            train_env=object(),
+            trainer=trainer,
+            mlflow_callback=None,
+            algorithm="TD3",
+            n_obs=1,
+            n_act=1,
+        ),
+    )
+    config = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(splits=["val"], max_steps=8, interval=10),
+        ),
+        explainability=SimpleNamespace(
+            n_steps=1, enabled=False, temp_explainability_interval=None
+        ),
+    )
+    monkeypatch.setattr(
+        runner,
+        "build_evaluation_context_for_split",
+        lambda *, split, df, config: SimpleNamespace(
+            split=split, df=df, max_steps=4, env="e"
+        ),
+    )
+    runner._configure_periodic_hooks(runtime=runtime, config=config)
+    ctx = trainer.eval_kwargs["splits"][0]
+    assert len(ctx.df) == 9
+    assert ctx.max_steps == 8
+
+
+def test_interrupted_training_reports_its_own_duration():
+    """#1152: the restored earlier-segment duration is not this run's."""
+    trainer = _Trainer(interrupt_training=True)
+    runtime = SimpleNamespace(
+        logger=_Logger(),
+        training_bundle=SimpleNamespace(trainer=trainer, mlflow_callback=None),
+        prepared_dataset=SimpleNamespace(feature_pipeline_state=None),
+    )
+    result = runner._run_training_phase(runtime=runtime)
+    durations = result.logs["training_duration_s"]
+    assert result.interrupted
+    assert len(durations) == 2 and durations[-1] != 0.25
+    assert trainer.logs["training_duration_s"] == [0.25]
