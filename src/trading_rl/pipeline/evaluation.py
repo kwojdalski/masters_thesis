@@ -541,6 +541,7 @@ def evaluate_split(
                 split=split,
                 df=split_ctx.df,
                 max_steps=split_ctx.max_steps,
+                enabled=enabled_metric_names(config),
             )
             with tempfile.TemporaryDirectory() as _td:
                 _tbl_path = os.path.join(_td, "metrics_table.png")

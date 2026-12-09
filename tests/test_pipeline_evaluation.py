@@ -192,3 +192,22 @@ def test_statistical_tests_use_the_same_random_baseline_as_the_table(
     )
     for got, want in zip(captured["random_baseline_trials"], expected, strict=True):
         np.testing.assert_array_equal(got, want)
+
+
+def test_metrics_table_figure_skips_disabled_metrics(monkeypatch) -> None:
+    """#1149: the PNG shows only the enabled metrics."""
+    from trading_rl.evaluation.metrics import MetricReport
+    from trading_rl.evaluation.plots import create_metrics_table_figure
+
+    seen: list[list] = []
+    monkeypatch.setattr(
+        "trading_rl.evaluation.plots._render_table_on_ax",
+        lambda ax, rows, size: seen.append(rows),
+    )
+    report = MetricReport(total_return=0.1, calmar_ratio=1.0)
+    create_metrics_table_figure(report, enabled=frozenset({"total_return"}))
+    create_metrics_table_figure(report)
+    labels_enabled = {r[1] for r in seen[0]}
+    labels_all = {r[1] for r in seen[1]}
+    assert len(seen[0]) == 1
+    assert len(labels_all) > len(labels_enabled)
