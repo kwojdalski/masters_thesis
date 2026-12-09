@@ -163,12 +163,15 @@ class RunningMeanStd:
         Returns:
             self for chaining.
         """
-        batch_mean = np.mean(x)
-        batch_var = np.var(x)
+        # Skip NaN/inf like the other scalers: one NaN made mean and var NaN for
+        # the scaler's lifetime and transform() then mapped every row to 0.
+        x = np.atleast_1d(np.asarray(x, dtype=float))
+        x = x[np.isfinite(x)]
         batch_count = len(x)
-
         if batch_count == 0:
             return self
+        batch_mean = np.mean(x)
+        batch_var = np.var(x)
 
         delta = batch_mean - self.mean
         total_count = self.count + batch_count
@@ -329,6 +332,13 @@ class TimeWeightedRunningMeanStd:
             raise ValueError(
                 f"Length mismatch: data ({len(x)}) and time_weights ({len(time_weights)})"
             )
+
+        finite = np.isfinite(np.asarray(x, dtype=float))
+        if not finite.all():
+            x = np.asarray(x, dtype=float)[finite]
+            time_weights = np.asarray(time_weights)[finite]
+            if len(x) == 0:
+                return self
 
         batch_weight = np.sum(time_weights)
         if batch_weight == 0:
