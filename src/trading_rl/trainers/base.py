@@ -635,12 +635,17 @@ class BaseTrainer(ABC):
             if result is None:
                 continue
             loss_vals, value_loss = result
+            # Delayed actor updates (TD3 policy_delay) and skipped batches make
+            # list positions differ from optimisation steps, so plots need the
+            # step each loss was computed at.
+            self.logs["loss_value_step"].append(current_step)
 
             actor_updated = False
             actor_loss = None
             if self._should_update_actor(current_step):
                 actor_loss, extra_metrics = self._update_actor_and_targets(sample)
                 self.logs["loss_actor"].append(actor_loss)
+                self.logs["loss_actor_step"].append(current_step)
                 actor_updated = True
                 self.callback.log_training_step(
                     current_step,
