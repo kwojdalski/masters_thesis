@@ -207,7 +207,7 @@ def build_rollout_plot_data(
             )
 
     stride = (
-        max(1, n_obs // max_plot_points)
+        max(1, -(-n_obs // max_plot_points))  # ceil: never exceed the cap
         if max_plot_points and max_plot_points < n_obs
         else 1
     )
@@ -633,7 +633,7 @@ def build_equity_plot_data(
     t0 = time.monotonic()
     returns_data = []
     stride = (
-        max(1, n_obs // max_plot_points)
+        max(1, -(-n_obs // max_plot_points))  # ceil: never exceed the cap
         if max_plot_points and max_plot_points < n_obs
         else 1
     )

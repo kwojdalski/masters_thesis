@@ -187,3 +187,14 @@ def test_portfolio_weight_rows_plot_net_exposure_not_argmax() -> None:
     np.testing.assert_allclose(
         data["actions"]["Actions"], [1.0, 1.0, 1.0, 0.4], atol=1e-6
     )
+
+
+def test_plot_stride_never_exceeds_the_point_cap() -> None:
+    """Issue #934: 75k points with a 50k cap must not plot 75k."""
+    rollout = TensorDict(
+        {"action": torch.zeros(75_000, 1), "next": {"reward": torch.zeros(75_000, 1)}},
+        batch_size=[75_000],
+    )
+    data = build_rollout_plot_data([rollout], 75_000, max_plot_points=50_000)
+    assert data["stride"] == 2
+    assert len(data["rewards"]) <= 50_000
