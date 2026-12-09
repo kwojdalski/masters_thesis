@@ -270,11 +270,18 @@ def _prepared_cache_compatible(
             # splits: val would start at row 1000 instead of 500, with unused
             # rows between the splits. Only the test tail may be cut.
             too_short = cached is None or cached < expected if expected else False
+            # With validation_size unset, val is whatever remains before the test
+            # tail, so a different test_size moves the val/test boundary and the
+            # test split may not be truncated either.
+            test_sets_val_end = (
+                split == SplitName.TEST
+                and getattr(config.data, "validation_size", None) is None
+            )
             moved = (
                 single_series
                 and expected is not None
                 and cached is not None
-                and split != SplitName.TEST
+                and (split != SplitName.TEST or test_sets_val_end)
                 and cached != expected
             )
             if too_short or moved:

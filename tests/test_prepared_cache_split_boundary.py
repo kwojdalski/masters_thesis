@@ -1,0 +1,53 @@
+"""Prepared-cache reuse when validation_size is unset (#970)."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+
+from trading_rl.config import ExperimentConfig
+from trading_rl.data.cache import (
+    _config_cache_signature,
+    _prepared_cache_compatible,
+    _prepared_cache_metadata_path,
+)
+
+
+def _single_series_config(path: Path, test_size: int) -> ExperimentConfig:
+    config = ExperimentConfig()
+    config.data.data_path = str(path)
+    config.data.data_paths = None
+    config.data.val_data_paths = None
+    config.data.train_size = 10
+    config.data.validation_size = None
+    config.data.test_size = test_size
+    config.data.warmup_rows = 0
+    return config
+
+
+def test_unset_validation_size_does_not_reuse_a_cache_with_another_test_size(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    for split in ("train", "val", "test"):
+        pd.DataFrame({"a": [1.0]}).to_parquet(tmp_path / f"{split}_prepared.parquet")
+    built = _single_series_config(raw, test_size=4)
+    _prepared_cache_metadata_path(tmp_path).write_text(
+        json.dumps(
+            {
+                "config_signature": json.loads(
+                    json.dumps(_config_cache_signature(built))
+                ),
+                "split_rows": {"train": 10, "val": 4, "test": 4},
+            }
+        )
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+
+    assert _prepared_cache_compatible(built, tmp_path, None, log)
+    # A smaller test tail would make val larger and start the test later.
+    assert not _prepared_cache_compatible(
+        _single_series_config(raw, test_size=2), tmp_path, None, log
+    )
