@@ -68,6 +68,8 @@ class PipelineSplitResult:
     evaluation_report: MetricReport
     # Ctrl-C arrived during the optional statistical tests.
     interrupted: bool = False
+    # Rollout length actually used for this split (split_ctx.max_steps).
+    eval_steps: int | None = None
 
 
 def build_evaluation_context_for_split(
@@ -589,6 +591,7 @@ def evaluate_split(
             last_positions=split_last_positions,
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
+            eval_steps=split_ctx.max_steps,
         )
     finally:
         try:
@@ -694,6 +697,7 @@ def evaluate_per_symbol(
                     "final_reward": result.final_reward,
                     "last_positions": result.last_positions,
                     "evaluation_report": result.evaluation_report,
+                    "eval_steps": result.eval_steps,
                 }
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
@@ -745,6 +749,7 @@ def evaluate_all_splits(
             "final_reward": result.final_reward,
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
+            "eval_steps": result.eval_steps,
         }
         if result.interrupted:
             raise EvaluationInterrupted(split_results)
@@ -938,7 +943,15 @@ def build_final_metrics(
         "total_env_steps": total_env_steps,
         "total_episodes": int(total_episodes),
         "training_duration_s": training_duration_s,
-        "eval_steps": config.evaluation.resolve_eval_steps(len(val_df)),
+        # Report the horizon of the split these metrics come from; the val
+        # split's resolve_eval_steps ignores the -1 cap and differs per split
+        # under eval_fraction.
+        "eval_steps": (
+            split_results.get(primary_split, {}).get("eval_steps")
+            if primary_split
+            else None
+        )
+        or config.evaluation.resolve_eval_steps(_row_count(val_df)),
         "episode_length": getattr(
             config.env,
             "streaming_episode_length",

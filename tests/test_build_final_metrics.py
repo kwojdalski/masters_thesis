@@ -68,3 +68,22 @@ def test_per_symbol_entry_lists_only_its_symbol() -> None:
     }
     out = _final_metrics(config, split_results={"val__AAPL": dict(entry)})
     assert out["split_results"]["val__AAPL"]["symbols"] == ["AAPL"]
+
+
+def test_eval_steps_is_the_primary_splits_rollout_length() -> None:
+    # Used to be resolve_eval_steps(len(val_df)) whatever split was scored (#999).
+    config = ExperimentConfig()
+    entry = {
+        "final_reward": 0.0,
+        "last_positions": [],
+        "evaluation_report": MetricReport.all_nan(),
+        "eval_steps": 7,
+    }
+    out = _final_metrics(config, split_results={"test": entry}, primary_split="test")
+    assert out["eval_steps"] == 7
+
+
+def test_eval_steps_falls_back_without_evaluated_split() -> None:
+    config = ExperimentConfig()
+    out = _final_metrics(config)
+    assert out["eval_steps"] == config.evaluation.resolve_eval_steps(10)
