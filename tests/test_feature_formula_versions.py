@@ -8,6 +8,7 @@ import yaml
 
 import trading_rl.features  # noqa: F401  (registers the features)
 from trading_rl.features.base import FeatureConfig
+from trading_rl.features.pipeline import FeaturePipeline
 from trading_rl.features.registry import FeatureRegistry
 
 _CONFIGS = Path(__file__).resolve().parents[1] / "src" / "configs"
@@ -109,3 +110,18 @@ def test_lob_session_break_follows_the_feature_config_threshold():
         session_break_threshold_hours=6.0,
         params={"session_break_threshold_hours": 1.0},
     ) == pytest.approx([0, 1, 0, 1])
+
+
+def test_shipped_feature_sets_pin_the_old_session_zscore_warmup():
+    """Issue #1056: the corrected default is 10 prior ticks; shipped sets keep 1."""
+    paths = sorted((_CONFIGS / "feature_sets").glob("*.yaml"))
+    unpinned = [
+        p.name
+        for p in paths
+        if yaml.safe_load(p.read_text()).get("normalization_min_periods") != 1
+    ]
+    assert paths and unpinned == []
+    pipeline = FeaturePipeline.from_yaml(
+        str(_CONFIGS / "feature_sets" / "hft_lob_features_causal.yaml")
+    )
+    assert {fc.normalization_min_periods for fc in pipeline.feature_configs} == {1}

@@ -31,6 +31,22 @@ def _epsilon_signature(feature_config: Any) -> dict[str, float]:
     return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
 
 
+def _normalization_signature(feature_config: Any) -> dict[str, Any]:
+    """Key entries for the corrected session-aware running normalisers.
+
+    ``normalization_min_periods == 1`` and ``legacy_time_weights`` are the old
+    outputs and keep the old key.
+    """
+    entry: dict[str, Any] = {}
+    fc = feature_config
+    if fc.normalize and fc.normalization_method == "running":
+        if fc.reset_on_session_break and fc.normalization_min_periods != 1:
+            entry["normalization_min_periods"] = fc.normalization_min_periods
+        if fc.use_time_weights and not fc.legacy_time_weights:
+            entry["time_weights"] = 2
+    return entry
+
+
 def _formula_signature(feature_config: Any) -> dict[str, int]:
     """Key entry for a feature whose formula was corrected; empty otherwise.
 
@@ -516,6 +532,7 @@ def _feature_cache_key(
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
                 **_epsilon_signature(fc),
+                **_normalization_signature(fc),
                 **_formula_signature(fc),
             }
             for fc in feature_pipeline.feature_configs

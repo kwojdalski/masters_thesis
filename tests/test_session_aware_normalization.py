@@ -27,6 +27,7 @@ def test_running_normalization_resets_and_updates_within_session():
             params={"column": "x"},
             normalize=True,
             normalization_method="running",
+            normalization_min_periods=1,
             reset_on_session_break=True,
             session_break_threshold_hours=1.0,
         )
@@ -97,6 +98,7 @@ def test_time_weighted_running_normalization_rejects_infinite_values():
             normalize=True,
             normalization_method="running",
             use_time_weights=True,
+            normalization_min_periods=1,
             reset_on_session_break=True,
             session_break_threshold_hours=1.0,
         )
@@ -120,3 +122,79 @@ def test_time_weighted_first_row_does_not_get_a_one_second_weight():
     weights = _time_gap_weights(index)
     assert weights == pytest.approx([0.001] * 5)
     assert _time_gap_weights(index[:1]) == pytest.approx([1.0])
+
+
+def _running(values, index, **kwargs):
+    feature = ColumnValueFeature(
+        FeatureConfig(
+            name="x",
+            feature_type="column_value",
+            params={"column": "x"},
+            normalization_method="running",
+            reset_on_session_break=True,
+            **kwargs,
+        )
+    )
+    df = pd.DataFrame({"x": values}, index=index)
+    return feature.fit(df).transform(df).to_numpy()
+
+
+def test_running_session_zscore_has_no_spike_on_second_tick():
+    """Issue #1056: tick two used to read 100 * (x1 - x0)."""
+    idx = pd.date_range("2024-01-02 09:30", periods=6, freq="1s")
+    values = [100.0, 100.5, 100.2, 99.9, 100.4, 100.1]
+    legacy = _running(values, idx, normalization_min_periods=1)
+    assert legacy[1] == pytest.approx(50.0)
+    new = _running(values, idx)
+    assert new == pytest.approx(np.zeros(6))
+    ten = pd.date_range("2024-01-02 09:30", periods=12, freq="1s")
+    out = _running(list(np.arange(12.0) % 3), ten, normalization_min_periods=3)
+    assert out[:3] == pytest.approx([0, 0, 0])
+    assert out[3] != pytest.approx(0.0)
+
+
+def test_time_weighted_session_zscore_has_no_spike_on_second_tick():
+    idx = pd.date_range("2024-01-02 09:30", periods=4, freq="1s")
+    out = _running(
+        [100.0, 100.5, 100.2, 99.9], idx, use_time_weights=True, normalize=True
+    )
+    assert out == pytest.approx(np.zeros(4))
+
+
+def test_time_weights_use_the_time_a_value_stood_not_the_gap_before_it():
+    """Issue #1060: [0, 10, 0, 0] with an overnight gap before the 10."""
+    from trading_rl.features.base import (
+        TimeWeightedRunningMeanStd,
+        _forward_gap_weights,
+        _time_gap_weights,
+    )
+
+    idx = pd.DatetimeIndex(
+        [
+            "2024-01-02 20:59:59",
+            "2024-01-03 14:30:00",
+            "2024-01-03 14:30:01",
+            "2024-01-03 14:30:02",
+        ]
+    )
+    assert list(_time_gap_weights(idx)) == pytest.approx([1, 63001, 1, 1])
+    assert list(_forward_gap_weights(idx)) == pytest.approx([63001, 1, 1, 1])
+    capped = _forward_gap_weights(idx, max_gap_seconds=3600.0)
+    assert list(capped) == pytest.approx([1, 1, 1, 1])
+
+    series = pd.Series([0.0, 10.0, 0.0, 0.0], index=idx)
+    legacy = TimeWeightedRunningMeanStd(legacy_weights=True).fit(series)
+    assert legacy.mean == pytest.approx(10.0, abs=0.2)
+    fixed = TimeWeightedRunningMeanStd(max_gap_seconds=3600.0).fit(series)
+    assert fixed.mean == pytest.approx(2.5)
+
+
+def test_online_time_weighted_update_is_one_step_late():
+    idx = pd.DatetimeIndex(
+        ["2024-01-02 09:30:00", "2024-01-02 09:30:10", "2024-01-02 09:30:11"]
+    )
+    kwargs = {"use_time_weights": True, "normalization_min_periods": 1}
+    new = _running([0.0, 10.0, 5.0], idx, **kwargs)
+    legacy = _running([0.0, 10.0, 5.0], idx, legacy_time_weights=True, **kwargs)
+    # Row 2: new stats hold {0 (10 s), 10 (1 s)}; legacy {0 (median), 10 (10 s)}.
+    assert new[2] != pytest.approx(legacy[2])

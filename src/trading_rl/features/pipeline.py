@@ -123,6 +123,15 @@ class FeaturePipeline:
             config_path,
         )
 
+        # A top-level key is the default for entries that do not set it; this is
+        # how a feature set pins a normalisation setting for all its features.
+        defaults = {
+            key: config_data[key]
+            for key in ("normalization_min_periods", "legacy_time_weights")
+            if key in config_data
+        }
+        feature_list = [{**defaults, **entry} for entry in feature_list]
+
         return cls.from_config_dict(feature_list)
 
     def fit(self, df: pd.DataFrame, symbol_id: str | None = None) -> "FeaturePipeline":

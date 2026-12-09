@@ -22,6 +22,7 @@ from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.data.cache import (
     _epsilon_signature,
     _formula_signature,
+    _normalization_signature,
     lob_filter_signature,
 )
 from trading_rl.data.lob_filters import filter_unchanged_lob
@@ -504,7 +505,11 @@ def _score_single_symbol(
         _formula_sig = ""
         if _feat_cfg_path and Path(_feat_cfg_path).exists():
             _marks = {
-                fc.name: {**_formula_signature(fc), **_epsilon_signature(fc)}
+                fc.name: {
+                    **_formula_signature(fc),
+                    **_epsilon_signature(fc),
+                    **_normalization_signature(fc),
+                }
                 for fc in FeaturePipeline.from_yaml(_feat_cfg_path).feature_configs
             }
             _marks = {name: mark for name, mark in _marks.items() if mark}

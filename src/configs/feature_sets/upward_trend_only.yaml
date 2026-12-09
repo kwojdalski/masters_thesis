@@ -11,3 +11,8 @@ features:
   - name: "trend"
     feature_type: "trend"
     normalize: false  # Already min-max normalized in compute()
+
+# Pin: checkpoints trained with this set saw the old session-aware running
+# z-score, which scales tick two of every session by 1/sqrt(epsilon) (#1056).
+# Remove the pin to get the corrected default (10 prior ticks before output).
+normalization_min_periods: 1

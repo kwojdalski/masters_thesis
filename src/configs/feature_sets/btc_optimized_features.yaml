@@ -163,3 +163,8 @@ features:
 #   ✓ No redundancy (removed 4 duplicate MAs, duplicate RSI, etc.)
 #   ✓ RL-friendly size (18 features, not 40+)
 #   ✓ Proven indicators only (RSI, MACD, BBands)
+
+# Pin: checkpoints trained with this set saw the old session-aware running
+# z-score, which scales tick two of every session by 1/sqrt(epsilon) (#1056).
+# Remove the pin to get the corrected default (10 prior ticks before output).
+normalization_min_periods: 1

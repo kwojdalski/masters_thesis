@@ -44,6 +44,24 @@ def _time_gap_weights(index: pd.DatetimeIndex) -> np.ndarray:
     return gaps.fillna(first).to_numpy(dtype=float)
 
 
+def _forward_gap_weights(
+    index: pd.DatetimeIndex, max_gap_seconds: float | None = None
+) -> np.ndarray:
+    """Seconds each value stays in force: the gap to the NEXT row.
+
+    The last row has no successor and gets the median gap. A gap above
+    ``max_gap_seconds`` (a session break) is replaced by the median gap, so an
+    overnight gap is not credited to the single tick before it.
+    """
+    gaps = index.to_series().diff().dt.total_seconds().clip(lower=0.0).shift(-1)
+    positive = gaps[gaps > 0]
+    median = float(positive.median()) if len(positive) else 1.0
+    gaps = gaps.fillna(median)
+    if max_gap_seconds is not None:
+        gaps = gaps.where(gaps <= max_gap_seconds, median)
+    return gaps.to_numpy(dtype=float)
+
+
 class RollingWindowScaler:
     """Causal rolling window z-score normalization.
 
@@ -302,12 +320,24 @@ class TimeWeightedRunningMeanStd:
     clustered events from dominating the statistics.
     """
 
-    def __init__(self, epsilon: float = 1e-4):
+    def __init__(
+        self,
+        epsilon: float = 1e-4,
+        legacy_weights: bool = False,
+        max_gap_seconds: float | None = None,
+    ):
         """Initialize time-weighted running statistics.
 
         Args:
             epsilon: Small constant to prevent division by zero.
+            legacy_weights: Weight each value by the gap BEFORE it (the old
+                behaviour that credits an overnight gap to the first tick after
+                it) instead of the time it stayed in force.
+            max_gap_seconds: In ``fit``, gaps above this are replaced by the
+                median gap (session breaks).
         """
+        self.legacy_weights = legacy_weights
+        self.max_gap_seconds = max_gap_seconds
         self.mean = 0.0
         self.var = 1.0
         self.total_weight = 0.0  # Sum of all time weights (not event count)
@@ -401,7 +431,11 @@ class TimeWeightedRunningMeanStd:
         if isinstance(data, pd.Series):
             # Compute time weights from DatetimeIndex if not provided
             if time_weights is None and isinstance(data.index, pd.DatetimeIndex):
-                time_weights = _time_gap_weights(data.index)
+                time_weights = (
+                    _time_gap_weights(data.index)
+                    if self.legacy_weights
+                    else _forward_gap_weights(data.index, self.max_gap_seconds)
+                )
             data = data.values
 
         self.update(data, time_weights)
@@ -514,6 +548,10 @@ class FeatureConfig:
             (about 1e-4) come out near zero instead of with unit scale. Use a value
             well below the feature's variance, e.g. 1e-12, for those. Changing it
             changes the observations, so existing checkpoints need retraining.
+        normalization_min_periods: Session-aware running normalisation outputs 0
+            until this many prior observations exist in the session (1 = old
+            behaviour, where tick two is scaled by 1/sqrt(epsilon)).
+        legacy_time_weights: Use the old time weights (gap before each value).
         output_name: Optional custom output column name
         domain: Feature domain tag used for experiment-mode validation.
             Supported values: "shared", "mft", "hft".
@@ -533,6 +571,13 @@ class FeatureConfig:
     normalization_epsilon: float = 1e-4
     output_name: str | None = None
     domain: str = EnvMode.SHARED
+    # Session-aware running stats are undefined after one observation: the
+    # variance is 0, so the second tick would be scaled by 1/sqrt(epsilon).
+    # Rows with fewer prior observations read 0. 1 reproduces the old output.
+    normalization_min_periods: int = 10
+    # Time-weighted running stats: True weights each value by the gap before it
+    # (old behaviour) instead of the time it stayed in force.
+    legacy_time_weights: bool = False
 
     def get_output_name(self) -> str:
         """Return the output column name, applying the default prefix when not set."""
@@ -545,6 +590,9 @@ class FeatureConfig:
             self.output_name = f"feature_{self.name}"
         # PyYAML reads "1e-12" (no decimal point) as a string.
         self.normalization_epsilon = float(self.normalization_epsilon)
+        self.normalization_min_periods = int(self.normalization_min_periods)
+        if self.normalization_min_periods < 1:
+            raise ValueError("normalization_min_periods must be >= 1")
         self.domain = str(self.domain).lower().strip()
         self.normalization_method = str(self.normalization_method).lower().strip()
         if self.domain not in set(EnvMode):
@@ -596,7 +644,9 @@ class Feature(ABC):
         ):
             if config.use_time_weights:
                 self.scaler = TimeWeightedRunningMeanStd(
-                    epsilon=config.normalization_epsilon
+                    epsilon=config.normalization_epsilon,
+                    legacy_weights=config.legacy_time_weights,
+                    max_gap_seconds=config.session_break_threshold_hours * 3600.0,
                 )
             else:
                 self.scaler = RunningMeanStd(epsilon=config.normalization_epsilon)
@@ -841,7 +891,9 @@ class Feature(ABC):
             # Swap in a throwaway scaler for this session so self.scaler is never
             # mutated as a side effect of transform().
             saved_scaler = self.scaler
-            self.scaler = TimeWeightedRunningMeanStd(epsilon=saved_scaler.epsilon)
+            self.scaler = TimeWeightedRunningMeanStd(
+                epsilon=saved_scaler.epsilon, legacy_weights=saved_scaler.legacy_weights
+            )
             try:
                 normalized_session = self._transform_time_weighted_session_online(
                     session_data
@@ -883,8 +935,9 @@ class Feature(ABC):
             var = np.where(counts > 0, running_sum_sq / counts - mean**2, 0.0)
             var = np.maximum(var, 0.0)
             epsilon = self.scaler.epsilon
+            min_periods = max(self.config.normalization_min_periods, 1)
             normalized = np.where(
-                (counts > 0) & ~nan_mask,
+                (counts >= min_periods) & ~nan_mask,
                 (vals - mean) / np.sqrt(var + epsilon),
                 0.0,
             )
@@ -898,13 +951,26 @@ class Feature(ABC):
         """Normalize one session using cumulative time-weighted stats."""
         normalized_values: list[float] = []
         values = session_data.astype(float)
+        legacy = getattr(self.scaler, "legacy_weights", False)
+        min_periods = max(self.config.normalization_min_periods, 1)
 
         if isinstance(values.index, pd.DatetimeIndex):
             weights = _time_gap_weights(values.index)
         else:
             weights = np.ones(len(values), dtype=float)
 
+        n_updates = 0
+        prev_value = None
         for value, weight in zip(values, weights, strict=False):
+            if not legacy and prev_value is not None:
+                # x_{i-1} stood for t_i - t_{i-1}; that gap is only known now.
+                self.scaler.update(
+                    np.asarray([prev_value], dtype=float),
+                    np.asarray([weight], dtype=float),
+                )
+                n_updates += 1
+            prev_value = value if np.isfinite(value) else None
+
             if not np.isfinite(value):
                 normalized_values.append(0.0)
                 continue
@@ -912,7 +978,7 @@ class Feature(ABC):
             # Normalize using pre-update stats so x_t is not included in its own
             # weighted mean/std estimate. Update after to keep the estimator causal.
             total_weight = getattr(self.scaler, "total_weight", 0.0)
-            if total_weight <= 0.0:
+            if total_weight <= 0.0 or n_updates < min_periods:
                 normalized = 0.0
             else:
                 normalized = (value - self.scaler.mean) / np.sqrt(
@@ -921,10 +987,12 @@ class Feature(ABC):
                 if not np.isfinite(normalized):
                     normalized = 0.0
 
-            self.scaler.update(
-                np.asarray([value], dtype=float),
-                np.asarray([weight], dtype=float),
-            )
+            if legacy:
+                self.scaler.update(
+                    np.asarray([value], dtype=float),
+                    np.asarray([weight], dtype=float),
+                )
+                n_updates += 1
             normalized_values.append(float(normalized))
 
         return pd.Series(normalized_values, index=session_data.index, dtype=float)
