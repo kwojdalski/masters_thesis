@@ -1017,6 +1017,15 @@ def _supplement_run_from_export(
 
 
 def load_experiment_snapshot(experiment_name: str) -> ExperimentSnapshot:
+    snapshot = _load_experiment_snapshot_impl(experiment_name)
+    # show_table_meta needs to know which export the tables were read from.
+    for run in (snapshot.latest_finished, snapshot.latest_running):
+        if run is not None:
+            run["_experiment_name"] = experiment_name
+    return snapshot
+
+
+def _load_experiment_snapshot_impl(experiment_name: str) -> ExperimentSnapshot:
     # Prefer live MLflow so renders always reflect the latest finished run.
     # Fall back to the static export when the database is unavailable (CI, offline).
     try:
@@ -1747,18 +1756,37 @@ def show_table_meta(data: dict[str, Any], *, audit: bool = False) -> None:
             parts.append(f"source: {generator}")
         table_note(note="  |  ".join(parts))
     else:
-        # Fallback: render-time commit + export timestamp from finished dict
+        # The tables read the exported snapshot (load_scenario_metrics tier 1),
+        # not the newest live MLflow run, so describe the exported run. The
+        # live run dict can be a different (later) evaluation entirely.
+        exp_name = data.get("_experiment_name")
+        exported_run = None
+        if exp_name:
+            try:
+                exported = _load_experiment_snapshot_from_export(exp_name)
+                exported_run = exported.latest_finished if exported else None
+            except Exception as exc:
+                _log_fallback(f"reading export provenance for {exp_name!r}", exc)
+        run = exported_run or data
         try:
             from trading_rl.evaluation.asset_meta import _git_commit
 
             commit = _git_commit()[:8]
         except Exception:
             commit = "unknown"
-        source = data.get("source") or {}
+        source = run.get("source") or {}
         exported_at = (
-            source.get("exported_at_utc") or str(data.get("start_time", ""))[:19]
+            source.get("exported_at_utc") or str(run.get("start_time", ""))[:19]
         )
-        parts = [f"commit: {commit}"]
+        parts = []
+        if exp_name:
+            parts.append(f"scenario: {exp_name}")
+        if run.get("run_name"):
+            parts.append(f"run: {run['run_name']}")
+        if source.get("results_file_mtime_utc"):
+            parts.append(f"results written: {source['results_file_mtime_utc'][:19]}")
         if exported_at:
             parts.append(f"exported: {exported_at[:19]}")
+        # HEAD at render time, which is not the commit that produced the numbers.
+        parts.append(f"rendered at commit: {commit}")
         table_note(note="  |  ".join(parts))
