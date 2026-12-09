@@ -76,6 +76,8 @@ class MLflowTrainingCallback:
         reward_scale: float = 1.0,
         action_positions: list[int] | None = None,
         config_for_run_name: Any | None = None,
+        action_backend: str | None = None,
+        action_thresholds: list[float] | None = None,
     ):
         self.step_count = 0
         self._episode_count = 0
@@ -83,6 +85,8 @@ class MLflowTrainingCallback:
         self.reward_type = reward_type
         self.reward_scale = reward_scale
         self.action_positions = action_positions
+        self.action_backend = action_backend
+        self.action_thresholds = action_thresholds
         self._portfolio_value = initial_portfolio_value
         self.intermediate_losses = {"actor": [], "value": []}
         self.position_change_counts: list[int] = []

@@ -115,6 +115,8 @@ def _create_resumption_callback(
         reward_type=config.env.reward_type,
         reward_scale=config.env.reward_scale,
         action_positions=config.env.positions,
+        action_backend=config.env.backend,
+        action_thresholds=list(config.env.continuous_action_thresholds),
     )
     mlflow_callback._episode_count = _get_episode_count_from_trainer(trainer)
     return mlflow_callback

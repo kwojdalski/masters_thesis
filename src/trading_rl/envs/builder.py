@@ -500,6 +500,19 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
         from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
+        # gym_anytrading builds its own (Close, diff(Close)) observation window
+        # and never reads engineered columns; say so rather than let the run
+        # be read as feature-driven.
+        ignored = [c for c in df.columns if str(c).startswith("feature_")]
+        if ignored:
+            self.logger.warning(
+                "{} ignores engineered feature columns {}: observations are raw "
+                "(Close, diff(Close)) windows. Use the tradingenv or "
+                "gym_trading_env backend for feature-driven runs.",
+                backend,
+                ignored,
+            )
+
         env_id = self._ANYTRADING_ENV_IDS[backend]
         base_env = gym.make(env_id, df=df, frame_bound=anytrading_frame(env_id, df))
         base_env = apply_anytrading_reward(
@@ -585,7 +598,10 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         params: EnvBuildParams,
     ) -> TransformedEnv:
         from trading_rl.envs.latency import make_latency_model
-        from trading_rl.envs.tradingenvxy_wrapper import StreamingTradingEnvXY
+        from trading_rl.envs.tradingenvxy_wrapper import (
+            StreamingTradingEnvXY,
+            _with_held_actions,
+        )
 
         feature_columns = params.trading_env.feature_columns
         if not feature_columns:
@@ -623,20 +639,23 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             exec_latency=make_latency_model(
                 params.streaming.exec_latency_ticks, params.streaming.exec_latency_us
             ),
-            action_every_n_steps=params.streaming.action_every_n_steps,
         )
         env = GymWrapper(base_env)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*auto_unwrap_transformed_env.*")
-            return TransformedEnv(env, StepCounter())
+            env = TransformedEnv(env, StepCounter())
+        return _with_held_actions(env, params.streaming.action_every_n_steps)
 
 
 def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -> None:
-    """Fail when latency or decision throttling is set on a backend ignoring it.
+    """Fail when an execution setting is set on a backend that ignores it.
 
-    Only the tradingenv builders honour these settings. The others ran at zero
-    latency, deciding every tick, while the run was labelled as the latency or
-    decision-rate arm.
+    Only the tradingenv builders honour latency, decision throttling, the
+    action penalty, bid/ask fills and the position feature. The others ran at
+    zero latency, deciding every tick, unpenalised and filled at mid, while the
+    run was labelled as the latency / penalised / bid-ask arm. obs_clip is not
+    checked: it has a non-None default, so a set value cannot be told from an
+    untouched one here.
     """
     p = params.streaming
     latency = {
@@ -648,8 +667,15 @@ def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -
     set_params = {k: v for k, v in latency.items() if v}
     if p.action_every_n_steps != 1:
         set_params["action_every_n_steps"] = p.action_every_n_steps
+    te = params.trading_env
+    if te.action_penalty_lambda:
+        set_params["action_penalty_lambda"] = te.action_penalty_lambda
+    if te.execution_price != "mid":
+        set_params["execution_price"] = te.execution_price
+    if te.include_position_feature:
+        set_params["include_position_feature"] = te.include_position_feature
     if set_params:
         raise ValueError(
             f"{set_params} not supported for {backend} backends. "
-            "Use the tradingenv backend for latency and decision throttling."
+            "Use the tradingenv backend for these execution settings."
         )

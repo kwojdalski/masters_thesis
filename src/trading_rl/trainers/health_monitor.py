@@ -47,7 +47,12 @@ class TrainingHealthMonitor:
     def enabled(self) -> bool:
         return self._stale_ratio > 0.0 or self._saturation_max > 0.0
 
-    def record_episode(self, actions: list, pct_extreme: float | None = None) -> None:
+    def record_episode(
+        self,
+        actions: list,
+        pct_extreme: float | None = None,
+        policy_actions: list | None = None,
+    ) -> None:
         """Compute and store per-episode behavioral signals.
 
         Args:
@@ -55,16 +60,26 @@ class TrainingHealthMonitor:
             pct_extreme: Fraction of steps at full exposure (|pos| > 0),
                 pre-computed by EpisodeStatsTracker. Computed from actions
                 when not provided.
+            policy_actions: The policy's deterministic output on the visited
+                states. Staleness is measured on this when given: collected
+                actions carry exploration noise (TD3/DDPG Gaussian, SAC/PPO
+                sampling, random warm-up), which differs step to step even for a
+                frozen actor and kept the change ratio near 1.
         """
         if not actions:
             return
         arr = np.asarray(actions, dtype=float)
+        stale_arr = (
+            np.asarray(policy_actions, dtype=float)
+            if policy_actions is not None and len(policy_actions) == len(actions)
+            else arr
+        )
 
         if self._stale_ratio > 0.0:
-            if len(arr) > 1:
-                action_range = float(np.ptp(arr))
+            if len(stale_arr) > 1:
+                action_range = float(np.ptp(stale_arr))
                 eps = max(1e-6, 1e-3 * action_range)
-                diffs = np.diff(arr, axis=0)
+                diffs = np.diff(stale_arr, axis=0)
                 changed_steps = (
                     np.any(np.abs(diffs) > eps, axis=tuple(range(1, diffs.ndim)))
                     if diffs.ndim > 1

@@ -156,6 +156,8 @@ def test_create_resumption_callback_prefers_configured_price_column(
             reward_type="differential_sharpe",
             reward_scale=3.0,
             positions=[-1, 1],
+            backend="tradingenv",
+            continuous_action_thresholds=[-0.33, 0.33],
         ),
         tracking=SimpleNamespace(tracking_uri="sqlite:///fallback.db"),
     )

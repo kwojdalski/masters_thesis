@@ -456,7 +456,6 @@ class TestCreateStreamingEnv:
                 "ask_column": "ask_px_00",
                 "obs_latency": None,
                 "exec_latency": None,
-                "action_every_n_steps": 1,
             }
         ]
         assert isinstance(calls["gym"][0], FakeStreamingTradingEnvXY)
@@ -541,7 +540,8 @@ def test_backends_without_latency_support_reject_latency_and_throttling():
     """Issue #913: only tradingenv honours these; others silently ignored them."""
     from trading_rl.envs.builder import _reject_unsupported_execution_params
 
-    def _params(**streaming):
+    def _params(trading_env=None, **streaming):
+        trading_env = trading_env or {}
         base = {
             "obs_latency_ticks": 0,
             "exec_latency_ticks": 0,
@@ -549,7 +549,10 @@ def test_backends_without_latency_support_reject_latency_and_throttling():
             "exec_latency_us": 0.0,
             "action_every_n_steps": 1,
         }
-        return SimpleNamespace(streaming=SimpleNamespace(**{**base, **streaming}))
+        return SimpleNamespace(
+            streaming=SimpleNamespace(**{**base, **streaming}),
+            trading_env=TradingEnvParams(**trading_env),
+        )
 
     _reject_unsupported_execution_params(_params(), "gym_trading")
     with pytest.raises(ValueError, match="exec_latency_ticks"):
@@ -560,3 +563,12 @@ def test_backends_without_latency_support_reject_latency_and_throttling():
         _reject_unsupported_execution_params(
             _params(action_every_n_steps=10), "gym_anytrading"
         )
+    for ignored in (
+        {"action_penalty_lambda": 5.0},
+        {"execution_price": "bid_ask"},
+        {"include_position_feature": True},
+    ):
+        with pytest.raises(ValueError, match=next(iter(ignored))):
+            _reject_unsupported_execution_params(
+                _params(trading_env=ignored), "gym_trading"
+            )
