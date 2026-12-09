@@ -263,11 +263,14 @@ def calculate_benchmark_dsr(
     price_column: str = "close",
     initial_portfolio_value: float = DEFAULT_INITIAL_PORTFOLIO_VALUE,
     scale: float = 1.0,
+    clip_reward: float | None = 10.0,
 ):
     """Calculate differential Sharpe ratio for a benchmark trading strategy.
 
     ``scale`` multiplies every DSR term, matching ``env.reward_scale`` so the
-    curve shares units with the agent's rewards.
+    curve shares units with the agent's rewards. Each raw term is clipped to
+    ``[-clip_reward, clip_reward]`` before scaling, as the training reward does
+    (the early low-variance steps otherwise dominate the cumulative curve).
     """
     try:
         benchmark_name = BenchmarkName(strategy)
@@ -334,6 +337,8 @@ def calculate_benchmark_dsr(
         variance = b_t - a_t**2
         denominator = max(variance, 0.0) ** 1.5 + epsilon
         dsr = (b_t * delta_a - a_t * delta_b / 2) / denominator
+        if clip_reward is not None:
+            dsr = float(np.clip(dsr, -clip_reward, clip_reward))
 
         a_t = (1 - eta) * a_t + eta * r_t
         b_t = (1 - eta) * b_t + eta * (r_t**2)
@@ -358,10 +363,12 @@ def calculate_twap_dsr(
     price_column: str = "close",
     initial_portfolio_value: float = DEFAULT_INITIAL_PORTFOLIO_VALUE,
     scale: float = 1.0,
+    clip_reward: float | None = 10.0,
 ):
     """Calculate DSR for TWAP strategy (linear position buildup from 0 to 1).
 
-    ``scale`` multiplies every DSR term, matching ``env.reward_scale``.
+    ``scale`` multiplies every DSR term, matching ``env.reward_scale``; terms are
+    clipped to ``[-clip_reward, clip_reward]`` first, like the training reward.
     """
     if price_column not in df_prices.columns:
         if "close" in df_prices.columns:
@@ -410,6 +417,8 @@ def calculate_twap_dsr(
         variance = b_t - a_t**2
         denominator = max(variance, 0.0) ** 1.5 + epsilon
         dsr = (b_t * delta_a - a_t * delta_b / 2) / denominator
+        if clip_reward is not None:
+            dsr = float(np.clip(dsr, -clip_reward, clip_reward))
 
         a_t = (1 - eta) * a_t + eta * r_t
         b_t = (1 - eta) * b_t + eta * (r_t**2)
