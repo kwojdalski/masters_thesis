@@ -24,7 +24,7 @@ class ArtifactsParams:
     delete_all: bool = False
     force: bool = False
     dry_run: bool = False
-    max_runs: int = 50
+    max_runs: int | None = 50  # None: every run
 
 
 class ArtifactsCommand(BaseCommand):
@@ -148,7 +148,7 @@ class ArtifactsCommand(BaseCommand):
             else:
                 runs = mlflow.search_runs(
                     experiment_ids=[exp["experiment_id"]],
-                    max_results=params.max_runs,
+                    max_results=params.max_runs or 100_000,
                     order_by=["start_time DESC"],
                 )
                 if runs.empty:

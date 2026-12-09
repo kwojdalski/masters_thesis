@@ -1349,7 +1349,17 @@ def artifact_remove(
     experiment: ExperimentFilter = None,
     prefix: PrefixOption = None,
     tracking_uri: TrackingUriOption = None,
-    limit: RunLimit = 50,
+    # Unlimited by default: removing from only the newest runs would silently
+    # leave the artifacts of older runs behind.
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            "-n",
+            help="Only the newest N runs per experiment (default: all runs)",
+            show_default=False,
+        ),
+    ] = None,
     yes: YesOption = False,
     dry_run: DryRunOption = False,
 ):
