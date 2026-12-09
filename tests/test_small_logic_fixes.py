@@ -93,3 +93,20 @@ def test_automated_selection_override_is_honoured(tmp_path):
     )
     assert plain.env.feature_columns == ["feature_a"]
     assert forced.env.feature_columns == ["feature_sel"]
+
+
+def test_evaluate_keeps_earlier_splits_of_the_same_checkpoint(tmp_path):
+    """Issue #941."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"test": {"sharpe": 1.0}}))
+    (tmp_path / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": "/c.pt", "trained_steps": 10})
+    )
+    new = {"val": {"sharpe": 2.0}}
+    assert set(_merge_earlier_splits(out, new, Path("/c.pt"), 10)) == {"test", "val"}
+    # A different checkpoint must not be mixed in.
+    assert set(_merge_earlier_splits(out, new, Path("/d.pt"), 10)) == {"val"}
