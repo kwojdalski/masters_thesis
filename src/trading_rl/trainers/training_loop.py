@@ -52,6 +52,23 @@ class TrainingLoop:
                 len(trainer.logs.get("loss_value", [])),
             )
 
+        # A run resumed without its replay buffer restores total_count but not
+        # the transitions; gating on total_count alone trained at once on the
+        # first few hundred. Refill init_rand_steps transitions first.
+        refill_from = 0
+        if (
+            trainer._use_replay_buffer
+            and trainer.total_count > 0
+            and len(trainer.replay_buffer) == 0
+        ):
+            refill_from = trainer.total_count
+            logger.warning(
+                "resumed without a replay buffer total_count={} refilling "
+                "init_rand_steps={} before training",
+                trainer.total_count,
+                trainer.config.init_rand_steps,
+            )
+
         _profiler = get_profiler()
         with sigint_as_keyboard_interrupt():
             try:
@@ -95,7 +112,7 @@ class TrainingLoop:
                     # init_rand_steps is the random warmup of the off-policy
                     # trainers. On-policy PPO collects with its own policy from
                     # the start, so gating it threw away those rollouts.
-                    collected_steps = trainer.total_count
+                    collected_steps = trainer.total_count - refill_from
                     warmup_steps = (
                         trainer.config.init_rand_steps
                         if trainer._use_replay_buffer
