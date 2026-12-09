@@ -57,6 +57,7 @@ features:
     domain: "mft"
     params:
       window: 1
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 
   - name: "mft_hour_sin"
     feature_type: "hour_sin"

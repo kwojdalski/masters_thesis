@@ -74,6 +74,7 @@ features:
     feature_type: "amihud_illiquidity"
     params:
       window: 1
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 
   # ---------------------------------------------------------------------------
   # Volatility features
