@@ -69,6 +69,9 @@ class PipelineSplitResult:
     interrupted: bool = False
     # Rollout length actually used for this split (split_ctx.max_steps).
     eval_steps: int | None = None
+    # First and last bar the rollout actually covered; the split frame runs far
+    # past it whenever eval_steps/eval_fraction cap the horizon.
+    eval_window: tuple[Any, Any] | None = None
 
 
 def build_evaluation_context_for_split(
@@ -220,6 +223,15 @@ def _evaluation_strategy_returns(result: Any | None) -> np.ndarray | None:
 
 def _evaluation_rollout(result: Any | None) -> Any | None:
     return getattr(result, "rollout", None)
+
+
+def _eval_window(split_ctx: EvaluationContext) -> tuple[Any, Any] | None:
+    """Timestamps of the first and last bar the rollout scored."""
+    df = split_ctx.df
+    if df is None or len(df) == 0:
+        return None
+    last = min(int(split_ctx.max_steps), len(df) - 1)
+    return df.index[0], df.index[last]
 
 
 def _random_baseline_trials(
@@ -377,7 +389,7 @@ def _save_benchmark_table_for_split(
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
-        split_df=split_ctx.df,
+        split_df=split_ctx.df.iloc[: split_ctx.max_steps + 1],
         bench_out=bench_out,
         strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
@@ -598,6 +610,7 @@ def evaluate_split(
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
             eval_steps=split_ctx.max_steps,
+            eval_window=_eval_window(split_ctx),
         )
     finally:
         try:
@@ -704,6 +717,7 @@ def evaluate_per_symbol(
                     "last_positions": result.last_positions,
                     "evaluation_report": result.evaluation_report,
                     "eval_steps": result.eval_steps,
+                    "eval_window": result.eval_window,
                 }
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
@@ -761,6 +775,7 @@ def evaluate_all_splits(
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
             "eval_steps": result.eval_steps,
+            "eval_window": result.eval_window,
         }
         if result.interrupted:
             raise EvaluationInterrupted(split_results)
@@ -926,7 +941,8 @@ def build_final_metrics(
         SplitName.TEST: test_df,
     }
     split_symbols = {
-        SplitName.TRAIN: unique_symbols,
+        # Streaming (memmap) runs evaluate one day of the eval symbol on train.
+        SplitName.TRAIN: val_test_symbols if memmap_dir_cfg else unique_symbols,
         SplitName.VAL: val_test_symbols,
         SplitName.TEST: val_test_symbols,
     }
@@ -934,7 +950,11 @@ def build_final_metrics(
     for split, result in split_results.items():
         df = split_frames.get(split)
         entry = dict(result)
-        if df is not None and not df.empty:
+        window = entry.pop("eval_window", None)
+        if window is not None:
+            entry["date_start"] = _fmt_ts(window[0])
+            entry["date_end"] = _fmt_ts(window[1])
+        elif df is not None and not df.empty:
             entry["date_start"] = _fmt_ts(df.index[0])
             entry["date_end"] = _fmt_ts(df.index[-1])
         if split in split_symbols:
@@ -947,6 +967,11 @@ def build_final_metrics(
         enriched_split_results[split] = entry
 
     _end_frame = split_frames.get(primary_split) if primary_split else None
+    _primary_window = (
+        split_results.get(primary_split, {}).get("eval_window")
+        if primary_split
+        else None
+    )
 
     return {
         "final_reward": final_reward,
@@ -979,7 +1004,9 @@ def build_final_metrics(
         # into test_df unconditionally materialised it even when it was never
         # scored (#519); train_df is already resident, so it is a free fallback.
         "data_end_date": (
-            str(_end_frame.index[-1])
+            str(_primary_window[1])
+            if _primary_window is not None
+            else str(_end_frame.index[-1])
             if _end_frame is not None and not _end_frame.empty
             else (str(train_df.index[-1]) if not train_df.empty else "unknown")
         ),
