@@ -119,7 +119,7 @@ def test_save_symbol_memmap_stores_datetime_index_as_nanoseconds(tmp_path) -> No
 
     index_ns = np.load(paths.index_path)
 
-    np.testing.assert_array_equal(index_ns, df.index.astype(np.int64).to_numpy())
+    np.testing.assert_array_equal(index_ns, df.index.as_unit("ns").asi8)
 
 
 def test_save_symbol_memmap_falls_back_to_range_index_for_non_datetime_index(
