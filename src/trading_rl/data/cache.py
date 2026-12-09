@@ -314,7 +314,9 @@ def _prepared_cache_compatible(
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
-        single_series = len(getattr(config.data, "data_paths", None) or []) <= 1
+        # Pooled symbols still cut val/test right after their own train rows, so
+        # only per-day mode (separate val files) is exempt from the check.
+        single_series = not getattr(config.data, "val_data_paths", None)
         for split, expected in expected_rows.items():
             cached = metadata_rows.get(split)
             # Splits are contiguous slices of one series, cut by position. A
