@@ -24,7 +24,7 @@ from trading_rl.envs.latency import resolve_total_latency_ticks
 from trading_rl.models import RECURRENT_STATE_KEY, recurrent_state_shape
 
 
-def _neutral_position(positions: list[int]) -> int:
+def _neutral_position(positions: list[float]) -> float:
     """Return the flat/neutral (HOLD == 0) entry of a positions list.
 
     ``positions`` defaults to ``[SHORT(-1), HOLD(0), LONG(1)]``, so indexing
@@ -34,7 +34,9 @@ def _neutral_position(positions: list[int]) -> int:
     member of `positions` — falling back to a bare 0 would violate that for
     a HOLD-less config like `[SHORT, LONG]`.
     """
-    return next((int(p) for p in positions if int(p) == 0), int(positions[0]))
+    # No int() cast: truncating -0.5 to 0 returned a value that is not a member
+    # of positions, which gym_trading_env rejects (#1065).
+    return next((p for p in positions if p == 0), positions[0])
 
 
 @dataclass(frozen=True)

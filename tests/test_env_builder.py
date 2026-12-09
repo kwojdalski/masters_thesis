@@ -572,3 +572,10 @@ def test_backends_without_latency_support_reject_latency_and_throttling():
             _reject_unsupported_execution_params(
                 _params(trading_env=ignored), "gym_trading"
             )
+
+
+def test_neutral_position_keeps_fractional_entries_1065():
+    from trading_rl.envs.builder import _neutral_position
+
+    assert _neutral_position([-0.5, 0.5, 1]) == -0.5
+    assert _neutral_position([-0.5, 0, 0.5]) == 0

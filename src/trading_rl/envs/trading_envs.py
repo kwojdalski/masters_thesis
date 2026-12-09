@@ -13,6 +13,7 @@ from logger import get_logger
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
+from trading_rl.envs.builder import _neutral_position
 from trading_rl.rewards import reward_function
 
 logger = get_logger(__name__)
@@ -176,18 +177,8 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             name=config.env.name,
             df=df,  # Already split in prepare_data()
             positions=config.env.positions,
-            # Flat/neutral start (TradePosition.HOLD == 0) — gym_trading_env's
-            # 'random' default draws from global np.random (unseeded by
-            # reset(seed=...)), giving un-chosen opening exposure and breaking
-            # seed reproducibility. positions[0] is SHORT, not neutral (#437).
-            # Falls back to positions[0] (rather than a bare 0) when there's
-            # no HOLD entry, since gym_trading_env requires initial_position
-            # to be a member of positions — a HOLD-less config like
-            # [SHORT, LONG] would otherwise fail that assertion.
-            initial_position=next(
-                (int(p) for p in config.env.positions if int(p) == 0),
-                int(config.env.positions[0]),
-            ),
+            # Flat start: 'random' draws from unseeded global np.random (#437).
+            initial_position=_neutral_position(config.env.positions),
             trading_fees=config.env.trading_fees,
             borrow_interest_rate=config.env.borrow_interest_rate,
             reward_function=reward_function,
