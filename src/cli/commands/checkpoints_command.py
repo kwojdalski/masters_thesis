@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,12 @@ def _parse_checkpoint_step(filename: str) -> int | None:
         return int(suffix)
     except ValueError:
         return None
+
+
+def _buffer_dir(path: Path) -> Path:
+    # Mirrors CheckpointManager.buffer_dir; importing it would load torch, which
+    # this command deliberately avoids.
+    return path.with_name(f"{path.stem}_buffer")
 
 
 class CheckpointsCommand(BaseCommand):
@@ -91,12 +98,21 @@ class CheckpointsCommand(BaseCommand):
                 self.console.print("[yellow]Dry run: checkpoints to delete[/yellow]")
                 for path in targets:
                     self.console.print(f"  {path}")
+                    if _buffer_dir(path).is_dir():
+                        self.console.print(f"  {_buffer_dir(path)}")
                 raise typer.Exit(0)
-            if not self._confirm_delete([str(p) for p in targets], params.force):
+            to_confirm = []
+            for p in targets:
+                to_confirm.append(str(p))
+                if _buffer_dir(p).is_dir():
+                    to_confirm.append(str(_buffer_dir(p)))
+            if not self._confirm_delete(to_confirm, params.force):
                 self.console.print("[yellow]Deletion cancelled.[/yellow]")
                 raise typer.Exit(0)
             for path in targets:
                 path.unlink(missing_ok=True)
+                # The replay buffer is the largest part of an off-policy run.
+                shutil.rmtree(_buffer_dir(path), ignore_errors=True)
             self.console.print(f"[green]Deleted {len(targets)} checkpoints.[/green]")
             raise typer.Exit(0)
 
