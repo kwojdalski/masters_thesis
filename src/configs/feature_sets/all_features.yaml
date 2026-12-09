@@ -159,6 +159,7 @@ features:
     name: "talib_rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14
 
   - <<: *norm_true
