@@ -44,7 +44,7 @@ class FeaturePipelineRestoreResult:
     source: str | None = None
 
 
-def restore_pipeline_state(pipeline: Any, state: dict[str, dict[str, float]]) -> None:
+def restore_pipeline_state(pipeline: Any, state: dict[str, dict[str, float]]) -> int:
     """Restore training-time scaler statistics into a FeaturePipeline.
 
     Delegates to ``pipeline.load_state()`` so that the fitted-state flag is
@@ -54,6 +54,9 @@ def restore_pipeline_state(pipeline: Any, state: dict[str, dict[str, float]]) ->
         pipeline: A FeaturePipeline instance (fitted or not).
         state: Mapping from feature output names to scaler state dicts, as
             saved by dump_pipeline_state / save_checkpoint.
+
+    Returns:
+        Number of features whose scaler state was restored.
     """
     restored = pipeline.load_state(state)
     logger.debug(
@@ -61,6 +64,7 @@ def restore_pipeline_state(pipeline: Any, state: dict[str, dict[str, float]]) ->
         restored,
         len(pipeline.features),
     )
+    return restored
 
 
 def load_feature_pipeline_state_from_checkpoint(
@@ -137,11 +141,13 @@ def build_feature_pipeline_with_state(
 
     if state:
         state = state.get(_SYMBOL_STATES, {}).get(symbol) or state
-        restore_pipeline_state(pipeline, state)
+        count = restore_pipeline_state(pipeline, state)
+        # A state keyed by other feature names restores nothing; reporting it as
+        # restored would let callers normalise with fresh statistics.
         return FeaturePipelineRestoreResult(
             pipeline=pipeline,
-            restored=True,
-            state_size=len(set(state) - {_SYMBOL_STATES}),
+            restored=count > 0,
+            state_size=count,
             source=state_source,
         )
 

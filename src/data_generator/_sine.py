@@ -38,7 +38,9 @@ def generate_sine_wave_pattern(
 
     rng = np.random.default_rng(seed)
     total_samples = n_periods * samples_per_period
-    t = np.linspace(0, 2 * np.pi * n_periods, total_samples)
+    # endpoint=False: otherwise the last sample lands on the end of the final
+    # period and every period spans (N-1)/n_periods samples, not samples_per_period.
+    t = np.linspace(0, 2 * np.pi * n_periods, total_samples, endpoint=False)
     dates = pd.date_range(start=start_date, periods=total_samples, freq=freq)
 
     trend = trend_slope * np.arange(total_samples)
@@ -145,7 +147,7 @@ def generate_hft_sine_wave_lob(
     lob_levels = 10
     half_spread = spread / 2.0
 
-    t = np.linspace(0, 2 * np.pi * n_periods, n_events)
+    t = np.linspace(0, 2 * np.pi * n_periods, n_events, endpoint=False)
     mid_prices = base_price + amplitude * np.sin(t)
 
     # Uniform spacing with small jitter keeps all time-of-day features non-constant

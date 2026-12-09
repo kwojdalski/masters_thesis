@@ -46,6 +46,41 @@ def _formula_signature(feature_config: Any) -> dict[str, int]:
     return {} if version == 1 or legacy else {"formula_version": version}
 
 
+def pipeline_formula_signature(feature_configs: Any) -> dict[str, dict[str, int]]:
+    """Formula versions of a pipeline's features; empty while none was corrected.
+
+    Shared by every cache key so that a FORMULA_VERSION bump invalidates all of
+    them, not only the single-file feature cache.
+    """
+    signature = {}
+    for fc in feature_configs:
+        entry = _formula_signature(fc)
+        if entry:
+            signature[fc.get_output_name()] = entry
+    return signature
+
+
+class _QuietLogger:
+    def info(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+
+def _config_formula_signature(config: Any) -> dict[str, Any]:
+    """Formula versions of the features this config resolves to.
+
+    The YAML hash alone misses code-side changes (a FORMULA_VERSION bump) and the
+    default pipeline, which has no YAML at all.
+    """
+    from trading_rl.data.preparation import resolve_feature_pipeline
+    from trading_rl.features import create_default_pipeline
+
+    pipeline = (
+        resolve_feature_pipeline(config, _QuietLogger()) or create_default_pipeline()
+    )
+    signature = pipeline_formula_signature(pipeline.feature_configs)
+    return {"feature_formulas": signature} if signature else {}
+
+
 def _sig_without_sizes(sig: dict) -> dict:
     return {k: v for k, v in sig.items() if k not in _SPLIT_SIZE_KEYS}
 
@@ -112,6 +147,7 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
         "feature_config_hash": _file_hash(feature_config),
         "feature_groups": feature_groups,
         "feature_groups_hash": _file_hash(feature_groups),
+        **_config_formula_signature(config),
         "env_mode": getattr(config.env, "mode", None),
         "env_backend": getattr(config.env, "backend", None),
         "price_column": getattr(config.env, "price_column", None),
@@ -270,11 +306,18 @@ def _prepared_cache_compatible(
             # splits: val would start at row 1000 instead of 500, with unused
             # rows between the splits. Only the test tail may be cut.
             too_short = cached is None or cached < expected if expected else False
+            # With validation_size unset, val is whatever remains before the test
+            # tail, so a different test_size moves the val/test boundary and the
+            # test split may not be truncated either.
+            test_sets_val_end = (
+                split == SplitName.TEST
+                and getattr(config.data, "validation_size", None) is None
+            )
             moved = (
                 single_series
                 and expected is not None
                 and cached is not None
-                and split != SplitName.TEST
+                and (split != SplitName.TEST or test_sets_val_end)
                 and cached != expected
             )
             if too_short or moved:

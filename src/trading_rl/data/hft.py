@@ -107,10 +107,12 @@ def _deduplicate_hft_index_single(
     positions = np.arange(len(index_ns), dtype=np.int64) * min_gap_ns
     adjusted_ns = np.maximum.accumulate(index_ns - positions) + positions
     adjusted_index = pd.to_datetime(adjusted_ns, utc=True).tz_localize(None)
+    # Counted before the adjustment: afterwards the index is unique by design,
+    # so the log would always report zero moved ticks.
+    duplicate_count = int(index.duplicated().sum())
     df.index = adjusted_index
     if not df.index.is_unique:
         raise ValueError(f"Failed to enforce unique index for {split_name} HFT split.")
-    duplicate_count = int(df.index.duplicated().sum())
     max_shift_ns = int((adjusted_ns - index_ns).max()) if len(index_ns) else 0
     new_min_gap_ns = (
         int(np.diff(adjusted_ns).min()) if len(adjusted_ns) > 1 else min_gap_ns
