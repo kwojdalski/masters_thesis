@@ -34,4 +34,65 @@ def test_per_symbol_dirs_are_not_taken_as_pooled(tmr, tmp_path):
 def test_split_preference_beats_newer_mtime(tmr, tmp_path):
     _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 3.05}, 1000)
     _write(tmp_path / "evaluation_data/val/metrics.json", {"r": 9.0}, 3000)
-    assert tmr.load_latest_evaluation_report(str(tmp_path)) == {"r": 3.05}
+    assert tmr.load_latest_evaluation_report(str(tmp_path)) == {
+        "r": 3.05,
+        "__source_split__": "test",
+    }
+
+
+def _parquet(path: Path) -> None:
+    import pandas as pd
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"split": [path.parent.name]}).to_parquet(path)
+
+
+def test_per_symbol_plot_data_prefers_test_over_val(tmr, tmp_path):
+    """X1: val_<SYM>/ sorted after test_<SYM>/ and won the files[-1] pick."""
+    plots = tmp_path / "evaluation_plots"
+    _parquet(plots / "test_AAPL" / "t1_rewards_data.parquet")
+    _parquet(plots / "val_AAPL" / "t2_rewards_data.parquet")
+    (plots / "val_AAPL" / "t2_plot_meta.json").write_text('{"split": "val"}')
+    (plots / "test_AAPL" / "t1_plot_meta.json").write_text('{"split": "test"}')
+
+    data = tmr.find_evaluation_plot_data(str(tmp_path))
+
+    assert data["rewards"]["split"].iloc[0] == "test_AAPL"
+    assert data["split"] == "test"
+
+
+def test_final_plots_are_found_under_their_split_dir(tmr, tmp_path):
+    """X9: final plots live in evaluation_plots/<split>/, not at its root."""
+    final = tmp_path / "evaluation_plots" / "test" / "t1_rewards.png"
+    temp = tmp_path / "evaluation_plots_temp" / "val" / "step_1" / "t0_rewards.png"
+    for path in (final, temp):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+
+    assert tmr.find_evaluation_plots(str(tmp_path))["rewards"] == final
+
+
+def test_mlflow_tier_honours_requested_split_and_warns(tmr, tmp_path, monkeypatch):
+    """X10: the MLflow tier ignored ``split`` and never warned on a mismatch."""
+    from types import SimpleNamespace
+
+    _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 1.0}, 1000)
+    _write(tmp_path / "evaluation_data/val/metrics.json", {"r": 2.0}, 1000)
+    run = {"artifact_uri": str(tmp_path), "evaluation_report": {"r": 1.0}}
+    monkeypatch.setattr(tmr, "thesis_results_root", lambda: tmp_path / "none")
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_mlflow",
+        lambda name: SimpleNamespace(latest_finished=run),
+    )
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        tmr, "_logger", SimpleNamespace(warning=warnings.append), raising=False
+    )
+
+    assert tmr.load_scenario_metrics("scen", split="val")["r"] == 2.0
+    assert warnings == []
+
+    (tmp_path / "evaluation_data/val/metrics.json").unlink()
+    assert tmr.load_scenario_metrics("scen", split="val")["r"] == 1.0
+    assert len(warnings) == 1 and "'test' split" in warnings[0]

@@ -427,3 +427,40 @@ def test_statistical_tests_are_carried_per_symbol_into_the_snapshot() -> None:
     assert [b["symbol"] for b in payload["baselines"]] == ["AAPL", "TSLA"]
     assert [b["t_test"]["p_value"] for b in payload["baselines"]] == [0.01, 0.40]
     assert export_eval_to_thesis._load_statistical_tests({}, "test") is None
+
+
+def test_pooled_entry_wins_like_load_split_entry(tmp_path: Path) -> None:
+    """X13: the exporter and the report scripts must pick the same entry."""
+    from trading_rl.evaluation.results_io import load_split_entry
+
+    results = {
+        "test": {"metrics": {"total_return": 0.5}},
+        "test_AAPL": {"metrics": {"total_return": 0.1}},
+        "test_MSFT": {"metrics": {"total_return": 0.3}},
+    }
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+
+    metrics, split, keys = export_eval_to_thesis._aggregate_split_metrics(results)
+
+    assert (split, keys) == ("test", ["test"])
+    assert metrics["total_return"] == 0.5
+    resolved = load_split_entry(path, "test")
+    assert resolved.kind == "pooled"
+    assert resolved.entry["metrics"]["total_return"] == 0.5
+
+
+def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> None:
+    """X14: an old top-level table must not be counted again beside per_symbol/."""
+
+    def _table(path: Path, value: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"rows": [{"name": "Agent", "sharpe": value}]}))
+
+    _table(tmp_path / "per_symbol" / "AAPL" / "test_AAPL_benchmark_table.json", 1.0)
+    _table(tmp_path / "test_AAPL_benchmark_table.json", 5.0)
+
+    table, split = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert split == "test"
+    assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]

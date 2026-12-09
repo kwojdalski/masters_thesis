@@ -97,3 +97,28 @@ class TestLogEvaluationReportLogsMetrics:
 
         assert "sharpe" not in logged_metrics
         assert logged_metrics["sortino"] == 2.0
+
+
+def test_log_statistical_tests_skips_non_dict_baseline(monkeypatch):
+    """X25: .get was called on a baseline entry before its type was checked."""
+    from trading_rl.callbacks import artifacts_evaluation
+
+    mlflow = artifacts_evaluation.mlflow
+    metrics: dict[str, float] = {}
+    monkeypatch.setattr(mlflow, "active_run", lambda: True)
+    monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "log_artifact", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "log_metric", lambda k, v, **_: metrics.update({k: v}))
+
+    artifacts_evaluation.log_statistical_tests(
+        {
+            "enabled": True,
+            "baselines": [
+                "malformed",
+                {"baseline": "bh", "t_test": {"p_value": 0.01, "significant": True}},
+            ],
+        },
+        log_to_research_artifacts=True,
+    )
+
+    assert metrics["stat_bh_t_test_p_value"] == 0.01

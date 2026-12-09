@@ -755,8 +755,10 @@ def lob_events_table(df: pd.DataFrame) -> None:
 
     Calls display() and table_note() internally — no return value.
     """
+    # Window starts run through len(df) - 12 inclusive: the exclusive bound
+    # never scored the final window and skipped the loop on exactly 12 rows.
     best_start, best_score = 0, 0
-    for i in range(0, len(df) - 12, 5):
+    for i in range(0, len(df) - 11, 5):
         w = df.iloc[i : i + 12]
         score = (w["ask_px_00"].diff().abs() > 0).sum() + (
             w["bid_px_00"].diff().abs() > 0
@@ -793,7 +795,9 @@ def lob_events_table(df: pd.DataFrame) -> None:
             "QWM Deviation": win["feature_hft_microprice_divergence"].round(3).values,
             "OFI": win["feature_hft_ofi"].round(3).values,
         },
-        index=[f"E{i}" for i in range(1, 13)],
+        # Sized from the window: a sample shorter than 12 rows gives a shorter
+        # window, and a fixed 12-label index raised a length mismatch.
+        index=[f"E{i}" for i in range(1, len(win) + 1)],
     )
 
     header_cells = ""

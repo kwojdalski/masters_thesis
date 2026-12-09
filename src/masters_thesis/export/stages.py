@@ -10,7 +10,8 @@ Order groups:
 * **10 -- run artifacts.** Needs train/evaluate output (results.json under
   EXPERIMENT_OUTPUT_DIR). Writes the
   ``latest_finished/`` snapshot every results table reads.
-* **20 -- dataset artifacts.** Needs the prepared parquet data. Writes
+* **20 -- dataset artifacts.** Each stage needs the data tree it reads
+  (memmap shards or raw MBP files). Writes
   ``peek/*``: split sizes, the raw file inventory, feature statistics and
   correlations, the tick break-even table.
 * **30 -- figures.** Needs the MLflow store, because the rollout parquets
@@ -111,7 +112,7 @@ ThesisExportRegistry.register(
         name="feature-stats",
         description="Per-feature distribution statistics",
         command=_script("export_streaming_feature_stats_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.MEMMAP_DATA}),
         order=20,
     )
 )
@@ -121,7 +122,7 @@ ThesisExportRegistry.register(
         name="feature-correlations",
         description="Feature-return correlations",
         command=_script("export_streaming_feature_correlations_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.MEMMAP_DATA}),
         order=20,
     )
 )
@@ -131,7 +132,7 @@ ThesisExportRegistry.register(
         name="tick-breakeven",
         description="Tick-size break-even fee per instrument",
         command=_script("export_tick_breakeven_to_thesis.py"),
-        requires=frozenset({Requirement.PREPARED_DATA}),
+        requires=frozenset({Requirement.RAW_DATA}),
         order=20,
     )
 )

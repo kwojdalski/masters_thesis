@@ -283,6 +283,10 @@ def log_statistical_tests(
     )
 
     for baseline_result in test_results.get("baselines", []):
+        # Checked before any .get: a malformed entry raised AttributeError and
+        # aborted logging for every baseline after it.
+        if not isinstance(baseline_result, dict):
+            continue
         baseline_name = baseline_result.get("baseline", "unknown")
         if "error" in baseline_result:
             logger.warning(
@@ -346,9 +350,9 @@ def log_statistical_tests(
     if log_to_research_artifacts:
         significant_findings: list[dict[str, Any]] = []
         for baseline_result in test_results.get("baselines", []):
-            baseline_name = baseline_result.get("baseline", "unknown")
             if not isinstance(baseline_result, dict):
                 continue
+            baseline_name = baseline_result.get("baseline", "unknown")
             for test_name, test_data in baseline_result.items():
                 if not isinstance(test_data, dict) or "p_value" not in test_data:
                     continue

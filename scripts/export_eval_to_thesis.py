@@ -132,8 +132,11 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
     source_split: str | None = None
     for prefix in _SPLIT_PREFERENCE:
         pooled, per_symbol = _split_entries(results, prefix)
-        # Prefer the disaggregated per-symbol entries when both are present.
-        entries = per_symbol or pooled
+        # A pooled entry wins when both are present, matching
+        # trading_rl.evaluation.results_io.load_split_entry: the report scripts
+        # resolve splits through that function, so any other precedence put
+        # different numbers in the thesis snapshot than in the reports.
+        entries = pooled or per_symbol
         if entries:
             source_split = prefix
             break
@@ -257,12 +260,13 @@ def _load_benchmark_table(
     # earlier run must not shadow a fresh per-symbol re-evaluation. Files land
     # either at the eval-dir top level or under per_symbol/<SYMBOL>/.
     for split_prefix in _SPLIT_PREFERENCE:
+        # The two locations are alternatives, never a union: per_symbol/ is
+        # what the current evaluate writes, so a top-level file beside it is
+        # left from an older run and would be averaged in a second time for
+        # the same symbol.
         per_symbol_files = sorted(
-            [
-                *eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"),
-                *eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json"),
-            ]
-        )
+            eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
+        ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
         if not per_symbol_files:
             continue
 

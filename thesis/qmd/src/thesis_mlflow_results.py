@@ -147,19 +147,23 @@ def _latest_file(paths: list[Path]) -> Path | None:
     return max(paths, key=lambda p: p.stat().st_mtime)
 
 
-def _load_latest_json_artifact(
+def _load_latest_json_artifact_with_split(
     artifact_uri: str | None,
     artifact_subdir: str,
     *,
     preferred_splits: tuple[str, ...] = ("test", "val", "train"),
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Load the newest JSON artifact and the split directory it came from.
+
+    The split is None when the file came from the unsplit root.
+    """
     artifact_dir = _artifact_dir_from_uri(artifact_uri)
     if artifact_dir is None:
-        return None
+        return None, None
 
     root = artifact_dir / artifact_subdir
     if not root.exists():
-        return None
+        return None, None
 
     # Take the first split (in preference order) that has any file. Pooling
     # every split into one mtime race let a validation file, or a single
@@ -167,27 +171,57 @@ def _load_latest_json_artifact(
     # Per-symbol directories are deliberately not searched: they are one
     # instrument, never the scenario's pooled figure.
     candidate_paths: list[Path] = []
+    source_split: str | None = None
     for split in preferred_splits:
         split_dir = root / split
         if split_dir.exists():
             candidate_paths = list(split_dir.glob("*.json"))
             if candidate_paths:
+                source_split = split
                 break
     if not candidate_paths:
         candidate_paths = list(root.glob("*.json"))
 
     path = _latest_file(sorted(candidate_paths))
     if path is None:
-        return None
-    return json.loads(path.read_text())
+        return None, None
+    return json.loads(path.read_text()), source_split
 
 
-def load_latest_evaluation_report(artifact_uri: str | None) -> dict[str, Any] | None:
-    result = _load_latest_json_artifact(artifact_uri, "evaluation_data")
-    if result is None:
-        # Fall back to old path for runs logged before the rename.
-        result = _load_latest_json_artifact(artifact_uri, "evaluation_metrics")
-    return result
+def _load_latest_json_artifact(
+    artifact_uri: str | None,
+    artifact_subdir: str,
+    *,
+    preferred_splits: tuple[str, ...] = ("test", "val", "train"),
+) -> dict[str, Any] | None:
+    data, _ = _load_latest_json_artifact_with_split(
+        artifact_uri, artifact_subdir, preferred_splits=preferred_splits
+    )
+    return data
+
+
+def load_latest_evaluation_report(
+    artifact_uri: str | None,
+    *,
+    preferred_splits: tuple[str, ...] = ("test", "val", "train"),
+) -> dict[str, Any] | None:
+    """Load the newest evaluation report, preferring splits in the given order.
+
+    The split the report came from is stamped as ``__source_split__``, the key
+    export_eval_to_thesis.py writes into snapshots, so the MLflow tier of
+    ``load_scenario_metrics`` can warn on a split mismatch as the snapshot
+    tier does.
+    """
+    # evaluation_metrics is the path used by runs logged before the rename.
+    for subdir in ("evaluation_data", "evaluation_metrics"):
+        result, source_split = _load_latest_json_artifact_with_split(
+            artifact_uri, subdir, preferred_splits=preferred_splits
+        )
+        if result is not None:
+            if isinstance(result, dict) and source_split is not None:
+                result.setdefault("__source_split__", source_split)
+            return result
+    return None
 
 
 def load_latest_statistical_tests(artifact_uri: str | None) -> dict[str, Any] | None:
@@ -239,16 +273,32 @@ def find_evaluation_plot_data(
 
     result: dict[str, Any] = {}
 
-    def _find_parquets(name: str) -> list[Path]:
-        # Prefer split subdirs (test > val > train) then root then any subdir.
+    def _split_ordered(pattern: str) -> list[Path]:
+        # Pooled split subdirs (test > val > train), then the root, then the
+        # per-symbol <split>_<SYMBOL>/ dirs evaluate --per-symbol writes, still
+        # in split order. Those used to be reached only by the recursive glob,
+        # whose path sort put val_<SYM>/ after test_<SYM>/, so files[-1] showed
+        # a validation rollout as the out-of-sample figure.
         for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob(f"*_{name}_data.parquet"))
+            hits = sorted((plot_dir / split).glob(pattern))
             if hits:
                 return hits
-        hits = sorted(plot_dir.glob(f"*_{name}_data.parquet"))
+        hits = sorted(plot_dir.glob(pattern))
         if hits:
             return hits
-        return sorted(plot_dir.glob(f"**/*_{name}_data.parquet"))
+        for split in ("test", "val", "train"):
+            hits = sorted(
+                p
+                for d in sorted(plot_dir.glob(f"{split}_*"))
+                if d.is_dir()
+                for p in d.glob(pattern)
+            )
+            if hits:
+                return hits
+        return sorted(plot_dir.glob(f"**/{pattern}"))
+
+    def _find_parquets(name: str) -> list[Path]:
+        return _split_ordered(f"*_{name}_data.parquet")
 
     for frame_name in ("rewards", "actions", "actions_ma", "equity"):
         files = _find_parquets(frame_name)
@@ -261,15 +311,7 @@ def find_evaluation_plot_data(
             except Exception as exc:
                 _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
 
-    def _find_meta_json() -> list[Path]:
-        for split in ("test", "val", "train"):
-            hits = sorted((plot_dir / split).glob("*_plot_meta.json"))
-            if hits:
-                return hits
-        hits = sorted(plot_dir.glob("*_plot_meta.json"))
-        return hits or sorted(plot_dir.glob("**/*_plot_meta.json"))
-
-    meta_files = _find_meta_json()
+    meta_files = _split_ordered("*_plot_meta.json")
     if meta_files:
         try:
             with open(meta_files[-1], encoding="utf-8") as f:
@@ -444,10 +486,19 @@ def find_evaluation_plots(
     if artifact_dir is not None:
         final_dir = artifact_dir / "evaluation_plots"
         if final_dir.exists():
+            # log_evaluation_plots writes to evaluation_plots/<split>/, never
+            # to the root, so globbing only the root fell through to the
+            # training-time evaluation_plots_temp/ snapshots below. Per-symbol
+            # <split>_<SYMBOL>/ dirs are left out: one instrument is not the
+            # scenario's figure (see _load_latest_json_artifact).
+            search_dirs = [final_dir / s for s in ("test", "val", "train")]
+            search_dirs.append(final_dir)
             for key, pattern in plot_keys.items():
-                p = _latest_file(list(final_dir.glob(pattern)))
-                if p is not None:
-                    found[key] = p
+                for d in search_dirs:
+                    p = _latest_file(list(d.glob(pattern)))
+                    if p is not None:
+                        found[key] = p
+                        break
 
         if len(found) < len(plot_keys):
             temp_dir = artifact_dir / "evaluation_plots_temp"
@@ -1179,8 +1230,15 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     try:
         live = _load_experiment_snapshot_from_mlflow(scenario_name)
         if live.latest_finished is not None:
-            report = live.latest_finished.get("evaluation_report")
+            # The snapshot's evaluation_report is always resolved test-first,
+            # which ignored ``split``; re-resolve with the requested one first.
+            others = tuple(s for s in ("test", "val", "train") if s != split)
+            report = load_latest_evaluation_report(
+                live.latest_finished.get("artifact_uri"),
+                preferred_splits=(split, *others),
+            ) or live.latest_finished.get("evaluation_report")
             if isinstance(report, dict) and report:
+                _warn_on_split_mismatch(scenario_name, report, split, "MLflow")
                 return report
     except Exception as exc:
         _log_fallback(

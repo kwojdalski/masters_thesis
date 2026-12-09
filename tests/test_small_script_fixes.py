@@ -25,3 +25,68 @@ def test_compare_equity_curves_reads_per_symbol_csv(tmp_path: Path):
     nested.parent.mkdir(parents=True)
     nested.write_text("Run,Portfolio_Value\n")
     assert compare_equity_curves._csv_path(tmp_path, "val", "META") == nested
+
+
+def test_downsample_keeps_the_last_whole_book_row(tmp_path: Path):
+    """X21: a level emptied late in a bin kept an earlier event's price."""
+    import numpy as np
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    idx = pd.to_datetime(
+        ["2026-03-02 14:30:00.1", "2026-03-02 14:30:00.9", "2026-03-02 14:30:01.5"]
+    )
+    df = pd.DataFrame(
+        {
+            "bid_px_00": [100.0, 100.1, 100.2],
+            "ask_px_00": [100.2, 100.3, 100.4],
+            "bid_px_01": [99.9, np.nan, 100.1],
+        },
+        index=idx,
+    )
+    src, dst = tmp_path / "in.parquet", tmp_path / "out.parquet"
+    df.to_parquet(src)
+
+    downsample_to_1s._resample_file(src, dst, "1s")
+    out = pd.read_parquet(dst)
+
+    assert out["bid_px_00"].tolist() == [100.1, 100.2]
+    assert np.isnan(out["bid_px_01"].iloc[0])
+
+
+def test_split_parquet_picks_widest_range_over_single_day(tmp_path: Path, monkeypatch):
+    """X22: a single-day file's "raw" part was read as its end date."""
+    from scripts import split_parquet_by_day
+
+    names = [
+        "AAPL_2026-02-25_2026-03-03_raw_mbp-10_us_hours.parquet",
+        "AAPL_2026-02-25_raw_mbp-10_us_hours.parquet",
+    ]
+    for name in names:
+        (tmp_path / name).touch()
+    monkeypatch.setattr(split_parquet_by_day, "SOURCE_DIR", tmp_path)
+
+    assert split_parquet_by_day.find_source("AAPL") == tmp_path / names[0]
+
+
+def test_compare_equity_curves_keeps_final_step_and_skips_empty(tmp_path: Path):
+    """X20: the stride dropped the final step; an empty CSV raised IndexError."""
+    import pandas as pd
+
+    name = "test_AAPL_portfolio_value_plot.csv"
+    full, empty = tmp_path / "full", tmp_path / "empty"
+    full.mkdir()
+    empty.mkdir()
+    pd.DataFrame(
+        {"Steps": range(5), "Run": "Deterministic", "Portfolio_Value": range(5)}
+    ).to_csv(full / name, index=False)
+    pd.DataFrame(columns=["Steps", "Run", "Portfolio_Value"]).to_csv(
+        empty / name, index=False
+    )
+
+    merged = compare_equity_curves.build_merged_df(
+        [(str(empty), "empty"), (str(full), "agent")], "AAPL", "test", stride=3
+    )
+
+    assert sorted(merged["Steps"]) == [0, 3, 4]

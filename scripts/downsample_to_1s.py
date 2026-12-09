@@ -51,6 +51,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from cli.legacy import rename_options
@@ -173,7 +174,20 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
 
     # --- all LOB snapshot + metadata columns: take last value in period
     last_cols_present = [c for c in _LOB_SNAPSHOT_COLS + _LAST_COLS if c in df.columns]
-    resampled_last = df[last_cols_present].resample(freq).last()
+    # The last *row* of each bin, not resample().last(): that takes the last
+    # non-NaN value of each column independently, so when a level emptied
+    # (NaN) late in a second the bar kept an earlier price/size for it and the
+    # snapshot was stitched together from different events. Resampling row
+    # positions with max() uses exactly the bins of the other columns.
+    row_pos = pd.Series(np.arange(len(df)), index=df.index)
+    last_pos = row_pos.resample(freq).max()
+    present = last_pos.notna()
+    resampled_last = (
+        df[last_cols_present]
+        .iloc[last_pos[present].astype(int).to_numpy()]
+        .set_axis(last_pos.index[present])
+        .reindex(last_pos.index)
+    )
 
     # --- assemble
     out = resampled_last.copy()

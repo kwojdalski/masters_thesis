@@ -51,6 +51,12 @@ class Requirement(Enum):
     # recomputing from the prepared parquet, so having the data is not enough
     # -- the peek command must actually have been run.
     PEEK_SCRATCH = "peek-scratch"
+    # data/memmap/ holds the streaming shards the feature-stats and correlation
+    # stages read; data/raw/stocks/daily/ holds the MBP files the tick
+    # break-even stage reads. Gating those stages on data/prepared/ ran them,
+    # and crashed them, on machines with the prepared parquet but not these.
+    MEMMAP_DATA = "memmap-data"
+    RAW_DATA = "raw-data"
     SNAPSHOT = "snapshot"
     # EXPERIMENT_OUTPUT_DIR holding at least one <scenario>/results.json from
     # train/evaluate. The eval stage reads only these, never the MLflow store.
@@ -65,6 +71,10 @@ class Requirement(Enum):
             return (repo_root / "data" / "prepared").is_dir()
         if self is Requirement.PEEK_SCRATCH:
             return (repo_root / "reports" / "peek").is_dir()
+        if self is Requirement.MEMMAP_DATA:
+            return (repo_root / "data" / "memmap").is_dir()
+        if self is Requirement.RAW_DATA:
+            return (repo_root / "data" / "raw" / "stocks" / "daily").is_dir()
         if self is Requirement.EXPERIMENT_OUTPUT:
             from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
@@ -78,12 +88,12 @@ class StageResult:
     """Outcome of one stage: ran and succeeded, ran and failed, or skipped."""
 
     stage: str
-    status: str  # "ok" | "failed" | "skipped"
+    status: str  # "ok" | "failed" | "skipped" | "would-run" (dry run only)
     detail: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.status in ("ok", "skipped")
+        return self.status in ("ok", "skipped", "would-run")
 
 
 @dataclass(frozen=True)
@@ -119,7 +129,10 @@ class Stage:
             names = ", ".join(r.value for r in missing)
             return StageResult(self.name, "skipped", f"missing {names}")
         if dry_run:
-            return StageResult(self.name, "skipped", "dry run")
+            # Not "skipped": every requirement is met, so the stage would run.
+            # Reporting it as skipped made `--dry-run --strict` exit 1 even
+            # when the whole pipeline was runnable.
+            return StageResult(self.name, "would-run", "dry run")
         proc = subprocess.run(  # noqa: S603 — command is a literal built in stages.py, not external input
             self.command, cwd=repo_root, capture_output=True, text=True
         )

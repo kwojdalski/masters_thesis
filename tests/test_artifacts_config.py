@@ -46,3 +46,26 @@ def test_artifacts_are_staged_in_a_private_directory():
     assert path.is_dir()
     assert path != Path(tempfile.gettempdir())
     assert private_tmp_dir() == str(path)
+
+
+def test_source_scenario_yaml_is_logged(monkeypatch):
+    """X12: the train.yaml stem kept the source scenario from ever matching."""
+    from trading_rl.callbacks import artifacts_config
+
+    logged: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        artifacts_config.mlflow,
+        "log_artifact",
+        lambda path, artifact_path=None: logged.append((str(path), artifact_path)),
+    )
+    config = ExperimentConfig.from_yaml(
+        "src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/train.yaml"
+    )
+    config.logging.log_dir = None
+
+    artifacts_config.log_config_artifact(config)
+
+    sources = [path for path, dest in logged if dest == "config/source"]
+    assert sources == [
+        "src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/train.yaml"
+    ]
