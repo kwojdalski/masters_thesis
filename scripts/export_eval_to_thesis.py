@@ -489,11 +489,21 @@ def _hyperparams_from_config(raw: dict) -> dict:
     # TD3-specific knobs live in a nested `training.td3` block in the scenario
     # schema; older/other configs put them flat under `training`. Prefer the
     # nested value and fall back to the flat one so neither layout returns None.
-    algo_block = training.get(str(training.get("algorithm", "")).lower()) or {}
+    algorithm = str(training.get("algorithm", "")).lower()
+    algo_block = training.get(algorithm) or {}
+    # DDPG has no block of its own: its trainer reads the exploration noise
+    # from training.td3 (#1098). The TD3-only knobs stay null for DDPG.
+    td3_block = training.get("td3") or {}
 
     def _algo_param(key: str) -> object:
         nested = algo_block.get(key)
         return nested if nested is not None else training.get(key)
+
+    def _exploration_noise_std() -> object:
+        value = _algo_param("exploration_noise_std")
+        if value is None and algorithm == "ddpg":
+            value = td3_block.get("exploration_noise_std")
+        return value
 
     return {
         "algorithm": training.get("algorithm"),
@@ -509,7 +519,7 @@ def _hyperparams_from_config(raw: dict) -> dict:
         "policy_delay": _algo_param("policy_delay"),
         "policy_noise": _algo_param("policy_noise"),
         "noise_clip": _algo_param("noise_clip"),
-        "exploration_noise_std": _algo_param("exploration_noise_std"),
+        "exploration_noise_std": _exploration_noise_std(),
         "max_steps": training.get("max_steps"),
         "init_rand_steps": training.get("init_rand_steps"),
         "frames_per_batch": training.get("frames_per_batch"),
