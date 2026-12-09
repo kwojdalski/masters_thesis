@@ -52,6 +52,19 @@ REFERENCE = "TD3"
 DEST_EXPERIMENT = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
 
 
+def _clear_previous_export(dest: Path) -> None:
+    """Remove frames and sidecars left by an earlier export into ``dest``.
+
+    The thesis reader picks the lexicographically latest timestamp prefix in
+    the directory, so an older export with a later timestamp would be drawn in
+    place of this one, and a frame missing from this export would be filled
+    from it.
+    """
+    for pattern in ("*_data.parquet", "*_plot_meta.json"):
+        for stale in dest.glob(pattern):
+            stale.unlink()
+
+
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     """Stride each Run series, always keeping its first and last row."""
     if stride <= 1 or df.empty or "Run" not in df.columns:
@@ -145,6 +158,7 @@ def main() -> int:
         / args.split
     )
     dest.mkdir(parents=True, exist_ok=True)
+    _clear_previous_export(dest)
 
     written = 0
     for frame in FRAMES:
