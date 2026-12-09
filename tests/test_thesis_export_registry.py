@@ -108,3 +108,18 @@ def test_peek_runs_before_the_stages_that_recompute_its_files() -> None:
             f"peek must run before {recomputes}, or its copy of that file "
             "overwrites the freshly computed one"
         )
+
+
+def test_eval_stage_needs_experiment_output_not_mlflow(tmp_path: Path) -> None:
+    """Issue #1028: the eval exporter reads results.json, never MLflow."""
+    from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+
+    eval_stage = next(s for s in ThesisExportRegistry.stages() if s.name == "eval")
+    assert eval_stage.requires == frozenset({Requirement.EXPERIMENT_OUTPUT})
+
+    assert not Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
+    run_dir = tmp_path / EXPERIMENT_OUTPUT_DIR / "td3_x"
+    run_dir.mkdir(parents=True)
+    assert not Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
+    (run_dir / "results.json").write_text("{}")
+    assert Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
