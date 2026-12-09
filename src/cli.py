@@ -575,6 +575,11 @@ def train(
             log_regex or _requested_logging["log_regex"],
         )
 
+    if additional_steps and not (from_checkpoint or from_last_checkpoint):
+        raise typer.BadParameter(
+            "--additional-steps needs --from-checkpoint or --from-last-checkpoint."
+        )
+
     if trials > 1:
         if from_checkpoint or from_last_checkpoint or additional_steps:
             raise typer.BadParameter(

@@ -15,6 +15,15 @@ def _cli() -> dict:
     return runpy.run_path(str(_CLI_SCRIPT))
 
 
+def test_additional_steps_without_a_checkpoint_is_rejected() -> None:
+    result = CliRunner().invoke(
+        _cli()["app"], ["train", "some/scenario", "--additional-steps", "5000"]
+    )
+
+    assert result.exit_code != 0
+    assert "--from-checkpoint" in result.output
+
+
 def test_local_logging_flags_keep_the_global_ones(monkeypatch) -> None:
     import cli.commands
     import logger
