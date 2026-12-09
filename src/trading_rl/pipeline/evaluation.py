@@ -22,7 +22,10 @@ from trading_rl.constants import (
 )
 from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
 from trading_rl.data.loading import build_feature_pipeline_with_state
-from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.preparation import (
+    _drop_incomplete_rows,
+    resolve_feature_pipeline,
+)
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.evaluation import (
     EvaluationContext,
@@ -665,7 +668,7 @@ def evaluate_per_symbol(
             df = pd.read_parquet(data_path)
             if max_rows_per_file is not None:
                 df = df.iloc[:max_rows_per_file]
-            df = df.dropna()
+            df = _drop_incomplete_rows(df, str(data_path), logger)
 
             if filter_lob_levels is not None:
                 from trading_rl.data.lob_filters import filter_unchanged_lob
