@@ -26,7 +26,13 @@ def generate_trending_pattern(
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     seed: int | None = None,
 ) -> pd.DataFrame:
-    """Generate synthetic OHLCV data with sustained trend and consolidation segments."""
+    """Generate synthetic OHLCV data with sustained trend and consolidation segments.
+
+    The last trend absorbs whatever remains of ``n_samples``, so it can exceed
+    ``max_trend_length`` when ``n_trends * max_trend_length < n_samples - 1``
+    (this includes the defaults). A warning is logged in that case; honouring
+    the cap would need more than ``n_trends`` trends and change seeded data.
+    """
     logger.info(
         "Generating trending pattern -> samples={}, base_price={}, n_trends={}",
         n_samples,
@@ -34,8 +40,17 @@ def generate_trending_pattern(
         n_trends,
     )
 
+    if n_trends * max_trend_length < n_samples - 1:
+        logger.warning(
+            "n_trends={} x max_trend_length={} cannot cover n_samples={}: the last "
+            "trend absorbs the remainder and exceeds max_trend_length",
+            n_trends,
+            max_trend_length,
+            n_samples,
+        )
+
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.to_datetime(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
     prices = np.zeros(n_samples)
     prices[0] = base_price
 
