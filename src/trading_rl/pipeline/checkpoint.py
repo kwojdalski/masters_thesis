@@ -129,7 +129,35 @@ def _resume_seed(seed: int, step: int) -> int:
     return int(np.random.SeedSequence([seed, step]).generate_state(1)[0] % 2**31)
 
 
-def _reseed_for_resume(config: ExperimentConfig, step: int, logger: Any) -> None:
+def _reseed_env_rng(env: Any, seed: int) -> bool:
+    """Replace the private symbol/offset/latency RNG of a streaming env.
+
+    StreamingTradingEnvXY draws symbol order, episode offsets and latency from
+    its own np.random.Generator, which set_seed() cannot reach. The env sits
+    under TorchRL wrappers, so walk down until the attribute appears.
+    """
+    import numpy as np
+
+    obj = env
+    for _ in range(10):
+        if obj is None:
+            break
+        if hasattr(obj, "_symbol_rng"):
+            obj._symbol_rng = np.random.default_rng(seed)
+            if hasattr(obj, "_symbol_queue"):
+                obj._symbol_queue = []
+            return True
+        obj = (
+            getattr(obj, "base_env", None)
+            or getattr(obj, "_env", None)
+            or getattr(obj, "env", None)
+        )
+    return False
+
+
+def _reseed_for_resume(
+    config: ExperimentConfig, step: int, logger: Any, env: Any = None
+) -> None:
     """Move the global RNGs off the stream the run started with.
 
     The process is seeded with config.seed before the checkpoint loads and the
@@ -142,8 +170,13 @@ def _reseed_for_resume(config: ExperimentConfig, step: int, logger: Any) -> None
 
     seed = _resume_seed(int(config.seed), int(step))
     set_seed(seed)
+    env_reseeded = env is not None and _reseed_env_rng(env, seed)
     logger.info(
-        "reseed resumed run seed={} step={} resume_seed={}", config.seed, step, seed
+        "reseed resumed run seed={} step={} resume_seed={} env_rng={}",
+        config.seed,
+        step,
+        seed,
+        env_reseeded,
     )
 
 
@@ -180,7 +213,9 @@ def setup_checkpoint_resumption(
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count
     logger.info("load checkpoint step={}", original_steps)
-    _reseed_for_resume(config, original_steps, logger)
+    _reseed_for_resume(
+        config, original_steps, logger, env=getattr(trainer, "env", None)
+    )
 
     if additional_steps:
         trainer.config.max_steps = original_steps + additional_steps
