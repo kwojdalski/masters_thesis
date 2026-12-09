@@ -20,6 +20,7 @@ from plotnine import (
     scale_color_manual,
     scale_linetype_manual,
     scale_x_datetime,
+    scale_y_continuous,
     theme,
 )
 from torch import allclose
@@ -455,7 +456,13 @@ def plot_rewards(
         + labs(
             title="Cumulative Rewards",
             x="Steps",
-            y="Cumulative Reward",
+            # The reward is a unitless score (a DSR increment or a log return),
+            # so the axis names it instead of implying a currency.
+            y=(
+                f"Cumulative reward ({reward_label}, unitless)"
+                if reward_label
+                else "Cumulative reward (unitless)"
+            ),
             caption=_build_run_caption(
                 reward_prefix,
                 reward_runs,
@@ -534,6 +541,14 @@ def plot_actions(
         + thesis_theme()
         + guides(color=guide_legend(title="Strategy"))
     )
+
+    if is_portfolio:
+        # Fixed to the action bounds: with only the smoothed series drawn the
+        # automatic range followed the data and could label only part of
+        # [-1, 1], leaving positive positions without a tick to read against.
+        action_plot = action_plot + scale_y_continuous(
+            limits=(-1, 1), breaks=[-1, -0.5, 0, 0.5, 1]
+        )
 
     if is_portfolio and df_ma is not None:
         # Colour by Run, not a fixed black. With one policy a black dashed
@@ -916,7 +931,7 @@ def plot_equity_curve(
         + labs(
             title=full_title,
             x="Steps",
-            y="Portfolio Value",
+            y="Portfolio value (USD)",
             caption=_build_run_caption(
                 caption_prefix,
                 returns_runs,
@@ -1052,7 +1067,7 @@ def create_equity_progression_plot(
         + labs(
             title="Equity Curve Progression",
             x="Steps",
-            y="Portfolio Value",
+            y="Portfolio value (USD)",
             caption=(
                 f"Each line shows the deterministic policy at a training checkpoint"
                 f" ({n_checkpoints} checkpoints).\n"
