@@ -1,11 +1,3 @@
-Every scenario in this section is trained for five hundred thousand environment
-steps, rather than the three million used for the algorithm comparison in
-Section 6.1. The three sensitivity sweeps require nine separately trained
-policies, and the reduced budget was necessary to run them within the available
-compute. The scenarios are therefore matched to one another, which is what a
-single-factor comparison requires, but they are not matched to the Section 6.1
-agent and their absolute performance should not be compared with it.
-
 ```{python}
 #| label: robustness_setup
 #| echo: false
@@ -25,6 +17,27 @@ _audit = audit_plots_enabled()
 
 ## Hypothesis 2: Transaction-Cost Sensitivity {#sec-h2-transaction-cost-sensitivity}
 <!-- [PLACEHOLDER] -->
+
+Every scenario in this section and in @sec-h3-feature-specification and
+@sec-h4-reward-design is trained for five hundred thousand environment steps,
+rather than the three million used for the algorithm comparison in
+@sec-h1-algorithm-comparison. Each sweep policy is also evaluated on the first
+ten percent of every instrument's test window, $367{,}340$ events across the six
+instruments (an average of $61{,}223$ per instrument) against $3{,}673{,}433$ for
+@sec-h1-algorithm-comparison, so cumulative returns in the sweep tables
+compound over one tenth as many decisions. That fraction was set when the
+sweeps were run and is not recorded in the shipped scenario configurations,
+which now specify the full test window. The three sweeps share a control point:
+the zero-fee, selected ten-feature, Differential Sharpe configuration is the
+0 bp row of Hypothesis 2, the Selected row of Hypothesis 3 and the DSR row of
+Hypothesis 4. These three runs use the same configuration and seed, so they
+reproduce one deterministic result and report identical figures; the nine runs
+cover seven distinct configurations. The reduced budget was necessary to run
+the sweeps within the available compute. The scenarios are therefore matched to
+one another, which is what a single-factor comparison requires, but they are not
+matched to the @sec-h1-algorithm-comparison agent in either training budget or
+evaluation window, and their absolute performance should not be compared with
+it.
 
 This section varies the proportional transaction cost while holding the
 algorithm, feature set, and reward fixed, on a baseline with the selected
@@ -224,7 +237,8 @@ else:
 
 Only one of the three runs produced a functioning policy, so the comparison
 does not isolate the effect of the feature set. The selected 10-feature
-representation trades: turnover of $0.53$, $21{,}776$ position changes, a
+representation trades: turnover of $0.53$ per step and, on average per
+instrument, $21{,}776$ position changes over the $61{,}223$ evaluated steps, a
 profit factor of $3.64$, and a cumulative return of $+13.4\%$, with exposure
 split $44.8\%$ long against $55.2\%$ short. Neither the minimal nor the full
 representation does. The minimal three-feature run records turnover of

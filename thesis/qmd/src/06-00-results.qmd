@@ -60,7 +60,8 @@ population distribution of outcomes.
 All three learning algorithms are trained for three million environment steps
 on identical data, features, reward, and evaluation protocol, so the comparison
 in this section is matched on training budget. The robustness experiments of
-Section 6.2 use a shorter budget, stated there.
+the following sections use a shorter training budget and a shorter evaluation
+window, both stated at the start of @sec-h2-transaction-cost-sensitivity.
 
 ### Performance Comparison
 

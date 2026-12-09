@@ -214,6 +214,9 @@ direct measurement with no projection. It places TD3 at $+305\%$ aggregate
 return against DDPG's $+313\%$ and PPO's $+206\%$, so the three learners are
 of the same order of magnitude, and the separation that matters is the one
 from the random policy.
+The sensitivity sweeps of @sec-h2-transaction-cost-sensitivity to
+@sec-h4-reward-design still use a ten-percent evaluation window, as stated
+there, and are not compared with Section 6.1 in absolute terms.
 
 TD3's stability corrections are also not complete. Target policy smoothing
 regularizes the critic to be locally consistent around actions seen in the
