@@ -161,15 +161,20 @@ def _load_latest_json_artifact(
     if not root.exists():
         return None
 
+    # Take the first split (in preference order) that has any file. Pooling
+    # every split into one mtime race let a validation file, or a single
+    # symbol's test_<SYM>/ output, stand in for the pooled test metrics.
+    # Per-symbol directories are deliberately not searched: they are one
+    # instrument, never the scenario's pooled figure.
     candidate_paths: list[Path] = []
     for split in preferred_splits:
         split_dir = root / split
         if split_dir.exists():
-            candidate_paths.extend(split_dir.glob("*.json"))
+            candidate_paths = list(split_dir.glob("*.json"))
+            if candidate_paths:
+                break
     if not candidate_paths:
-        candidate_paths.extend(root.glob("*.json"))
-    if not candidate_paths:
-        candidate_paths.extend(root.glob("*/*.json"))
+        candidate_paths = list(root.glob("*.json"))
 
     path = _latest_file(sorted(candidate_paths))
     if path is None:
