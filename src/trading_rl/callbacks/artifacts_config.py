@@ -41,23 +41,23 @@ def log_config_artifact(config) -> None:
     """
     import yaml
 
-    # Log source YAML as reference only — do not return early.
+    from trading_rl.config import _derive_experiment_name
+
+    # Log source YAML as reference only -- do not return early. Names are
+    # derived exactly as the config loader derives experiment_name, which drops
+    # the train/evaluate/experiment file stem: building the name from the full
+    # path gave "<group>_<scenario>_train", which never matched. A scenario dir
+    # can hold several YAMLs with the same derived name, so train.yaml, the one
+    # that defines the run, is preferred.
     config_dir = Path("src/configs/scenarios")
-    for candidate in config_dir.rglob("*.yaml"):
-        cparts = candidate.parts
-        try:
-            idx = list(cparts).index("scenarios")
-            rel_parts = cparts[idx + 1 :]
-            candidate_name = (
-                "_".join(Path(*rel_parts).with_suffix("").parts)
-                if rel_parts
-                else candidate.stem
-            )
-        except ValueError:
-            candidate_name = candidate.stem
-        if candidate_name == config.experiment_name and candidate.exists():
-            mlflow.log_artifact(str(candidate), "config/source")
-            break
+    matches = [
+        candidate
+        for candidate in sorted(config_dir.rglob("*.yaml"))
+        if _derive_experiment_name(candidate) == config.experiment_name
+    ]
+    if matches:
+        source = next((m for m in matches if m.name == "train.yaml"), matches[0])
+        mlflow.log_artifact(str(source), "config/source")
 
     # Always log the effective in-memory config (captures overrides).
     config_dict = _to_yaml_serializable(config.to_dict())
