@@ -43,7 +43,8 @@ def test_evaluate_split_uses_provided_environment_without_rebuilding() -> None:
         env_factory=forbidden_factory,
         policy=object(),
         config=StrategyEvaluatorConfig(
-            backend="tradingenv",
+            # Not tradingenv: there a missing NLV path no longer falls back to the scaled reward.
+            backend="gym_anytrading.forex",
             max_steps=2,
             enable_plots=False,
             enable_metrics=False,
