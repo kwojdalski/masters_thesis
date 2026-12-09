@@ -13,4 +13,5 @@ the same conceptual role, but are not used as standalone trading rules.
 Instead, they serve as inputs to an RL policy that learns, through
 experience, how to combine and act on them optimally. This replaces the
 hand-coded combination rule with a learned function while keeping the same
-evaluation discipline of out-of-sample performance under realistic costs.
+discipline of out-of-sample evaluation, with costs charged explicitly in the
+Hypothesis 2 sweep.
