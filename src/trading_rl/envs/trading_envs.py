@@ -14,7 +14,7 @@ from trading_rl.config import ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 from trading_rl.envs.builder import _neutral_position
-from trading_rl.rewards import reward_function
+from trading_rl.rewards import _INVALID_VALUATION_PENALTY, reward_function
 
 logger = get_logger(__name__)
 
@@ -58,6 +58,22 @@ def validate_actions(backend: Backend, positions: list[int] | None) -> None:
                 f"but positions={positions}. Please set env.positions to {allowed}."
             )
         logger.debug("validate actions backend={} positions={}", backend, positions)
+
+
+class BankruptcyPenaltyWrapper(gym.Wrapper):
+    """Give a ruined gym_trading_env step the invalid-valuation penalty.
+
+    The library marks ``done`` when portfolio value falls to zero or below and
+    then skips ``reward_function`` for that step, leaving the pre-filled reward
+    of 0. Ruin therefore paid more than any losing step (log return < 0) and
+    the penalty branch of ``reward_function`` was unreachable for it (#1063).
+    """
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        if terminated and float(info.get("portfolio_valuation", 1.0)) <= 0:
+            reward = _INVALID_VALUATION_PENALTY
+        return obs, reward, terminated, truncated, info
 
 
 class DiscreteActionWrapper(gym.ActionWrapper):
@@ -172,7 +188,7 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 f"backends (only {RewardType.LOG_RETURN!r} is). Use the tradingenv "
                 "backend for differential_sharpe support."
             )
-        return gym.make(
+        base_env = gym.make(
             "TradingEnv",
             name=config.env.name,
             df=df,  # Already split in prepare_data()
@@ -183,6 +199,7 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             borrow_interest_rate=config.env.borrow_interest_rate,
             reward_function=reward_function,
         )
+        return BankruptcyPenaltyWrapper(base_env)
 
     def _build_env(
         self, df: pd.DataFrame, config: ExperimentConfig, *, continuous: bool

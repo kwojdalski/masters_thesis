@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from types import SimpleNamespace
 
+import gymnasium as gym
 import numpy as np
 import pandas as pd
 import pytest
@@ -234,7 +235,7 @@ class TestCreateStreamingEnv:
 
         calls = {"streaming": [], "gym": [], "transformed": [], "step_counter": 0}
 
-        class FakeStreamingTradingEnv:
+        class FakeStreamingTradingEnv(gym.Env):
             def __init__(self, **kwargs):
                 calls["streaming"].append(kwargs)
 
@@ -287,7 +288,7 @@ class TestCreateStreamingEnv:
         transforms = []
         action_maps = []
 
-        class FakeStreamingTradingEnv:
+        class FakeStreamingTradingEnv(gym.Env):
             def __init__(self, **_kwargs):
                 pass
 

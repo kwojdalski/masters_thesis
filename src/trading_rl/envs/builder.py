@@ -453,6 +453,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """Create an in-memory gym_trading_env environment."""
         _reject_unsupported_execution_params(params, "gym_trading")
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
+        from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
         base_env = gym.make(
@@ -467,7 +468,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(base_env)
+        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
 
         if continuous:
             env = TransformedEnv(
@@ -562,6 +563,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         """Create a memmap-backed gym_trading_env environment."""
         from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
         from trading_rl.envs.streaming_env import StreamingTradingEnv
+        from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
 
         continuous = self._resolve_backend(params) == EnvBackend.GYM_TRADING_CONTINUOUS
 
@@ -581,7 +583,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(base_env)
+        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
 
         if continuous:
             env = TransformedEnv(
