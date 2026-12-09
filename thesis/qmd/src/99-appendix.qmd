@@ -131,7 +131,7 @@ Feature & Group & Formula & Param & In model & Citation \\
 \texttt{hft\_ofi\_multilevel} & Order flow & $\sum_{i<N}\mathrm{OFI}^{(i)}_t$ (event classification at each level $i$) & \mbox{$N\in\{3,5\}$} & & Cont et al.\ (2014) \\
 \texttt{hft\_bid\_queue\_depletion} & Order flow & $\max(V^{bid}_{0,t-1}-V^{bid}_{0,t},\,0)\,/\,V^{bid}_{0,t-1}$ & bid & & Foucault et al.\ (2005) \\
 \texttt{hft\_ask\_queue\_depletion} & Order flow & $\max(V^{ask}_{0,t-1}-V^{ask}_{0,t},\,0)\,/\,V^{ask}_{0,t-1}$ & ask & & Foucault et al.\ (2005) \\
-\texttt{hft\_signed\_trade\_flow} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathrm{size}_\tau\cdot(\mathbf{1}[\mathrm{side}_\tau=\mathrm{B}]-\mathbf{1}[\mathrm{side}_\tau=\mathrm{A}])$ & $W=50$ & $W=50$ & Lee \& Ready (1991) \\
+\texttt{hft\_signed\_trade\_flow} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathrm{size}_\tau\cdot(\mathbf{1}[\mathrm{side}_\tau=\mathrm{B}]-\mathbf{1}[\mathrm{side}_\tau=\mathrm{A}])$ & $W=50$ & $W=50$ & Reported aggressor side; cf.\ Lee \& Ready (1991) \\
 \texttt{hft\_odd\_lot\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau<L]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & Boehmer et al.\ (2021) \\
 \texttt{hft\_odd\_lot\_imbalance} & Order flow & $(V^{B,\mathrm{odd}}_W-V^{S,\mathrm{odd}}_W)/(V^{B,\mathrm{odd}}_W+V^{S,\mathrm{odd}}_W)$; size $<L$ & $W=200$ & & Boehmer et al.\ (2021) \\
 \texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ & \mbox{$W\in\{100,500\}$} & & Proxy, no volume buckets; cf.\ Easley et al.\ (2012) \\

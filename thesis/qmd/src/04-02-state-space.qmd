@@ -75,7 +75,9 @@ mean, book convexity on each side [@Bouchaud2002], and depth slopes that proxy
 market impact per unit of volume [@Kyle1985]. **Order flow features** measure
 net directional pressure from LOB events between consecutive snapshots: order
 flow imbalance [@Cont2014] and its 50-event rolling sum, queue depletion on each
-side, signed trade flow from the tape [@LeeReady1991], and odd-lot trade ratio and
+side, signed trade flow from the exchange-reported aggressor side of each trade
+(the quantity the Lee and Ready algorithm infers when the aggressor is not
+reported [@LeeReady1991]), and odd-lot trade ratio and
 imbalance. Odd-lot activity separates retail and algorithmic small-lot activity
 from institutional flow, signalling changes in adverse selection risk.^[Odd-lot
 activity as a retail/institutional separator is a distinct empirical question
