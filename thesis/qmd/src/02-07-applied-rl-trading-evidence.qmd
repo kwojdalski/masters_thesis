@@ -190,8 +190,16 @@ underexplored design combination is the joint use of order-book-derived state
 variables, continuous-control RL, and an explicit microstructure-oriented state
 design. Much of the applied literature relies primarily on OHLCV or other
 aggregated price representations, while studies using deeper limit-order-book
-information remain fewer and methodologically heterogeneous. The present thesis
+information remain fewer and methodologically heterogeneous. The two nearest
+precedents each cover one side of this combination. @Nevmyvaka2006 applied RL
+to limit-order-book state, but for the optimal execution of a given parent
+order with a discrete action set, not for directional position-taking.
+@Sirignano2019 showed that deep networks trained on pooled order-book data
+learn price-formation features that transfer across instruments, but as
+supervised forecasters with no trading decision or cost model. The present
+thesis joins those two strands: a continuous-control agent trained on pooled
+six-instrument order-book features chooses directional exposure directly. It
 is positioned within that less represented part of the literature by
-constructing the agent's observation vector from 10-level order book data and
+constructing the agent's observation vector from MBP-10 order book data and
 by evaluating a continuous-control agent under the modeling assumptions stated
 in later chapters.
