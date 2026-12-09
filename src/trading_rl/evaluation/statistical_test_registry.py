@@ -296,7 +296,7 @@ class PermutationTest(StatisticalTest, ABC):
             "p_value": float(p_value),
             "n_permutations": n_permutations,
             "paired": paired,
-            "significant": p_value < (1 - confidence_level),
+            "significant": bool(p_value < (1 - confidence_level)),
         }
 
 
@@ -354,7 +354,7 @@ class TTest(StatisticalTest):
             "paired": paired,
             "strategy_mean": float(np.mean(strategy_returns)),
             "baseline_mean": float(np.mean(baseline_returns)),
-            "significant": p_value < (1 - confidence_level),
+            "significant": bool(p_value < (1 - confidence_level)),
         }
 
 
@@ -400,7 +400,7 @@ class MannWhitneyTest(StatisticalTest):
             "paired": paired,
             "strategy_median": float(np.median(strategy_returns)),
             "baseline_median": float(np.median(baseline_returns)),
-            "significant": p_value < (1 - confidence_level),
+            "significant": bool(p_value < (1 - confidence_level)),
         }
 
 
