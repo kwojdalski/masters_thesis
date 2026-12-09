@@ -28,6 +28,8 @@ _MIN_SR_OBSERVATIONS = 50
 # "annualised" 2 297. Such figures are suppressed rather than published; the raw
 # per-bar ratio and the window length are reported instead.
 _MIN_ANNUALIZATION_YEARS = 20.0 / 252.0
+_DAILY_PPY = ReportingFrequency.DAILY.periods_per_year
+_GROWTH_PPY_TOLERANCE = 1.5
 
 
 def _compound_return_chunks(
@@ -317,8 +319,16 @@ def _annualized_return_from_equity(equity_final: float, years: float) -> float:
 
 
 def _should_compute_annualized_growth(periods_per_year: int) -> bool:
-    """CAGR/Calmar are meaningful for daily-or-lower frequencies, not HFT."""
-    return 0 < periods_per_year <= 252
+    """CAGR/Calmar are meaningful for daily-or-lower frequencies, not HFT.
+
+    Takes the rate of the bars after aggregation. That rate is a rounded
+    multiple of the ladder rung (hourly data: 6.5 steps per day rounds to 6,
+    giving 273 bars a year), so a strict ``<= 252`` rejected every hourly
+    series however long (#1103). The 1.5 margin covers the worst rounding of
+    the daily rung (x/round(x) < 1.5) without admitting the next rung (30m
+    data lands on 252 itself).
+    """
+    return 0 < periods_per_year <= _DAILY_PPY * _GROWTH_PPY_TOLERANCE
 
 
 def _drawdown_series(equity: np.ndarray) -> np.ndarray:

@@ -460,3 +460,16 @@ class TestAlphaUsesPairedPeriodsPerYear:
         assert ppy_outer != ppy_paired
 
         assert report["alpha"] == pytest.approx(expected_alpha, rel=1e-9)
+
+
+def test_hourly_series_reports_cagr_and_calmar() -> None:
+    # 1h bars aggregate to 273 bars/year (6.5 steps per day rounded to 6); a
+    # strict ppy <= 252 gate made CAGR and Calmar NaN for every hourly series.
+    from trading_rl.evaluation.metrics import build_metric_report
+
+    rng = np.random.default_rng(0)
+    r = rng.normal(2e-4, 2e-3, 3276)
+    report = build_metric_report(r, None, None, periods_per_year=1638)
+    assert report.periods_per_year_used == 273
+    assert np.isfinite(report.annualized_return_cagr)
+    assert np.isfinite(report.calmar_ratio)

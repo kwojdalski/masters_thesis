@@ -14,6 +14,7 @@ from trading_rl.evaluation.metrics import (
     _RETURN_EPS,
     _drawdown_series,
     _equity_curve,
+    _should_compute_annualized_growth,
     aggregate_to_reporting_frequency,
     sharpe_raw,
     sortino_raw,
@@ -247,7 +248,7 @@ def _performance_summary(
     total_return = float(equity[-1] - 1.0)
     # Too-short windows are not annualised, as in build_metric_report (#1073).
     if (
-        0 < periods_per_year <= 252
+        _should_compute_annualized_growth(periods_per_year)
         and r.size / periods_per_year >= _MIN_ANNUALIZATION_YEARS
     ):
         years = max(r.size / periods_per_year, 1e-12)
