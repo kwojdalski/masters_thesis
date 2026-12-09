@@ -51,7 +51,7 @@ if _citation_problems:
     )
 ```
 
-The tables below catalogue every feature type implemented in the feature
+The tables below catalog every feature type implemented in the feature
 registry. The subset used in the main
 state-space experiment is marked in the **In model** column: $\checkmark$ indicates
 all variants are used, while a specific parameter value indicates only that
@@ -131,10 +131,10 @@ Feature & Group & Formula & Param & In model & Citation \\
 \texttt{hft\_ofi\_multilevel} & Order flow & $\sum_{i<N}\mathrm{OFI}^{(i)}_t$ (event classification at each level $i$) & \mbox{$N\in\{3,5\}$} & & Cont et al.\ (2014) \\
 \texttt{hft\_bid\_queue\_depletion} & Order flow & $\max(V^{bid}_{0,t-1}-V^{bid}_{0,t},\,0)\,/\,V^{bid}_{0,t-1}$ & bid & & Foucault et al.\ (2005) \\
 \texttt{hft\_ask\_queue\_depletion} & Order flow & $\max(V^{ask}_{0,t-1}-V^{ask}_{0,t},\,0)\,/\,V^{ask}_{0,t-1}$ & ask & & Foucault et al.\ (2005) \\
-\texttt{hft\_signed\_trade\_flow} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathrm{size}_\tau\cdot(\mathbf{1}[\mathrm{side}_\tau=\mathrm{B}]-\mathbf{1}[\mathrm{side}_\tau=\mathrm{A}])$ & $W=50$ & $W=50$ & Lee \& Ready (1991) \\
+\texttt{hft\_signed\_trade\_flow} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathrm{size}_\tau\cdot(\mathbf{1}[\mathrm{side}_\tau=\mathrm{B}]-\mathbf{1}[\mathrm{side}_\tau=\mathrm{A}])$, side as reported by the exchange & $W=50$ & $W=50$ & Lee \& Ready (1991) \\
 \texttt{hft\_odd\_lot\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau<L]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & Boehmer et al.\ (2021) \\
 \texttt{hft\_odd\_lot\_imbalance} & Order flow & $(V^{B,\mathrm{odd}}_W-V^{S,\mathrm{odd}}_W)/(V^{B,\mathrm{odd}}_W+V^{S,\mathrm{odd}}_W)$; size $<L$ & $W=200$ & & Boehmer et al.\ (2021) \\
-\texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ & \mbox{$W\in\{100,500\}$} & & Easley et al.\ (2012) \\
+\texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ over the last $W$ trades; a proxy, without volume buckets & \mbox{$W\in\{100,500\}$} & & Easley et al.\ (2012) \\
 \texttt{hft\_cancel\_to\_trade} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{C}]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{200,1000\}$} & & Foucault et al.\ (2005) \\
 \texttt{hft\_trade\_arrival\_rate} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{100,500\}$} & & Engle (2000) \\
 \texttt{hft\_large\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau\geq Q]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & --- \\
@@ -217,19 +217,19 @@ reproducibility.
 \begin{algorithmic}
 \REQUIRE Processed environments from @alg-setup; DDPG hyperparameters
 \ENSURE Trained policy $\mu_\phi$, evaluation metrics
-\STATE Initialise actor $\mu_\phi$, critic $Q_\theta$, target networks $\mu_{\phi'}$, $Q_{\theta'}$, replay buffer $\mathcal{D}$
+\STATE Initialize actor $\mu_\phi$, critic $Q_\theta$, target networks $\mu_{\phi'}$, $Q_{\theta'}$, replay buffer $\mathcal{D}$
 \FOR{each step $t = 1, \ldots, \texttt{max\_steps}$}
   \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
   \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
   \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{D}$
   \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot Q_{\theta'}(s_{t+1},\, \mu_{\phi'}(s_{t+1}))$
-  \STATE Update critic by minimising $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_\theta(s_t, a_t)\right)$
+  \STATE Update critic by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_\theta(s_t, a_t)\right)$
   \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_\theta(s_t,\, \mu_\phi(s_t))$
   \STATE Soft-update targets: $\theta' \leftarrow \tau\theta + (1-\tau)\theta'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
 \STATE Evaluate deterministic policy $\mu_\phi$ on test split
-\STATE Compute financial performance metrics from realised return series
+\STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
 ```
@@ -244,22 +244,22 @@ reproducibility.
 \begin{algorithmic}
 \REQUIRE Processed environments from @alg-setup; PPO hyperparameters
 \ENSURE Trained policy $\pi_\theta$, evaluation metrics
-\STATE Initialise stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\phi$
+\STATE Initialize stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\psi$
 \FOR{each batch iteration $k = 1, \ldots, \texttt{max\_steps} / \texttt{frames\_per\_batch}$}
   \STATE Collect trajectory $\mathcal{T}_k$ of $\texttt{frames\_per\_batch}$ steps using $\pi_\theta$
-  \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\phi$ on $\mathcal{T}_k$
+  \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\psi$ on $\mathcal{T}_k$
   \FOR{each PPO epoch $j = 1, \ldots, K$}
     \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{T}_k$
     \STATE Compute probability ratio: $\rho_t(\theta) \leftarrow \pi_\theta(a_t \mid s_t) / \pi_{\theta_{\text{old}}}(a_t \mid s_t)$
     \STATE Compute clipped objective: $\mathcal{L}^{\text{CLIP}} \leftarrow \mathbb{E}\!\left[\min\!\left(\rho_t(\theta) \hat{A}_t,\; \operatorname{clip}\!\left(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\right)\hat{A}_t\right)\right]$
-    \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\phi(s) - V^{\text{target}}\right)$
+    \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\psi(s) - V^{\text{target}}\right)$
     \STATE Compute entropy bonus: $\mathcal{L}^{H} \leftarrow c_1 \mathcal{H}(\pi_\theta(\cdot \mid s))$
-    \STATE Update $\theta$, $\phi$ jointly: minimise $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
+    \STATE Update $\theta$, $\psi$ jointly: minimize $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
   \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
 \STATE Evaluate policy mode $\tanh(\mu_\theta(s))$ on test split
-\STATE Compute financial performance metrics from realised return series
+\STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
 ```
@@ -273,8 +273,8 @@ reproducibility.
 **For PPO:**
 
 - $\pi_\theta$ is the stochastic actor (TanhNormal distribution)
-- $V_\phi$ is the state value network
-- $\hat{A}_t$ are GAE advantage estimates
+- $V_\psi$ is the state value network
+- $\hat{A}_t$ are GAE advantage estimates [@Schulman2016GAE]
 - $\rho_t(\theta)$ is the probability ratio between new and old policies
 - $\epsilon$ is the clipping threshold
 - $c_1$, $c_2$ are the entropy and value loss coefficients
@@ -414,9 +414,11 @@ else:
 instruments is one cent, so the smallest possible one-sided move in the
 mid-price is half a cent. At each instrument's mean price over the evaluation
 window (2 March 2026), this sets a break-even fee: the proportional trading
-cost at which a single minimum-tick move stops covering the fee.
+cost at which a single minimum-tick move stops covering the fee. It is a
+property of the price grid, computed from raw prices and independent of any
+policy.
 
-The realised bid-ask half-spread over the same session is reported beside it,
+The realized bid-ask half-spread over the same session is reported beside it,
 because the two are easily conflated and measure different things. The
 break-even fee is the scale at which a minimum quote movement stops paying for
 itself; the half-spread is the cost actually incurred when crossing the quote
@@ -433,7 +435,7 @@ cost.
 
 ```{python}
 #| label: tbl-tick-breakeven-fee
-#| tbl-cap: "Per-instrument break-even transaction fee and realised half-spread."
+#| tbl-cap: "Per-instrument break-even transaction fee and realized half-spread."
 #| echo: false
 #| warning: false
 
@@ -451,19 +453,21 @@ if _tick_path.exists():
     df = pd.DataFrame(json.loads(_tick_path.read_text()))
     df["Symbol"] = df["symbol"]
     df["Mean Price"] = df["mean_price"].apply(lambda x: f"{x:,.2f}")
-    df["Break-Even Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.3f}")
+    df["Tick-Move Break-Even Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.3f}")
     df["Half-Spread"] = df["half_spread_bp_mean"].apply(lambda x: f"{x:.3f}")
     df["Ratio"] = (df["half_spread_bp_mean"] / df["breakeven_fee_bp"]).apply(
         lambda x: f"{x:.1f}"
     )
-    display_df(df[["Symbol", "Mean Price", "Break-Even Fee", "Half-Spread", "Ratio"]])
+    display_df(
+        df[["Symbol", "Mean Price", "Tick-Move Break-Even Fee", "Half-Spread", "Ratio"]]
+    )
     table_note(
         source="Author's own calculations based on DataBento Nasdaq MBP-10 data.",
         note=(
             "Break-even fee, in basis points, is the proportional trading cost at "
             "which a one-sided minimum-tick move stops covering the fee: (half of "
             "the one-cent minimum price increment / mean mid-price) x 10,000. "
-            "Half-spread, also in basis points, is the mean realised cost of "
+            "Half-spread, also in basis points, is the mean realized cost of "
             "crossing the quoted spread: ((ask - bid) / 2 / mid) x 10,000. Ratio "
             "is half-spread divided by break-even fee, showing how far the two "
             "scales diverge. Mean price is in US dollars, over the 2 March 2026 "
@@ -490,7 +494,7 @@ bid/ask, on AAPL, and reports that charging the spread turns the gross profit
 negative. @tbl-bid-ask-repricing extends that calculation to all six
 instruments, using each instrument's mean relative half-spread from
 @tbl-tick-breakeven-fee and the same TD3 checkpoint's per-instrument test
-rollout. The spread cost is the realised turnover of that instrument's action
+rollout. The spread cost is the realized turnover of that instrument's action
 path (the sum of absolute position changes) times its mean relative
 half-spread; the breakeven fee is the per-step gross return divided by the
 per-step turnover, exactly as in @sec-execution-realism.
@@ -518,7 +522,7 @@ if _repricing_path.exists():
     df["Spread Cost"] = df["spread_cost"].apply(lambda x: f"{x:.3f}")
     df["Ratio"] = df["cost_to_profit_ratio"].apply(lambda x: f"{x:.1f}")
     df["Net PnL"] = df["net_pnl"].apply(lambda x: f"{x:.3f}")
-    df["Breakeven Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.4f}")
+    df["Policy Breakeven Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.4f}")
     display_df(
         df[
             [
@@ -527,7 +531,7 @@ if _repricing_path.exists():
                 "Spread Cost",
                 "Ratio",
                 "Net PnL",
-                "Breakeven Fee",
+                "Policy Breakeven Fee",
             ]
         ]
     )
@@ -542,8 +546,11 @@ if _repricing_path.exists():
             "relative half-spread. Ratio is Spread Cost divided by Gross PnL. Net "
             "PnL is Gross PnL minus Spread Cost, and is negative for every "
             "instrument, so the fixed action path is unprofitable under bid/ask "
-            "execution on all six. Breakeven Fee, in basis points, is the "
-            "per-step gross return divided by the per-step turnover. These "
+            "execution on all six. Policy Breakeven Fee, in basis points, is the "
+            "per-step gross return divided by the per-step turnover: the fee at "
+            "which this policy's gross return just pays its trading cost. It is "
+            "not the tick-move break-even of @tbl-tick-breakeven-fee, which "
+            "depends only on price geometry. These "
             "figures re-price a fixed policy; they are not a retrained result "
             "(@sec-execution-realism)."
         ),
@@ -565,10 +572,10 @@ else:
 
 @tbl-feature-stats reports distributional statistics for all engineered
 microstructure features computed over the training split, after skipping the
-first 500 events to allow rolling-window features to stabilise. Means close to
-zero and standard deviations near one confirm that causal running normalisation
+first 500 events to allow rolling-window features to stabilize. Means close to
+zero and standard deviations near one confirm that causal running normalization
 is operating as intended. Q1, Q2, and Q3 show the interquartile spread; Skew and
-Kurt (excess kurtosis) characterise the shape of each marginal distribution.
+Kurt (excess kurtosis) characterize the shape of each marginal distribution.
 
 Several features, most notably `ofi` and `ofi_multilevel_3l`, exhibit extreme
 minimum and maximum values despite their near-unit standard deviations. This is
@@ -580,7 +587,7 @@ quiet majority, these rare spikes emerge as z-scores beyond $\pm 500$ for
 `ofi` and beyond $\pm 300$ for `ofi_multilevel_3l`, and produce the large
 positive excess kurtosis visible for OFI features.
 
-The values in @tbl-feature-stats are post-normalisation but pre-clipping. The
+The values in @tbl-feature-stats are post-normalization but pre-clipping. The
 environment applies a hard observation clip of $[-5, 5]$ through `obs_clip`, so
 the policy network never receives the extreme tails shown in the table.
 
@@ -656,10 +663,14 @@ else:
 \addcontentsline{lap}{appendices}{\protect\numberline{\thesection}Data Preparation Pipeline}
 ```
 
-The diagram below shows the feature pipeline design that ensures no information
-from the validation or test splits leaks into the fitted normalization
-parameters. Only the training split reaches the fitting step; all three splits
-are then transformed using the statistics estimated from it.
+The diagram below shows the order of the data-preparation steps. The fitting
+step sees the training split only, so no validation or test data can enter it.
+For the selected feature set it is nevertheless inert: every feature is
+standardized by causal running statistics, accumulated within each session from
+that session's own past events and reset at each session break, so every split
+is transformed by its own expanding within-session statistics rather than by
+statistics frozen from training
+(@sec-feature-normalization-and-causality-preservation).
 
 ![Data preparation pipeline.](diagrams/fig-data-pipeline.svg){#fig-data-pipeline fig-align="center" width="3.76in" fig-pos="H"}
 
@@ -667,7 +678,7 @@ are then transformed using the statistics estimated from it.
 **Source:** Author's own elaboration.
 :::
 
-The figure shows the leakage-prevention path only. The full pipeline is
+The figure shows the order of the preparation steps only. The full pipeline is
 maintained as a Mermaid source file at
 `docs/diagrams/data_pipeline.mmd` in the project repository
 [@Wojdalski2026]; it adds the prepared-data and feature caches and their
@@ -678,7 +689,7 @@ reproduce at print resolution.
 
 ---
 
-# Offline Feature Selection Pipeline
+# Offline Feature Selection Pipeline {#sec-appendix-feature-selection}
 
 ```{=latex}
 \addcontentsline{lap}{appendices}{\protect\numberline{\thesection}Offline Feature Selection Pipeline}
@@ -695,40 +706,9 @@ specification used by the training pipeline.
 
 The procedure scores each candidate feature against a forward return proxy and applies a greedy redundancy filter to produce the reduced set used by the training pipeline.
 
-**Proxy target.** The configured feature-research procedure uses a
-volatility-scaled forward log-return proxy at each horizon $h$:
-$$
-\begin{aligned}
-\ell_t &= \log\frac{P_t}{P_{t-1}}, \\
-\widehat{\sigma}_{t,v} &= \operatorname{sd}\!\left(\ell_{t-v+1},\ldots,\ell_t\right), \\
-g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}+10^{-10}},
-\qquad h \in \mathcal{H}=\{10,50,200\},\quad v=50.
-\end{aligned}
-$$ {#eq-app-proxy-target}
-
-**Scoring.** The Information Coefficient (IC) of feature $f_i$ is the
-Spearman rank correlation between feature and proxy-target vectors within a
-rolling window:
-$$
-\operatorname{IC}_{i,t}^{(h,W)} =
-\rho_{\mathrm{Sp}}\!\left(
-  (f_{i,\tau})_{\tau=t-W+1}^{t},
-  (g_{\tau,h})_{\tau=t-W+1}^{t}
-\right),
-\qquad W=1000.
-$$ {#eq-app-ic}
-
-These rolling correlations are computed on the training split. For each
-horizon, the IC Information Ratio (ICIR) is:
-$$
-\operatorname{ICIR}_{i}^{(h,W)} =
-\frac{\overline{\operatorname{IC}}_{i}^{(h,W)}}
-{\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
-$$ {#eq-app-icir}
-
-For each feature, the implementation retains the horizon with the largest
-absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
-$0.02$ are dropped.
+The proxy target, the rolling Information Coefficient, the ICIR ranking
+statistic and the $0.02$ inclusion threshold are defined in Section 4.2
+(@eq-proxy-target to @eq-icir).
 
 **Redundancy filter.** Features are selected greedily in ICIR order. Each candidate is included only if its ICIR on residuals, after regressing out already-selected features, remains above the threshold. This conditional IC criterion is more principled than pairwise correlation thresholding: two correlated features can both be retained if each explains a distinct component of the forward return.
 
@@ -758,9 +738,10 @@ introduce look-ahead bias or circular reasoning.
 ```
 
 The figure below shows the six major stages of the implemented pipeline at a
-glance. Not every stage's output is reported in this thesis: significance
-testing and explainability are implemented and exercised, but their results are
-not among the reported findings.
+glance. Not every stage's output is reported in this thesis: the pipeline
+includes stages for significance testing and explainability, but no results
+from them are reported, and the hypotheses are judged against an economic
+threshold rather than by significance tests (@sec-ch-introduction).
 
 ![The six major stages of the experimental pipeline, from data acquisition through post-training evaluation.](diagrams/fig-experimental-pipeline.svg){#fig-experimental-pipeline fig-align="center" width="3.61in" fig-pos="H"}
 
@@ -771,6 +752,7 @@ not among the reported findings.
 The full machine-readable diagram is maintained as a source file
 at `docs/workflow.d2` in the project repository [@Wojdalski2026]. It covers
 CLI entry points, per-step data flows, all configuration guardrail checks,
-environment variants, MLflow logging, and asset provenance metadata. It is too
+environment variants, MLflow logging [@Zaharia2018MLflow], and asset provenance
+metadata. It is too
 information-dense to reproduce at print resolution; the SVG rendering is
 available at `docs/workflow.svg`.

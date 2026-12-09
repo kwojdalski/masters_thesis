@@ -1,58 +1,64 @@
 ## Implications for Trading-System Design {#sec-implications-and-recommendations}
 
-Five findings from the experiments generalise beyond the specific
+Five findings from the experiments generalize beyond the specific
 configurations tested, in the sense that they concern the design of the
 learning problem rather than the particular agent trained here.
 
-**State specification dominated algorithm choice.** Feature specification
-determined whether training succeeded at all. Of three feature sets run under
-an identical budget and architecture, only the curated ten-feature set
-converged to a trading policy; both a three-feature subset and a
-thirty-three-feature superset saturated at a fixed position and never trained
-(Section 6.3). Because two of the three runs did not optimise, this does not
-establish that a richer state improves returns. It does show that a poorly
-chosen state can block learning outright, which no amount of algorithm tuning
-recovers. The microstructure literature reviewed in @sec-ch-literature-review motivates which
-quantities belong in the state: order-flow imbalance, spread regime, book
-shape, and temporal encoding.
+**Whether training succeeded depended on the joint choice of state and
+reward, not on the state alone.** Of three feature sets run under an identical
+budget and architecture, only the curated ten-feature set converged to a
+trading policy; a three-feature subset and a thirty-three-feature superset both
+saturated at a fixed position (@sec-h3-feature-specification). The same
+ten-feature state also failed to train when paired with the log-return reward
+(@sec-h4-reward-design), so no single design factor separates the runs that
+trained from those that did not (@sec-limitations-and-future-research). The
+comparison therefore shows neither that a richer state improves returns nor
+that state design is the binding constraint. The state that did train is built
+from order-book and order-count imbalance, the queue-weighted midpoint and its
+divergence, depth slopes, and order flow, which are the quantities the
+microstructure literature in @sec-ch-literature-review motivates most directly.
 
 **The choice among continuous-control algorithms mattered less than the
 selection rationale implied.** TD3 was chosen for its three stability
 mechanisms, namely clipped double Q-learning, delayed policy updates, and
 target policy smoothing (@sec-td3-lineage). On this data those mechanisms
-produced no measurable advantage. TD3 and DDPG, which has none of them, are
-indistinguishable on cumulative return, and PPO separates from neither
-(Section 6.1). All three separate cleanly from a random policy. The comparison
-therefore locates the learnable signal in the state representation and the
-reward rather than in the choice among continuous-control algorithms, at least
-at this training budget and on this window. The continuous action space itself
+produced no measurable advantage for TD3. DDPG, which has none of them,
+records a slightly higher cumulative return on all six instruments. PPO
+records the lowest cumulative return on every instrument but the highest
+Sharpe ratio on five of the six, and no learner dominates on return, Sharpe
+ratio, and drawdown at once (@sec-h1-algorithm-comparison); no formal test of
+these differences was run. All three separate cleanly from a random policy, by
+about three orders of magnitude. At this training budget and on this window,
+the choice among continuous-control algorithms changes the profile of the
+result more than its order of magnitude. The continuous action space itself
 remains motivated on design grounds, since the economically correct position
 magnitude varies with signal strength (Section 4.1), but no discrete-action
 baseline was trained here to test that argument empirically.
 
 **Chronological evaluation discipline is a precondition, not a refinement.**
-Any lookahead, whether features computed from future data, normalisation fit
+Any lookahead, whether features computed from future data, normalization fit
 on the full dataset, or non-sequential splits, produces a materially
 optimistic out-of-sample assessment. In high-frequency settings, where signal
 decay is measured in seconds, even mild lookahead can manufacture the
-appearance of a viable strategy from a leakage artefact. Two constructions
-avoid it: fitting the normalisation on the training split alone and applying
+appearance of a viable strategy from a leakage artifact. Two constructions
+avoid it: fitting the normalization on the training split alone and applying
 it frozen, or computing it as a strictly causal online transformation. This
 thesis uses the second, with statistics maintained per symbol and reset at
 session boundaries, and verifies the property directly rather than asserting
 it (@sec-feature-normalization-and-causality-preservation).
 
-**Reward optimisation and financial evaluation measure different things.** A
+**Reward optimization and financial evaluation measure different things.** A
 shaped reward such as the Differential Sharpe Ratio is a training objective,
 not a performance report (Section 4.3). Treating a high training DSR as
 evidence of held-out Sharpe performance conflates the two, and the separation
 is maintained throughout the evaluation reported in @sec-ch-results.
 
 **Transaction-cost sensitivity bounds what the result can support.** The
-execution model used here is a mid-price proxy and is optimistic relative to
+execution model used here values trades at the mid-price and is optimistic relative to
 executable bid and ask prices. Spread-crossing costs are of similar magnitude
 to the price moves the agent targets. The higher-fee retraining runs collapse
 to static positions (Section 6.2). The sweep establishes sensitivity, but not a
-precise break-even fee for a functioning policy. Re-pricing that action path at
-the bid/ask, on one instrument, reverses its sign (@sec-execution-realism). The frictionless finding should therefore be
+precise break-even fee for a functioning policy. Re-pricing the Hypothesis 1 action
+path at the bid/ask, without retraining, reverses its sign on each of the six
+instruments (@sec-execution-realism). The frictionless finding should therefore be
 read as evidence within the simulator, not as evidence of tradability.

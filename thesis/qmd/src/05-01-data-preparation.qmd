@@ -52,7 +52,7 @@ could confound the learned signal. The goal is to isolate the contribution of
 the learning algorithm and feature engineering, not to exploit a structural
 information advantage.
 
-The data were obtained from Nasdaq via the DataBento API, using the MBP-10
+The data were obtained from Nasdaq via the DataBento API [@Databento2026], using the MBP-10
 (Market By Price, 10 levels) feed. This is a hybrid order book format that sits
 between L2 (aggregated depth) and L3 (order-by-order) data, providing
 depth-of-book snapshots at up to ten price levels. It additionally records
@@ -62,9 +62,10 @@ MBP-10 schema documentation: https://databento.com/docs/schemas-and-data-formats
 For a technical reference on market data quality and L3 order book processing,
 see Nasdaq TotalView-ITCH specification:
 https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf]
-This granularity is necessary
-for constructing the microstructure features described in @sec-ch-design and listed
-in Appendix A.
+The feed supplies the multi-level
+depth and per-level order counts from which the microstructure features
+described in @sec-ch-design and listed in Appendix A are built; the features
+themselves read levels 0-4.
 
 ### Input Format {#sec-input-format}
 
@@ -73,7 +74,9 @@ order-book event: a `timestamp` for ordering and temporal features; bid/ask
 price, resting size, and order count at each book level `NN` (00-09, feeding
 spread, imbalance, depth, and queue features respectively); and `action`, `side`,
 and `size` describing the event itself (used for signed trade-flow features).
-An auxiliary `close` series is used only for reward and portfolio valuation.
+An auxiliary `close` column, set to the mid-price
+$(\text{bid}_{00}+\text{ask}_{00})/2$ and carried forward over events with no
+two-sided quote, is used only for reward and portfolio valuation.
 Unless stated otherwise, all timestamps in this thesis are reported in UTC and
 all monetary values in US dollars.
 
@@ -104,18 +107,23 @@ engineering. This stage is conservative: its purpose is correctness, not
 statistical filtering.
 
 Before feature engineering, each daily file is filtered to retain only events
-that modify at least one of the five shallowest book levels (levels 0–4). The
-full MBP-10 feed delivers updates at all ten price levels. Every
-microstructure feature in the state space draws exclusively on levels 0–4:
-order-flow imbalance, depth slopes, queue sizes, bid/ask slopes, and related
-signals are all defined relative to the top-of-book region. Events that update
-only levels 5–9 are therefore invisible to the feature computation; they produce
-consecutive observations with an identical observable state, inflating episode
-length and adding computational overhead without contributing any learnable
-signal. Including them would also implicitly penalise the agent for changes in
-book depth that it has no mechanism to detect or respond to. The filter is
-applied immediately after chronological validation and before any feature
-transformation, so the feature pipeline never encounters these no-signal events.
+after which the price or size at one of the five shallowest book levels
+(levels 0–4) differs from the previous event. The full MBP-10 feed delivers
+updates at all ten price levels, but every microstructure feature in the state
+space reads levels 0–4 only: order-flow imbalance, depth slopes, queue sizes,
+bid/ask slopes, and related signals are all defined relative to the
+top-of-book region. Events that update only levels 5–9 leave that region
+unchanged and are removed, which shortens episodes and the computational cost of
+each pass. The filter compares book snapshots, not event types, so it removes
+more than deep-book updates. A trade print at the best level is also dropped
+whenever the feed reports the resulting size change on a later row, which leaves
+the print's own levels-0–4 snapshot identical to the previous one. This removes a
+substantial share of the trade tape, and the
+signed trade-flow feature, which is built from trade prints, is therefore
+computed from the prints that survive the filter rather than from the complete
+tape. The filter is applied immediately after chronological validation and
+before any feature transformation. A variant that keeps every trade print is
+implemented but was not used for the reported runs.
 
 The dataset is organized as one parquet file per security per trading day,
 yielding 24 files in total (6 symbols × 4 trading days). The four days cover
@@ -249,8 +257,10 @@ appendix table). **Queue-Weighted-Midpoint Deviation** tracks the static
 top-of-book adjustment away from the ordinary midpoint. **OFI**
 captures signed net trade flow over a short window and spikes sharply when
 displayed depth is consumed or replenished. These four features are a
-representative subset; the full feature set additionally includes depth
-slopes, queue depletion rates, VPIN, and rolling order-flow statistics.
+representative subset of the ten in the selected state, which additionally
+includes the second imbalance measure, the queue-weighted midpoint level, the
+bid and ask depth slopes, 50-event rolling OFI, and 50-event signed trade
+flow.
 
 ### Feature–Return Correlations {#sec-feature-return-correlations}
 
@@ -263,9 +273,8 @@ any monotone relationship, including non-linear but rank-preserving ones.
 The top-of-book imbalance features carry a modest but genuine marginal signal.
 Best-level order-count imbalance has a Spearman correlation of $0.26$ with the
 next mid-price move, and best-level book pressure, queue-weighted-midpoint
-divergence, and instantaneous OFI each sit near $0.17$. These values are stable
-across all six instruments (per-symbol Spearman between $0.14$ and $0.33$ for
-order-count imbalance) and carry the sign expected when queue imbalance predicts
+divergence, and instantaneous OFI each sit near $0.17$. These pooled values
+carry the sign expected when queue imbalance predicts
 which side of the book depletes first, the mechanism set out in @sec-ch-literature-review
 [@Cont2014; @Stoikov2018]. The matching Pearson correlations are smaller
 (all below $0.17$), so the relationship is monotone rather than linear. Below these
@@ -276,7 +285,7 @@ spread regime, trade intensity, order-flow autocorrelation, and time encodings)
 are below $0.02$ on both.
 
 Two things follow for the choice of function approximator. First, even the
-strongest single feature accounts for under seven per cent of the rank variance
+strongest single feature accounts for under seven percent of the rank variance
 in the next return ($0.26^2$), so no feature is a standalone rule; a usable edge
 has to come from combining them. Second, a linear predictor (logistic or ridge
 regression, or any weighted sum of features) would capture only the linear
@@ -295,14 +304,13 @@ economically interpretable and used only for reward and valuation computation.
 Mixing these two roles can produce invalid reward calculations or cause
 normalized prices to appear in financial metrics.
 
-In the current implementation, the auxiliary pricing series used for portfolio
-valuation plays the role of a mid-price proxy rather than an executable bid/ask
-quote. This simplifies reward accounting but makes the resulting backtest
+In the current implementation, portfolio valuation uses the mid-price rather than
+an executable bid/ask quote. This simplifies reward accounting but makes the resulting backtest
 performance optimistic relative to realistic spread-crossing execution.
 
 ### Dataset Split Summary {#sec-dataset-split-summary}
 
-@tbl-dataset-splits summarises the row counts and timestamp ranges of
+@tbl-dataset-splits summarizes the row counts and timestamp ranges of
 the training, validation, and test subsets for the pooled six-asset
 dataset used in the primary experiment. Row counts reflect the number
 of order-book events that pass the level-0–4 filter after chronological
@@ -372,7 +380,7 @@ else:
 ### Feature Statistics {#sec-feature-statistics}
 
 For most engineered features, means near zero and standard deviations near one
-confirm that causal running normalisation operates as intended. The order-flow
+confirm that causal running normalization operates as intended. The order-flow
 and book-shape features are markedly heavy-tailed: rare aggressive orders drive
 pre-clipping z-scores beyond $\pm 500$ and push excess kurtosis into the
 thousands for the OFI family, but the environment bounds the values received by

@@ -230,7 +230,7 @@ more reliable than DDPG on standard continuous control benchmarks [@Fujimoto2018
 Evidence from trading-adjacent settings is more limited and heterogeneous.
 Several deep RL algorithms were compared in asset-holding tasks, with A2C
 achieving the highest cumulative reward and TD3 and DDPG exhibiting more
-balanced, lower-turnover trading behaviour [@Mohammadshafie2024]; TD3 was also evaluated in
+balanced, lower-turnover trading behavior [@Mohammadshafie2024]; TD3 was also evaluated in
 cryptocurrency trading with explicit attention to backtest overfitting
 [@Gort2022].
 These results should not be read as establishing a general ranking: they span
@@ -249,7 +249,7 @@ and one preference that follows from them.
 
 The action space is continuous: the agent outputs a target portfolio exposure
 in $[-1,1]$. This eliminates the DQN family entirely, since a discretized
-action grid would make position sizing a modelling artifact rather than a
+action grid would make position sizing a modeling artifact rather than a
 learned decision. The viable candidates are therefore restricted to
 policy-gradient and actor-critic algorithms. The training window is also
 bounded by a fixed historical period, with live data collection outside the
@@ -282,7 +282,10 @@ rewards are noisy and the critic must separate genuine market signal from
 approximation artifacts. TD3 is therefore not chosen as a generally superior
 trading method, but as the algorithm whose structural properties (off-policy
 replay, deterministic actor, explicit overestimation corrections) most
-directly match this thesis's simulation design.
+directly match this thesis's simulation design. Whether those corrections
+matter on this data is an empirical question, which
+@sec-implications-and-recommendations takes up in light of the algorithm
+comparison in @sec-h1-algorithm-comparison.
 
 This choice should be read together with the trading constraints discussed in
 @sec-ch-literature-review, which motivate continuous exposure control, off-policy learning

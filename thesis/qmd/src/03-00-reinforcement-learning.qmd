@@ -41,10 +41,12 @@ simulator) under a set of explicit simulation assumptions.
 **State.** The state $s_t$ is a snapshot of the environment at time $t$ that contains
 sufficient information for the agent to select an action. In the HFT setting,
 the state is a vector of engineered microstructure features derived
-from the limit order book: imbalance measures, spread, order flow signals, and
-temporal encodings. States can be terminal, ending an episode, or
+from the limit order book: imbalance measures, depth slopes, fair-value and
+order-flow signals. States can be terminal, ending an episode, or
 non-terminal, continuing the interaction sequence. The Markov property requires
-that the optimal action depend only on $s_t$ and not on the full history; the
+that the distribution of the next state and reward depend only on $(s_t, a_t)$
+and not on earlier history,
+$P(s_{t+1}, r_t \mid s_t, a_t, s_{t-1}, \dots) = P(s_{t+1}, r_t \mid s_t, a_t)$; the
 feature engineering in @sec-ch-design is designed to approximate this property.
 
 Section 4.2 discusses how specific microstructure features are selected and

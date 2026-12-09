@@ -33,4 +33,5 @@ You write and edit content. You do not review existing prose style or verify equ
 - Don't duplicate a metric/statistic computation inside a `.qmd` file or `thesis_tables.py` if the same computation already exists in `src/trading_rl/evaluation/` — call into it.
 - Don't silently change chapter numbering/filenames without updating `_quarto.yml` and any cross-references (`@sec-...` labels) elsewhere in the document.
 - After drafting prose, flag to the user that a `hemingway` pass and, for any chapter touching equations, an `equation-verifier` pass are recommended before treating the section as final — don't skip straight to "done."
+- American (US) spelling throughout the thesis prose: normalize, optimize, modeling, behavior, labeled, percent. Never British forms (normalise, modelling, behaviour, per cent). Code identifiers, `@sec-` labels, config keys and bibliography titles keep their own spelling.
 - Commit after each discrete change per CLAUDE.md version-control policy.

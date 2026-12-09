@@ -5,7 +5,7 @@
 <!-- [PLACEHOLDER] -->
 
 The central limitation of the empirical setup is its execution model:
-mid-price-proxy valuation and reward computation, zero market impact, zero
+mid-price valuation and reward computation, zero market impact, zero
 latency, and no baseline fee. These assumptions materially favor a
 microstructure strategy. The implemented queue-weighted midpoint lies between
 the best bid and ask, so its divergence from the ordinary midpoint is bounded
@@ -18,8 +18,9 @@ empirical sensitivity tests, not through a theoretical signal-ceiling claim.
 
 For the evaluated Hypothesis 1 action path, priced over the AAPL test window,
 the estimated spread-crossing cost is roughly fifteen times the gross profit, and
-the breakeven proportional fee is on the order of $4 \times 10^{-6}$. Both
-follow from the realised turnover of that path and the mean relative
+the policy breakeven proportional fee (@tbl-bid-ask-repricing) is on the order
+of $4 \times 10^{-6}$. Both
+follow from the realized turnover of that path and the mean relative
 half-spread on the same window; the second is simply the per-step gross return
 divided by the per-step cost of crossing.
 The Hypothesis 2 sweep is not a direct estimate of this break-even point. Each
@@ -30,7 +31,9 @@ cost exceeds the profit by more than an order of magnitude, so the same signal
 reverses sign. These figures are indicative rather than final. They come from
 re-pricing a fixed policy on one instrument, not from retraining, and a policy
 trained against spread-crossing costs would not follow this action path. A control in which random
-actions run through the same frictionless environment returns $-0.033\%$,
+actions run through the same frictionless environment returns $-0.89\%$ on the
+same AAPL test window (@tbl-h1-algo-comparison averages $+0.25\%$ across the
+six instruments),
 which shows that random action alone does not reproduce the learned result. It
 does not identify the source of the edge or establish deployability. The direct
 next step, and the most important single extension, is to **retrain** and
@@ -39,7 +42,7 @@ maker/taker fees and a slippage or market-impact model. Because the training
 reward shares the mid-price assumption, re-scoring the existing checkpoints is
 not sufficient.
 
-The AAPL-only calculation above generalises. @tbl-bid-ask-repricing
+The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
 (@sec-appendix-bid-ask-repricing) extends it to the other five instruments,
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
 the half-spread already reported per instrument in @tbl-tick-breakeven-fee.
@@ -54,24 +57,42 @@ spread-aware policy would learn.
 Two further assumptions in @sec-simulation-assumptions bear on the same
 question and have not been quantified here. The first is zero latency: the
 agent acts on an observation with no transport, decision, or matching-engine
-delay. The median inter-event gap on the test split is roughly 33
-microseconds, so a few-hundred-microsecond round trip spans multiple order-book
-updates before the corresponding action could reach the market. The
+delay. The median inter-event gap is roughly 33 microseconds on the processed
+AAPL test split (@tbl-dataset-splits, whose $969{,}219$ test rows are AAPL's)
+and ranges from about 39 microseconds (AAPL) to 305 microseconds (META) in the
+six instruments' raw test files (@tbl-raw-file-inventory). On the more active
+instruments a few-hundred-microsecond round trip therefore spans several
+order-book updates before the corresponding action could reach the market. The
 queue-weighted-midpoint divergence is a contemporaneous imbalance measure, not
 a validated one-step forecast. Its useful horizon has not been estimated here.
 Zero latency nevertheless gives the policy access to the freshest possible
-state and may overstate how much short-lived information remains tradable. A
-latency sweep is required to quantify that effect.
+state and may overstate how much short-lived information remains tradable.
+Together with mid-price valuation, this leaves two readings of the separation
+from the random policy in @sec-h1-algorithm-comparison that the present
+evidence cannot distinguish: a genuine short-horizon forecast, or a
+frictionless, instantaneous response to a contemporaneous imbalance that a
+real venue would not deliver in time to trade on. A latency sweep is required
+to separate them, and the one attempted here does not. Five arms were trained
+for five hundred thousand steps with an execution delay of 0, 10 and 100
+microseconds and 1 and 5 milliseconds, otherwise matching the Hypothesis 1
+agent. The zero-latency arm trades (turnover $0.55$, aggregate return
+$+292\%$ over the full six-instrument test window). Every arm with a non-zero
+delay instead saturated at a fully long position with zero position changes
+and a return between $-0.2\%$ and $-0.4\%$ (the 10-microsecond arm was scored
+on AAPL only). That is the training failure described under Training Workflow
+below, not a measured response to latency, so the sensitivity of the result to
+latency remains unmeasured.
 
 The second is the absence of any effect of the agent's own trading on the
 book. @sec-simulation-assumptions defends this on position-size grounds: at
 this scale, trades are small relative to displayed depth, so walking the book
 is not a concern. That defense addresses price impact from order size, but not
 a separate channel: the features the policy conditions on (order-flow
-imbalance, queue depletion, queue-weighted-midpoint divergence) are themselves signatures
-of recent trading in the book, and the agent trades on them at close to every
-step (turnover of roughly 0.4-0.5 across instruments in the Hypothesis 1
-agent). A real venue would reflect each fill back into queue depth and
+imbalance, rolling OFI, signed trade flow, queue-weighted-midpoint
+divergence) are themselves signatures
+of recent trading in the book, and the agent changes position on roughly a
+quarter of all order-book events ($233{,}082$ of $969{,}218$ on AAPL; turnover
+of roughly 0.4-0.5 across instruments in the Hypothesis 1 agent). A real venue would reflect each fill back into queue depth and
 subsequent order flow, feeding into the very quantities the next observation
 is built from; the simulation cannot represent that loop by construction, since
 it treats every trade as leaving the book unchanged. This is a different
@@ -94,8 +115,12 @@ divided chronologically into a validation half and a test half. The test split
 is therefore genuinely out-of-sample with respect to training, drawn from a day
 the agent never saw. It is not independent of the validation split, which
 precedes it within the same session, and a single session supplies only one
-volatility regime, spread environment, and intraday seasonality. The agent has
-never encountered a different week, market condition, or instrument.
+volatility regime, spread environment, and intraday seasonality. The agent is
+trained and evaluated on the same six instruments, and has never encountered a
+different week, market condition, or instrument outside that set.
+No sub-period, regime-conditional or walk-forward test was possible: every
+out-of-sample figure in @sec-ch-results is conditional on the afternoon half
+of one session, 16:53 to 21:00 UTC on 2 March 2026 (@tbl-dataset-splits).
 This is a necessary but not sufficient condition for practical utility: the
 results establish that the learning problem is tractable in this window, not
 that the policy generalizes beyond it. The comparisons are also based on a
@@ -120,9 +145,10 @@ systematic internalizers, market makers, and prime brokers) appears to the
 agent as unexplained noise. This noise both limits value-estimate precision and
 raises reward variance. This creates a structural information asymmetry
 between academic research, confined to public data, and well-resourced
-industry participants. The results here are best read as a lower bound on
-what such participants could achieve with the same technique, not as a
-statement about the technique's ceiling. The reward signal inherits this
+industry participants. On the information side, the state used here
+is a lower bound on what such participants could feed the same technique, so
+the results say nothing about its ceiling. On the execution side, by contrast,
+@sec-simulation-assumptions treats the reported figures as an upper bound. The reward signal inherits this
 noise directly, since tick-level returns are dominated by bid-ask bounce and
 transient order-flow effects the agent cannot attribute to a cause. This
 constraint on learning exists independently of algorithm or reward
@@ -142,13 +168,14 @@ zero-fee runs reported in @sec-ch-results converged to a constant, saturated
 position: the 3-feature and 33-feature runs of Hypothesis 3 and the log-return
 run of Hypothesis 4. So did an earlier log-return baseline that preceded the
 formal hypothesis tests and is not reported in @sec-ch-results. Each records turnover
-of order $10^{-5}$ with zero position changes and sits at $100\%$ long or
+of order $10^{-6}$ to $10^{-5}$ with zero position changes and sits at $100\%$ long or
 $100\%$ short for the entire evaluation. Three saturate at the upper bound and
 one at the lower. The bound a run settles at does not track the factor it
 varies: the 3-feature and 33-feature runs of Hypothesis 3 differ only in
 feature count yet pin at opposite bounds. That is characteristic of an
 optimization that lands arbitrarily rather than of a systematic response to the
-factor under test.
+factor under test. The four non-zero-latency arms of the latency sweep, described
+with the zero-latency assumption above, saturate the same way, all fully long.
 
 The two higher-fee runs of Hypothesis 2 also hold a constant position, but they
 are a different case and are excluded from this count. There the fee exceeds
@@ -171,7 +198,15 @@ Hypothesis 4 failure differs from its own control only in reward. The two
 configurations that did train are those pairing the curated ten-feature state
 with the Differential Sharpe reward. Because no single design factor separates
 the runs that trained from those that did not, the remaining candidates are the
-training hyperparameters every comparison holds fixed. Alternative reward
+training hyperparameters every comparison holds fixed. One of them is the
+update-to-data ratio: each 200-step collection batch is followed by five
+gradient steps, a ratio of $0.025$. That is roughly 12,500 critic and 6,250
+actor updates over the 500,000-step budget of the sensitivity sweeps, and
+roughly 75,000 critic updates over the three million steps of
+@sec-h1-algorithm-comparison, whereas the original TD3 experiments performed
+one update per environment step [@Fujimoto2018]. Undertraining is therefore a
+candidate explanation for the saturation, though not an established one,
+since the ten-feature run that did train used the same ratio. Alternative reward
 scalings tried during development did not recover the log-return run. A
 systematic sweep over reward scaling, actor learning rate,
 and exploration noise, with the saturation rate logged as a first-class
@@ -190,9 +225,12 @@ carried a per-step-edge rescaling of the TD3 figure. TD3 has since been
 re-evaluated from its three-million-step checkpoint over the identical full
 per-symbol test window, so the comparison in Section 6.1 is now a matched
 direct measurement with no projection. It places TD3 at $+305\%$ aggregate
-return against DDPG's $+313\%$ and PPO's $+206\%$, confirming that the three
-learners are indistinguishable and that the separation that matters is the one
+return against DDPG's $+313\%$ and PPO's $+206\%$, so the three learners are
+of the same order of magnitude, and the separation that matters is the one
 from the random policy.
+The sensitivity sweeps of @sec-h2-transaction-cost-sensitivity to
+@sec-h4-reward-design still use a ten-percent evaluation window, as stated
+there, and are not compared with Section 6.1 in absolute terms.
 
 TD3's stability corrections are also not complete. Target policy smoothing
 regularizes the critic to be locally consistent around actions seen in the
@@ -234,7 +272,8 @@ made here:
   representing identical economic exposure to the same underlying business.
   For such a pair, deviations from parity are theoretically bounded and the
   learning target becomes the spread rather than a directional price level.
-- **Algorithm and reward comparison.** Replacing TD3 with SAC or PPO, and the
+- **Algorithm and reward comparison.** Replacing TD3 with SAC (PPO is already compared in
+  @sec-h1-algorithm-comparison), and the
   Differential Sharpe Ratio with a Sortino-based or drawdown-penalized
   reward, would test how much of the observed performance is attributable to
   the specific algorithm and reward choice rather than the feature design.

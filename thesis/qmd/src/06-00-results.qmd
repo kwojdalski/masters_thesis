@@ -60,7 +60,8 @@ population distribution of outcomes.
 All three learning algorithms are trained for three million environment steps
 on identical data, features, reward, and evaluation protocol, so the comparison
 in this section is matched on training budget. The robustness experiments of
-Section 6.2 use a shorter budget, stated there.
+the following sections use a shorter training budget and a shorter evaluation
+window, both stated at the start of @sec-h2-transaction-cost-sensitivity.
 
 ### Performance Comparison
 
@@ -90,7 +91,7 @@ _audit = audit_plots_enabled()
 #| label: tbl-h1-algo-comparison
 #| echo: false
 #| warning: false
-#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO and Random, with the TWAP and VWAP execution benchmarks, under frictionless (mid-price, zero-fee) execution."
+#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO and Random, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
 
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
@@ -116,7 +117,7 @@ for exp_name, label in _H1_AGENTS:
         row[col] = fmt_val(m.get(key), fmt)
     rows.append(row)
 
-# TWAP and VWAP are execution benchmarks, not agents, so they are not their own
+# The benchmarks are not agents, so they are not their own
 # scenarios: each is scored inside every agent run over the identical window.
 # Read them from the TD3 run's per-symbol blocks and average across symbols,
 # which is exactly how the agent rows above are pooled -- verified by
@@ -124,7 +125,9 @@ for exp_name, label in _H1_AGENTS:
 # statistical_tests.json instead would mix two different aggregations in one
 # table.
 _BENCH_SOURCE = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
-_BENCHMARKS = [("twap", "TWAP"), ("vwap", "VWAP")]
+# Buy-and-hold is the primary passive benchmark (Section 6.1.1), so it
+# belongs in the table, not only in the prose of Section 6.3.
+_BENCHMARKS = [("buy_and_hold", "Buy-and-Hold"), ("twap", "TWAP"), ("vwap", "VWAP")]
 
 _bench_metrics = load_scenario_metrics(_BENCH_SOURCE)
 _per_symbol = _bench_metrics.get("__per_symbol__") or {}
@@ -156,7 +159,10 @@ else:
             "(@tbl-h2-transaction-costs). Every agent is evaluated over the same "
             "full per-symbol test window. Cumulative return over a fixed session "
             "reflects event frequency as much as skill; the per-step figures in "
-            "@tbl-h1-per-symbol are the unit comparable across instruments."
+            "@tbl-h1-per-symbol are the unit comparable across instruments. Each "
+            "figure is the unweighted arithmetic mean of the six per-instrument "
+            "values, not a statistic of a pooled portfolio; the per-instrument "
+            "values are in @tbl-h1-per-symbol."
         ),
     )
     show_table_meta(finished, audit=_audit)
@@ -249,8 +255,8 @@ transaction-cost analysis.
 
 The results below are read through the theoretical lens from @sec-ch-reinforcement-learning:
 whether TD3's overestimation correction improves on DDPG, how PPO's
-stability trades off against TD3's efficiency, and which algorithm best
-balances risk-adjusted return against practical deployment constraints.
+stability trades off against TD3's efficiency, and whether any of the three
+separates from the others at all.
 
 ### Discussion of Algorithmic Trade-offs
 
@@ -288,12 +294,16 @@ return and by a factor of three to five on profit factor, while trading less.
 That gap, rather than any difference among TD3, DDPG, and PPO, is what the
 algorithm comparison establishes.
 
-The comparison does not separate the three learning algorithms. On AAPL, the
-common instrument for which all four agents have been evaluated, TD3 and DDPG
-are indistinguishable on cumulative return ($3.548$ versus $3.599$), and PPO
-posts the highest per-bar Sharpe ratio ($7.53$) on the lowest return ($2.522$).
-Reading these three as a ranking would over-interpret a single instrument
-and a single evaluation window. What separates cleanly is the
+The comparison does not rank the three learning algorithms cleanly. DDPG's
+cumulative return exceeds TD3's on every one of the six instruments, but by
+small margins (on AAPL $3.599$ against $3.548$). PPO's is the lowest of the
+three on every instrument, yet PPO posts the highest per-bar Sharpe ratio on
+five of the six (on AAPL $7.53$ on a return of $2.522$). The sample-efficiency
+argument of @sec-td3-lineage, which expects on-policy PPO to be disadvantaged
+at a fixed budget, is therefore borne out on cumulative return but not on
+risk-adjusted return. With one run per algorithm, one evaluation window, and
+no formal test of the differences, these orderings are descriptive rather than
+a ranking. What separates cleanly is the
 learned-versus-unlearned boundary: all three learners return above $250\%$
 on AAPL while the random policy returns $-0.9\%$. The algorithms differ mainly in
 how they reach that outcome. PPO changes position roughly three times as often
@@ -317,7 +327,7 @@ random policy does not, so a learnable microstructure signal is present in this
 window. What the comparison does not establish is that the edge is economically
 large. Expressed per decision rather than per window, the TD3 agent's edge is a
 mean log return of roughly $1.6$ to $3.6 \times 10^{-6}$ per step across the six
-instruments (approximately $0.016$ to $0.036$ basis points, itemised in
+instruments (approximately $0.016$ to $0.036$ basis points, itemized in
 @tbl-h1-per-symbol). This edge holds over sessions in which buy-and-hold on the
 same instruments ranged from $-0.68\%$ (MSFT) to $+1.07\%$ (AVGO), that is,
 sessions with no material directional move to capture. The headline cumulative figures are the

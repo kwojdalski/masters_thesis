@@ -93,7 +93,7 @@ Do not touch a file the user did not ask for. If asked for "the thesis", cover b
 - **Vary sentence length.** A paragraph of uniformly short sentences reads as choppy and mechanical, which is its own kind of unnatural.
 - **Keep at most one em-dash per paragraph**, and only where it earns its place — a genuine, emphatic aside. Never two in one sentence.
 - **Do not introduce new connectives to paper over a split.** "Furthermore", "Moreover", and "Additionally" at the front of the new sentence usually signal the split was made at the wrong place.
-- **British/American spelling**: match whatever the surrounding file already uses; do not normalise it.
+- **Spelling**: American (US) spelling throughout the thesis prose: normalize, optimize, modeling, behavior, labeled, percent. Never British forms (normalise, modelling, behaviour, per cent). Code identifiers, `@sec-` labels, config keys and bibliography titles keep their own spelling. Convert any British form you touch.
 
 ## Measuring
 

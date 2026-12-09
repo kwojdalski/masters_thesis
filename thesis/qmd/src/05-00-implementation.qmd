@@ -37,7 +37,7 @@ is immediately deployable without further execution modeling.
 **Simulation engine.** The portfolio accounting layer is built on
 `tradingenv` [@XAIAssetManagement2024TradingEnv], an open-source
 event-driven market simulator developed by XAI Asset Management that
-implements the Gymnasium API, the Farama Foundation's maintained successor
+implements the Gymnasium API [@Towers2024Gymnasium], the Farama Foundation's maintained successor
 to OpenAI Gym. The library models a broker
 with configurable transaction fees, handles continuous portfolio
 rebalancing, and records a full trade history for post-episode analysis.
@@ -61,7 +61,7 @@ not to move quoted prices, consume displayed depth, or alter subsequent order-bo
 states. The environment therefore treats the agent as price-taking rather than
 market-shaping. This is defensible only while position sizes remain small
 relative to displayed order-book depth, which holds for the MBP-10 dataset
-used here (defined in @sec-input-format)^[All six instruments (AAPL, MSFT, TSLA,
+used here (defined in @sec-input-format).^[All six instruments (AAPL, MSFT, TSLA,
 META, AMZN, and AVGO) are highly liquid Nasdaq-listed blue-chips with tight
 spreads, deep displayed depth, and continuous two-sided quoting. This ensures
 that simulated agent trades represent a negligible fraction of resting book
@@ -116,14 +116,15 @@ interpretable as learning-dynamics benchmarks rather than deployment-ready
 performance estimates. The following components of a production trading system
 are explicitly outside the scope of this study: smart order routing across
 venues, partial fills and queue-position effects, execution algorithms such as
-VWAP or TWAP, detailed market-impact modeling, and production monitoring or
+VWAP or TWAP as mechanisms for working the agent's own orders (they appear in
+@sec-ch-results only as benchmark exposure schedules), detailed market-impact modeling, and production monitoring or
 brokerage integration. These omissions define the gap between the controlled
 experimental framework and deployment-ready trading-system performance.
 
 The omissions also share a direction. Unlimited displayed size, guaranteed
 fills, mid-point valuation, zero delay, and the absence of any footprint in the
 book each relax a constraint that a real participant faces, and each does so in
-the agent's favour. They therefore cannot offset one another. The reported
+the agent's favor. They therefore cannot offset one another. The reported
 performance is an upper bound on what the same policy would achieve under any
 more realistic execution model, not a central estimate subject to two-sided
 error.

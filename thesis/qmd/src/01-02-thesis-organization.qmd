@@ -28,7 +28,7 @@ reproducible experiments.
 
 @sec-ch-results reports the empirical results. It combines experiment snapshots,
 performance evaluation, and robustness assessment across the four hypotheses to
-separate promising outcomes from noise, overfitting, or fragile conclusions.
+separate promising outcomes from noise or fragile conclusions.
 
 @sec-ch-conclusions synthesizes the findings, discusses the main limitations of the
 current framework, and draws implications for future research and practical

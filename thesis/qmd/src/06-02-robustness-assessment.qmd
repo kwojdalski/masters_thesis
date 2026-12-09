@@ -1,11 +1,3 @@
-Every scenario in this section is trained for five hundred thousand environment
-steps, rather than the three million used for the algorithm comparison in
-Section 6.1. The three sensitivity sweeps require nine separately trained
-policies, and the reduced budget was necessary to run them within the available
-compute. The scenarios are therefore matched to one another, which is what a
-single-factor comparison requires, but they are not matched to the Section 6.1
-agent and their absolute performance should not be compared with it.
-
 ```{python}
 #| label: robustness_setup
 #| echo: false
@@ -26,11 +18,32 @@ _audit = audit_plots_enabled()
 ## Hypothesis 2: Transaction-Cost Sensitivity {#sec-h2-transaction-cost-sensitivity}
 <!-- [PLACEHOLDER] -->
 
+Every scenario in this section and in @sec-h3-feature-specification and
+@sec-h4-reward-design is trained for five hundred thousand environment steps,
+rather than the three million used for the algorithm comparison in
+@sec-h1-algorithm-comparison. Each sweep policy is also evaluated on the first
+ten percent of every instrument's test window, $367{,}340$ events across the six
+instruments (an average of $61{,}223$ per instrument) against $3{,}673{,}433$ for
+@sec-h1-algorithm-comparison, so cumulative returns in the sweep tables
+compound over one tenth as many decisions. That fraction was set when the
+sweeps were run and is not recorded in the shipped scenario configurations,
+which now specify the full test window. The three sweeps share a control point:
+the zero-fee, selected ten-feature, Differential Sharpe configuration is the
+0 bp row of Hypothesis 2, the Selected row of Hypothesis 3 and the DSR row of
+Hypothesis 4. These three runs use the same configuration and seed, so they
+reproduce one deterministic result and report identical figures; the nine runs
+cover seven distinct configurations. The reduced budget was necessary to run
+the sweeps within the available compute. The scenarios are therefore matched to
+one another, which is what a single-factor comparison requires, but they are not
+matched to the @sec-h1-algorithm-comparison agent in either training budget or
+evaluation window, and their absolute performance should not be compared with
+it.
+
 This section varies the proportional transaction cost while holding the
 algorithm, feature set, and reward fixed, on a baseline with the selected
 10-feature set and Differential Sharpe Ratio reward. A separate policy is
 trained at each fee level. The comparison tests whether performance and learned
-behaviour are sensitive to the cost assumption. It does not isolate the
+behavior are sensitive to the cost assumption. It does not isolate the
 mechanical effect of fees when a trained policy becomes degenerate.
 
 ::: {.content-visible when-format="pdf"}
@@ -99,7 +112,7 @@ positive, but the policy is fully short and turnover rounds to zero. At 1 basis
 point, the policy is fully long and turnover also rounds to zero. Its small
 negative return cannot be read as an active strategy losing through recurring
 trading costs. It primarily reflects passive price drift. The comparison
-therefore shows that learned behaviour is highly sensitive to modest modeled
+therefore shows that learned behavior is highly sensitive to modest modeled
 costs. It does not show that an otherwise
 functioning policy becomes unprofitable at a precise fee. The evidence supports
 a positive result under frictionless execution, not a cost-independent or
@@ -112,7 +125,7 @@ response at each fee level. It is therefore not equivalent to repricing one
 fixed policy. Explicit bid/ask execution is also needed to represent a spread
 that changes over time.
 
-The break between 0.01 and 0.1 basis points is a change in learned behaviour,
+The break between 0.01 and 0.1 basis points is a change in learned behavior,
 not a sign reversal in aggregate return. It is the point at which the policy
 stops trading altogether. The minimum price increment for these instruments is
 one cent, so the smallest possible move in the
@@ -141,7 +154,7 @@ scale comparison. On this evidence, it cannot explain why the six instruments
 break together rather than in sequence.
 
 The evidence therefore partially supports Hypothesis 2. Performance and
-learned behaviour are materially sensitive to the transaction-cost assumption.
+learned behavior are materially sensitive to the transaction-cost assumption.
 However, the predicted sign threshold is not established. The 0.1-basis-point
 aggregate return is slightly positive, while the 0.1- and 1-basis-point
 policies are static and saturated. Because each scenario was trained separately,
@@ -224,7 +237,8 @@ else:
 
 Only one of the three runs produced a functioning policy, so the comparison
 does not isolate the effect of the feature set. The selected 10-feature
-representation trades: turnover of $0.53$, $21{,}776$ position changes, a
+representation trades: turnover of $0.53$ per step and, on average per
+instrument, $21{,}776$ position changes over the $61{,}223$ evaluated steps, a
 profit factor of $3.64$, and a cumulative return of $+13.4\%$, with exposure
 split $44.8\%$ long against $55.2\%$ short. Neither the minimal nor the full
 representation does. The minimal three-feature run records turnover of
@@ -238,9 +252,12 @@ outcome of any learned decision.
 The failures are therefore not evidence that three features carry too little
 signal or that thirty-three carry too much noise. They are the same
 optimization failure documented for the log-return run in Hypothesis 4 below,
-and the two runs saturate at *opposite* bounds, which is what unstable
-optimization landing arbitrarily looks like rather than a systematic response
-to feature count. A genuine feature-quality effect would be visible as a
+and the two runs saturate at *opposite* bounds. That rules out a directional
+effect of feature count, in which fewer or more features push the policy the
+same way; it does not rule out a stability effect, in which an extreme feature
+count in either direction destabilizes this training setup. Every scenario
+configuration also uses the same seed (42), so this evidence cannot separate a
+configuration that fails under any seed from one that fails under this seed. A genuine feature-quality effect would be visible as a
 difference between trained policies, not as the difference between one trained
 policy and two that never left their initial bound.
 
@@ -336,13 +353,15 @@ remains a plausible but not fully isolated contributor.]
 Two observations support reading this as an optimization failure rather than a
 learned preference for passive exposure. First, a saturated policy would be
 expected to sit at a neutral position if it had learned that trading is
-unprofitable, not at a bound. Second, the same degenerate behaviour appears in
+unprofitable, not at a bound. Second, the same degenerate behavior appears in
 scenarios that do not share this reward. The minimal-feature and full-feature
 runs of Hypothesis 3 both saturate under the Differential Sharpe objective, the
 minimal run fully long and the 33-feature run fully short. A single frozen run
 could be attributed to seed or budget; the same collapse recurring across three
 scenarios that differ in both reward and feature count points at the
-optimization rather than at any one design choice.
+optimization rather than at any one design choice. All three runs share the
+configured seed and the 500,000-step budget, however, so the recurrence does
+not exclude a failure specific to that seed or budget.
 
 Hypothesis 4 is therefore not settled by this run. What can be said is narrower
 than a performance comparison: under an identical configuration and a matched
@@ -366,9 +385,9 @@ alternative chronological splits, or repeated random seeds.
 Seed-level robustness was informally spot-checked outside the formal hypotheses:
 a small number of independent short-budget TD3 trials with different random
 seeds, using the baseline configuration, suggested that the reported
-performance reflects systematic learning rather than a single favourable
-initialisation, though these trials were not exported as reproducible
+performance reflects systematic learning rather than a single favorable
+initialization, though these trials were not exported as reproducible
 artifacts. A full multi-seed study at the training budget used in the main
 experiments was
 not carried out, so single-run variance remains a limitation (Section 6.1;
-@sec-execution-realism).
+@sec-limitations-and-future-research).

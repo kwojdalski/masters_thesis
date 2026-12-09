@@ -9,7 +9,10 @@ primarily in bar-level settings, whereas this thesis aligns algorithm class,
 data granularity, and feature design jointly with high-frequency market
 microstructure. This algorithm-data-frequency combination remains less
 represented in prior work and defines the core novelty claim tested in the
-empirical chapters.
+empirical chapters. The emphasis on TD3 is a design choice rather than a
+finding: @sec-h1-algorithm-comparison compares it against DDPG and PPO, and the
+later chapters treat it as a representative continuous-control learner rather
+than as a demonstrated winner.
 
 ### Hypothesis
 
@@ -17,15 +20,15 @@ The research is based on the following hypotheses, ordered so that each builds o
 the previous one; together they make the case that robustness analysis is a
 precondition for any credible economic claim:
 
-1. A TD3 agent trained on limit-order-book features learns a risk-adjusted edge
-   that survives out of sample. The edge is real but small: it is realised under
-   frictionless mid-price execution, and on the evidence available here, which
-   reprices one instrument's action path without retraining, it is eliminated
-   rather than merely eroded by the cost of crossing the spread to trade on it.
+1. A TD3 agent trained on limit-order-book features learns a risk-adjusted edge.
+   The hypothesis has two parts, tested separately: (a) the edge survives out of
+   sample under frictionless mid-price execution; and (b) it persists once the
+   cost of crossing the spread is charged, assessed by repricing the agent's
+   action path at the bid and ask without retraining.
 2. That edge depends on the assumed transaction cost. It is positive when
    trading is costless and degrades as the per-trade cost rises, with the
    policy ceasing to trade at costs well below the half-spread that must be
-   crossed to realise a mid-price edge.
+   crossed to realize a mid-price edge.
 3. A broader state representation improves out-of-sample performance. Replacing
    basic snapshot features with a microstructure-aware feature set raises
    risk-adjusted returns under otherwise identical training and evaluation
@@ -45,15 +48,24 @@ evaluated out-of-sample against buy-and-hold, TWAP and VWAP execution
 benchmarks and a random-action control. DDPG and PPO are trained under the
 same configuration, not as claims of their own but so that Hypothesis 1 can be
 read as a statement about a learnable signal rather than about one optimizer:
-if only TD3 separated from the random control, the edge would be an artefact
+if only TD3 separated from the random control, the edge would be an artifact
 of that algorithm rather than a property of the state representation. Significance is assessed against an
 economic threshold rather than against zero. At tick frequency each instrument
 contributes on the order of a million steps, and a test of the null that the
 agent's mean per-step return equals a benchmark's rejects at effect sizes far
 below any tradable margin; the question that binds the result is therefore not
 whether the difference is distinguishable from zero but whether it exceeds the
-cost of trading on it. That is measured directly, by the transaction-cost
+cost of trading on it. That is assessed by the transaction-cost
 sweep in Section 6.2 and the fixed-path bid/ask repricing in Section 7.2.
+The hypotheses are accordingly not cast as formal null and alternative pairs
+with a significance level and test statistic. With one trained run per
+configuration, the run-to-run variance that such a test would need is not
+observed, and a test on per-step returns within one run would treat the
+dependent steps of a single policy as independent evidence. Each hypothesis is
+instead judged descriptively, by whether the reported metrics separate from the
+random control and the passive benchmarks by more than the cost of trading on
+the difference, and the verdicts in @sec-ch-results should be read as
+single-run evidence of that kind.
 
 Each hypothesis is tested as a single-factor comparison. Scenarios differ only in
 the quantity under study — the transaction-cost rate for Hypothesis 2, the

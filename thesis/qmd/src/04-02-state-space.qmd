@@ -13,8 +13,9 @@ An effective state representation for high-frequency trading must satisfy severa
 criteria simultaneously.
 
 **Approximation of the Markov property.** The TD3 algorithm assumes that $s_t$
-contains sufficient information such that the optimal action depends only on the
-current state, not on the full history. Raw price levels violate this assumption
+is a sufficient statistic for the history, so that the transition and reward
+distribution given $(s_t, a_t)$ does not depend on earlier observations; an
+optimal policy can then condition on $s_t$ alone. Raw price levels violate this assumption
 because their unconditional distribution is non-stationary; a price of 180 means
 something very different depending on recent trajectory. Engineered features
 (returns, imbalances, normalized spreads) are designed to be more stationary and
@@ -57,7 +58,7 @@ work (@sec-ch-conclusions).
 
 ### Feature Groups and Selection Rationale
 
-The feature registry organises the LOB candidate pool into five groups,
+The feature registry organizes the LOB candidate pool into five groups,
 each targeting a distinct microstructure mechanism. **Imbalance features** measure
 the relative weight of resting liquidity on each side of the book. This is
 computed both at individual levels (levels 0–2) and in a three-level
@@ -74,9 +75,11 @@ mean, book convexity on each side [@Bouchaud2002], and depth slopes that proxy
 market impact per unit of volume [@Kyle1985]. **Order flow features** measure
 net directional pressure from LOB events between consecutive snapshots: order
 flow imbalance [@Cont2014] and its 50-event rolling sum, queue depletion on each
-side, signed trade flow from the tape [@LeeReady1991], and odd-lot trade ratio and
+side, signed trade flow from the exchange-reported aggressor side of each trade
+(the quantity the Lee and Ready algorithm infers when the aggressor is not
+reported [@LeeReady1991]), and odd-lot trade ratio and
 imbalance. Odd-lot activity separates retail and algorithmic small-lot activity
-from institutional flow, signalling changes in adverse selection risk.^[Odd-lot
+from institutional flow, signaling changes in adverse selection risk.^[Odd-lot
 activity as a retail/institutional separator is a distinct empirical question
 from the price-improvement-based retail-identification method
 [@Boehmer2021]; the latter is not direct evidence for the odd-lot mechanism used
@@ -94,14 +97,15 @@ bid and ask depth slopes, instantaneous OFI, 50-event rolling OFI, and 50-event
 signed trade flow. The observation vector is additionally extended at
 runtime with the agent's current portfolio exposure $a_{t-1} \in [-1, 1]$, making
 the state partially Markovian with respect to inventory and allowing the agent to
-condition position changes on the transaction cost they would incur. This feature
+condition position changes on the transaction cost they would incur whenever a
+fee is charged ($c > 0$, the Hypothesis 2 sweep). This feature
 is excluded from z-score normalization because its bimodal distribution,
 concentrating near $\pm 1$ under the continuous action space, makes
 standardization counterproductive relative to the raw bounded signal.
 
 The candidate pool from which these groups were drawn contained roughly forty
 computable statistics (39 by the feature registry in Appendix A, counting each
-parameterisation separately). Features eliminated by the IC/ICIR filter or excluded on
+parameterization separately). Features eliminated by the IC/ICIR filter or excluded on
 redundancy grounds include VPIN [@Easley2012], cancel-to-trade ratio, trade
 arrival rate, OFI autocorrelation, large trade ratio, depth ratio, and price vamp.
 VPIN proved collinear with rolling OFI after conditional screening. Cancel-to-trade
@@ -110,7 +114,7 @@ count imbalance. OFI autocorrelation's predictive content was subsumed by the
 rolling OFI window. Large trade ratio was redundant with the odd-lot decomposition.
 Depth ratio and price vamp did not survive the theory-constrained Stage 1 screen.
 Exact formulas, citations, parameter values, and model-inclusion status for
-both selected and excluded features are catalogued in Appendix A.
+both selected and excluded features are cataloged in Appendix A.
 
 ### Observation Space and Normalization
 
@@ -174,7 +178,7 @@ Feature selection follows a two-stage procedure that combines theoretical
 constraints with empirical ranking.
 
 **Stage 1: Theory-constrained candidate pool.** The LOB feature registry
-contains roughly forty computable statistics (39, counting each parameterisation
+contains roughly forty computable statistics (39, counting each parameterization
 separately). The candidate pool is restricted to
 features that represent a distinct mechanism identified in the market
 microstructure literature. Each of the five groups (imbalance, fair value,
@@ -194,10 +198,45 @@ group, multiple implementations of the same theoretical concept exist: OFI at
 different rolling horizons, spread ratios at different windows, imbalance at
 different depth levels. Theory cannot resolve which implementations are
 informative or which combinations are redundant; this is an empirical question.
-Each candidate is scored by its Information Coefficient Information Ratio (ICIR).
-ICIR is the mean IC divided by the standard deviation of IC over rolling windows
-of the training split, where IC is the Spearman rank correlation between the
-feature and the forward log-return proxy. In the pooled multi-symbol design, scoring is
+Each candidate is scored by its Information Coefficient Information Ratio (ICIR),
+defined as follows.
+
+**Proxy target.** The configured feature-research procedure uses a
+volatility-scaled forward log-return proxy at each horizon $h$:
+$$
+\begin{aligned}
+\ell_t &= \log\frac{P_t}{P_{t-1}}, \\
+\widehat{\sigma}_{t,v} &= \operatorname{sd}\!\left(\ell_{t-v+1},\ldots,\ell_t\right), \\
+g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}+10^{-10}},
+\qquad h \in \mathcal{H}=\{10,50,200\},\quad v=50.
+\end{aligned}
+$$ {#eq-proxy-target}
+
+**Scoring.** The Information Coefficient (IC) of feature $f_i$ is the
+Spearman rank correlation between feature and proxy-target vectors within a
+rolling window:
+$$
+\operatorname{IC}_{i,t}^{(h,W)} =
+\rho_{\mathrm{Sp}}\!\left(
+  (f_{i,\tau})_{\tau=t-W+1}^{t},
+  (g_{\tau,h})_{\tau=t-W+1}^{t}
+\right),
+\qquad W=1000.
+$$ {#eq-ic}
+
+These rolling correlations are computed on the training split. For each
+horizon, the IC Information Ratio (ICIR) is:
+$$
+\operatorname{ICIR}_{i}^{(h,W)} =
+\frac{\overline{\operatorname{IC}}_{i}^{(h,W)}}
+{\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
+$$ {#eq-icir}
+
+For each feature, the implementation retains the horizon with the largest
+absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
+$0.02$ are dropped.
+
+In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
 trading days). The per-file scores are then averaged across files before the
 redundancy filter is applied, so the final ranking reflects cross-symbol, cross-day
@@ -210,8 +249,8 @@ Redundancy within the selected set is controlled via a conditional IC filter:
 after each feature is selected, its linear signal is regressed out of remaining
 candidates, and ICIR is recomputed on the residuals.
 A candidate is included only if it retains incremental predictive content beyond
-what the already-selected features collectively capture. The full procedure is
-described in Appendix J.
+what the already-selected features collectively capture. The pipeline that
+operationalizes this procedure offline is described in @sec-appendix-feature-selection.
 
 The result is a state space whose composition is jointly justified: every feature
 is grounded in theory (Stage 1) and empirically non-redundant within the

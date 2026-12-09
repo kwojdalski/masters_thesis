@@ -79,6 +79,7 @@ This is a master's thesis project focusing on trading strategies and reinforceme
 - Type hints: Include for function signatures
 - README: Keep updated with setup instructions
 - Don't use emojis, please
+- Thesis prose (`thesis/qmd/src/*.qmd`) uses American (US) spelling only: normalize, optimize, modeling, behavior, percent. Never mix in British forms.
 
 ## Version Control
 

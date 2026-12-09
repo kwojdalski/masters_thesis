@@ -63,7 +63,12 @@ The motivation for reinforcement learning in this thesis should therefore be
 understood narrowly. TD3 is not adopted because supervised LOB prediction is
 irrelevant, but because the empirical question studied here concerns continuous
 exposure control under a reward function that includes the consequences of
-position changes directly.
+position changes directly. In the reported experiments that property is
+exercised only by the Hypothesis 2 fee sweep
+(@sec-h2-transaction-cost-sensitivity). The frictionless Hypothesis 1 runs
+behind the headline figures set the cost term to zero
+(@sec-execution-model-signal-friction), so cost internalization is a property
+of the framework rather than of those runs.
 
 Unsupervised and semi-supervised methods are set aside here. Neither produces
 trading decisions directly, and both founder on the same obstacle: no stable
@@ -116,8 +121,8 @@ a prior about what constitutes optimal behavior and does not guarantee
 maximizing risk-adjusted return.
 
 **Direct Optimization of Trading Performance.** Direct optimization maps market
-states to actions and rewards them from realized returns net of transaction
-costs, eliminating the calibration gap between a forecasting objective and a
+states to actions and rewards them from realized returns net of whatever
+transaction cost the environment charges, eliminating the calibration gap between a forecasting objective and a
 separate decision rule. It does not eliminate modeling assumptions: the
 Differential Sharpe Ratio used here approximates risk-adjusted return, so its
 relationship with out-of-sample performance remains empirical. @sec-ch-design
