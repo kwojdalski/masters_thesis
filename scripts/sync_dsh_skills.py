@@ -103,11 +103,11 @@ def sync(check_only: bool) -> int:
     skills = collect()
 
     stale: list[str] = []
-    missing = (
-        set(skills) - {p.name for p in DEST.iterdir() if p.is_dir()}
-        if DEST.exists()
-        else set(skills)
-    )
+    present = {p.name for p in DEST.iterdir() if p.is_dir()} if DEST.exists() else set()
+    missing = set(skills) - present
+    # A write rmtree's DEST, so dirs with no source would vanish; --check must
+    # agree with the write about what "in sync" means.
+    orphaned = present - set(skills)
 
     for name, (content, _) in skills.items():
         target = DEST / name / "SKILL.md"
@@ -116,10 +116,17 @@ def sync(check_only: bool) -> int:
 
     if check_only:
         problems = stale + sorted(missing)
-        if problems:
-            print(
-                "stale skills (run scripts/sync_dsh_skills.py): " + ", ".join(problems)
-            )
+        if problems or orphaned:
+            if problems:
+                print(
+                    "stale skills (run scripts/sync_dsh_skills.py): "
+                    + ", ".join(problems)
+                )
+            if orphaned:
+                print(
+                    "orphaned skills with no source (a sync would delete them): "
+                    + ", ".join(sorted(orphaned))
+                )
             return 1
         print(f"ok: {len(skills)} skills up to date")
         return 0

@@ -31,3 +31,14 @@ def test_collects_both_skill_md_spellings(dirs):
     _skill(dirs["skills"] / "lower" / "skill.md", "lower")
     _skill(dirs["skills"] / "upper" / "SKILL.md", "upper")
     assert set(sync_dsh_skills.collect()) == {"lower", "upper"}
+
+
+def test_check_flags_orphaned_dest_skill(dirs):
+    """Issue #1116: --check passed while a write would delete an orphan dir."""
+    _skill(dirs["skills"] / "kept" / "skill.md", "kept")
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    assert sync_dsh_skills.sync(check_only=True) == 0
+
+    (dirs["dest"] / "gone").mkdir()
+    (dirs["dest"] / "gone" / "SKILL.md").write_text("x")
+    assert sync_dsh_skills.sync(check_only=True) == 1
