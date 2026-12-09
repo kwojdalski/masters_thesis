@@ -861,9 +861,14 @@ class BaseTrainer(ABC):
         self._replay_buffer_max_step_count = checkpoint.replay_buffer_max_step_count
         self._last_optimization_step = checkpoint.last_optimization_step
         self.checkpoint_manager._last_checkpoint_step = checkpoint.total_count
+        hooks = getattr(self, "runtime_hooks", None)
+        if hooks is not None:
+            hooks.resume_at(checkpoint.total_count)
         # In place: the episode tracker holds a reference to this dict.
         self.logs.clear()
         self.logs.update(checkpoint.logs)
+        # Why the previous segment stopped is not why this one will.
+        self.logs.pop("early_stop_reason", None)
         self.mlflow_run_id = checkpoint.mlflow_run_id
         self.mlflow_run_name = checkpoint.mlflow_run_name
         self.mlflow_tracking_uri = checkpoint.mlflow_tracking_uri

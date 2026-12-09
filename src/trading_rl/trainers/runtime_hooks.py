@@ -83,6 +83,19 @@ class TrainerRuntimeHooks:
             self._ipc = IpcServer(trainer)
             self._ipc.start()
 
+    def _current_step(self) -> int:
+        return int(getattr(self.trainer, "total_count", 0) or 0)
+
+    def resume_at(self, step: int) -> None:
+        """Count the hook cadence from a restored step, not from zero.
+
+        Otherwise the first batch after a resume always ran a full evaluation
+        and explainability pass, whatever the configured interval.
+        """
+        for hook in (self._evaluation, self._explainability):
+            if hook is not None:
+                hook.last_step = step
+
     def _tracker(self) -> RuntimeTracker | None:
         tracker = getattr(self.trainer, "callback", None)
         if tracker is None or not hasattr(tracker, "is_tracking_active"):
@@ -119,6 +132,7 @@ class TrainerRuntimeHooks:
             config=config,
             algorithm=algorithm,
             effective_interval=eval_interval,
+            last_step=self._current_step(),
         )
         split_names = [s.split for s in splits]
         logger.info(
@@ -158,6 +172,7 @@ class TrainerRuntimeHooks:
             max_steps=max_steps,
             config=config,
             eval_env=eval_env,
+            last_step=self._current_step(),
         )
         logger.info(
             "Periodic explainability enabled: will analyze every {} training steps",

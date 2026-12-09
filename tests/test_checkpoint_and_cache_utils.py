@@ -218,3 +218,42 @@ def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
     assert _formula_signature(fixed) == {"formula_version": 2}
     assert _formula_signature(pinned) == {}
     assert _formula_signature(plain) == {}
+
+
+def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):
+    """Issue #945: missing counters must load as 0/{}, not None."""
+    import torch
+
+    from trading_rl.trainers.checkpointing import CheckpointManager
+
+    path = tmp_path / "old.pt"
+    torch.save(
+        {"algorithm": "td3", "actor_params_state": {}, "value_params_state": {}}, path
+    )
+    ckpt = CheckpointManager(None, None, 0).load(str(path))
+    assert ckpt.total_count == 0
+    assert ckpt.total_episodes == 0
+    assert ckpt.logs == {}
+    assert ckpt.episode_log_count == 0
+
+
+def test_runtime_hooks_count_cadence_from_the_resumed_step():
+    """Issue #938: hooks must not fire on the first batch after a resume."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        PeriodicExplainabilityHook,
+        TrainerRuntimeHooks,
+    )
+
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks._evaluation = PeriodicEvaluationHook(splits=[], config=None, algorithm="td3")
+    hooks._explainability = PeriodicExplainabilityHook(
+        df=None, max_steps=1, config=None
+    )
+    hooks.resume_at(1_000_000)
+    assert hooks._evaluation.last_step == 1_000_000
+    assert hooks._explainability.last_step == 1_000_000
