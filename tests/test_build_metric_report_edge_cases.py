@@ -394,3 +394,16 @@ class TestDownsideDeviationMatchesSortinoDenominator:
         assert report["downside_deviation_annualized"] == pytest.approx(
             expected, rel=1e-9
         )
+
+
+def test_skew_and_kurtosis_match_scipy_moment_estimators():
+    """Issue #928: standardise by the population std, as scipy.stats does."""
+    import numpy as np
+    from scipy import stats
+
+    from trading_rl.evaluation.metrics import build_metric_report
+
+    r = np.random.default_rng(3).normal(0, 0.01, 60)
+    report = build_metric_report(r, None, None, 252)
+    assert report.return_skewness == pytest.approx(stats.skew(r), rel=1e-9)
+    assert report.return_kurtosis == pytest.approx(stats.kurtosis(r), rel=1e-9)
