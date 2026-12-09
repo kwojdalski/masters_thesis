@@ -202,7 +202,7 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
             if self._eval_env is None:
                 logger.warning(
                     "recurrent_ppo _evaluate: no dedicated eval env set; using training env "
-                    "which may corrupt SyncDataCollector state"
+                    "which may corrupt the collector state"
                 )
             try:
                 with set_exploration_type(InteractionType.MODE):

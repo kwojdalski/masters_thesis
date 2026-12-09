@@ -41,25 +41,25 @@ This is a master's thesis project focusing on trading strategies and reinforceme
 ## Libraries and Tools
 
 ### Core Data Science Stack
-- **NumPy (>=2)**: Numerical computing and array operations
-- **Pandas (2.2.1)**: Data manipulation, time series analysis, and dataframes
-- **Matplotlib (3.8.3)**: Plotting and visualization
+- **NumPy (>=2.5)**: Numerical computing and array operations
+- **Pandas (>=3.1)**: Data manipulation, time series analysis, and dataframes
+- **Matplotlib (>=3.11)**: Plotting and visualization
 - **Seaborn (>=0.11.0)**: Statistical data visualization
-- **SciPy (>=1.7.0)**: Scientific computing and optimization
-- **Scikit-learn (1.6.1)**: Traditional ML algorithms, preprocessing, metrics
+- **SciPy (>=1.18)**: Scientific computing and optimization
+- **Scikit-learn (>=1.9)**: Traditional ML algorithms, preprocessing, metrics
 
 ### Deep Learning and Reinforcement Learning
-- **PyTorch (≥2.2.1)**: Deep learning framework for neural networks
-- **TorchRL (≥0.7.0)**: Modular RL library built on PyTorch
+- **PyTorch (≥2.15)**: Deep learning framework for neural networks
+- **TorchRL (≥0.15)**: Modular RL library built on PyTorch
   - `torchrl.envs`: Environment wrappers (GymWrapper, TransformedEnv, GymEnv)
   - `torchrl.envs.transforms`: Transforms like StepCounter
   - `torchrl.modules`: Neural network modules (MLP, QValueModule, ProbabilisticActor, ValueOperator, EGreedyModule)
   - `torchrl.objectives`: Loss functions (DQNLoss, DDPGLoss, SoftUpdate)
-  - `torchrl.collectors`: Data collection (SyncDataCollector)
+  - `torchrl.collectors`: Data collection (Collector)
   - `torchrl.data`: Replay buffers (ReplayBuffer, LazyTensorStorage, Bounded specs)
   - `torchrl.envs.utils`: Utilities like set_exploration_type
   - `torchrl.record`: Logging and recording (CSVLogger, VideoRecorder)
-- **Gymnasium (0.29.1)**: Standard API for RL environments
+- **Gymnasium (≥1.4)**: Standard API for RL environments
 
 ### Development Tools
 - **Ruff**

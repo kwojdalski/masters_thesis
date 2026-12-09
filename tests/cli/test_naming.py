@@ -233,7 +233,9 @@ def test_documented_commands_parse(app, line: str) -> None:
     command = typer.main.get_command(app)
     context = command.make_context("cli.py", words, resilient_parsing=False)
     # Descend to the leaf; parsing it raises on an unknown option or argument.
-    while isinstance(command, click.Group):
+    # typer >= 0.27 bundles its own click, so test for the group API instead
+    # of isinstance(click.Group).
+    while hasattr(command, "resolve_command"):
         rest = [*context._protected_args, *context.args]
         name, command, rest = command.resolve_command(context, rest)
         assert name in words, f"{line}: uses an old command name"

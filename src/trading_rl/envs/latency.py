@@ -188,7 +188,9 @@ def _us_to_ticks(
     n = len(timestamps)
     if n < 2 or latency_us <= 0:
         return 0
-    ns_vals: np.ndarray = timestamps.asi8  # zero-copy int64 ns view
+    # asi8 counts in the index's own unit; pandas 3 infers microseconds for
+    # most inputs, which made every latency 1000x too long in ticks.
+    ns_vals: np.ndarray = timestamps.as_unit("ns").asi8
     # np.searchsorted below assumes a sorted array and returns a meaningless
     # index on unsorted input without raising. A concatenated multi-symbol
     # frame restarts the clock at each symbol boundary, which resolved a 100 us
