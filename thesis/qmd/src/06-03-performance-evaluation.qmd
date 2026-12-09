@@ -37,12 +37,13 @@ Sharpe ratio, which is reported as $\mu/\sigma$ on the aggregated series with
 no annualization. Total return, max drawdown, win rate, profit factor, and
 turnover are computed on the raw per-step series.
 
-The Sortino ratio is not reported. Aggregation leaves roughly 237 bars, and the
-learned policies record fewer than three losing bars among them, so the
-downside deviation $\sigma_{\text{down}}$ is estimated from one or two
-observations and the resulting ratio is numerically meaningless: one run
-returned a Sortino below its own Sharpe ratio, which cannot occur for a single
-return series. The statistic is well determined only for the random baseline,
+The Sortino ratio is not reported. Aggregation leaves roughly 237 bars per
+instrument, and the learned policies record no losing bar at all on most
+instruments (TD3 has none on five of the six, and 10 of 222 on META). The
+downside deviation $\sigma_{\text{down}}$ is therefore undefined on most
+instruments and estimated from a handful of bars on the rest, so an aggregate
+Sortino would average over one or two instruments while the aggregate Sharpe
+averages over all six, and the two would not be comparable. The statistic is well determined only for the random baseline,
 which loses on roughly half its bars. That the learned policies almost never
 close a one-minute bar at a loss is itself a consequence of the frictionless
 execution model rather than a property to be expected of a deployed strategy.
@@ -297,7 +298,7 @@ six instruments, buy-and-hold returned $-0.18\%$, TWAP and VWAP roughly
 $+0.06\%$ and $0.00\%$, and the random-action benchmark scored inside the TD3
 run $+0.07\%$ (the separately run random agent in @tbl-h1-algo-comparison
 returns $+0.25\%$). Against these, the
-TD3 agent averaged $+305\%$, three to four orders of magnitude above every
+TD3 agent averaged $+305\%$, at least three orders of magnitude above every
 passive benchmark in absolute terms. Because the underlying instruments barely
 moved over the window, that difference cannot be attributed to directional
 exposure: a policy holding any fixed position, long or short, would have earned
@@ -333,8 +334,9 @@ worth stating, with the caveat that the present evidence cannot test it. The
 state is built around displayed queue imbalance and the queue-weighted
 midpoint, and Section 5.3.5 finds that the top-of-book imbalance features carry the
 strongest marginal association with the next price move of any group in the
-state, while the state's other features carry smaller but non-negligible
-correlations, roughly $0.02$ to $0.09$. Those are also
+state, while the state's other features carry smaller correlations, roughly $0.03$
+to $0.17$ in absolute value on either measure, with the queue-weighted midpoint
+level itself below $0.005$. Those are also
 the quantities a liquidity provider uses to position quotes. If providers
 reprice against displayed imbalance, the next movement in the mid-price is not
 purely an exogenous process the agent forecasts; it is in part the outcome of

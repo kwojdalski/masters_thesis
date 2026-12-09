@@ -44,7 +44,7 @@ where:
 
 - $c$ — transaction cost rate (trading fees per unit of notional turnover), matching the penalty term in @eq-reward-baseline
 
-This cost term appears in the reward function as the penalty $c \cdot |a_t - a_{t-1}|$ shown in @eq-reward-baseline. The agent must learn to balance expected returns from position adjustments against this turnover cost. This incentivizes the agent to minimize unnecessary portfolio rebalancing, as frequent adjustments erode returns. During training, the RL algorithm must learn to balance the potential gains from reallocation against the friction costs incurred.
+This cost term appears in the reward function as the penalty $c \cdot |a_t - a_{t-1}|$ shown in @eq-reward-baseline. The agent must learn to balance expected returns from position adjustments against this turnover cost. When $c > 0$ this incentivizes the agent to minimize unnecessary portfolio rebalancing, as frequent adjustments erode returns. The baseline runs set $c = 0$ (@sec-execution-model-signal-friction), so the incentive operates only in the Hypothesis 2 fee sweep. During training, the RL algorithm must learn to balance the potential gains from reallocation against the friction costs incurred.
 
 ### Action Smoothing and Exploration Noise
 
