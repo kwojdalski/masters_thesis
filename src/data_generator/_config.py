@@ -40,6 +40,7 @@ def dispatch_from_config(
             pullback_floor=cfg.get("pullback_floor", 0.995),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.SINE_WAVE:
         return generator.generate_sine_wave_pattern(
@@ -58,7 +59,8 @@ def dispatch_from_config(
         return generator.generate_mean_reversion_pattern(
             output_file=output_file,
             n_samples=cfg.get("n_samples", 500),
-            mean_price=cfg.get("mean_price", 50000.0),
+            # base_price is the key the shipped YAML (and every other pattern) uses.
+            mean_price=cfg.get("mean_price", cfg.get("base_price", 50000.0)),
             reversion_strength=cfg.get("reversion_strength", 0.1),
             volatility=cfg.get("volatility", 0.05),
             shock_probability=cfg.get("shock_probability", 0.02),
