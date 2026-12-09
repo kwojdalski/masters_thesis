@@ -269,8 +269,16 @@ def build_benchmark_comparison_table(
 ) -> list[dict[str, float | str]]:
     """Build a cross-benchmark comparison table with core performance metrics.
 
-    The random policy's row averages each metric over ``random_trials``.
+    The random policy's row averages each metric over ``random_trials``. Every
+    benchmark is cut to the agent's horizon: a rollout that ended early would
+    otherwise be compared with benchmarks compounded over more steps.
     """
+    n = len(strategy_returns)
+    benchmark_returns = {
+        name: np.asarray(returns)[:n] for name, returns in benchmark_returns.items()
+    }
+    if random_trials:
+        random_trials = [np.asarray(trial)[:n] for trial in random_trials]
     rows: list[dict[str, float | str]] = []
     rows.append(
         {

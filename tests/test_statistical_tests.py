@@ -129,3 +129,17 @@ def test_sortino_ignores_round_off_downside():
     r = np.abs(np.random.default_rng(0).normal(0, 0.01, 100))
     r[5] = -1e-16
     assert np.isnan(_sortino_ratio(r))
+
+
+def test_comparison_table_uses_the_agent_horizon():
+    """Issue #921: benchmarks are cut to the agent's number of steps."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_benchmarks import (
+        build_benchmark_comparison_table,
+    )
+
+    rows = build_benchmark_comparison_table(
+        np.full(100, 0.001), {"buy_and_hold": np.full(300, 0.001)}
+    )
+    assert rows[0]["total_return"] == rows[1]["total_return"]
