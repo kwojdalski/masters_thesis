@@ -37,7 +37,9 @@ class RewardRegistry:
             def _make_log_return(*, eta: float, scale: float):
                 from tradingenv.rewards import LogReturn
 
-                return LogReturn(scale=scale)
+                # tradingenv divides by ``scale`` while the registry contract
+                # is multiplicative, so invert it and disable the +-2 clip.
+                return LogReturn(scale=1.0 / scale, clip=float("inf"))
         """
 
         def decorator(fn: RewardFactory) -> RewardFactory:
