@@ -153,8 +153,10 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action_penalty_lambda: float = 0.0,
         action_penalty_type: str | ActionPenaltyType = ActionPenaltyType.QUADRATIC,
         action_every_n_steps: int = 1,
+        reward_scale: float = 1.0,
     ):
         self._env = trading_env
+        self._reward_scale = float(reward_scale)
         self._throttle = ActionThrottle(action_every_n_steps)
         self.observation_space = trading_env.observation_space
         self.action_space = trading_env.action_space
@@ -169,13 +171,16 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         self._episode_final_nlv_queue: list[tuple[float, int]] = []
 
     def _compute_action_penalty(self, action: float) -> float:
-        if self._action_penalty_lambda == 0.0:
+        # The env reward is already multiplied by reward_scale; the penalty must
+        # be too, or its weight against the P&L term shrinks as the scale grows.
+        lam = self._action_penalty_lambda * self._reward_scale
+        if lam == 0.0:
             return 0.0
         if self._action_penalty_type == ActionPenaltyType.QUADRATIC:
-            return self._action_penalty_lambda * action**2
+            return lam * action**2
         if self._action_penalty_type == ActionPenaltyType.ABSOLUTE:
-            return self._action_penalty_lambda * abs(action)
-        return self._action_penalty_lambda * (action - self._prev_action) ** 2
+            return lam * abs(action)
+        return lam * (action - self._prev_action) ** 2
 
     def _clip_obs(self, obs):
         if self._obs_clip is None:
@@ -599,6 +604,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             obs_clip=obs_clip,
             action_penalty_lambda=action_penalty_lambda,
             action_penalty_type=action_penalty_type,
+            reward_scale=reward_scale,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -978,7 +984,8 @@ class StreamingTradingEnvXY(gym.Env):
         return self._extract_obs(obs), {}
 
     def _compute_action_penalty(self, action: float) -> float:
-        lam = self._action_penalty_lambda
+        # Scaled like the reward it is subtracted from (see the in-memory env).
+        lam = self._action_penalty_lambda * self._reward_scale
         if lam == 0.0:
             return 0.0
         if self._action_penalty_type == ActionPenaltyType.QUADRATIC:

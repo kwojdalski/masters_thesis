@@ -224,3 +224,33 @@ def test_log_return_episode_logs_env_nlv_not_penalised_reward_sum() -> None:
     )
 
     assert callback.calls[0]["portfolio_valuation"] == 1_000_000.0
+
+
+def test_action_penalty_is_multiplied_by_reward_scale() -> None:
+    from trading_rl.envs.tradingenvxy_wrapper import GymnasiumTradingEnvWrapper
+
+    env = TradingEnvXYFactory().make(
+        df=_price_df(20),
+        feature_columns=["feature_a"],
+        price_column="close",
+        obs_clip=None,
+        action_penalty_lambda=0.5,
+        reward_scale=100.0,
+    )
+    node = env
+    while not isinstance(node, GymnasiumTradingEnvWrapper):
+        node = getattr(node, "base_env", None) or node._env
+
+    assert node._compute_action_penalty(1.0) == pytest.approx(50.0)
+
+
+def test_streaming_action_penalty_is_multiplied_by_reward_scale() -> None:
+    from trading_rl.constants import ActionPenaltyType
+    from trading_rl.envs.tradingenvxy_wrapper import StreamingTradingEnvXY
+
+    env = object.__new__(StreamingTradingEnvXY)
+    env._action_penalty_lambda = 0.5
+    env._action_penalty_type = ActionPenaltyType.QUADRATIC
+    env._reward_scale = 100.0
+
+    assert env._compute_action_penalty(1.0) == pytest.approx(50.0)
