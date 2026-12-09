@@ -72,7 +72,16 @@ from the random policy in @sec-h1-algorithm-comparison that the present
 evidence cannot distinguish: a genuine short-horizon forecast, or a
 frictionless, instantaneous response to a contemporaneous imbalance that a
 real venue would not deliver in time to trade on. A latency sweep is required
-to separate them.
+to separate them, and the one attempted here does not. Five arms were trained
+for five hundred thousand steps with an execution delay of 0, 10 and 100
+microseconds and 1 and 5 milliseconds, otherwise matching the Hypothesis 1
+agent. The zero-latency arm trades (turnover $0.55$, aggregate return
+$+292\%$ over the full six-instrument test window). Every arm with a non-zero
+delay instead saturated at a fully long position with zero position changes
+and a return between $-0.2\%$ and $-0.4\%$ (the 10-microsecond arm was scored
+on AAPL only). That is the training failure described under Training Workflow
+below, not a measured response to latency, so the sensitivity of the result to
+latency remains unmeasured.
 
 The second is the absence of any effect of the agent's own trading on the
 book. @sec-simulation-assumptions defends this on position-size grounds: at
@@ -164,7 +173,8 @@ one at the lower. The bound a run settles at does not track the factor it
 varies: the 3-feature and 33-feature runs of Hypothesis 3 differ only in
 feature count yet pin at opposite bounds. That is characteristic of an
 optimization that lands arbitrarily rather than of a systematic response to the
-factor under test.
+factor under test. The four non-zero-latency arms of the latency sweep, described
+with the zero-latency assumption above, saturate the same way, all fully long.
 
 The two higher-fee runs of Hypothesis 2 also hold a constant position, but they
 are a different case and are excluded from this count. There the fee exceeds
