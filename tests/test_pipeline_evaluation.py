@@ -124,3 +124,16 @@ def test_per_symbol_val_scores_only_first_half(monkeypatch, tmp_path) -> None:
 def test_per_symbol_val_honours_validation_size(monkeypatch, tmp_path) -> None:
     df = _run_per_symbol(monkeypatch, tmp_path, validation_size=3)
     assert df["close"].tolist() == [0.0, 1.0, 2.0]
+
+
+def test_enabled_metric_names_follows_default_metrics_config() -> None:
+    # Default MetricsConfig leaves out CAGR/Calmar; training-time reports
+    # must drop them like the evaluate CLI does (#986).
+    from trading_rl.config import ExperimentConfig
+
+    enabled = evaluation_module.enabled_metric_names(ExperimentConfig())
+    assert enabled is not None
+    assert "sharpe_ratio" in enabled
+    assert "annualized_return_cagr" not in enabled
+    assert "calmar_ratio" not in enabled
+    assert evaluation_module.enabled_metric_names(SimpleNamespace()) is None

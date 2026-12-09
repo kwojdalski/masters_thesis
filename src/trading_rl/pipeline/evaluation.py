@@ -358,16 +358,46 @@ def _save_benchmark_table_for_split(
         random_trials=random_trials,
         broker_returns=is_broker_backend(config.env.backend),
     )
+    enabled_metrics = enabled_metric_names(config)
+    if enabled_metrics is not None:
+        for entry in bench_out.values():
+            entry["benchmark_metrics"] = {
+                k: v
+                for k, v in entry["benchmark_metrics"].items()
+                if k in enabled_metrics
+            }
 
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
         split_df=split_ctx.df,
         bench_out=bench_out,
-        strategy_metrics=evaluation_report.to_dict(),
+        strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
     )
     logger.info("benchmark table saved split={} dir={}", split, output_dir)
+
+
+def enabled_metric_names(config: Any) -> frozenset[str] | None:
+    """Metric names the config allows in reports; None keeps every metric.
+
+    The evaluate CLI filters with ``config.metrics.enabled_set``; the
+    training-time writers must apply the same filter or the two producers of
+    results.json and the benchmark tables disagree on which metrics exist.
+    """
+    metrics_cfg = getattr(config, "metrics", None)
+    return getattr(metrics_cfg, "enabled_set", None)
+
+
+def filter_metric_report(
+    report: MetricReport | dict[str, Any], enabled: frozenset[str] | None
+) -> dict[str, Any]:
+    """Return the report as a dict holding only ``enabled`` metrics."""
+    if isinstance(report, MetricReport):
+        return report.to_filtered_dict(enabled)
+    if enabled is None:
+        return dict(report)
+    return {k: v for k, v in report.items() if k in enabled}
 
 
 def evaluate_split(
@@ -486,7 +516,8 @@ def evaluate_split(
             strategy_simple_returns=strategy_simple_returns,
         )
         MLflowTrainingCallback.log_evaluation_report(
-            split_evaluation_report, split_prefix=split
+            filter_metric_report(split_evaluation_report, enabled_metric_names(config)),
+            split_prefix=split,
         )
 
     try:
