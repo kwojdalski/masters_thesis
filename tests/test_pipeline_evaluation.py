@@ -73,3 +73,54 @@ def test_statistical_tests_reuse_precomputed_strategy_returns(
     )
 
     np.testing.assert_array_equal(captured["strategy_returns"], expected_returns)
+
+
+def _per_symbol_config(val_path, validation_size=None):
+    return SimpleNamespace(
+        data=SimpleNamespace(
+            val_data_paths=[str(val_path)],
+            filter_lob_levels=None,
+            filter_lob_keep_trades=False,
+            max_rows_per_file=None,
+            validation_size=validation_size,
+        ),
+        env=SimpleNamespace(mode="bar", backend="gym_trading_env"),
+    )
+
+
+def _run_per_symbol(monkeypatch, tmp_path, validation_size=None) -> pd.DataFrame:
+    sym_dir = tmp_path / "AAPL"
+    sym_dir.mkdir()
+    val_path = sym_dir / "AAPL_2024-01-02.parquet"
+    pd.DataFrame({"close": np.arange(10, dtype=float)}).to_parquet(val_path)
+
+    seen: dict[str, pd.DataFrame] = {}
+
+    def fake_evaluate_split(*, split, split_df, **kwargs):
+        seen[split] = split_df
+        return None
+
+    monkeypatch.setattr(evaluation_module, "evaluate_split", fake_evaluate_split)
+    monkeypatch.setattr(
+        evaluation_module, "resolve_feature_pipeline", lambda config, logger: None
+    )
+    evaluation_module.evaluate_per_symbol(
+        trainer=object(),
+        config=_per_symbol_config(val_path, validation_size),
+        feature_pipeline_state=None,
+        algorithm="TD3",
+        logs={},
+        logger=logging.getLogger(__name__),
+    )
+    return seen["val__AAPL"]
+
+
+def test_per_symbol_val_scores_only_first_half(monkeypatch, tmp_path) -> None:
+    # The second half of each val file is the test split (#961).
+    df = _run_per_symbol(monkeypatch, tmp_path)
+    assert df["close"].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+def test_per_symbol_val_honours_validation_size(monkeypatch, tmp_path) -> None:
+    df = _run_per_symbol(monkeypatch, tmp_path, validation_size=3)
+    assert df["close"].tolist() == [0.0, 1.0, 2.0]

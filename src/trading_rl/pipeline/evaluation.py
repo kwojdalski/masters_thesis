@@ -641,6 +641,14 @@ def evaluate_per_symbol(
                 if is_broker_backend(config.env.backend):
                     df = _deduplicate_hft_index_single(df, data_path.stem, logger)
 
+            # Data preparation cuts every val file 50/50 into val (first half)
+            # and test (second half); scoring the whole file would leak the
+            # held-out test rows into the "val" metrics.
+            df = df.iloc[: len(df) // 2]
+            validation_size = getattr(config.data, "validation_size", None)
+            if validation_size is not None:
+                df = df.iloc[:validation_size]
+
             result = evaluate_split(
                 split=split_key,
                 split_df=df,
