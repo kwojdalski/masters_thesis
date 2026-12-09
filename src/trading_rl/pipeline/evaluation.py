@@ -130,7 +130,7 @@ def compute_strategy_simple_returns_for_split(
         if return_series is not None:
             return return_series.to_simple().values
 
-    if reward_type == RewardType.LOG_RETURN:
+    if reward_type == RewardType.LOG_RETURN and not is_broker_backend(backend):
         strategy_log_returns = (
             rollout["next", "reward"]
             .detach()
@@ -271,6 +271,7 @@ def run_statistical_tests_for_split(
             config=config.statistical_testing,
             random_baseline_trials=random_trials,
             periods_per_year=periods_per_year,
+            broker_returns=is_broker_backend(config.env.backend),
         )
         MLflowTrainingCallback.log_statistical_tests(
             statistical_test_results,
@@ -324,6 +325,7 @@ def _save_benchmark_table_for_split(
                 split_ctx.max_steps,
                 n_trials=config.benchmarks.n_random_trials,
                 seed=config.benchmarks.random_seed,
+                trading_fees=config.env.trading_fees,
             )
         except Exception as _rand_err:
             logger.warning(

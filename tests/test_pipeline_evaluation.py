@@ -28,7 +28,9 @@ def test_statistical_tests_reuse_precomputed_strategy_returns(
         max_steps=2,
     )
     config = SimpleNamespace(
-        env=SimpleNamespace(price_column="close", reward_type="log_return"),
+        env=SimpleNamespace(
+            price_column="close", reward_type="log_return", backend="gym_anytrading"
+        ),
         benchmarks=SimpleNamespace(is_random=False),
         data=SimpleNamespace(timeframe="1d"),
         statistical_testing=SimpleNamespace(

@@ -1005,7 +1005,7 @@ def create_equity_progression_plot(
             caption=(
                 f"Each line shows the deterministic policy at a training checkpoint"
                 f" ({n_checkpoints} checkpoints).\n"
-                "Lighter blue = earlier in training; darker blue = later."
+                "Lighter = earlier in training; darker = later."
             ),
         )
         + thesis_theme()

@@ -143,3 +143,45 @@ def test_comparison_table_uses_the_agent_horizon():
         np.full(100, 0.001), {"buy_and_hold": np.full(300, 0.001)}
     )
     assert rows[0]["total_return"] == rows[1]["total_return"]
+
+
+def test_broker_returns_shift_benchmark_before_pairing():
+    """Broker strategy return t+1 holds the move after action t, so an
+    always-long agent is [0, b[:-1]]; pairing it with the unshifted benchmark
+    compares different price moves (issue #954)."""
+    from trading_rl.evaluation.benchmarks import BenchmarkSpec
+
+    rng = np.random.default_rng(0)
+    b = rng.normal(0.0, 0.01, 300)
+    strategy = np.r_[0.0, b[:-1]]
+    spec = BenchmarkSpec(name="buy_and_hold", compute_returns=lambda n: b[:n])
+
+    def baseline_mean(broker: bool) -> float:
+        out = run_all_statistical_tests(
+            strategy_returns=strategy,
+            benchmarks=[spec],
+            max_steps=len(b),
+            config=_config(["t_test"]),
+            broker_returns=broker,
+        )
+        return out["baselines"][0]["t_test"]["baseline_mean"]
+
+    assert baseline_mean(True) == np.mean(strategy)
+    assert baseline_mean(False) == np.mean(b)
+
+
+def test_parametric_tests_report_python_bool_significant():
+    """numpy.bool_ is skipped by the MLflow logger and json default=str turns
+    it into the truthy string "False" (issue #979)."""
+    rng = np.random.default_rng(1)
+    s = rng.normal(0.0, 0.01, 50)
+    b = rng.normal(0.0, 0.01, 50)
+    out = run_all_statistical_tests(
+        strategy_returns=s,
+        benchmarks=[],
+        max_steps=50,
+        config=_config(["t_test", "mann_whitney"]),
+        random_baseline_trials=[b],
+    )
+    for name in ("t_test", "mann_whitney"):
+        assert type(out["baselines"][0][name]["significant"]) is bool

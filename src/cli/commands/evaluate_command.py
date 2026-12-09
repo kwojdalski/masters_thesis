@@ -432,6 +432,7 @@ class EvaluateCommand(BaseCommand):
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=getattr(config.benchmarks, "random_seed", None),
+                        trading_fees=getattr(config.env, "trading_fees", 0.0),
                     )
                 except Exception as _rand_err:
                     self.console.print(
@@ -487,6 +488,7 @@ class EvaluateCommand(BaseCommand):
                     random_baseline_trials=random_trials or None,
                     periods_per_year=periods_py,
                     status_fn=lambda msg: self.console.print(f"[dim]  {msg}[/dim]"),
+                    broker_returns=is_broker_backend(config.env.backend),
                 )
                 split_output["statistical_tests"] = stat_results
                 if mlflow_run_id:

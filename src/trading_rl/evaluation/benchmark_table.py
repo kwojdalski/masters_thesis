@@ -78,6 +78,21 @@ def _json_default(obj: Any) -> Any:
     return str(obj)
 
 
+def _sanitise_non_finite(obj: Any) -> Any:
+    """Replace non-finite floats with None, recursively.
+
+    ``json.dump`` never passes floats to ``default``, so NaN/inf would be
+    written as bare tokens that strict parsers reject.
+    """
+    if isinstance(obj, dict):
+        return {k: _sanitise_non_finite(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_sanitise_non_finite(v) for v in obj]
+    if isinstance(obj, np.floating | float):
+        return float(obj) if math.isfinite(obj) else None
+    return obj
+
+
 def build_bench_out(
     strategy_simple_returns: np.ndarray,
     benchmarks: list[Any],
@@ -205,7 +220,7 @@ def save_benchmark_table_artifact(
 
     json_path = output_dir / f"{split}_benchmark_table.json"
     with json_path.open("w") as f:
-        json.dump(artifact, f, indent=2, default=_json_default)
+        json.dump(_sanitise_non_finite(artifact), f, indent=2, default=_json_default)
     write_asset_meta(json_path, generator="evaluation/benchmark_table.py")
 
     # --- PNG ---
