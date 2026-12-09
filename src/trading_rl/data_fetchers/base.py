@@ -212,6 +212,18 @@ class BaseDataSource(ABC):
             self.logger.warning("validate ohlcv missing_columns={}", missing)
             return False
 
+        # Every comparison with NaN is False, so NaN and non-positive prices
+        # would otherwise pass the relationship checks below.
+        prices = df[["open", "high", "low", "close"]]
+        bad_values = prices.isna().any(axis=1) | (prices <= 0).any(axis=1)
+        bad_values |= df["volume"].isna() | (df["volume"] < 0)
+        if bad_values.any():
+            self.logger.warning(
+                f"Found {bad_values.sum()} rows with NaN, non-positive price "
+                "or negative volume"
+            )
+            return False
+
         # Validate OHLC relationships
         invalid_ohlc = (
             (df["high"] < df["low"])
