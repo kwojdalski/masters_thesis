@@ -61,7 +61,7 @@ not directly to the policy gradient.
 
 ### Loss Function
 
-The critics are trained with Smooth L1 (Huber) loss rather than MSE:
+The critics are trained with Smooth L1 (Huber) loss [@Huber1964] rather than MSE:
 
 $$
 \mathcal{L}(\delta) =

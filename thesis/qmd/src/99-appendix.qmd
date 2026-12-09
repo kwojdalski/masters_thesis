@@ -274,7 +274,7 @@ reproducibility.
 
 - $\pi_\theta$ is the stochastic actor (TanhNormal distribution)
 - $V_\psi$ is the state value network
-- $\hat{A}_t$ are GAE advantage estimates
+- $\hat{A}_t$ are GAE advantage estimates [@Schulman2016GAE]
 - $\rho_t(\theta)$ is the probability ratio between new and old policies
 - $\epsilon$ is the clipping threshold
 - $c_1$, $c_2$ are the entropy and value loss coefficients
@@ -752,6 +752,7 @@ threshold rather than by significance tests (@sec-ch-introduction).
 The full machine-readable diagram is maintained as a source file
 at `docs/workflow.d2` in the project repository [@Wojdalski2026]. It covers
 CLI entry points, per-step data flows, all configuration guardrail checks,
-environment variants, MLflow logging, and asset provenance metadata. It is too
+environment variants, MLflow logging [@Zaharia2018MLflow], and asset provenance
+metadata. It is too
 information-dense to reproduce at print resolution; the SVG rendering is
 available at `docs/workflow.svg`.
