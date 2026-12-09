@@ -30,6 +30,9 @@ class FeatureResearchDataConfig:
     # rows they will be trained on: filtering changes ICIR several-fold.
     filter_lob_levels: int | None = None
     filter_lob_keep_trades: bool = False
+    # Rows read from the head of each file before dropna and filtering, as in
+    # training; scoring the whole file scored rows the agent never sees.
+    max_rows_per_file: int | None = None
 
     def resolve_paths(self) -> list[str]:
         """Return the effective list of data paths.
@@ -233,6 +236,9 @@ class FeatureResearchConfig:
                 "filter_lob_levels": experiment_config.data.filter_lob_levels,
                 "filter_lob_keep_trades": (
                     experiment_config.data.filter_lob_keep_trades
+                ),
+                "max_rows_per_file": getattr(
+                    experiment_config.data, "max_rows_per_file", None
                 ),
             },
             "research": {

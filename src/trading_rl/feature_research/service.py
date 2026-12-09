@@ -391,7 +391,10 @@ _VAL_POOL_CAP = 20_000
 
 def _load_rows(data_path: str, config: FeatureResearchConfig) -> pd.DataFrame:
     """Load one file with the row filter the experiment will train with."""
-    df = load_trading_data(data_path).dropna()
+    df = load_trading_data(data_path)
+    if config.data.max_rows_per_file is not None:
+        df = df.iloc[: config.data.max_rows_per_file]
+    df = df.dropna()
     if config.data.filter_lob_levels is not None:
         df = filter_unchanged_lob(
             df,
