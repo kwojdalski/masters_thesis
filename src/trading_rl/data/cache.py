@@ -262,9 +262,22 @@ def _prepared_cache_compatible(
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
+        single_series = len(getattr(config.data, "data_paths", None) or []) <= 1
         for split, expected in expected_rows.items():
             cached = metadata_rows.get(split)
-            if expected is not None and (cached is None or cached < expected):
+            # Splits are contiguous slices of one series, cut by position. A
+            # longer cached train or val, truncated on load, moves the later
+            # splits: val would start at row 1000 instead of 500, with unused
+            # rows between the splits. Only the test tail may be cut.
+            too_short = cached is None or cached < expected if expected else False
+            moved = (
+                single_series
+                and expected is not None
+                and cached is not None
+                and split != SplitName.TEST
+                and cached != expected
+            )
+            if too_short or moved:
                 logger.info(
                     "prepared cache metadata row mismatch split={} expected={} actual={}",
                     split,

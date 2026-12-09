@@ -163,10 +163,14 @@ def test_prepared_cache_accepts_larger_memmap_rows(tmp_path: Path) -> None:
     )
 
 
-def test_prepared_cache_metadata_accepts_smaller_requested_splits(
+def test_prepared_cache_metadata_rejects_smaller_requested_splits(
     tmp_path: Path,
 ) -> None:
-    """A larger compatible cache can be reused for a smaller split request."""
+    """A larger single-file cache must not serve a smaller split request.
+
+    Splits are contiguous slices of one series: truncating a 10-row cached
+    train to 5 rows would start val at row 10 instead of 5 (#918).
+    """
     data_path = tmp_path / "raw.parquet"
     _priced_frame(20).to_parquet(data_path)
     large_config = _cache_config_with_sizes(
@@ -200,8 +204,15 @@ def test_prepared_cache_metadata_accepts_smaller_requested_splits(
         memmap_paths,
     )
 
-    assert _prepared_cache_compatible(
+    assert not _prepared_cache_compatible(
         small_config,
+        prepared_dir,
+        memmap_dir,
+        logger=logging.getLogger(__name__),
+    )
+    # The config that built it still reuses it.
+    assert _prepared_cache_compatible(
+        large_config,
         prepared_dir,
         memmap_dir,
         logger=logging.getLogger(__name__),
