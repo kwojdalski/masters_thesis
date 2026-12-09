@@ -139,3 +139,56 @@ def test_enabled_metric_names_follows_default_metrics_config() -> None:
     assert "annualized_return_cagr" not in enabled
     assert "calmar_ratio" not in enabled
     assert evaluation_module.enabled_metric_names(SimpleNamespace()) is None
+
+
+def test_statistical_tests_use_the_same_random_baseline_as_the_table(
+    monkeypatch,
+) -> None:
+    """#1150: price-based random trials, no env rollouts."""
+    from trading_rl.evaluation.statistical_benchmarks import (
+        compute_random_returns_from_prices,
+    )
+
+    captured: dict = {}
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 101.0]})
+    split_ctx = EvaluationContext(split="test", df=df, env=_NoRolloutEnv(), max_steps=3)
+    config = SimpleNamespace(
+        env=SimpleNamespace(
+            price_column="close",
+            reward_type="log_return",
+            backend="gym_anytrading",
+            trading_fees=0.001,
+        ),
+        benchmarks=SimpleNamespace(is_random=True, n_random_trials=3, random_seed=5),
+        data=SimpleNamespace(timeframe="1d"),
+        statistical_testing=SimpleNamespace(
+            log_to_research_artifacts=False, research_artifact_subdir="s"
+        ),
+    )
+    monkeypatch.setattr(
+        evaluation_module.BenchmarkEngine,
+        "build",
+        staticmethod(lambda *a, **k: ({}, {})),
+    )
+    monkeypatch.setattr(
+        evaluation_module,
+        "run_all_statistical_tests",
+        lambda **kw: captured.update(kw) or {},
+    )
+    monkeypatch.setattr(
+        evaluation_module.MLflowTrainingCallback,
+        "log_statistical_tests",
+        staticmethod(lambda *a, **k: None),
+    )
+    evaluation_module.run_statistical_tests_for_split(
+        trainer=SimpleNamespace(actor=object()),
+        split_ctx=split_ctx,
+        config=config,
+        logger=logging.getLogger(__name__),
+        strategy_simple_returns=np.array([0.0, 0.0, 0.0]),
+    )
+    expected = compute_random_returns_from_prices(
+        df["close"], 3, n_trials=3, seed=5, trading_fees=0.001
+    )
+    for got, want in zip(captured["random_baseline_trials"], expected, strict=True):
+        np.testing.assert_array_equal(got, want)

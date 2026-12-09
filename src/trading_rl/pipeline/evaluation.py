@@ -28,7 +28,6 @@ from trading_rl.evaluation import (
     EvaluationContext,
     MetricReport,
     build_evaluation_report_for_trainer,
-    compute_random_baseline_returns,
     compute_random_returns_from_prices,
     periods_per_year_from_timeframe,
     run_all_statistical_tests,
@@ -223,6 +222,23 @@ def _evaluation_rollout(result: Any | None) -> Any | None:
     return getattr(result, "rollout", None)
 
 
+def _random_baseline_trials(
+    split_ctx: EvaluationContext, config: ExperimentConfig, price_column: str
+) -> list[np.ndarray]:
+    """One random-policy baseline definition for tables and significance tests.
+
+    Same function the evaluate CLI uses, so the benchmark table's random row, the
+    training-time tests and `evaluate` agree for the same split.
+    """
+    return compute_random_returns_from_prices(
+        split_ctx.df[price_column],
+        split_ctx.max_steps,
+        n_trials=config.benchmarks.n_random_trials,
+        seed=config.benchmarks.random_seed,
+        trading_fees=config.env.trading_fees,
+    )
+
+
 def run_statistical_tests_for_split(
     *,
     trainer: Any,
@@ -253,13 +269,7 @@ def run_statistical_tests_for_split(
             logger.info(
                 "compute random baseline n_trials={}", config.benchmarks.n_random_trials
             )
-            random_trials = compute_random_baseline_returns(
-                split_ctx.env,
-                split_ctx.max_steps,
-                n_trials=config.benchmarks.n_random_trials,
-                seed=config.benchmarks.random_seed,
-                reward_type=config.env.reward_type,
-            )
+            random_trials = _random_baseline_trials(split_ctx, config, price_column)
 
         periods_per_year = _periods_per_year_from_index(
             split_ctx.df
@@ -319,14 +329,7 @@ def _save_benchmark_table_for_split(
                 config.benchmarks.n_random_trials,
                 split,
             )
-            prices = split_ctx.df[price_column]
-            random_trials = compute_random_returns_from_prices(
-                prices,
-                split_ctx.max_steps,
-                n_trials=config.benchmarks.n_random_trials,
-                seed=config.benchmarks.random_seed,
-                trading_fees=config.env.trading_fees,
-            )
+            random_trials = _random_baseline_trials(split_ctx, config, price_column)
         except Exception as _rand_err:
             logger.warning(
                 "benchmark table: random baseline failed split={} err={}",
