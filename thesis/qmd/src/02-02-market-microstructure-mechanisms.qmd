@@ -34,7 +34,7 @@ maximize expected trading profit, trading gradually so that each trade reveals a
 little as possible while remaining camouflaged by noise-trader flow, and the
 market maker sets prices to break even against order flow. The resulting
 relationship between order imbalance and price change is linear, with slope
-$\lambda = \sqrt{\Sigma_0}/(2\sigma_u)$: the ratio of the standard deviation of
+$\lambda = \sqrt{\Sigma_0}/\sigma_u$: the ratio of the standard deviation of
 fundamental-value uncertainty to that of uninformed order flow, so price impact
 rises with information asymmetry and falls as noise trading supplies more
 camouflage. The order flow features in @sec-ch-design (OFI and signed trade
