@@ -158,3 +158,52 @@ def test_fetch_stocks_exits_nonzero_when_a_symbol_fails(monkeypatch, tmp_path):
     cfg.write_text("downloads:\n  - symbols: [AAPL]\n    start_date: '2026-01-01'\n")
     result = CliRunner().invoke(fetch_stocks.app, ["batch", "--config", str(cfg)])
     assert result.exit_code == 1
+
+
+def test_download_thesis_data_splits_per_day_and_checks_daily_files(
+    monkeypatch, tmp_path
+):
+    """Issue #1114: the wrapper never produced the daily files scenarios read."""
+    from typer.testing import CliRunner
+
+    from scripts import download_thesis_stock_data as dl
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(dl, "run_command", lambda cmd, *, dry_run: commands.append(cmd))
+    result = CliRunner().invoke(dl.app, ["--output", str(tmp_path), "--dry-run"])
+    assert result.exit_code == 0, result.output
+
+    split = [c for c in commands if "scripts/split_parquet_by_day.py" in c]
+    assert len(split) == 1
+    assert split[0][split[0].index("--source-dir") + 1] == str(tmp_path)
+
+    job = dl.THESIS_DOWNLOADS[0]
+    daily = job.daily_files(Path("data/raw/stocks"))
+    assert (
+        Path(
+            f"data/raw/stocks/daily/{job.symbol}/"
+            f"{job.symbol}_2026-03-02_raw_mbp-10_us_hours.parquet"
+        )
+        in daily
+    )
+    assert "missing" in result.output
+
+
+def test_split_parquet_writes_under_given_dirs(tmp_path: Path):
+    """Issue #1114: split_symbol takes the source/output dirs from the caller."""
+    import pandas as pd
+
+    from scripts import split_parquet_by_day
+
+    idx = pd.to_datetime(["2026-02-25 15:00", "2026-02-26 15:00"], utc=True)
+    pd.DataFrame({"x": [1, 2]}, index=idx).to_parquet(
+        tmp_path / "AAPL_2026-02-25_2026-02-26_raw_mbp-10_us_hours.parquet"
+    )
+    written = split_parquet_by_day.split_symbol(
+        "AAPL", source_dir=tmp_path, out_dir=tmp_path / "daily"
+    )
+    assert [p.name for p in written] == [
+        "AAPL_2026-02-25_raw_mbp-10_us_hours.parquet",
+        "AAPL_2026-02-26_raw_mbp-10_us_hours.parquet",
+    ]
+    assert all(p.parent == tmp_path / "daily" / "AAPL" for p in written)
