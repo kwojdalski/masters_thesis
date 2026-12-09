@@ -663,10 +663,14 @@ else:
 \addcontentsline{lap}{appendices}{\protect\numberline{\thesection}Data Preparation Pipeline}
 ```
 
-The diagram below shows the feature pipeline design that ensures no information
-from the validation or test splits leaks into the fitted normalization
-parameters. Only the training split reaches the fitting step; all three splits
-are then transformed using the statistics estimated from it.
+The diagram below shows the order of the data-preparation steps. The fitting
+step sees the training split only, so no validation or test data can enter it.
+For the selected feature set it is nevertheless inert: every feature is
+standardized by causal running statistics, accumulated within each session from
+that session's own past events and reset at each session break, so every split
+is transformed by its own expanding within-session statistics rather than by
+statistics frozen from training
+(@sec-feature-normalization-and-causality-preservation).
 
 ![Data preparation pipeline.](diagrams/fig-data-pipeline.svg){#fig-data-pipeline fig-align="center" width="3.76in" fig-pos="H"}
 
@@ -674,7 +678,7 @@ are then transformed using the statistics estimated from it.
 **Source:** Author's own elaboration.
 :::
 
-The figure shows the leakage-prevention path only. The full pipeline is
+The figure shows the order of the preparation steps only. The full pipeline is
 maintained as a Mermaid source file at
 `docs/diagrams/data_pipeline.mmd` in the project repository
 [@Wojdalski2026]; it adds the prepared-data and feature caches and their
