@@ -161,7 +161,9 @@ def test_mcp_purge_needs_force() -> None:
 def test_peek_correlates_features_with_their_own_rows() -> None:
     rng = np.random.default_rng(0)
     close = 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 500)))
-    own_return = np.r_[0.0, np.diff(np.log(close))]
+    # The feature known at t is paired with the return from t to t+1; pairing
+    # it with the return that ended at t would be look-ahead (#1099).
+    own_return = np.r_[np.diff(np.log(close)), 0.0]
     dataset = SimpleNamespace(
         train_df=pd.DataFrame({"close": close, "feature_r": own_return}),
         feature_columns=["feature_r"],
