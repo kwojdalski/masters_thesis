@@ -17,6 +17,29 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+# Written by run_multiple_experiments into the sweep's base log dir. Seed dirs
+# from earlier sweeps are never deleted (they hold checkpoints), so without this
+# list a 3-seed rerun would be averaged together with an older 5-seed sweep.
+SEED_SWEEP_MANIFEST = "seed_sweep.json"
+
+
+def latest_sweep_seed_files(directory: Path) -> list[Path]:
+    """``seed_*/results.json`` files of the most recent sweep in ``directory``.
+
+    Uses the sweep manifest when present; directories written before the
+    manifest existed fall back to every ``seed_*`` result.
+    """
+    files = sorted(directory.glob("seed_*/results.json"))
+    manifest = directory / SEED_SWEEP_MANIFEST
+    if not files or not manifest.exists():
+        return files
+    try:
+        seeds = json.loads(manifest.read_text())["seeds"]
+    except (json.JSONDecodeError, OSError, KeyError, TypeError):
+        return files
+    wanted = {f"seed_{seed}" for seed in seeds}
+    return [f for f in files if f.parent.name in wanted]
+
 
 class SplitEntry(NamedTuple):
     """One split's results entry plus the provenance it was derived from.
@@ -127,13 +150,15 @@ def seed_result_files(log_dir: Path) -> list[Path]:
 
     Multi-trial training writes one ``seed_<N>`` directory per seed beside a
     single run's results.json, and plain ``cli.py train`` prefixes the directory
-    with the scenario group. Whichever set was written last is returned whole.
+    with the scenario group. Whichever set was written last is returned whole;
+    seed dirs left over from an earlier sweep are excluded via the sweep
+    manifest.
     """
     groups = [
         files
         for directory in (log_dir, log_dir.with_name(f"pooled_{log_dir.name}"))
         for files in (
-            sorted(directory.glob("seed_*/results.json")),
+            latest_sweep_seed_files(directory),
             sorted(directory.glob("results.json")),
         )
         if files

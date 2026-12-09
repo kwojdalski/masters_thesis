@@ -12,6 +12,7 @@ checkpoint management, explainability) lives in trading_rl/pipeline/.
 
 # %%
 import contextlib
+import json
 import warnings
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ from trading_rl.data_utils import (  # noqa: E402
     ensure_close_column_for_hft,
     ensure_unique_index_for_hft_tradingenv,
 )
+from trading_rl.evaluation.results_io import SEED_SWEEP_MANIFEST  # noqa: E402
 from trading_rl.pipeline.experiment_runner import (  # noqa: E402
     execute_single_experiment,
 )
@@ -187,6 +189,8 @@ def run_multiple_experiments(
     logger = get_project_logger(__name__)
     progress_context = Progress() if show_progress else None
     experiment_start = time.time()
+    sweep_dir = Path(config.logging.log_dir)
+    sweep_seeds: list[int] = []
 
     with progress_context if progress_context else contextlib.nullcontext() as progress:
         for trial_number in range(n_trials):
@@ -218,6 +222,14 @@ def run_multiple_experiments(
                 trial_config.seed = base_seed + trial_number
             else:
                 trial_config.seed = random.randint(1, 100000)  # noqa: S311
+
+            # Rewritten per trial so an interrupted sweep still lists only the
+            # seeds it actually started; the reports average exactly these.
+            sweep_seeds.append(trial_config.seed)
+            sweep_dir.mkdir(parents=True, exist_ok=True)
+            (sweep_dir / SEED_SWEEP_MANIFEST).write_text(
+                json.dumps({"seeds": sweep_seeds})
+            )
 
             trial_config.experiment_name = effective_experiment_name
             # One directory per trial. In a shared one each trial overwrote the
