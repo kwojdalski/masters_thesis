@@ -43,7 +43,7 @@ def _per_session(compute):
             return compute(self, df)
         from trading_rl.features.utils import detect_session_breaks
 
-        threshold = float(self._p("session_break_threshold_hours", 1.0))
+        threshold = self._session_threshold_hours()
         bounds = [*detect_session_breaks(df.index, threshold), len(df)]
         if len(bounds) <= 2:
             return compute(self, df)
@@ -75,6 +75,17 @@ class LOBFeature(Feature):
     def _p(self, key: str, default):
         """Shorthand for self.config.params.get(key, default)."""
         return self.config.params.get(key, default)
+
+    def _session_threshold_hours(self) -> float:
+        """Session gap: a feature-level param wins, else the FeatureConfig field.
+
+        The normaliser, trend and cache key all use the config field, so the
+        per-session features must agree with them.
+        """
+        override = self._p("session_break_threshold_hours", None)
+        if override is None:
+            override = self.config.session_break_threshold_hours
+        return float(override)
 
     def _best_cols(self) -> dict[str, str]:
         """Resolve the canonical 4-column best-level names from params."""

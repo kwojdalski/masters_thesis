@@ -70,3 +70,42 @@ def test_shipped_configs_pin_the_formula_their_checkpoints_were_trained_with():
         n["name"] for n in found if not (n.get("params") or {}).get("legacy_formula")
     ]
     assert found and unpinned == []
+
+
+def test_column_diff_does_not_diff_across_the_overnight_gap():
+    """Issue #964."""
+    df = _two_sessions()
+    new = _feature("column_diff", column="bid_px_00").compute(df)
+    assert list(new) == pytest.approx([0, 0, 0, 0])
+    legacy = _feature("column_diff", column="bid_px_00", legacy_formula=True).compute(
+        df
+    )
+    assert list(legacy) == pytest.approx([0, 0, 3, 0])
+
+
+def test_lob_session_break_follows_the_feature_config_threshold():
+    """Issue #1000: top-level session_break_threshold_hours reaches LOB features."""
+    index = pd.DatetimeIndex(
+        [
+            "2024-01-02 09:00:00",
+            "2024-01-02 09:00:01",
+            "2024-01-02 11:00:00",
+            "2024-01-02 11:00:01",
+        ]
+    )
+    df = pd.DataFrame(
+        {"bid_px_00": [100, 101, 110, 111], "ask_px_00": [100, 101, 110, 111]},
+        index=index,
+    )
+
+    def velocity(**kwargs):
+        config = FeatureConfig(name="f", feature_type="mid_price_velocity", **kwargs)
+        return list(FeatureRegistry.create(config).compute(df))
+
+    assert velocity(session_break_threshold_hours=1.0) == pytest.approx([0, 1, 0, 1])
+    assert velocity(session_break_threshold_hours=6.0) == pytest.approx([0, 1, 9, 1])
+    # An explicit feature param still wins.
+    assert velocity(
+        session_break_threshold_hours=6.0,
+        params={"session_break_threshold_hours": 1.0},
+    ) == pytest.approx([0, 1, 0, 1])

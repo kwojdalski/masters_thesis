@@ -5,18 +5,24 @@ from __future__ import annotations
 import pandas as pd
 
 from trading_rl.features.base import Feature
+from trading_rl.features.lob_common import LOBFeature
 from trading_rl.features.registry import register_feature
 
 
 @register_feature("column_diff")
-class ColumnDiffFeature(Feature):
+class ColumnDiffFeature(LOBFeature):
     """First difference of a raw input column: x[t] - x[t-1].
 
     Captures tick-to-tick velocity for any LOB or price column.
 
     Params:
         column: Input dataframe column to differentiate (required)
+        legacy_formula: diff across session breaks (the overnight gap shows up
+            as one huge velocity tick)
     """
+
+    FORMULA_VERSION = 2  # computed per session
+    SESSION_LOCAL = True
 
     def _column_name(self) -> str:
         column = self.config.params.get("column")

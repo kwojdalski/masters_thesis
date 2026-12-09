@@ -292,7 +292,7 @@ class SpreadRatioFeature(LOBFeature):
         bid = df[self._p("bid_price_col", "bid_px_00")].astype(float)
         ask = df[self._p("ask_price_col", "ask_px_00")].astype(float)
         window = int(self._p("window", 100))
-        threshold_hours = float(self._p("session_break_threshold_hours", 1.0))
+        threshold_hours = self._session_threshold_hours()
         mid = (bid + ask) / 2.0
         spread_bps = safe_divide((ask - bid) * 10_000.0, mid)
 
