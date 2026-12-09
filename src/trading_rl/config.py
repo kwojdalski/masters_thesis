@@ -625,7 +625,8 @@ def _validate_experiment_config(
         )
     if (
         check_run_length
-        and cfg.training.algorithm.upper() != Algorithm.RANDOM
+        and cfg.training.algorithm.upper()
+        not in (Algorithm.RANDOM, Algorithm.PPO, Algorithm.RECURRENT_PPO)
         and cfg.training.max_steps <= cfg.training.init_rand_steps
     ):
         errors.append(

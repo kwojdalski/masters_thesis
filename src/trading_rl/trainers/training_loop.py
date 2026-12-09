@@ -92,8 +92,16 @@ class TrainingLoop:
                     # condition permanently false whenever
                     # init_rand_steps > buffer_size -- zero gradient updates
                     # for the entire run, silently (issue #356).
+                    # init_rand_steps is the random warmup of the off-policy
+                    # trainers. On-policy PPO collects with its own policy from
+                    # the start, so gating it threw away those rollouts.
                     collected_steps = trainer.total_count
-                    if collected_steps > trainer.config.init_rand_steps:
+                    warmup_steps = (
+                        trainer.config.init_rand_steps
+                        if trainer._use_replay_buffer
+                        else 0
+                    )
+                    if collected_steps > warmup_steps:
                         with _profiler.stage("optimization", 2):
                             trainer._optimization_step(i, max_length, buffer_len)
 
