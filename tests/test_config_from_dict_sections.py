@@ -30,3 +30,10 @@ def test_misspelt_metrics_key_is_rejected() -> None:
     # `enable` instead of `enabled` used to load and keep every metric (#1019).
     with pytest.raises(ValueError, match=r"metrics\.enable\b"):
         ExperimentConfig.from_dict({"metrics": {"enable": ["sharpe_ratio"]}})
+
+
+def test_non_cpu_device_is_rejected() -> None:
+    # Nothing reads config.device, so cuda would be silently ignored (#1020).
+    with pytest.raises(ValueError, match="device"):
+        ExperimentConfig.from_dict({"device": "cuda"})
+    assert ExperimentConfig.from_dict({"device": "cpu"}).device == "cpu"

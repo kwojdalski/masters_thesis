@@ -612,6 +612,14 @@ def _validate_experiment_config(
     """
     errors: list[str] = []
 
+    # Nothing moves trainers, models or the policy loader off the CPU, so any
+    # other value would be accepted and silently ignored.
+    if str(cfg.device).lower() != "cpu":
+        errors.append(
+            f"device={cfg.device!r} is not supported: training and evaluation "
+            "always run on CPU"
+        )
+
     # Training hyperparameters
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
@@ -834,7 +842,7 @@ class ExperimentConfig:
 
     # Reproducibility
     seed: int | None = None
-    device: str = "cpu"  # or "cuda"
+    device: str = "cpu"  # only "cpu" is supported; validation rejects others
 
     # Experiment metadata
     experiment_name: str = "ddpg_trading"
