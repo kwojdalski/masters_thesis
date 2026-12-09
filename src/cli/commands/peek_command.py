@@ -48,6 +48,18 @@ def _scenario_export_name(config_path: Path) -> str:
     return config_path.name
 
 
+def _train_label(config) -> str:
+    """What `dataset.train_df` stands for in this scenario.
+
+    A streaming scenario trains from the memmaps; the frame is only the first
+    file, so statistics on it must not be presented as the training set.
+    """
+    memmap_dir = getattr(getattr(config, "data", None), "memmap_dir", None)
+    if memmap_dir and Path(memmap_dir).exists():
+        return "first training file only, scenario streams"
+    return "train"
+
+
 def _latest_training_run(runs: list) -> Any:
     """First run that is not an evaluation run.
 
@@ -552,7 +564,7 @@ class PeekCommand(BaseCommand):
         )
 
         tbl = Table(
-            title=f"Feature statistics (train{skip_note}, top {min(n_features, len(feat_cols))} of {len(feat_cols)})",
+            title=f"Feature statistics ({_train_label(config)}{skip_note}, top {min(n_features, len(feat_cols))} of {len(feat_cols)})",
             show_header=True,
             header_style="bold",
         )
@@ -651,7 +663,7 @@ class PeekCommand(BaseCommand):
 
         reward_type = getattr(config.env, "reward_type", "unknown")
         tbl = Table(
-            title=f"Price log-returns on train (always-long proxy, price_column='{price_col}', reward_type='{reward_type}')",
+            title=f"Price log-returns on {_train_label(config)} (always-long proxy, price_column='{price_col}', reward_type='{reward_type}')",
             show_header=True,
             header_style="bold",
         )
@@ -758,7 +770,7 @@ class PeekCommand(BaseCommand):
         rows.sort(key=lambda r: abs(r[1]) if np.isfinite(r[1]) else 0, reverse=True)
 
         tbl = Table(
-            title="Feature vs log-return correlations (train, sorted by |Pearson|)",
+            title=f"Feature vs log-return correlations ({_train_label(config)}, sorted by |Pearson|)",
             show_header=True,
             header_style="bold",
         )

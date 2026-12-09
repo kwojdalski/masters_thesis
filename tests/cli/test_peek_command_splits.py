@@ -155,3 +155,13 @@ def test_streamed_val_test_rows_ignore_other_symbols_and_respect_sizes(
 
     assert stats["val"] == 2 * 5
     assert stats["test"] == 2 * 7
+
+
+def test_train_tables_are_labelled_when_the_scenario_streams(tmp_path: Path) -> None:
+    from cli.commands.peek_command import _train_label
+
+    streaming = SimpleNamespace(data=SimpleNamespace(memmap_dir=str(tmp_path)))
+    plain = SimpleNamespace(data=SimpleNamespace(memmap_dir=None))
+
+    assert _train_label(plain) == "train"
+    assert "first training file" in _train_label(streaming)
