@@ -830,6 +830,10 @@ def _apply_dict_to_dataclass(
                 unknown.append(dotted)
             continue
         existing = getattr(target, key)
+        if value is None and is_dataclass(existing):
+            # A header with no children (`td3:`) loads as None; keep the
+            # defaults like the top-level case does (#1090).
+            continue
         if isinstance(value, dict) and is_dataclass(existing):
             unknown.extend(_apply_dict_to_dataclass(existing, value, path=dotted))
         else:
@@ -1142,7 +1146,9 @@ class ExperimentConfig:
         bench_dict = config_dict.get("benchmarks", {})
         # Legacy bool keys apply on top of an explicit `enabled` list too, so a
         # `--config-override benchmarks.twap=true` is not silently dropped.
-        if "enabled" in bench_dict:
+        # An empty `enabled:` loads as None and means "keep the defaults".
+        has_enabled = bench_dict.get("enabled") is not None
+        if has_enabled:
             enabled_list = [BenchmarkName(v) for v in bench_dict["enabled"]]
         else:
             enabled_list = list(config.benchmarks.enabled)
@@ -1153,7 +1159,7 @@ class ExperimentConfig:
                         enabled_list.append(bname)
                 else:
                     enabled_list = [b for b in enabled_list if b != bname]
-        if "enabled" not in bench_dict:
+        if not has_enabled:
             enabled_list = sorted(
                 set(enabled_list), key=lambda b: list(BenchmarkName).index(b)
             )
@@ -1169,7 +1175,7 @@ class ExperimentConfig:
         # Metrics — enabled list needs MetricName enum conversion
         if "metrics" in config_dict:
             metrics_dict = config_dict["metrics"]
-            if "enabled" in metrics_dict:
+            if metrics_dict.get("enabled") is not None:
                 config.metrics.enabled = [
                     MetricName(v) for v in metrics_dict["enabled"]
                 ]
