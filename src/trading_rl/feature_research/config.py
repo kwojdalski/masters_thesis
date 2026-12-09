@@ -33,6 +33,9 @@ class FeatureResearchDataConfig:
     # Rows read from the head of each file before dropna and filtering, as in
     # training; scoring the whole file scored rows the agent never sees.
     max_rows_per_file: int | None = None
+    # Leading train rows skipped before scoring, as in training (the running
+    # normaliser's cold start). 0 keeps standalone configs scoring every row.
+    warmup_rows: int = 0
 
     def resolve_paths(self) -> list[str]:
         """Return the effective list of data paths.
@@ -240,6 +243,7 @@ class FeatureResearchConfig:
                 "max_rows_per_file": getattr(
                     experiment_config.data, "max_rows_per_file", None
                 ),
+                "warmup_rows": getattr(experiment_config.data, "warmup_rows", 0),
             },
             "research": {
                 "output_dir": default_output_dir,
