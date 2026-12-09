@@ -303,6 +303,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#924)
       window: 200
       action_col: "action"
 

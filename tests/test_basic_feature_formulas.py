@@ -268,3 +268,17 @@ def test_queue_depletion_accounts_for_best_price_moves():
     )
     assert list(fixed.compute(df)) == pytest.approx([0, 0.6, 1.0, 0.0])
     assert list(legacy.compute(df)) == pytest.approx([0, 0.6, 0.0, 0.9])
+
+
+def test_cancel_to_trade_ratio_without_trades_is_the_cancel_count():
+    """Issue #924."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame({"action": ["C"] * 5 + ["T"] + ["C"] * 2})
+    feature = FeatureRegistry.create(
+        FeatureConfig(name="c", feature_type="cancel_to_trade_ratio", params={})
+    )
+    assert list(feature.compute(df)) == pytest.approx([1, 2, 3, 4, 5, 5, 6, 7])

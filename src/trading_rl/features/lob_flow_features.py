@@ -111,7 +111,15 @@ class InterEventTimeFeature(LOBFeature):
 
 @register_feature("cancel_to_trade_ratio")
 class CancelToTradeRatioFeature(LOBFeature):
-    """Rolling cancel-to-trade ratio."""
+    """Rolling cancel-to-trade ratio.
+
+    A window with cancels but no trades reads as its cancel count (the ratio
+    with one trade) rather than 0, which is also the no-cancel value and made
+    the feature drop to its minimum exactly where cancellations dominate.
+    ``params.legacy_formula: true`` restores the 0.
+    """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action")]
@@ -124,7 +132,9 @@ class CancelToTradeRatioFeature(LOBFeature):
         trades = (action == MBOAction.TRADE).astype(float)
         rolling_cancels = cancels.rolling(window=window, min_periods=1).sum()
         rolling_trades = trades.rolling(window=window, min_periods=1).sum()
-        return safe_divide(rolling_cancels, rolling_trades)
+        if self._p("legacy_formula", False):
+            return safe_divide(rolling_cancels, rolling_trades)
+        return rolling_cancels / rolling_trades.clip(lower=1.0)
 
 
 @register_feature("ofi_multilevel")

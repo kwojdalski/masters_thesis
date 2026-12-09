@@ -355,11 +355,15 @@ class TestCancelToTradeRatio:
         # No cancels -> ratio = 0
         assert (result == 0).all()
 
-    def test_all_cancels_gives_inf(self):
+    def test_all_cancels_reads_as_the_cancel_count(self):
         df = pd.DataFrame({"action": ["C"] * 10})
         result = _compute("cancel_to_trade_ratio", df, window=10)
-        # No trades -> safe_divide returns 0 (denominator is 0)
-        # Actually safe_divide returns fill=0 by default when denom is 0
+        # No trades: the ratio with one trade, not the no-cancel value 0 (#924)
+        assert list(result) == list(range(1, 11))
+
+    def test_all_cancels_legacy_formula_gives_zero(self):
+        df = pd.DataFrame({"action": ["C"] * 10})
+        result = _compute("cancel_to_trade_ratio", df, window=10, legacy_formula=True)
         assert (result == 0).all()
 
     def test_mixed(self):
