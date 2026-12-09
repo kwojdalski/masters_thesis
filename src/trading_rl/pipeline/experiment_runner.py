@@ -312,6 +312,11 @@ def _run_training_phase(
             "Running final evaluation on current model state..."
         )
         logs = dict(trainer.logs)
+    except Exception:
+        # The post-training teardown is never reached when training raises;
+        # release the IPC socket and hook eval envs for in-process callers.
+        trainer.teardown_runtime_hooks()
+        raise
     return TrainingExecutionResult(logs=logs, interrupted=interrupted)
 
 
