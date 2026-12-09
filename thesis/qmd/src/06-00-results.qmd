@@ -254,8 +254,8 @@ transaction-cost analysis.
 
 The results below are read through the theoretical lens from @sec-ch-reinforcement-learning:
 whether TD3's overestimation correction improves on DDPG, how PPO's
-stability trades off against TD3's efficiency, and which algorithm best
-balances risk-adjusted return against practical deployment constraints.
+stability trades off against TD3's efficiency, and whether any of the three
+separates from the others at all.
 
 ### Discussion of Algorithmic Trade-offs
 
