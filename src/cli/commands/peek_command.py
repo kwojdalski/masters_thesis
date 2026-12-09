@@ -16,6 +16,7 @@ from rich.text import Text
 
 from logger import get_logger
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.evaluation.asset_meta import write_asset_meta
 
 from .base_command import BaseCommand
@@ -425,19 +426,34 @@ class PeekCommand(BaseCommand):
                 counts["train_first"], counts["train_last"] = span
 
         prepared = getattr(data_cfg, "prepared_data_dir", None)
-        if prepared and Path(prepared).exists():
+        # Scenarios share prepared directories: only this scenario's symbols
+        # count, and not at all when the files were built with other settings.
+        if (
+            prepared
+            and Path(prepared).exists()
+            and prepared_splits_match_config(config, Path(prepared))
+        ):
             import pandas as _pd
 
+            symbols = [
+                Path(str(p)).stem.split("_")[0]
+                for p in getattr(data_cfg, "val_data_paths", None) or []
+            ]
+            sizes = {
+                "val": getattr(data_cfg, "validation_size", None),
+                "test": getattr(data_cfg, "test_size", None),
+            }
             for split in ("val", "test"):
-                # <split>_<SYMBOL>_prepared.parquet, excluding <split>_prepared.parquet
                 per_symbol = [
-                    p
-                    for p in sorted(Path(prepared).glob(f"{split}_*_prepared.parquet"))
-                    if p.name != f"{split}_prepared.parquet"
+                    Path(prepared) / f"{split}_{sym}_prepared.parquet"
+                    for sym in dict.fromkeys(symbols)
                 ]
+                per_symbol = [p for p in per_symbol if p.exists()]
                 if per_symbol:
+                    # Training and evaluation slice each symbol to this size.
                     indices = [
-                        _pd.read_parquet(p, columns=[]).index for p in per_symbol
+                        _pd.read_parquet(p, columns=[]).index[: sizes[split]]
+                        for p in per_symbol
                     ]
                     counts[split] = sum(len(idx) for idx in indices)
                     timed = [

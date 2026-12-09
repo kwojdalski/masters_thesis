@@ -55,7 +55,7 @@ def test_streamed_rows_take_gaps_and_span_from_the_streamed_files(
             memmap_dir=str(memmap_dir),
             prepared_data_dir=str(prepared),
             data_paths=["day1", "day2"],
-            val_data_paths=["day3"],
+            val_data_paths=["AAPL_day3.parquet", "MSFT_day3.parquet"],
         )
     )
 
@@ -126,3 +126,32 @@ def test_latest_checkpoint_ranks_final_by_its_stored_step(tmp_path: Path) -> Non
     assert path == final
     assert step == 100000
     assert _latest_checkpoint(tmp_path / "missing", "exp") is None
+
+
+def test_streamed_val_test_rows_ignore_other_symbols_and_respect_sizes(
+    command: PeekCommand, tmp_path: Path
+) -> None:
+    memmap_dir, prepared = tmp_path / "memmap", tmp_path / "prepared"
+    memmap_dir.mkdir()
+    prepared.mkdir()
+    save_symbol_memmap(_frame("2026-02-26 14:30", 11, "10ms"), memmap_dir, "0")
+    for split in ("val", "test"):
+        for symbol in ("AAPL", "AMZN", "OLD1", "OLD2"):
+            _frame("2026-03-02 14:30", 12, "1ms").to_parquet(
+                prepared / f"{split}_{symbol}_prepared.parquet"
+            )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            memmap_dir=str(memmap_dir),
+            prepared_data_dir=str(prepared),
+            data_paths=["day1"],
+            val_data_paths=["AAPL_d.parquet", "AMZN_d.parquet"],
+            validation_size=5,
+            test_size=7,
+        )
+    )
+
+    stats = command._streamed_split_stats(config)
+
+    assert stats["val"] == 2 * 5
+    assert stats["test"] == 2 * 7
