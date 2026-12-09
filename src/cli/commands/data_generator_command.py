@@ -45,6 +45,7 @@ class UpwardDriftParams:
     """Upward drift pattern parameters."""
 
     enabled: bool = False
+    base_price: float | None = None
     drift_samples: int | None = None
     drift_rate: float | None = None
     drift_volatility: float | None = None
@@ -88,6 +89,33 @@ class DataGeneratorCommand(BaseCommand):
                 sine_wave.enabled, upward_drift.enabled, defaults.pattern_type
             )
 
+            start = start_date or params.start_date
+            generates_pattern = bool(
+                sine_wave.enabled or upward_drift.enabled or defaults.pattern_type
+            )
+            if generates_pattern and (params.end_date or params.sample_size):
+                # Generators produce exactly the configured rows; these filters
+                # only apply when sampling existing data.
+                raise typer.BadParameter(
+                    "--end-date and --sample-size only apply when sampling "
+                    "existing data, not with --kind or a generator config."
+                )
+            if (
+                start
+                and defaults.pattern_type
+                and defaults.pattern_type
+                not in {
+                    PatternType.RANDOM_WALK,
+                    PatternType.SINE_WAVE,
+                    PatternType.UPWARD_DRIFT,
+                }
+                and not (sine_wave.enabled or upward_drift.enabled)
+            ):
+                raise typer.BadParameter(
+                    f"--start-date is not supported for '{defaults.pattern_type}' "
+                    "generator configs; set start_date in the config."
+                )
+
             # A path in output_file names the directory as well.
             if params.output_file and Path(params.output_file).parent != Path():
                 target = Path(params.output_file)
@@ -107,14 +135,16 @@ class DataGeneratorCommand(BaseCommand):
             if params.list_files:
                 self._list_files(generator)
             elif defaults.pattern_type == PatternType.RANDOM_WALK:
-                self._generate_random_walk(generator, defaults, params.output_file)
+                self._generate_random_walk(
+                    generator, defaults, params.output_file, start
+                )
             elif sine_wave.enabled:
                 self._generate_sine_wave(
-                    generator, sine_wave, defaults, params.output_file
+                    generator, sine_wave, defaults, params.output_file, start
                 )
             elif upward_drift.enabled:
                 self._generate_upward_drift(
-                    generator, upward_drift, defaults, params.output_file
+                    generator, upward_drift, defaults, params.output_file, start
                 )
             elif defaults.pattern_type and defaults.path:
                 generator.generate_from_config(
@@ -249,10 +279,13 @@ class DataGeneratorCommand(BaseCommand):
         sine_wave: SineWaveParams,
         defaults: ScenarioDefaults,
         output_file: str | None,
+        start_date: str | None = None,
     ) -> None:
         """Generate sine wave pattern."""
         output_file_name = output_file or "sine_wave_pattern.parquet"
-        sine_params = self._collect_sine_wave_params(sine_wave, defaults.pattern)
+        sine_params = self._collect_sine_wave_params(
+            sine_wave, defaults.pattern, start_date
+        )
 
         df = generator.generate_sine_wave_pattern(
             output_file=output_file_name,
@@ -269,7 +302,10 @@ class DataGeneratorCommand(BaseCommand):
         self.logger.info("generate sine wave pattern rows={}", len(df))
 
     def _collect_sine_wave_params(
-        self, sine_wave: SineWaveParams, pattern_defaults: dict[str, Any]
+        self,
+        sine_wave: SineWaveParams,
+        pattern_defaults: dict[str, Any],
+        start_date: str | None = None,
     ) -> dict[str, Any]:
         """Build parameter dictionary for sine wave generation."""
         return {
@@ -294,7 +330,7 @@ class DataGeneratorCommand(BaseCommand):
                 sine_wave.volatility, pattern_defaults.get("volatility"), 0.00001
             ),
             "start_date": self._coalesce(
-                pattern_defaults.get("start_date"), "2024-01-01"
+                start_date, pattern_defaults.get("start_date"), "2024-01-01"
             ),
             "freq": pattern_defaults.get("freq", "h"),
             # None means "unseeded" (non-reproducible); only an explicit
@@ -308,10 +344,13 @@ class DataGeneratorCommand(BaseCommand):
         upward_drift: UpwardDriftParams,
         defaults: ScenarioDefaults,
         output_file: str | None,
+        start_date: str | None = None,
     ) -> None:
         """Generate upward drift pattern."""
         output_file_name = output_file or "upward_drift_pattern.parquet"
-        drift_params = self._collect_upward_drift_params(upward_drift, defaults.pattern)
+        drift_params = self._collect_upward_drift_params(
+            upward_drift, defaults.pattern, start_date
+        )
 
         df = generator.generate_upward_drift_pattern(
             output_file=output_file_name,
@@ -326,14 +365,19 @@ class DataGeneratorCommand(BaseCommand):
         self.logger.info("generate upward drift pattern rows={}", len(df))
 
     def _collect_upward_drift_params(
-        self, upward_drift: UpwardDriftParams, pattern_defaults: dict[str, Any]
+        self,
+        upward_drift: UpwardDriftParams,
+        pattern_defaults: dict[str, Any],
+        start_date: str | None = None,
     ) -> dict[str, Any]:
         """Build parameter dictionary for upward drift generation."""
         return {
             "n_samples": self._coalesce(
                 upward_drift.drift_samples, pattern_defaults.get("n_samples"), 500
             ),
-            "base_price": self._coalesce(pattern_defaults.get("base_price"), 50000.0),
+            "base_price": self._coalesce(
+                upward_drift.base_price, pattern_defaults.get("base_price"), 50000.0
+            ),
             "drift_rate": self._coalesce(
                 upward_drift.drift_rate, pattern_defaults.get("drift_rate"), 0.015
             ),
@@ -346,7 +390,7 @@ class DataGeneratorCommand(BaseCommand):
                 upward_drift.drift_floor, pattern_defaults.get("pullback_floor"), 0.995
             ),
             "start_date": self._coalesce(
-                pattern_defaults.get("start_date"), "2024-01-01"
+                start_date, pattern_defaults.get("start_date"), "2024-01-01"
             ),
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
@@ -354,7 +398,11 @@ class DataGeneratorCommand(BaseCommand):
         }
 
     def _generate_random_walk(
-        self, generator, defaults: ScenarioDefaults, output_file: str | None
+        self,
+        generator,
+        defaults: ScenarioDefaults,
+        output_file: str | None,
+        start_date: str | None = None,
     ) -> None:
         """Generate a driftless random walk (the white-noise negative control)."""
         output_file_name = output_file or "random_walk_pattern.parquet"
@@ -368,7 +416,9 @@ class DataGeneratorCommand(BaseCommand):
             ),
             volatility=float(self._coalesce(pattern_defaults.get("volatility"), 0.001)),
             start_date=str(
-                self._coalesce(pattern_defaults.get("start_date"), "2024-01-01")
+                self._coalesce(
+                    start_date, pattern_defaults.get("start_date"), "2024-01-01"
+                )
             ),
             seed=pattern_defaults.get("seed"),
         )

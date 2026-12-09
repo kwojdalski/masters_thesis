@@ -56,7 +56,8 @@ def test_allocation_mean_covers_steps_not_plotted_points() -> None:
 
 def test_evaluate_picks_the_most_trained_checkpoint(tmp_path: Path) -> None:
     final = tmp_path / "amber-fox_checkpoint.pt"
-    torch.save({"total_count": 3_000_000}, final)
+    # Final checkpoints are named after the run; the experiment is inside.
+    torch.save({"total_count": 3_000_000, "mlflow_experiment_name": "run"}, final)
     early = tmp_path / "run_checkpoint_step_100000.pt"
     torch.save({"total_count": 100_000}, early)
     os.utime(final, (1_000, 1_000))  # the early file is the newest one

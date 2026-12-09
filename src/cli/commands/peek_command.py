@@ -16,6 +16,7 @@ from rich.text import Text
 
 from logger import get_logger
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.evaluation.asset_meta import write_asset_meta
 
 from .base_command import BaseCommand
@@ -32,6 +33,65 @@ class PeekParams:
     skip_rows: int = 0
     show_correlations: bool = False
     export: bool = False
+
+
+def _scenario_export_name(config_path: Path) -> str:
+    """Name of the scenario a config path belongs to.
+
+    Scenarios live in ``<name>/train.yaml``; the file stem alone would map every
+    scenario given as a file path onto the same export directory.
+    """
+    if config_path.is_file():
+        return (
+            config_path.parent.name if config_path.stem == "train" else config_path.stem
+        )
+    return config_path.name
+
+
+def _train_label(config) -> str:
+    """What `dataset.train_df` stands for in this scenario.
+
+    A streaming scenario trains from the memmaps; the frame is only the first
+    file, so statistics on it must not be presented as the training set.
+    """
+    memmap_dir = getattr(getattr(config, "data", None), "memmap_dir", None)
+    if memmap_dir and Path(memmap_dir).exists():
+        return "first training file only, scenario streams"
+    return "train"
+
+
+def _latest_training_run(runs: list) -> Any:
+    """First run that is not an evaluation run.
+
+    ``evaluate`` logs into the same experiment, so the newest run is often an
+    evaluation with no training metrics. Filtered client-side because a SQL
+    ``!=`` on tags would also drop runs that carry no run_type tag.
+    """
+    return next((r for r in runs if r.data.tags.get("run_type") != "evaluation"), None)
+
+
+def _latest_checkpoint(
+    log_dir: Path, experiment_name: str
+) -> tuple[Path, int, float] | None:
+    """(path, step, mtime) of the most-trained checkpoint of the last-active run.
+
+    Final and interrupt checkpoints have no ``_checkpoint_step_`` in their name,
+    so ranking by file name alone put a finished run behind its periodic ones.
+    """
+    if not log_dir.exists():
+        return None
+    from trading_rl.trainers.checkpointing import (
+        checkpoint_progress,
+        experiment_checkpoints,
+        latest_run_checkpoint,
+    )
+
+    matches = experiment_checkpoints(log_dir, experiment_name)
+    if not matches:
+        return None
+    best = latest_run_checkpoint(matches)
+    step, mtime = checkpoint_progress(best)
+    return best, step, mtime
 
 
 class PeekCommand(BaseCommand):
@@ -69,9 +129,7 @@ class PeekCommand(BaseCommand):
 
         export_dir: Path | None = None
         if params.export:
-            scenario_name = (
-                config_path.stem if config_path.is_file() else config_path.name
-            )
+            scenario_name = _scenario_export_name(config_path)
             export_dir = Path("reports/peek") / scenario_name
             export_dir.mkdir(parents=True, exist_ok=True)
 
@@ -133,7 +191,6 @@ class PeekCommand(BaseCommand):
     def _print_scenario_status(self, config) -> None:
         """Print MLflow run status, latest eval metrics, and checkpoint currency."""
         import os
-        import re
         from datetime import datetime
 
         experiment_name: str = getattr(config, "experiment_name", "") or ""
@@ -153,37 +210,34 @@ class PeekCommand(BaseCommand):
                 runs = client.search_runs(
                     exp.experiment_id,
                     order_by=["start_time DESC"],
-                    max_results=1,
+                    max_results=50,
                 )
-                run = runs[0] if runs else None
+                run = _latest_training_run(runs)
         except Exception as exc:
             logger.debug("failed to fetch latest mlflow run: {}", exc)
 
         # ── 2. Checkpoints ─────────────────────────────────────────────
         checkpoint_info: dict | None = None
-        log_dir = EXPERIMENT_OUTPUT_DIR / experiment_name
-        if log_dir.exists():
-            _step_re = re.compile(r"_checkpoint_step_(\d+)\.pt$")
-            best_step, best_path, best_mtime = -1, None, 0.0
-            for pt in log_dir.rglob("*_checkpoint*.pt"):
-                m = _step_re.search(pt.name)
-                step = int(m.group(1)) if m else -1
-                mtime = pt.stat().st_mtime
-                if step > best_step or (step == best_step and mtime > best_mtime):
-                    best_step, best_path, best_mtime = step, pt, mtime
-            if best_path is not None:
-                age_s = datetime.now(UTC).timestamp() - best_mtime
-                if age_s < 3600:
-                    age_str = f"{age_s / 60:.0f} min ago"
-                elif age_s < 86400:
-                    age_str = f"{age_s / 3600:.1f} h ago"
-                else:
-                    age_str = f"{age_s / 86400:.1f} d ago"
-                checkpoint_info = {
-                    "step": best_step,
-                    "path": str(best_path),
-                    "age": age_str,
-                }
+        logging_cfg = getattr(config, "logging", None)
+        log_dir = Path(
+            getattr(logging_cfg, "log_dir", None)
+            or EXPERIMENT_OUTPUT_DIR / experiment_name
+        )
+        best = _latest_checkpoint(log_dir, experiment_name)
+        if best is not None:
+            best_path, best_step, best_mtime = best
+            age_s = datetime.now(UTC).timestamp() - best_mtime
+            if age_s < 3600:
+                age_str = f"{age_s / 60:.0f} min ago"
+            elif age_s < 86400:
+                age_str = f"{age_s / 3600:.1f} h ago"
+            else:
+                age_str = f"{age_s / 86400:.1f} d ago"
+            checkpoint_info = {
+                "step": best_step,
+                "path": str(best_path),
+                "age": age_str,
+            }
 
         if run is None and checkpoint_info is None:
             return  # nothing to show — scenario has never been run
@@ -384,19 +438,34 @@ class PeekCommand(BaseCommand):
                 counts["train_first"], counts["train_last"] = span
 
         prepared = getattr(data_cfg, "prepared_data_dir", None)
-        if prepared and Path(prepared).exists():
+        # Scenarios share prepared directories: only this scenario's symbols
+        # count, and not at all when the files were built with other settings.
+        if (
+            prepared
+            and Path(prepared).exists()
+            and prepared_splits_match_config(config, Path(prepared))
+        ):
             import pandas as _pd
 
+            symbols = [
+                Path(str(p)).stem.split("_")[0]
+                for p in getattr(data_cfg, "val_data_paths", None) or []
+            ]
+            sizes = {
+                "val": getattr(data_cfg, "validation_size", None),
+                "test": getattr(data_cfg, "test_size", None),
+            }
             for split in ("val", "test"):
-                # <split>_<SYMBOL>_prepared.parquet, excluding <split>_prepared.parquet
                 per_symbol = [
-                    p
-                    for p in sorted(Path(prepared).glob(f"{split}_*_prepared.parquet"))
-                    if p.name != f"{split}_prepared.parquet"
+                    Path(prepared) / f"{split}_{sym}_prepared.parquet"
+                    for sym in dict.fromkeys(symbols)
                 ]
+                per_symbol = [p for p in per_symbol if p.exists()]
                 if per_symbol:
+                    # Training and evaluation slice each symbol to this size.
                     indices = [
-                        _pd.read_parquet(p, columns=[]).index for p in per_symbol
+                        _pd.read_parquet(p, columns=[]).index[: sizes[split]]
+                        for p in per_symbol
                     ]
                     counts[split] = sum(len(idx) for idx in indices)
                     timed = [
@@ -495,7 +564,7 @@ class PeekCommand(BaseCommand):
         )
 
         tbl = Table(
-            title=f"Feature statistics (train{skip_note}, top {min(n_features, len(feat_cols))} of {len(feat_cols)})",
+            title=f"Feature statistics ({_train_label(config)}{skip_note}, top {min(n_features, len(feat_cols))} of {len(feat_cols)})",
             show_header=True,
             header_style="bold",
         )
@@ -594,7 +663,7 @@ class PeekCommand(BaseCommand):
 
         reward_type = getattr(config.env, "reward_type", "unknown")
         tbl = Table(
-            title=f"Price log-returns on train (always-long proxy, price_column='{price_col}', reward_type='{reward_type}')",
+            title=f"Price log-returns on {_train_label(config)} (always-long proxy, price_column='{price_col}', reward_type='{reward_type}')",
             show_header=True,
             header_style="bold",
         )
@@ -701,7 +770,7 @@ class PeekCommand(BaseCommand):
         rows.sort(key=lambda r: abs(r[1]) if np.isfinite(r[1]) else 0, reverse=True)
 
         tbl = Table(
-            title="Feature vs log-return correlations (train, sorted by |Pearson|)",
+            title=f"Feature vs log-return correlations ({_train_label(config)}, sorted by |Pearson|)",
             show_header=True,
             header_style="bold",
         )

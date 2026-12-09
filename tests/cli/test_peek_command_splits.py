@@ -55,7 +55,7 @@ def test_streamed_rows_take_gaps_and_span_from_the_streamed_files(
             memmap_dir=str(memmap_dir),
             prepared_data_dir=str(prepared),
             data_paths=["day1", "day2"],
-            val_data_paths=["day3"],
+            val_data_paths=["AAPL_day3.parquet", "MSFT_day3.parquet"],
         )
     )
 
@@ -74,3 +74,94 @@ def test_non_streaming_rows_still_use_the_frames(command: PeekCommand) -> None:
 
     assert rows.loc["train", "rows"] == 5
     assert rows.loc["train", "mean_delta_s"] == pytest.approx(1.0)
+
+
+def test_export_name_of_a_scenario_file_is_its_directory(tmp_path: Path) -> None:
+    from cli.commands.peek_command import _scenario_export_name
+
+    scenario = tmp_path / "btc" / "td3"
+    scenario.mkdir(parents=True)
+    train = scenario / "train.yaml"
+    train.write_text("")
+    other = tmp_path / "custom.yaml"
+    other.write_text("")
+
+    assert _scenario_export_name(scenario) == "td3"
+    assert _scenario_export_name(train) == "td3"
+    assert _scenario_export_name(other) == "custom"
+
+
+def test_scenario_status_skips_evaluation_runs() -> None:
+    from cli.commands.peek_command import _latest_training_run
+
+    def run(name: str, tags: dict) -> SimpleNamespace:
+        return SimpleNamespace(name=name, data=SimpleNamespace(tags=tags))
+
+    runs = [
+        run("eval", {"run_type": "evaluation"}),
+        run("train", {}),
+        run("older", {"run_type": "training"}),
+    ]
+
+    assert _latest_training_run(runs).name == "train"
+    assert _latest_training_run(runs[:1]) is None
+
+
+def test_latest_checkpoint_ranks_final_by_its_stored_step(tmp_path: Path) -> None:
+    import os
+
+    import torch
+
+    from cli.commands.peek_command import _latest_checkpoint
+
+    periodic = tmp_path / "exp_checkpoint_step_90000.pt"
+    periodic.write_bytes(b"")
+    final = tmp_path / "run1_checkpoint.pt"
+    torch.save({"total_count": 100000, "mlflow_experiment_name": "exp"}, final)
+    os.utime(periodic, (1_000, 1_000))
+    os.utime(final, (2_000, 2_000))
+
+    path, step, _ = _latest_checkpoint(tmp_path, "exp")
+
+    assert path == final
+    assert step == 100000
+    assert _latest_checkpoint(tmp_path / "missing", "exp") is None
+
+
+def test_streamed_val_test_rows_ignore_other_symbols_and_respect_sizes(
+    command: PeekCommand, tmp_path: Path
+) -> None:
+    memmap_dir, prepared = tmp_path / "memmap", tmp_path / "prepared"
+    memmap_dir.mkdir()
+    prepared.mkdir()
+    save_symbol_memmap(_frame("2026-02-26 14:30", 11, "10ms"), memmap_dir, "0")
+    for split in ("val", "test"):
+        for symbol in ("AAPL", "AMZN", "OLD1", "OLD2"):
+            _frame("2026-03-02 14:30", 12, "1ms").to_parquet(
+                prepared / f"{split}_{symbol}_prepared.parquet"
+            )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            memmap_dir=str(memmap_dir),
+            prepared_data_dir=str(prepared),
+            data_paths=["day1"],
+            val_data_paths=["AAPL_d.parquet", "AMZN_d.parquet"],
+            validation_size=5,
+            test_size=7,
+        )
+    )
+
+    stats = command._streamed_split_stats(config)
+
+    assert stats["val"] == 2 * 5
+    assert stats["test"] == 2 * 7
+
+
+def test_train_tables_are_labelled_when_the_scenario_streams(tmp_path: Path) -> None:
+    from cli.commands.peek_command import _train_label
+
+    streaming = SimpleNamespace(data=SimpleNamespace(memmap_dir=str(tmp_path)))
+    plain = SimpleNamespace(data=SimpleNamespace(memmap_dir=None))
+
+    assert _train_label(plain) == "train"
+    assert "first training file" in _train_label(streaming)

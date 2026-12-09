@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import typer
+
 from cli.services.evaluation_display_service import (
     PERF_ROWS,
     EvaluationDisplayService,
@@ -63,6 +65,13 @@ class EvaluateCommand(BaseCommand):
         self.display = EvaluationDisplayService(self.console)
 
     def execute(self, params: EvaluateParams) -> None:
+        unknown = sorted(set(params.only or ()) - _ALL_COMPONENTS)
+        if unknown:
+            # An unknown name would silently skip every component.
+            raise typer.BadParameter(
+                f"Unknown --only component(s) {unknown}; "
+                f"valid: {sorted(_ALL_COMPONENTS)}"
+            )
         try:
             self._run(params)
         except Exception as e:
@@ -532,7 +541,11 @@ class EvaluateCommand(BaseCommand):
     # ------------------------------------------------------------------
 
     def _prepare_arbitrary_df(
-        self, data_path: Path, config: Any, checkpoint_path: Path | None = None
+        self,
+        data_path: Path,
+        config: Any,
+        checkpoint_path: Path | None = None,
+        allow_fit: bool = True,
     ) -> pd.DataFrame:
         """Load a raw parquet file, apply the scenario's feature pipeline, and return a prepared DataFrame.
 
@@ -544,6 +557,9 @@ class EvaluateCommand(BaseCommand):
             data_path: Path to the eval data file
             config: Experiment config
             checkpoint_path: Path to checkpoint (used to restore training pipeline state)
+            allow_fit: Fit a fresh pipeline on this data when the checkpoint has no
+                pipeline state. Only meant for explicit ``--input`` sanity checks;
+                val/test splits must not leak their own statistics.
         """
         import hashlib
 
@@ -630,6 +646,12 @@ class EvaluateCommand(BaseCommand):
                 self.console.print(
                     "[dim]  Restored training pipeline state from "
                     f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
+                )
+            elif not allow_fit:
+                raise RuntimeError(
+                    "pipeline state unavailable in the checkpoint - refusing to "
+                    "fit a fresh pipeline on evaluation data (would leak "
+                    "eval-set statistics). Use --input for sanity checks."
                 )
             else:
                 self.logger.warning(
@@ -751,7 +773,9 @@ class EvaluateCommand(BaseCommand):
                 self.console.print(
                     f"[dim]  {symbol}: computing features ({Path(val_path).name})[/dim]"
                 )
-                df = self._prepare_arbitrary_df(Path(val_path), config, checkpoint_path)
+                df = self._prepare_arbitrary_df(
+                    Path(val_path), config, checkpoint_path, allow_fit=False
+                )
                 mid = len(df) // 2
                 if SplitName.VAL in requested:
                     key = f"val_{symbol}"
@@ -870,15 +894,21 @@ class EvaluateCommand(BaseCommand):
             return params.checkpoint
 
         log_dir = Path(config.logging.log_dir)
-        matches = list(log_dir.rglob("*_checkpoint*.pt"))
+        from trading_rl.trainers.checkpointing import (
+            checkpoint_progress,
+            experiment_checkpoints,
+            latest_run_checkpoint,
+        )
+
+        # Step counts only compare within one run; the directory may hold older
+        # runs, other seeds of a sweep, or other experiments.
+        matches = experiment_checkpoints(log_dir, config.experiment_name)
         if not matches:
             raise FileNotFoundError(
                 f"No checkpoints found for '{config.experiment_name}' in {log_dir}. "
                 "Provide --checkpoint explicitly."
             )
-        from trading_rl.trainers.checkpointing import checkpoint_progress
-
-        chosen = max(matches, key=checkpoint_progress)
+        chosen = latest_run_checkpoint(matches)
         step, _ = checkpoint_progress(chosen)
         self.console.print(
             f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"
