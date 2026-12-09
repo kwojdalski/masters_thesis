@@ -115,8 +115,9 @@ divided chronologically into a validation half and a test half. The test split
 is therefore genuinely out-of-sample with respect to training, drawn from a day
 the agent never saw. It is not independent of the validation split, which
 precedes it within the same session, and a single session supplies only one
-volatility regime, spread environment, and intraday seasonality. The agent has
-never encountered a different week, market condition, or instrument.
+volatility regime, spread environment, and intraday seasonality. The agent is
+trained and evaluated on the same six instruments, and has never encountered a
+different week, market condition, or instrument outside that set.
 No sub-period, regime-conditional or walk-forward test was possible: every
 out-of-sample figure in @sec-ch-results is conditional on the afternoon half
 of one session, 16:53 to 21:00 UTC on 2 March 2026 (@tbl-dataset-splits).
