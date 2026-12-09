@@ -79,3 +79,31 @@ def test_random_baseline_significance_test_uses_full_per_trial_variance():
     # baseline had variance ~100x too small and could spuriously flag
     # significance here.
     assert random_result["t_test"]["p_value"] > 0.05
+
+
+def test_paired_tests_detect_a_constant_edge_over_the_market():
+    """Issues #901/#902: a deterministic benchmark is observed on the same
+    steps as the strategy, so the tests must be paired."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import (
+        MannWhitneyTest,
+        PermutationMeanTest,
+        SharpeBootstrapTest,
+        TTest,
+    )
+
+    rng = np.random.default_rng(0)
+    market = rng.normal(0, 0.01, 2000)
+    strategy = market + 0.0003 + rng.normal(0, 0.0005, 2000)
+    kw = {"n_bootstrap": 300, "n_permutations": 300, "seed": 1}
+    for test in (
+        TTest(),
+        MannWhitneyTest(),
+        PermutationMeanTest(),
+        SharpeBootstrapTest(),
+    ):
+        unpaired = test.run(strategy, market, **kw)
+        paired = test.run(strategy, market, paired=True, **kw)
+        assert unpaired["p_value"] > 0.1, test.name
+        assert paired["p_value"] < 0.01 and paired["paired"], test.name
