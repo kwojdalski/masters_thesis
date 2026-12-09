@@ -551,6 +551,16 @@ class StrategyEvaluator:
         )
         return rollout
 
+    def _equity_value_source(self) -> str:
+        """Name the origin of the plotted equity path, mirroring _extract_return_series."""
+        if self.config.backend.lower() == EnvBackend.TRADINGENV:
+            return "broker NLV"
+        if is_anytrading_backend(self.config.backend):
+            return "the environment's own portfolio value"
+        if self.config.reward_type == RewardType.LOG_RETURN:
+            return "compounded log-return rewards"
+        return "environment returns"
+
     def _extract_return_series(
         self, env: Any, rollout: Any, max_steps: int
     ) -> ReturnSeries | None:
@@ -865,6 +875,7 @@ class StrategyEvaluator:
                             training_steps=self.config.training_steps,
                             training_episodes=self.config.training_episodes,
                             benchmarks=self.config.benchmarks,
+                            value_source=self._equity_value_source(),
                         )
                         plots["_equity_plot_data"] = equity_data
                         plots["portfolio_value_plot"] = plot_equity_curve(
@@ -880,6 +891,7 @@ class StrategyEvaluator:
                             stride=equity_data["stride"],
                             symbols=equity_data["symbols"],
                             n_total_symbols=equity_data["n_total_symbols"],
+                            value_source=equity_data["value_source"],
                         )
                         logger.trace(
                             "evaluate_split: portfolio_value_plot elapsed_s={:.2f}",
