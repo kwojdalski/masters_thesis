@@ -158,7 +158,10 @@ else:
             "(@tbl-h2-transaction-costs). Every agent is evaluated over the same "
             "full per-symbol test window. Cumulative return over a fixed session "
             "reflects event frequency as much as skill; the per-step figures in "
-            "@tbl-h1-per-symbol are the unit comparable across instruments."
+            "@tbl-h1-per-symbol are the unit comparable across instruments. Each "
+            "figure is the unweighted arithmetic mean of the six per-instrument "
+            "values, not a statistic of a pooled portfolio; the per-instrument "
+            "values are in @tbl-h1-per-symbol."
         ),
     )
     show_table_meta(finished, audit=_audit)
