@@ -105,8 +105,8 @@ $Q_{\theta'}(s_{t+1}, \mu_{\phi'}(s_{t+1}))$ directly, without the minimum. The 
 updated every step rather than every `policy_delay` critic steps, and there is
 no target-action smoothing noise. PPO (@alg-ppo, same appendix section)
 instead follows the on-policy paradigm summarized above: batches are
-collected with the current stochastic policy, and GAE advantage estimates are
-computed. The clipped surrogate objective (@eq-ppo-clip), together with a
+collected with the current stochastic policy, and GAE advantage estimates
+[@Schulman2016GAE] are computed. The clipped surrogate objective (@eq-ppo-clip), together with a
 value loss and entropy bonus, is optimized jointly over multiple epochs per
 batch, with no replay buffer.
 
