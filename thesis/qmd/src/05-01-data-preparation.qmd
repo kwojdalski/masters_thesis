@@ -62,9 +62,10 @@ MBP-10 schema documentation: https://databento.com/docs/schemas-and-data-formats
 For a technical reference on market data quality and L3 order book processing,
 see Nasdaq TotalView-ITCH specification:
 https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf]
-This granularity is necessary
-for constructing the microstructure features described in @sec-ch-design and listed
-in Appendix A.
+The feed supplies the multi-level
+depth and per-level order counts from which the microstructure features
+described in @sec-ch-design and listed in Appendix A are built; the features
+themselves read levels 0-4.
 
 ### Input Format {#sec-input-format}
 
