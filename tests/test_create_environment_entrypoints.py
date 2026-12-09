@@ -110,3 +110,34 @@ def test_held_short_is_not_rebalanced_on_held_steps_1054():
     assert throttled[4] == pytest.approx(throttled[3], rel=1e-6)
     assert throttled[5] == pytest.approx(throttled[3], rel=1e-6)
     assert unthrottled[1] != pytest.approx(unthrottled[0], rel=1e-4)
+
+
+def _anytrading_obs(use_features: bool):
+    from trading_rl.config import ExperimentConfig
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder, EnvBuildParams
+
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_ANYTRADING_FOREX
+    cfg.env.positions = [0, 1]
+    cfg.env.anytrading_use_features = use_features
+    params = EnvBuildParams.from_config(cfg)
+    env = AlgorithmicEnvironmentBuilder()._create_anytrading_env(
+        _df(), params, EnvBackend.GYM_ANYTRADING_FOREX
+    )
+    return env.reset()["observation"].numpy()
+
+
+def test_anytrading_feeds_feature_columns_by_default_981():
+    df = _df()
+    obs = _anytrading_obs(True)
+    assert obs.shape == (24, 2)
+    # Engineered columns, not raw prices (~100).
+    np.testing.assert_allclose(
+        obs, df[["feature_a", "feature_b"]].to_numpy()[1:25].astype("float32")
+    )
+
+
+def test_anytrading_legacy_flag_keeps_price_window_981():
+    obs = _anytrading_obs(False)
+    assert obs.shape == (24, 2)
+    assert obs[:, 0].min() > 90  # raw Close levels

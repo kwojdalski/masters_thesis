@@ -219,6 +219,12 @@ class EnvConfig:
     include_position_feature: bool = (
         False  # Append runtime feature_position from TradingEnv broker state
     )
+    # gym_anytrading backends only. True feeds the engineered feature_* columns
+    # (env.feature_columns, else every feature_* column) into the observation
+    # window; False keeps the library's own (Close, diff(Close)) window. The
+    # two give different observation shapes, so a checkpoint trained with one
+    # cannot run under the other: configs of existing runs pin False (#981).
+    anytrading_use_features: bool = True
 
     # Streaming episode length: rows per episode when StreamingTradingEnv is used.
     # Each reset() loads exactly this many rows from a random position in a random

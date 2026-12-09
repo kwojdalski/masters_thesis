@@ -81,6 +81,7 @@ class TradingEnvParams:
     execution_price: str = "mid"
     bid_column: str = "bid_px_00"
     ask_column: str = "ask_px_00"
+    anytrading_use_features: bool = True
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ class EnvBuildParams:
             execution_price=getattr(env, "execution_price", "mid"),
             bid_column=getattr(env, "bid_column", "bid_px_00"),
             ask_column=getattr(env, "ask_column", "ask_px_00"),
+            anytrading_use_features=getattr(env, "anytrading_use_features", True),
         )
         gym_trading = GymTradingEnvParams(
             continuous_action_thresholds=getattr(
@@ -495,6 +497,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         from trading_rl.envs.trading_envs import (
             DiscreteActionWrapper,
             anytrading_frame,
+            apply_anytrading_features,
         )
 
         rename_map = {
@@ -507,21 +510,29 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
         from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
-        # gym_anytrading builds its own (Close, diff(Close)) observation window
-        # and never reads engineered columns; say so rather than let the run
-        # be read as feature-driven.
-        ignored = [c for c in df.columns if str(c).startswith("feature_")]
-        if ignored:
-            self.logger.warning(
-                "{} ignores engineered feature columns {}: observations are raw "
-                "(Close, diff(Close)) windows. Use the tradingenv or "
-                "gym_trading_env backend for feature-driven runs.",
-                backend,
-                ignored,
-            )
-
         env_id = self._ANYTRADING_ENV_IDS[backend]
         base_env = gym.make(env_id, df=df, frame_bound=anytrading_frame(env_id, df))
+        if params.trading_env.anytrading_use_features:
+            feature_columns = apply_anytrading_features(
+                base_env,
+                df,
+                params.trading_env.feature_columns,
+                params.trading_env.obs_clip,
+            )
+        else:
+            feature_columns = []
+        if not feature_columns:
+            # Legacy window: raw (Close, diff(Close)); say so rather than let
+            # the run be read as feature-driven.
+            ignored = [c for c in df.columns if str(c).startswith("feature_")]
+            if ignored:
+                self.logger.warning(
+                    "{} ignores engineered feature columns {}: observations are "
+                    "raw (Close, diff(Close)) windows. Set "
+                    "env.anytrading_use_features=true to feed them.",
+                    backend,
+                    ignored,
+                )
         base_env = apply_anytrading_reward(
             base_env,
             str(params.common.reward_type),

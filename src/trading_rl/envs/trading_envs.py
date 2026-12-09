@@ -267,6 +267,43 @@ def anytrading_frame(
     return window, len(df)
 
 
+def apply_anytrading_features(
+    base_env: gym.Env,
+    df: pd.DataFrame,
+    feature_columns: list[str] | None,
+    obs_clip: float | None,
+) -> list[str]:
+    """Replace a gym_anytrading env's (Close, diff(Close)) window with features.
+
+    The library builds ``signal_features`` once in ``_process_data`` from the
+    price column only, so the engineered feature_* columns never reached the
+    policy (#981). Returns the columns used, or an empty list (env untouched)
+    when the frame has none.
+    """
+    columns = list(feature_columns or []) or [
+        c for c in df.columns if str(c).startswith("feature_")
+    ]
+    columns = [c for c in columns if c in df.columns]
+    if not columns:
+        return []
+    env = base_env.unwrapped
+    start = env.frame_bound[0] - env.window_size
+    features = df[columns].to_numpy(dtype="float32")[start : env.frame_bound[1]]
+    if obs_clip is not None:
+        features = features.clip(-obs_clip, obs_clip)
+    if len(features) != len(env.prices):
+        raise ValueError(
+            f"feature rows ({len(features)}) do not match price rows "
+            f"({len(env.prices)}) in the gym_anytrading frame"
+        )
+    env.signal_features = features
+    env.shape = (env.window_size, features.shape[1])
+    env.observation_space = gym.spaces.Box(
+        low=-float("inf"), high=float("inf"), shape=env.shape, dtype="float32"
+    )
+    return columns
+
+
 class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
     """Shared factory for gym-anytrading environments (forex-v0, stocks-v0).
 
@@ -306,6 +343,13 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
 
             env_config = self.config.env
+            if df is not None and getattr(env_config, "anytrading_use_features", True):
+                apply_anytrading_features(
+                    base_env,
+                    df,
+                    getattr(env_config, "feature_columns", None),
+                    getattr(env_config, "obs_clip", None),
+                )
             base_env = apply_anytrading_reward(
                 base_env,
                 str(getattr(env_config, "reward_type", RewardType.LOG_RETURN)),
