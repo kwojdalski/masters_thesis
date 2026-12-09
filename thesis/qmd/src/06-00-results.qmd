@@ -90,7 +90,7 @@ _audit = audit_plots_enabled()
 #| label: tbl-h1-algo-comparison
 #| echo: false
 #| warning: false
-#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO and Random, with the TWAP and VWAP execution benchmarks, under frictionless (mid-price, zero-fee) execution."
+#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO and Random, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
 
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
@@ -116,7 +116,7 @@ for exp_name, label in _H1_AGENTS:
         row[col] = fmt_val(m.get(key), fmt)
     rows.append(row)
 
-# TWAP and VWAP are execution benchmarks, not agents, so they are not their own
+# The benchmarks are not agents, so they are not their own
 # scenarios: each is scored inside every agent run over the identical window.
 # Read them from the TD3 run's per-symbol blocks and average across symbols,
 # which is exactly how the agent rows above are pooled -- verified by
@@ -124,7 +124,9 @@ for exp_name, label in _H1_AGENTS:
 # statistical_tests.json instead would mix two different aggregations in one
 # table.
 _BENCH_SOURCE = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
-_BENCHMARKS = [("twap", "TWAP"), ("vwap", "VWAP")]
+# Buy-and-hold is the primary passive benchmark (Section 6.1.1), so it
+# belongs in the table, not only in the prose of Section 6.3.
+_BENCHMARKS = [("buy_and_hold", "Buy-and-Hold"), ("twap", "TWAP"), ("vwap", "VWAP")]
 
 _bench_metrics = load_scenario_metrics(_BENCH_SOURCE)
 _per_symbol = _bench_metrics.get("__per_symbol__") or {}
