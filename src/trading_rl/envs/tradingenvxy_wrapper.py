@@ -139,6 +139,20 @@ def _with_held_actions(env: TransformedEnv, every_n: int) -> TransformedEnv:
     return env
 
 
+def reject_borrow_interest(rate: float | None) -> None:
+    """Refuse a non-zero borrow rate: tradingenv has no short-borrow cost model.
+
+    BrokerFees only models proportional and fixed fees, so a borrow-cost
+    sensitivity run would silently match the zero-rate one (#1068).
+    """
+    if rate:
+        raise ValueError(
+            f"env.borrow_interest_rate={rate} is not supported by the tradingenv "
+            "backend (shorts carry no borrow cost there). Use 0.0 or a "
+            "gym_trading_env backend."
+        )
+
+
 class GymnasiumTradingEnvWrapper(gym.Env):
     """Gymnasium-compatible wrapper for TradingEnv (old Gym API).
 
@@ -362,6 +376,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             TransformedEnv: TorchRL-compatible environment
         """
         config = config or self.config
+        reject_borrow_interest(
+            getattr(getattr(config, "env", None), "borrow_interest_rate", 0.0)
+        )
 
         # Observations should come only from feature pipeline outputs.
         if feature_columns is None:

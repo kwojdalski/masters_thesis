@@ -613,3 +613,19 @@ def test_streaming_tradingenv_treats_listed_feature_position_as_runtime_1067(
 
     assert captured["feature_columns"] == ["feature_a"]
     assert captured["runtime_feature_columns"] == ["feature_position"]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_tradingenv_rejects_nonzero_borrow_interest_1068(streaming):
+    params = _params("TD3", EnvBackend.TRADINGENV)
+    params = dataclasses.replace(
+        params, common=dataclasses.replace(params.common, borrow_interest_rate=1e-4)
+    )
+    builder = AlgorithmicEnvironmentBuilder()
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        if streaming:
+            builder._create_streaming_tradingenv(
+                [SimpleNamespace(columns=["feature_a"])], 12, params
+            )
+        else:
+            builder._create_tradingenv(_df(), params, EnvBackend.TRADINGENV)

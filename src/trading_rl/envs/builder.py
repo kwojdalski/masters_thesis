@@ -413,8 +413,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         _backend: str,
     ) -> TransformedEnv:
         """Create an in-memory TradingEnvXY environment."""
-        from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
+        from trading_rl.envs.tradingenvxy_wrapper import (
+            TradingEnvXYFactory,
+            reject_borrow_interest,
+        )
 
+        reject_borrow_interest(params.common.borrow_interest_rate)
         factory = TradingEnvXYFactory()
         return factory.make(
             df=df,
@@ -605,7 +609,10 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             SUPPORTED_RUNTIME_FEATURES,
             StreamingTradingEnvXY,
             _with_held_actions,
+            reject_borrow_interest,
         )
+
+        reject_borrow_interest(params.common.borrow_interest_rate)
 
         feature_columns = params.trading_env.feature_columns
         if not feature_columns:
