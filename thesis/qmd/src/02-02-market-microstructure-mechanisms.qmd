@@ -98,7 +98,7 @@ top-of-book imbalance. It is not treated as a theoretically optimal forecast of
 the next transaction price. The measure also omits deeper queue dynamics,
 hidden liquidity, and the agent's execution priority.
 
-Taken together, these four theoretical frameworks identify several mechanisms
+Taken together, these theoretical frameworks identify several mechanisms
 that may be relevant for state design in limit-order-book markets. The spread
 encodes adverse selection risk
 [@GlostenMilgrom1985]; price impact and order imbalance are related through
@@ -109,6 +109,6 @@ queue-weighted midpoint summarizes the current top-of-book imbalance
 [@Stoikov2018].
 
 These mechanisms are not independent: they all reflect aspects of information
-aggregation through order flow, motivating the candidate feature families
-introduced in @sec-ch-design: spread-based, order-flow, depth-shape, and
-fair-value signals.
+aggregation through order flow, motivating the five candidate feature groups
+introduced in @sec-ch-design: imbalance, fair value, spread, order flow, and
+regime.
