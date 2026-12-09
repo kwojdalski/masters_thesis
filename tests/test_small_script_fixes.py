@@ -25,3 +25,31 @@ def test_compare_equity_curves_reads_per_symbol_csv(tmp_path: Path):
     nested.parent.mkdir(parents=True)
     nested.write_text("Run,Portfolio_Value\n")
     assert compare_equity_curves._csv_path(tmp_path, "val", "META") == nested
+
+
+def test_downsample_keeps_the_last_whole_book_row(tmp_path: Path):
+    """X21: a level emptied late in a bin kept an earlier event's price."""
+    import numpy as np
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    idx = pd.to_datetime(
+        ["2026-03-02 14:30:00.1", "2026-03-02 14:30:00.9", "2026-03-02 14:30:01.5"]
+    )
+    df = pd.DataFrame(
+        {
+            "bid_px_00": [100.0, 100.1, 100.2],
+            "ask_px_00": [100.2, 100.3, 100.4],
+            "bid_px_01": [99.9, np.nan, 100.1],
+        },
+        index=idx,
+    )
+    src, dst = tmp_path / "in.parquet", tmp_path / "out.parquet"
+    df.to_parquet(src)
+
+    downsample_to_1s._resample_file(src, dst, "1s")
+    out = pd.read_parquet(dst)
+
+    assert out["bid_px_00"].tolist() == [100.1, 100.2]
+    assert np.isnan(out["bid_px_01"].iloc[0])
