@@ -291,3 +291,13 @@ def test_resume_without_buffer_refills_before_training() -> None:
 
     # 3, 6 collected since the resume: training starts once 6 > 5.
     assert [call[0] for call in trainer.optimization_calls] == [1, 2, 3]
+
+
+def test_resume_at_max_steps_trains_no_extra_batch() -> None:
+    trainer = _trainer([_batch(10)], max_steps=100)
+    trainer.total_count = 100
+
+    trainer._run_training_loop()
+
+    assert trainer.optimization_calls == []
+    assert trainer.total_count == 100

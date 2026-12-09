@@ -69,10 +69,20 @@ class TrainingLoop:
                 trainer.config.init_rand_steps,
             )
 
+        # The stop check sits at the end of the loop body, so a run resumed at
+        # max_steps would otherwise collect and train one extra batch.
+        already_complete = trainer.total_count >= trainer.config.max_steps
+        if already_complete:
+            logger.info(
+                "training already complete total_count={} max_steps={}",
+                trainer.total_count,
+                trainer.config.max_steps,
+            )
+
         _profiler = get_profiler()
         with sigint_as_keyboard_interrupt():
             try:
-                for i, data in enumerate(trainer.collector):
+                for i, data in enumerate(() if already_complete else trainer.collector):
                     if on_batch_start is not None:
                         on_batch_start(i, data)
 
