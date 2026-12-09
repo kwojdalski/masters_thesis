@@ -826,6 +826,26 @@ def _serialize_run_payload_for_export(
     return run_json
 
 
+# Entries this exporter owns. Sibling exporters write peek/, evaluation_plots*/
+# and similar into the same directory, so a blanket wipe destroyed them.
+_SNAPSHOT_OWNED_ENTRIES = (
+    "latest_running",
+    "latest_finished",
+    "runs_overview.parquet",
+    "runs_overview.json",
+    "manifest.json",
+)
+
+
+def _clear_snapshot_outputs(output_dir: Path) -> None:
+    for name in _SNAPSHOT_OWNED_ENTRIES:
+        child = output_dir / name
+        if child.is_dir():
+            shutil.rmtree(child)
+        elif child.exists():
+            child.unlink()
+
+
 def export_experiment_snapshot(
     experiment_name: str, output_root: Path | None = None
 ) -> Path:
@@ -840,12 +860,7 @@ def export_experiment_snapshot(
     snapshot = _load_experiment_snapshot_from_mlflow(experiment_name)
     runs_df = _runs_overview_table_from_mlflow(experiment_name)
 
-    # Refresh directory contents while preserving the top-level directory itself.
-    for child in output_dir.iterdir():
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
+    _clear_snapshot_outputs(output_dir)
 
     if not runs_df.empty:
         _parquet_path = output_dir / "runs_overview.parquet"
