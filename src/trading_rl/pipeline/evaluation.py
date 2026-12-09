@@ -170,18 +170,21 @@ def _make_rollout_progress_callback(max_steps: int) -> Any:
     return bar, _callback
 
 
-def _run_rollout(trainer: Any, split_ctx: EvaluationContext) -> Any:
+def _run_rollout(
+    trainer: Any, split_ctx: EvaluationContext, max_steps: int | None = None
+) -> Any:
     """Execute a deterministic rollout, falling back from MODE to DETERMINISTIC."""
     from tensordict.nn import InteractionType
     from torchrl.envs.utils import set_exploration_type
 
-    bar, callback = _make_rollout_progress_callback(split_ctx.max_steps)
+    max_steps = split_ctx.max_steps if max_steps is None else max_steps
+    bar, callback = _make_rollout_progress_callback(max_steps)
     try:
         with torch.no_grad():
             try:
                 with set_exploration_type(InteractionType.MODE):
                     return split_ctx.env.rollout(
-                        max_steps=split_ctx.max_steps,
+                        max_steps=max_steps,
                         policy=trainer.actor,
                         callback=callback,
                     )
@@ -194,7 +197,7 @@ def _run_rollout(trainer: Any, split_ctx: EvaluationContext) -> Any:
                     raise
                 with set_exploration_type(InteractionType.DETERMINISTIC):
                     return split_ctx.env.rollout(
-                        max_steps=split_ctx.max_steps,
+                        max_steps=max_steps,
                         policy=trainer.actor,
                         callback=callback,
                     )

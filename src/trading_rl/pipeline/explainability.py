@@ -51,7 +51,11 @@ def run_explainability_analysis(
             feature_names,
         )
 
-        rollout = eval_ctx.env.rollout(max_steps=config.explainability.n_steps)
+        # Without a policy, env.rollout acts at random: importance would then be
+        # measured on states the trained agent never visits.
+        from trading_rl.pipeline.evaluation import _run_rollout
+
+        rollout = _run_rollout(trainer, eval_ctx, config.explainability.n_steps)
         obs_batch = rollout["observation"]
         logger.debug("explainability obs_batch n_rows={} n_cols={}", *obs_batch.shape)
 
