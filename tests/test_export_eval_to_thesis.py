@@ -448,3 +448,19 @@ def test_pooled_entry_wins_like_load_split_entry(tmp_path: Path) -> None:
     resolved = load_split_entry(path, "test")
     assert resolved.kind == "pooled"
     assert resolved.entry["metrics"]["total_return"] == 0.5
+
+
+def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> None:
+    """X14: an old top-level table must not be counted again beside per_symbol/."""
+
+    def _table(path: Path, value: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"rows": [{"name": "Agent", "sharpe": value}]}))
+
+    _table(tmp_path / "per_symbol" / "AAPL" / "test_AAPL_benchmark_table.json", 1.0)
+    _table(tmp_path / "test_AAPL_benchmark_table.json", 5.0)
+
+    table, split = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert split == "test"
+    assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
