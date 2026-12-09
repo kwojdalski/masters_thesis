@@ -57,6 +57,30 @@ def _latest_training_run(runs: list) -> Any:
     return next((r for r in runs if r.data.tags.get("run_type") != "evaluation"), None)
 
 
+def _latest_checkpoint(
+    log_dir: Path, experiment_name: str
+) -> tuple[Path, int, float] | None:
+    """(path, step, mtime) of the most-trained checkpoint of the last-active run.
+
+    Final and interrupt checkpoints have no ``_checkpoint_step_`` in their name,
+    so ranking by file name alone put a finished run behind its periodic ones.
+    """
+    if not log_dir.exists():
+        return None
+    from trading_rl.trainers.checkpointing import (
+        checkpoint_progress,
+        experiment_checkpoints,
+        latest_run_checkpoint,
+    )
+
+    matches = experiment_checkpoints(log_dir, experiment_name)
+    if not matches:
+        return None
+    best = latest_run_checkpoint(matches)
+    step, mtime = checkpoint_progress(best)
+    return best, step, mtime
+
+
 class PeekCommand(BaseCommand):
     """Show a prepared dataset summary: splits, feature stats, memmap inventory."""
 
@@ -154,7 +178,6 @@ class PeekCommand(BaseCommand):
     def _print_scenario_status(self, config) -> None:
         """Print MLflow run status, latest eval metrics, and checkpoint currency."""
         import os
-        import re
         from datetime import datetime
 
         experiment_name: str = getattr(config, "experiment_name", "") or ""
@@ -182,29 +205,26 @@ class PeekCommand(BaseCommand):
 
         # ── 2. Checkpoints ─────────────────────────────────────────────
         checkpoint_info: dict | None = None
-        log_dir = EXPERIMENT_OUTPUT_DIR / experiment_name
-        if log_dir.exists():
-            _step_re = re.compile(r"_checkpoint_step_(\d+)\.pt$")
-            best_step, best_path, best_mtime = -1, None, 0.0
-            for pt in log_dir.rglob("*_checkpoint*.pt"):
-                m = _step_re.search(pt.name)
-                step = int(m.group(1)) if m else -1
-                mtime = pt.stat().st_mtime
-                if step > best_step or (step == best_step and mtime > best_mtime):
-                    best_step, best_path, best_mtime = step, pt, mtime
-            if best_path is not None:
-                age_s = datetime.now(UTC).timestamp() - best_mtime
-                if age_s < 3600:
-                    age_str = f"{age_s / 60:.0f} min ago"
-                elif age_s < 86400:
-                    age_str = f"{age_s / 3600:.1f} h ago"
-                else:
-                    age_str = f"{age_s / 86400:.1f} d ago"
-                checkpoint_info = {
-                    "step": best_step,
-                    "path": str(best_path),
-                    "age": age_str,
-                }
+        logging_cfg = getattr(config, "logging", None)
+        log_dir = Path(
+            getattr(logging_cfg, "log_dir", None)
+            or EXPERIMENT_OUTPUT_DIR / experiment_name
+        )
+        best = _latest_checkpoint(log_dir, experiment_name)
+        if best is not None:
+            best_path, best_step, best_mtime = best
+            age_s = datetime.now(UTC).timestamp() - best_mtime
+            if age_s < 3600:
+                age_str = f"{age_s / 60:.0f} min ago"
+            elif age_s < 86400:
+                age_str = f"{age_s / 3600:.1f} h ago"
+            else:
+                age_str = f"{age_s / 86400:.1f} d ago"
+            checkpoint_info = {
+                "step": best_step,
+                "path": str(best_path),
+                "age": age_str,
+            }
 
         if run is None and checkpoint_info is None:
             return  # nothing to show — scenario has never been run

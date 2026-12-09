@@ -105,3 +105,24 @@ def test_scenario_status_skips_evaluation_runs() -> None:
 
     assert _latest_training_run(runs).name == "train"
     assert _latest_training_run(runs[:1]) is None
+
+
+def test_latest_checkpoint_ranks_final_by_its_stored_step(tmp_path: Path) -> None:
+    import os
+
+    import torch
+
+    from cli.commands.peek_command import _latest_checkpoint
+
+    periodic = tmp_path / "exp_checkpoint_step_90000.pt"
+    periodic.write_bytes(b"")
+    final = tmp_path / "run1_checkpoint.pt"
+    torch.save({"total_count": 100000, "mlflow_experiment_name": "exp"}, final)
+    os.utime(periodic, (1_000, 1_000))
+    os.utime(final, (2_000, 2_000))
+
+    path, step, _ = _latest_checkpoint(tmp_path, "exp")
+
+    assert path == final
+    assert step == 100000
+    assert _latest_checkpoint(tmp_path / "missing", "exp") is None
