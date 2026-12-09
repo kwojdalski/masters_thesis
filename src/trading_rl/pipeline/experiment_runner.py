@@ -17,6 +17,7 @@ from trading_rl.pipeline.checkpoint import setup_checkpoint_resumption
 from trading_rl.pipeline.evaluation import (
     build_evaluation_context_for_split,
     build_final_metrics,
+    enabled_metric_names,
     evaluate_all_splits,
     evaluate_per_symbol,
     resolve_primary_split_result,
@@ -93,7 +94,9 @@ def save_training_results_json(
             if isinstance(evaluation_report, MetricReport):
                 metrics_dict = {
                     k: v
-                    for k, v in evaluation_report.to_dict().items()
+                    for k, v in evaluation_report.to_filtered_dict(
+                        enabled_metric_names(config)
+                    ).items()
                     if isinstance(v, int | float) and math.isfinite(float(v))
                 }
             elif isinstance(evaluation_report, dict):

@@ -12,7 +12,7 @@ import torch
 
 from logger import log_banner
 from trading_rl.callbacks import ArtifactPaths, MLflowTrainingCallback
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import DataConfig, ExperimentConfig
 from trading_rl.constants import (
     EnvBackend,
     EnvMode,
@@ -68,6 +68,8 @@ class PipelineSplitResult:
     evaluation_report: MetricReport
     # Ctrl-C arrived during the optional statistical tests.
     interrupted: bool = False
+    # Rollout length actually used for this split (split_ctx.max_steps).
+    eval_steps: int | None = None
 
 
 def build_evaluation_context_for_split(
@@ -358,16 +360,46 @@ def _save_benchmark_table_for_split(
         random_trials=random_trials,
         broker_returns=is_broker_backend(config.env.backend),
     )
+    enabled_metrics = enabled_metric_names(config)
+    if enabled_metrics is not None:
+        for entry in bench_out.values():
+            entry["benchmark_metrics"] = {
+                k: v
+                for k, v in entry["benchmark_metrics"].items()
+                if k in enabled_metrics
+            }
 
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
         split_df=split_ctx.df,
         bench_out=bench_out,
-        strategy_metrics=evaluation_report.to_dict(),
+        strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
     )
     logger.info("benchmark table saved split={} dir={}", split, output_dir)
+
+
+def enabled_metric_names(config: Any) -> frozenset[str] | None:
+    """Metric names the config allows in reports; None keeps every metric.
+
+    The evaluate CLI filters with ``config.metrics.enabled_set``; the
+    training-time writers must apply the same filter or the two producers of
+    results.json and the benchmark tables disagree on which metrics exist.
+    """
+    metrics_cfg = getattr(config, "metrics", None)
+    return getattr(metrics_cfg, "enabled_set", None)
+
+
+def filter_metric_report(
+    report: MetricReport | dict[str, Any], enabled: frozenset[str] | None
+) -> dict[str, Any]:
+    """Return the report as a dict holding only ``enabled`` metrics."""
+    if isinstance(report, MetricReport):
+        return report.to_filtered_dict(enabled)
+    if enabled is None:
+        return dict(report)
+    return {k: v for k, v in report.items() if k in enabled}
 
 
 def evaluate_split(
@@ -486,7 +518,8 @@ def evaluate_split(
             strategy_simple_returns=strategy_simple_returns,
         )
         MLflowTrainingCallback.log_evaluation_report(
-            split_evaluation_report, split_prefix=split
+            filter_metric_report(split_evaluation_report, enabled_metric_names(config)),
+            split_prefix=split,
         )
 
     try:
@@ -558,6 +591,7 @@ def evaluate_split(
             last_positions=split_last_positions,
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
+            eval_steps=split_ctx.max_steps,
         )
     finally:
         try:
@@ -641,6 +675,14 @@ def evaluate_per_symbol(
                 if is_broker_backend(config.env.backend):
                     df = _deduplicate_hft_index_single(df, data_path.stem, logger)
 
+            # Data preparation cuts every val file 50/50 into val (first half)
+            # and test (second half); scoring the whole file would leak the
+            # held-out test rows into the "val" metrics.
+            df = df.iloc[: len(df) // 2]
+            validation_size = getattr(config.data, "validation_size", None)
+            if validation_size is not None:
+                df = df.iloc[:validation_size]
+
             result = evaluate_split(
                 split=split_key,
                 split_df=df,
@@ -655,6 +697,7 @@ def evaluate_per_symbol(
                     "final_reward": result.final_reward,
                     "last_positions": result.last_positions,
                     "evaluation_report": result.evaluation_report,
+                    "eval_steps": result.eval_steps,
                 }
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
@@ -706,6 +749,7 @@ def evaluate_all_splits(
             "final_reward": result.final_reward,
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
+            "eval_steps": result.eval_steps,
         }
         if result.interrupted:
             raise EvaluationInterrupted(split_results)
@@ -779,6 +823,25 @@ def run_primary_split_explainability(
             )
 
 
+def _single_file_symbols(data_cfg: Any) -> list[str]:
+    """Symbol label for a run that trains on one ``data_path``.
+
+    ``DataConfig.symbols`` defaults to the BTC/USDT download symbol, so a
+    scenario that points ``data_path`` elsewhere without naming its symbols
+    would be reported as BTC/USDT. Label it by the file it trains on instead.
+    """
+    defaults = DataConfig()
+    symbols = list(data_cfg.symbols) if data_cfg.symbols else []
+    data_path = getattr(data_cfg, "data_path", None)
+    if (
+        symbols == list(defaults.symbols)
+        and data_path
+        and data_path != defaults.data_path
+    ):
+        return [Path(data_path).stem]
+    return symbols
+
+
 def build_final_metrics(
     *,
     config: ExperimentConfig,
@@ -805,7 +868,7 @@ def build_final_metrics(
     if config.data.data_paths:
         unique_symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
     else:
-        unique_symbols = list(config.data.symbols) if config.data.symbols else []
+        unique_symbols = _single_file_symbols(config.data)
 
     val_data_paths = getattr(config.data, "val_data_paths", None) or []
     memmap_dir_cfg = getattr(config.data, "memmap_dir", None)
@@ -863,7 +926,13 @@ def build_final_metrics(
         if df is not None and not df.empty:
             entry["date_start"] = _fmt_ts(df.index[0])
             entry["date_end"] = _fmt_ts(df.index[-1])
-        entry["symbols"] = split_symbols.get(split, unique_symbols)
+        if split in split_symbols:
+            entry["symbols"] = split_symbols[split]
+        elif "__" in split:
+            # Per-symbol keys (val__AAPL) cover exactly that one symbol.
+            entry["symbols"] = [split.split("__", 1)[1]]
+        else:
+            entry["symbols"] = unique_symbols
         enriched_split_results[split] = entry
 
     _end_frame = split_frames.get(primary_split) if primary_split else None
@@ -874,11 +943,21 @@ def build_final_metrics(
         "total_env_steps": total_env_steps,
         "total_episodes": int(total_episodes),
         "training_duration_s": training_duration_s,
-        "eval_steps": config.evaluation.resolve_eval_steps(len(val_df)),
-        "episode_length": getattr(
-            config.env,
-            "streaming_episode_length",
-            len(train_df) if not train_df.empty else 0,
+        # Report the horizon of the split these metrics come from; the val
+        # split's resolve_eval_steps ignores the -1 cap and differs per split
+        # under eval_fraction.
+        "eval_steps": (
+            split_results.get(primary_split, {}).get("eval_steps")
+            if primary_split
+            else None
+        )
+        or config.evaluation.resolve_eval_steps(_row_count(val_df)),
+        # streaming_episode_length always exists on EnvConfig but only applies
+        # to memmap streaming; otherwise one episode is the whole train split.
+        "episode_length": (
+            config.env.streaming_episode_length
+            if getattr(config.data, "memmap_dir", None)
+            else _row_count(train_df)
         ),
         "interrupted": interrupted,
         (

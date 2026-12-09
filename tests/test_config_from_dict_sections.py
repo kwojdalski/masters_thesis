@@ -1,0 +1,52 @@
+"""ExperimentConfig.from_dict must not silently drop benchmark/metrics settings."""
+
+from __future__ import annotations
+
+import pytest
+
+from trading_rl.config import ExperimentConfig
+from trading_rl.constants import BenchmarkName
+
+
+def test_legacy_benchmark_bool_applies_on_top_of_enabled_list() -> None:
+    # benchmarks.twap=true next to an `enabled` list used to vanish (#1018).
+    config = ExperimentConfig.from_dict(
+        {"benchmarks": {"enabled": ["buy_and_hold"], "twap": True}}
+    )
+    assert config.benchmarks.enabled == [
+        BenchmarkName.BUY_AND_HOLD,
+        BenchmarkName.TWAP,
+    ]
+
+
+def test_legacy_benchmark_false_removes_from_enabled_list() -> None:
+    config = ExperimentConfig.from_dict(
+        {"benchmarks": {"enabled": ["buy_and_hold", "twap"], "twap": False}}
+    )
+    assert config.benchmarks.enabled == [BenchmarkName.BUY_AND_HOLD]
+
+
+def test_misspelt_metrics_key_is_rejected() -> None:
+    # `enable` instead of `enabled` used to load and keep every metric (#1019).
+    with pytest.raises(ValueError, match=r"metrics\.enable\b"):
+        ExperimentConfig.from_dict({"metrics": {"enable": ["sharpe_ratio"]}})
+
+
+def test_non_cpu_device_is_rejected() -> None:
+    # Nothing reads config.device, so cuda would be silently ignored (#1020).
+    with pytest.raises(ValueError, match="device"):
+        ExperimentConfig.from_dict({"device": "cuda"})
+    assert ExperimentConfig.from_dict({"device": "cpu"}).device == "cpu"
+
+
+def test_equity_plot_symbol_count_counts_symbols_not_day_files() -> None:
+    # Per-day scenarios list one file per (symbol, day) (#1012).
+    from trading_rl.config import EvaluationRunParams
+
+    config = ExperimentConfig()
+    config.data.data_paths = [
+        "data/AAPL/AAPL_2024-01-02.parquet",
+        "data/AAPL/AAPL_2024-01-03.parquet",
+        "data/MSFT/MSFT_2024-01-02.parquet",
+    ]
+    assert EvaluationRunParams.from_config(config).n_total_symbols == 2

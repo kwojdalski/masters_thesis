@@ -79,7 +79,7 @@ def _minimal_experiment_config() -> SimpleNamespace:
             eval_plots=("rewards", "positions", "portfolio_value")
         ),
         benchmarks=None,
-        data=SimpleNamespace(data_paths=["a.csv", "b.csv"]),
+        data=SimpleNamespace(data_paths=["AAA/a.csv", "BBB/b.csv"]),
     )
 
 

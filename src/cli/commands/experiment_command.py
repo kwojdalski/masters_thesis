@@ -29,12 +29,12 @@ class ExperimentCommand(BaseCommand):
     def execute(self, params: ExperimentParams) -> None:
         """Execute multiple experiments."""
         try:
-            # Clear cache if requested
-            if params.clear_cache:
-                self._clear_caches()
-
             # Load and configure experiments
             config = self._load_experiment_config(params)
+
+            # Cleared after loading so the scenario's own cache dir is targeted.
+            if params.clear_cache:
+                self._clear_caches(config)
             base_seed = self.resolve_seed(config.seed)
 
             # Display experiment info
@@ -46,13 +46,15 @@ class ExperimentCommand(BaseCommand):
         except Exception as e:
             self.handle_error(e, "Experiments")
 
-    def _clear_caches(self) -> None:
-        """Clear all caches before experiments."""
+    def _clear_caches(self, config) -> None:
+        """Clear the feature cache the loaded config uses."""
         self.console.print("[blue]Clearing caches before experiments...[/blue]")
-        from trading_rl.cache_utils import clear_all_caches
+        from trading_rl.cache_utils import clear_configured_caches
 
-        clear_all_caches()
-        self.console.print("[green]Caches cleared.[/green]")
+        cleared = clear_configured_caches(config)
+        self.console.print(
+            f"[green]Caches cleared: {', '.join(cleared) or 'none'}[/green]"
+        )
 
     def _load_experiment_config(self, params: ExperimentParams):
         """Load and configure experiment parameters."""
