@@ -128,13 +128,21 @@ def main() -> int:
         dest = dest_root / split
         dest.mkdir(parents=True, exist_ok=True)
 
+        # One evaluation, identified by its meta's timestamp prefix: frames and
+        # sidecar taken independently could come from different evaluations.
+        metas = sorted(src.glob("*_plot_meta.json"))
+        if not metas:
+            print(f"  {split}: no plot meta in run {run_id[:10]}, skipped")
+            continue
+        prefix = metas[-1].name.removesuffix("_plot_meta.json")
+
         for frame in FRAMES:
-            hits = sorted(src.glob(f"*_{frame}_data.parquet"))
-            if not hits:
+            frame_path = src / f"{prefix}_{frame}_data.parquet"
+            if not frame_path.exists():
                 continue
-            df = pd.read_parquet(hits[-1])
+            df = pd.read_parquet(frame_path)
             small = _downsample(df, args.stride)
-            out = dest / hits[-1].name
+            out = dest / frame_path.name
             small.to_parquet(out, index=False)
             total_in += len(df)
             total_out += len(small)
@@ -146,8 +154,7 @@ def main() -> int:
 
         # The figures read their axis labels, symbol list and training-step
         # count from this sidecar, so it has to travel with the parquets.
-        for meta in src.glob("*_plot_meta.json"):
-            shutil.copy2(meta, dest / meta.name)
+        shutil.copy2(metas[-1], dest / metas[-1].name)
 
     if not written:
         print("nothing exported", file=sys.stderr)

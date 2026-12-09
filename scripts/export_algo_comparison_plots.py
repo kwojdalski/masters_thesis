@@ -91,7 +91,11 @@ def _find_rollout(algo: str, split: str, checkpoint_step: int | None):
             ):
                 continue
             if best is None or (meta.get("n_obs") or 0) > (best[1].get("n_obs") or 0):
-                best = (split_dir, meta, run.info.run_id)
+                # Keep the evaluation's timestamp prefix: a directory can hold
+                # several evaluations, and the frames must be the ones this
+                # meta describes, not the lexicographically last.
+                prefix = meta_path.name.removesuffix("_plot_meta.json")
+                best = (split_dir, meta, run.info.run_id, prefix)
     return best
 
 
@@ -102,7 +106,7 @@ def main() -> int:
     ap.add_argument("--split", default="test")
     args = ap.parse_args()
 
-    found: dict[str, tuple[Path, dict, str]] = {}
+    found: dict[str, tuple[Path, dict, str, str]] = {}
     for algo in ALGORITHMS:
         hit = _find_rollout(algo, args.split, args.checkpoint_step)
         if hit is None:
@@ -147,13 +151,13 @@ def main() -> int:
         parts: list[pd.DataFrame] = []
         stem = None
         for algo in ALGORITHMS:
-            split_dir = found[algo][0]
-            hits = sorted(split_dir.glob(f"*_{frame}_data.parquet"))
-            if not hits:
+            split_dir, _, _, prefix = found[algo]
+            frame_path = split_dir / f"{prefix}_{frame}_data.parquet"
+            if not frame_path.exists():
                 continue
             if algo == REFERENCE:
-                stem = hits[-1].name
-            df = pd.read_parquet(hits[-1])
+                stem = frame_path.name
+            df = pd.read_parquet(frame_path)
             if "Run" not in df.columns:
                 continue
             policy = df[df["Run"] == POLICY_LABEL].copy()
@@ -176,8 +180,9 @@ def main() -> int:
         )
 
     # The figures read axis labels and the symbol list from this sidecar.
-    for meta in found[REFERENCE][0].glob("*_plot_meta.json"):
-        shutil.copy2(meta, dest / meta.name)
+    ref_dir, _, _, ref_prefix = found[REFERENCE]
+    meta = ref_dir / f"{ref_prefix}_plot_meta.json"
+    shutil.copy2(meta, dest / meta.name)
 
     (dest.parent / "provenance.json").write_text(
         json.dumps(
