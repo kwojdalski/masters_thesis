@@ -7,7 +7,8 @@ records what that script needs and when it has to run.
 
 Order groups:
 
-* **10 -- run artifacts.** Needs the MLflow store. Writes the
+* **10 -- run artifacts.** Needs train/evaluate output (results.json under
+  EXPERIMENT_OUTPUT_DIR). Writes the
   ``latest_finished/`` snapshot every results table reads.
 * **20 -- dataset artifacts.** Needs the prepared parquet data. Writes
   ``peek/*``: split sizes, the raw file inventory, feature statistics and
@@ -52,7 +53,10 @@ ThesisExportRegistry.register(
         name="eval",
         description="Per-scenario run snapshot (metrics, hyperparameters, statistical tests)",
         command=_script("export_all_to_thesis.py"),
-        requires=frozenset({Requirement.MLFLOW}),
+        # export_eval_to_thesis reads results.json from EXPERIMENT_OUTPUT_DIR
+        # and never touches MLflow; gating on MLflow skipped it where results
+        # existed and ran it (exporting nothing, reporting ok) where they did not.
+        requires=frozenset({Requirement.EXPERIMENT_OUTPUT}),
         order=10,
     )
 )

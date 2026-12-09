@@ -55,6 +55,19 @@ FRAMES = ("rewards", "actions", "actions_ma", "equity")
 DEFAULT_STRIDE = 25
 
 
+def _clear_previous_export(dest: Path) -> None:
+    """Remove frames and sidecars left by an earlier export into ``dest``.
+
+    The thesis reader picks the lexicographically latest timestamp prefix in
+    the directory, so an older export with a later timestamp would be drawn in
+    place of this one, and a frame missing from this export would be filled
+    from it.
+    """
+    for pattern in ("*_data.parquet", "*_plot_meta.json"):
+        for stale in dest.glob(pattern):
+            stale.unlink()
+
+
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     """Stride each Run series, always keeping its first and last row."""
     if stride <= 1 or df.empty:
@@ -135,6 +148,7 @@ def main() -> int:
             print(f"  {split}: no plot meta in run {run_id[:10]}, skipped")
             continue
         prefix = metas[-1].name.removesuffix("_plot_meta.json")
+        _clear_previous_export(dest)
 
         for frame in FRAMES:
             frame_path = src / f"{prefix}_{frame}_data.parquet"

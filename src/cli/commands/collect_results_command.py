@@ -180,9 +180,10 @@ class CollectResultsCommand(BaseCommand):
 
 
 def _symbol_from_split_key(key: str) -> str:
-    """'test_AAPL' → 'AAPL', 'val_MSFT' → 'MSFT', 'test' → 'test'."""
+    """'test_AAPL' → 'AAPL', 'val__MSFT' → 'MSFT', 'test' → 'test'."""
     parts = key.split("_", 1)
-    return parts[1] if len(parts) == 2 else key
+    # Training-written results.json uses a double underscore ("val__MSFT").
+    return parts[1].lstrip("_") if len(parts) == 2 else key
 
 
 def _write_json(path: Path, data: Any) -> None:

@@ -38,6 +38,7 @@ import yaml
 from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.evaluation.asset_meta import load_asset_meta
 from trading_rl.trainers.checkpointing import evaluated_steps
 
 _RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
@@ -73,6 +74,12 @@ def _write_json(path: Path, payload: object) -> None:
 
 # Distinguishes "nothing evaluated yet" from a failed export.
 EXIT_NO_RESULTS = 3
+
+# results.json generators (the "generator" field of its .meta.json sidecar).
+# Training writes a results.json into the same directory as evaluate, holding
+# one pooled series per split from its own final evaluation; it is not the
+# per-symbol evaluate output the thesis tables are built from.
+_TRAINING_RESULTS_GENERATOR = "pipeline/experiment_runner.py"
 
 
 def _load_results_json(path: Path) -> dict:
@@ -165,7 +172,9 @@ def _per_symbol_summary(results: dict) -> dict:
     }
 
 
-def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
+def _load_benchmark_table(
+    eval_dir: Path, *, include_training_tables: bool = False
+) -> tuple[dict | None, str | None]:
     """Load benchmark table(s) and convert to the statistical_tests format.
 
     Handles two layouts produced by different versions of the evaluate CLI:
@@ -180,6 +189,11 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
 
     Returns ``(table, source_split)``.  ``source_split`` lets the caller refuse
     to publish a train-split benchmark comparison as an out-of-sample one.
+
+    ``benchmark_tables/`` is written only by training's final evaluation, over
+    one pooled series. It is read only when ``include_training_tables`` is set,
+    i.e. when results.json came from the same training run; beside evaluate
+    output it is an older table describing different data.
     """
 
     def _convert_rows(rows: list[dict]) -> list[dict]:
@@ -248,7 +262,10 @@ def _load_benchmark_table(eval_dir: Path) -> tuple[dict | None, str | None]:
 
         return {"benchmark_comparison_table": converted}, split_prefix
 
-    # --- Fall back to the old aggregated layout (benchmark_tables/<split>_…) ---
+    if not include_training_tables:
+        return None, None
+
+    # --- Training's aggregated layout (benchmark_tables/<split>_…) ---
     for split in _SPLIT_PREFERENCE:
         bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
         if bench_path.exists():
@@ -302,6 +319,61 @@ def _copy_plots(plots: dict[str, Path], dest_dir: Path) -> dict[str, str]:
     return copied
 
 
+# Written by training beside its checkpoints (callbacks/artifacts_config.py).
+_EFFECTIVE_CONFIG_FILE = "effective_config.yaml"
+
+
+def _read_yaml(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _effective_config_path(eval_dir: Path) -> Path:
+    """Effective config of the evaluated run: beside its checkpoint if recorded."""
+    record = eval_dir / "evaluated_checkpoint.json"
+    try:
+        checkpoint = json.loads(record.read_text()).get("checkpoint")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        checkpoint = None
+    if checkpoint:
+        candidate = Path(checkpoint).parent / _EFFECTIVE_CONFIG_FILE
+        if candidate.exists():
+            return candidate
+    return eval_dir / _EFFECTIVE_CONFIG_FILE
+
+
+def _load_run_hyperparams(
+    scenario: str | None, repo_root: Path, eval_dir: Path
+) -> dict | None:
+    """Hyperparameters the evaluated run was trained with.
+
+    Prefers the effective config training saved beside its checkpoints, which
+    includes launch overrides and experiment-set overrides. Falls back to the
+    scenario train.yaml as it is now, which can differ from what ran; the
+    ``hyperparams_source`` key records which one was used.
+    """
+    effective = _effective_config_path(eval_dir)
+    raw = _read_yaml(effective)
+    if raw is not None:
+        hyperparams = _hyperparams_from_config(raw)
+        hyperparams["hyperparams_source"] = str(effective)
+        return hyperparams
+    hyperparams = _load_scenario_hyperparams(scenario, repo_root)
+    if hyperparams is not None:
+        logger.warning(
+            "no {} for the evaluated run; hyperparams come from the current "
+            "scenario train.yaml and miss any launch-time overrides",
+            _EFFECTIVE_CONFIG_FILE,
+        )
+        hyperparams["hyperparams_source"] = "scenario_train_yaml"
+    return hyperparams
+
+
 def _load_scenario_hyperparams(scenario: str | None, repo_root: Path) -> dict | None:
     """Extract training hyperparameters from the scenario train.yaml.
 
@@ -311,13 +383,12 @@ def _load_scenario_hyperparams(scenario: str | None, repo_root: Path) -> dict | 
     if scenario is None:
         return None
     yaml_path = repo_root / "src" / "configs" / "scenarios" / scenario / "train.yaml"
-    if not yaml_path.exists():
-        return None
-    try:
-        raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
+    raw = _read_yaml(yaml_path)
+    return None if raw is None else _hyperparams_from_config(raw)
 
+
+def _hyperparams_from_config(raw: dict) -> dict:
+    """Flat dict of the key parameters used in the main experiment table."""
     training = raw.get("training", {})
     env = raw.get("env", {})
     network = raw.get("network", {})
@@ -369,12 +440,12 @@ def _resolve_eval_dir(
     Primary:  logs/{last_component_of_scenario}  (evaluate CLI --output)
     Fallback: logs/{scenario_with_slashes_as_underscores}  (training log dir)
     """
-    if scenario:
+    if output_dir is None:
+        assert scenario is not None
         log_name = scenario.split("/")[-1]
         primary = repo_root / EXPERIMENT_OUTPUT_DIR / log_name
         fallback = repo_root / EXPERIMENT_OUTPUT_DIR / scenario.replace("/", "_")
     else:
-        assert output_dir is not None
         primary = output_dir.resolve()
         fallback = primary
     return primary, fallback
@@ -421,16 +492,16 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument(
+    p.add_argument(
         "scenario",
         nargs="?",
         help=(
             "Config scenario path (e.g. pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr). "
-            "The eval output dir is inferred as logs/<last-component-of-scenario>."
+            "The eval output dir is inferred as logs/<last-component-of-scenario> "
+            "unless --input is given; the scenario also supplies hyperparams.json."
         ),
     )
-    src.add_argument(
+    p.add_argument(
         "--input",
         type=Path,
         metavar="DIR",
@@ -477,12 +548,24 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--allow-training-results",
+        action="store_true",
+        help=(
+            "Export a results.json written by training's final evaluation "
+            "rather than by the evaluate command. Off by default: it is one "
+            "pooled series, not the per-symbol evaluation the other snapshots hold."
+        ),
+    )
+    p.add_argument(
         "--verbose",
         "-v",
         action="store_true",
         help="Enable DEBUG logging.",
     )
-    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    args = p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    if args.scenario is None and args.input is None:
+        p.error("give a scenario, --input DIR, or both")
+    return args
 
 
 def main() -> int:
@@ -567,6 +650,28 @@ def main() -> int:
             checkpoint_time,
         )
 
+    results_generator = (load_asset_meta(results_file) or {}).get("generator")
+    from_training = results_generator == _TRAINING_RESULTS_GENERATOR
+    if from_training:
+        if not args.allow_training_results:
+            logger.error(
+                "results.json in {} was written by training ({}), not by evaluate; "
+                "refusing to export it as an evaluation snapshot",
+                eval_dir,
+                results_generator,
+            )
+            logger.error(
+                "run evaluate first:  uv run python src/cli.py evaluate {} "
+                "--output {} --per-symbol, or pass --allow-training-results",
+                args.scenario or args.input,
+                primary_dir,
+            )
+            return 1
+        logger.warning(
+            "exporting training-written results.json by explicit override: it is "
+            "one pooled series and NOT comparable with per-symbol evaluate snapshots"
+        )
+
     try:
         results = _load_results_json(results_file)
     except json.JSONDecodeError as e:
@@ -645,14 +750,21 @@ def main() -> int:
     plot_search_dirs: list[Path] = [eval_dir]
     if args.plots_dir:
         plot_search_dirs.insert(0, args.plots_dir.resolve())
-    # Per-symbol evaluation writes its plots one level down. The shared
-    # eval_results/ directory is not searched: it holds whichever scenario was
-    # evaluated last, and three snapshots got the same scenario's plots from it.
-    plot_search_dirs.extend(sorted((eval_dir / "per_symbol").glob("*/")))
+    # The shared eval_results/ directory is not searched: it holds whichever
+    # scenario was evaluated last, and three snapshots got the same scenario's
+    # plots from it. per_symbol/<SYM>/ is not searched either: the first
+    # symbol in sort order (AAPL) would stand, unlabelled, for a scenario whose
+    # metrics are the mean over every symbol.
 
     plots = _find_plots(plot_search_dirs)
     if plots:
         logger.info("found plots: {}", list(plots))
+    elif any((eval_dir / "per_symbol").glob("*/test_*_plot.png")):
+        logger.warning(
+            "only per-symbol plots exist under {}; not exporting one symbol's "
+            "plots as the scenario's evaluation figures",
+            eval_dir / "per_symbol",
+        )
     else:
         logger.warning(
             "no plots found — run evaluate without --only to include them: "
@@ -660,7 +772,9 @@ def main() -> int:
             args.scenario or args.input,
         )
 
-    benchmark_table, benchmark_split = _load_benchmark_table(eval_dir)
+    benchmark_table, benchmark_split = _load_benchmark_table(
+        eval_dir, include_training_tables=from_training
+    )
     if (
         benchmark_table is not None
         and benchmark_split != "test"
@@ -704,7 +818,7 @@ def main() -> int:
     if not (snapshot_dir / "latest_metrics.json").exists():
         _write_json(snapshot_dir / "latest_metrics.json", {})
 
-    hyperparams = _load_scenario_hyperparams(args.scenario, repo_root)
+    hyperparams = _load_run_hyperparams(args.scenario, repo_root, eval_dir)
     hyperparams_file: str | None = None
     if hyperparams is not None:
         # max_steps from the YAML is the requested budget; a launch-time
@@ -728,7 +842,15 @@ def main() -> int:
                 )
         _write_json(snapshot_dir / "hyperparams.json", hyperparams)
         hyperparams_file = "hyperparams.json"
-        logger.info("exported hyperparams from train.yaml")
+        logger.info("exported hyperparams from {}", hyperparams["hyperparams_source"])
+    else:
+        # The macro script reads hyperparams.json directly, so one left by an
+        # earlier export would outlive this run unnoticed.
+        (snapshot_dir / "hyperparams.json").unlink(missing_ok=True)
+        logger.warning(
+            "no effective config or scenario train.yaml to read; hyperparams.json "
+            "not exported (pass the scenario alongside --input)"
+        )
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
 
@@ -748,7 +870,11 @@ def main() -> int:
         logger.info(
             "benchmark table: {} strategies from {!r} split", n_rows, benchmark_split
         )
+    else:
+        # A table from an earlier export would otherwise sit beside new metrics.
+        (snapshot_dir / "statistical_tests.json").unlink(missing_ok=True)
 
+    source_type = "training_final_eval" if from_training else "evaluate_cli"
     run_json: dict = {
         "run_id": None,
         "run_name": experiment_name,
@@ -762,7 +888,8 @@ def main() -> int:
         "experiment_name": experiment_name,
         "experiment_id": None,
         "source": {
-            "type": "evaluate_cli",
+            "type": source_type,
+            "results_generator": results_generator,
             "eval_output_dir": str(eval_dir),
             "results_file": str(results_file),
             "results_file_mtime_utc": results_mtime,
@@ -785,7 +912,7 @@ def main() -> int:
         "experiment_name": experiment_name,
         "exported_at_utc": now,
         "source": {
-            "type": "evaluate_cli",
+            "type": source_type,
             "eval_output_dir": str(eval_dir),
         },
         "files": {},

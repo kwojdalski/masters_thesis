@@ -68,10 +68,11 @@ _METRICS = [
 ]
 
 # Hyperparameters of the main TD3 run, quoted throughout the design chapter.
-# These are read from the run's own logged hyperparams rather than from the
-# scenario YAML, so the prose states what the reported agent was actually
-# trained with -- a config edit after the fact cannot silently desynchronise
-# the sentence from the result it describes.
+# These are read from the snapshot's hyperparams.json, which the exporter
+# builds from the effective config training saved beside its checkpoints, so
+# the prose states what the reported agent was actually trained with. Runs
+# older than that file fall back to the scenario YAML; hyperparams.json's
+# hyperparams_source says which one was used.
 _HYPERPARAM_SOURCE = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
 
 # (hyperparams key, macro suffix, format spec). "g" prints the shortest form

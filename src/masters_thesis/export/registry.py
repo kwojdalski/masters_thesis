@@ -52,6 +52,9 @@ class Requirement(Enum):
     # -- the peek command must actually have been run.
     PEEK_SCRATCH = "peek-scratch"
     SNAPSHOT = "snapshot"
+    # EXPERIMENT_OUTPUT_DIR holding at least one <scenario>/results.json from
+    # train/evaluate. The eval stage reads only these, never the MLflow store.
+    EXPERIMENT_OUTPUT = "experiment-output"
 
     def satisfied(self, repo_root: Path = _REPO_ROOT) -> bool:
         if self is Requirement.MLFLOW:
@@ -62,6 +65,11 @@ class Requirement(Enum):
             return (repo_root / "data" / "prepared").is_dir()
         if self is Requirement.PEEK_SCRATCH:
             return (repo_root / "reports" / "peek").is_dir()
+        if self is Requirement.EXPERIMENT_OUTPUT:
+            from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+
+            output_dir = repo_root / EXPERIMENT_OUTPUT_DIR
+            return next(output_dir.glob("*/results.json"), None) is not None
         return (repo_root / "thesis" / "qmd" / "results").is_dir()
 
 

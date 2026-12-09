@@ -25,6 +25,7 @@ def _args(
         thesis_results_root=results_root,
         allow_split_fallback=False,
         allow_stale_results=allow_stale,
+        allow_training_results=False,
         verbose=False,
     )
 
@@ -201,3 +202,173 @@ training:
     assert hp["max_steps"] == 500_000
     assert hp["trained_steps"] == 500_000
     assert hp["max_steps_configured"] == 3_000_000
+
+
+def _write_results(eval_dir: Path, payload: dict, generator: str | None) -> Path:
+    eval_dir.mkdir(parents=True, exist_ok=True)
+    results_file = eval_dir / "results.json"
+    results_file.write_text(json.dumps(payload))
+    if generator is not None:
+        (eval_dir / "results.json.meta.json").write_text(
+            json.dumps({"generator": generator})
+        )
+    return results_file
+
+
+def test_training_written_results_are_refused(tmp_path: Path, monkeypatch) -> None:
+    """Issue #974."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(
+        eval_dir,
+        {"test": {"metrics": {"total_return": 0.1}}},
+        "pipeline/experiment_runner.py",
+    )
+    results_root = tmp_path / "thesis-results"
+    args = _args(eval_dir, results_root, allow_stale=False)
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+    assert export_eval_to_thesis.main() == 1
+    assert not results_root.exists()
+
+    args.allow_training_results = True
+    assert export_eval_to_thesis.main() == 0
+    run = json.loads(
+        (results_root / "test_experiment" / "latest_finished" / "run.json").read_text()
+    )
+    assert run["source"]["type"] == "training_final_eval"
+
+
+def test_training_benchmark_table_is_not_paired_with_evaluate_metrics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #987: benchmark_tables/ is training's pooled table."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(
+        eval_dir,
+        {
+            "test_AAPL": {"metrics": {"total_return": 0.1}},
+            "test_MSFT": {"metrics": {"total_return": 0.2}},
+        },
+        "cli/commands/evaluate_command.py",
+    )
+    bench = eval_dir / "benchmark_tables" / "test_benchmark_table.json"
+    bench.parent.mkdir()
+    bench.write_text(json.dumps({"rows": [{"name": "Strategy", "sharpe": 4.33}]}))
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    (snapshot / "statistical_tests.json").write_text("{}")
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    assert not (snapshot / "statistical_tests.json").exists()
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["files"]["statistical_tests"] is None
+
+    table, split = export_eval_to_thesis._load_benchmark_table(
+        eval_dir, include_training_tables=True
+    )
+    assert split == "test" and table is not None
+
+
+def test_scenario_with_input_exports_hyperparams_and_drops_stale_ones(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #975: thesis-experiments passes --input, which lost hyperparams."""
+    eval_dir = tmp_path / "set_output" / "td3_x"
+    _write_results(eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None)
+    _write_scenario_yaml(
+        tmp_path, "pooled/td3_x", "training:\n  algorithm: TD3\n  gamma: 0.9\n"
+    )
+    results_root = tmp_path / "thesis-results"
+    hp_path = results_root / "test_experiment" / "latest_finished" / "hyperparams.json"
+    hp_path.parent.mkdir(parents=True)
+    hp_path.write_text(json.dumps({"trained_steps": 111}))
+    monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
+
+    args = _args(eval_dir, results_root, allow_stale=False)
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+    assert export_eval_to_thesis.main() == 0
+    assert not hp_path.exists()
+
+    args.scenario = "pooled/td3_x"
+    assert export_eval_to_thesis.main() == 0
+    assert json.loads(hp_path.read_text())["gamma"] == 0.9
+
+
+def test_hyperparams_come_from_the_runs_effective_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1024: a launch override must reach hyperparams.json."""
+    eval_dir = tmp_path / "set_output" / "td3_x"
+    _write_results(eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None)
+    _write_scenario_yaml(
+        tmp_path,
+        "pooled/td3_x",
+        "training:\n  algorithm: TD3\n  td3:\n    policy_noise: 0.2\n",
+    )
+    seed_dir = eval_dir / "seed_1"
+    seed_dir.mkdir()
+    (seed_dir / "effective_config.yaml").write_text(
+        "training:\n  algorithm: TD3\n  td3:\n    policy_noise: 0.1\n"
+    )
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps(
+            {"checkpoint": str(seed_dir / "a_checkpoint.pt"), "trained_steps": None}
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(export_eval_to_thesis, "_repo_root", lambda: tmp_path)
+    args = _args(eval_dir, results_root, allow_stale=False)
+    args.scenario = "pooled/td3_x"
+    monkeypatch.setattr(export_eval_to_thesis, "_parse_args", lambda: args)
+
+    assert export_eval_to_thesis.main() == 0
+    hp_path = results_root / "test_experiment" / "latest_finished" / "hyperparams.json"
+    hp = json.loads(hp_path.read_text())
+    assert hp["policy_noise"] == 0.1
+    assert hp["hyperparams_source"].endswith("effective_config.yaml")
+
+
+def test_log_config_artifact_writes_effective_config_to_log_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import yaml
+
+    from trading_rl.callbacks import artifacts_config
+    from trading_rl.config import ExperimentConfig
+
+    monkeypatch.setattr(artifacts_config.mlflow, "log_artifact", lambda *a, **k: None)
+    config = ExperimentConfig()
+    config.logging.log_dir = str(tmp_path / "run")
+    config.training.max_steps = 1234
+    artifacts_config.log_config_artifact(config)
+    saved = yaml.safe_load((tmp_path / "run" / "effective_config.yaml").read_text())
+    assert saved["training"]["max_steps"] == 1234
+
+
+def test_per_symbol_plots_are_not_exported_as_scenario_plots(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1026: AAPL's plots stood unlabelled for the six-symbol mean."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    _write_results(eval_dir, {"test_AAPL": {"metrics": {"total_return": 0.1}}}, None)
+    for name in ("reward", "action", "portfolio_value"):
+        path = eval_dir / "per_symbol" / "AAPL" / f"test_AAPL_{name}_plot.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["evaluation_plots"] == {}
+    assert not (snapshot / "plots").exists()

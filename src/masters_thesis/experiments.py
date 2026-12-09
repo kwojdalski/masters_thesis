@@ -619,6 +619,9 @@ def _export_all(scenarios: list[str], args: RunArgs) -> None:
                 "run",
                 "python",
                 export_script,
+                # The scenario supplies hyperparams.json; without it the macros
+                # kept reading the previous export's file.
+                scenario,
                 "--input",
                 str(args.experiment_set.output_root / _scenario_name(scenario)),
                 "--experiment-name",
