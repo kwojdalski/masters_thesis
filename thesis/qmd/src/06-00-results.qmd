@@ -293,12 +293,16 @@ return and by a factor of three to five on profit factor, while trading less.
 That gap, rather than any difference among TD3, DDPG, and PPO, is what the
 algorithm comparison establishes.
 
-The comparison does not separate the three learning algorithms. On AAPL, the
-common instrument for which all four agents have been evaluated, TD3 and DDPG
-are indistinguishable on cumulative return ($3.548$ versus $3.599$), and PPO
-posts the highest per-bar Sharpe ratio ($7.53$) on the lowest return ($2.522$).
-Reading these three as a ranking would over-interpret a single instrument
-and a single evaluation window. What separates cleanly is the
+The comparison does not rank the three learning algorithms cleanly. DDPG's
+cumulative return exceeds TD3's on every one of the six instruments, but by
+small margins (on AAPL $3.599$ against $3.548$). PPO's is the lowest of the
+three on every instrument, yet PPO posts the highest per-bar Sharpe ratio on
+five of the six (on AAPL $7.53$ on a return of $2.522$). The sample-efficiency
+argument of @sec-td3-lineage, which expects on-policy PPO to be disadvantaged
+at a fixed budget, is therefore borne out on cumulative return but not on
+risk-adjusted return. With one run per algorithm, one evaluation window, and
+no formal test of the differences, these orderings are descriptive rather than
+a ranking. What separates cleanly is the
 learned-versus-unlearned boundary: all three learners return above $250\%$
 on AAPL while the random policy returns $-0.9\%$. The algorithms differ mainly in
 how they reach that outcome. PPO changes position roughly three times as often
