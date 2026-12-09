@@ -543,7 +543,7 @@ def _check_td3_noise_vs_clip(config: ExperimentConfig) -> Finding | None:
     if pn > nc:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.policy_noise / training.noise_clip",
+            parameter="training.td3.policy_noise / training.td3.noise_clip",
             message=(
                 f"policy_noise={pn} > noise_clip={nc}: TD3 clamps target policy noise "
                 f"to [-{nc}, {nc}] before adding it, so the actual noise standard "
@@ -565,7 +565,7 @@ def _check_ppo_clip_epsilon(config: ExperimentConfig) -> Finding | None:
     if ce > 0.5:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.clip_epsilon",
+            parameter="training.ppo.clip_epsilon",
             message=(
                 f"clip_epsilon={ce} is unusually large. PPO clips the probability ratio "
                 "to [1-ε, 1+ε]; above 0.5 the constraint is so loose that updates can "
@@ -874,7 +874,7 @@ def _check_no_exploration(config: ExperimentConfig) -> Finding | None:
     if noise == 0.0 and rand_steps == 0:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.exploration_noise_std / training.init_rand_steps",
+            parameter="training.td3.exploration_noise_std / training.init_rand_steps",
             message=(
                 "exploration_noise_std=0 and init_rand_steps=0: the agent performs "
                 "no exploration whatsoever from step one. The critic is trained "
@@ -897,7 +897,7 @@ def _check_ppo_entropy_bonus(config: ExperimentConfig) -> Finding | None:
     if eb > 0.1:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.entropy_bonus",
+            parameter="training.ppo.entropy_bonus",
             message=(
                 f"entropy_bonus={eb}: the entropy regularisation term is unusually "
                 "large. Above ~0.1 it dominates the policy gradient loss, pushing the "
@@ -917,7 +917,7 @@ def _check_ppo_vf_coef(config: ExperimentConfig) -> Finding | None:
     if vc > 1.0:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.vf_coef",
+            parameter="training.ppo.vf_coef",
             message=(
                 f"vf_coef={vc}: the value function loss is weighted {vc}× relative "
                 "to the policy gradient. Above 1.0 the value loss dominates the "
@@ -985,7 +985,7 @@ def _check_exploration_noise_too_large(config: ExperimentConfig) -> Finding | No
     if noise > 1.0:
         return Finding(
             severity=Severity.WARN,
-            parameter="training.exploration_noise_std",
+            parameter="training.td3.exploration_noise_std",
             message=(
                 f"exploration_noise_std={noise}: the actor output is bounded to [-1, 1] "
                 "(via tanh), but the exploration noise standard deviation exceeds that "
@@ -1666,26 +1666,6 @@ def _check_td3_policy_delay_too_small(config: ExperimentConfig) -> Finding | Non
     return None
 
 
-def _check_td3_exploration_noise_too_large(config: ExperimentConfig) -> Finding | None:
-    """WARN (TD3): exploration_noise_std > 1.0 → noise overwhelms policy output."""
-    if not _is_td3(config.training.algorithm):
-        return None
-    noise = config.training.td3.exploration_noise_std
-    if noise > 1.0:
-        return Finding(
-            severity=Severity.WARN,
-            parameter="training.td3.exploration_noise_std",
-            message=(
-                f"exploration_noise_std={noise}: TD3 actor output is bounded to [-1, 1] "
-                "(via tanh), but the exploration noise standard deviation exceeds that range. "
-                "Actions are dominated by noise rather than policy, making exploration "
-                "essentially random regardless of what the network learns."
-            ),
-            suggestion="Typical values are 0.05–0.3. Consider exploration_noise_std=0.1.",
-        )
-    return None
-
-
 # ---------------------------------------------------------------------------
 # General learning rate guardrails
 # ---------------------------------------------------------------------------
@@ -1956,7 +1936,6 @@ _ALL_CHECKS = [
     _check_sac_target_entropy_implausible,
     _check_sac_alpha_lr_imbalance,
     _check_td3_policy_delay_too_small,
-    _check_td3_exploration_noise_too_large,
     _check_actor_lr_too_small,
     _check_value_lr_too_small,
     _check_weight_decay_imbalance,
