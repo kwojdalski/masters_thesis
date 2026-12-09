@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import typer
+
 from cli.services.evaluation_display_service import (
     PERF_ROWS,
     EvaluationDisplayService,
@@ -63,6 +65,13 @@ class EvaluateCommand(BaseCommand):
         self.display = EvaluationDisplayService(self.console)
 
     def execute(self, params: EvaluateParams) -> None:
+        unknown = sorted(set(params.only or ()) - _ALL_COMPONENTS)
+        if unknown:
+            # An unknown name would silently skip every component.
+            raise typer.BadParameter(
+                f"Unknown --only component(s) {unknown}; "
+                f"valid: {sorted(_ALL_COMPONENTS)}"
+            )
         try:
             self._run(params)
         except Exception as e:

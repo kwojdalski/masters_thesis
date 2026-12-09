@@ -126,3 +126,11 @@ def test_auto_checkpoint_is_latest_run_of_this_experiment(tmp_path) -> None:
     )
 
     assert chosen == tmp_path / "seed_1" / "exp_checkpoint_step_200.pt"
+
+
+def test_only_rejects_unknown_component() -> None:
+    import pytest
+    import typer
+
+    with pytest.raises(typer.BadParameter, match="metric"):
+        _command().execute(EvaluateParams(config_file=None, only=["metric"]))
