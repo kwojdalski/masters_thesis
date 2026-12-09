@@ -1613,7 +1613,11 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
         ),
         (
             "Validation/test data",
-            "March 2, 2026 symbol-day files, split 50/50 at the session midpoint; no row cap",
+            # Each file is halved by event count, not clock time; the busy open
+            # puts every boundary near 16:51-17:19 UTC (#1154).
+            "March 2, 2026 symbol-day files, each split 50/50 by event count "
+            "(boundary 16:51-17:19 UTC, so test is the later and longer part "
+            "of the session); no row cap",
         ),
         (
             "Feature set",
