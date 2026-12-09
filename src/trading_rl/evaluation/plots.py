@@ -27,10 +27,13 @@ from torch import allclose
 
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
+from trading_rl.constants import EnvBackend, TradePosition
+from trading_rl.continuous_action_wrapper import executed_positions
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
+    discrete_indices_to_positions,
     extract_tradingenv_return_series,
 )
 from trading_rl.evaluation.thesis_theme import (
@@ -149,19 +152,20 @@ _REWARD_TYPE_LABELS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-def _indices_to_positions(indices, positions: list[int] | None):
+def _indices_to_positions(indices, positions: list[int] | None, backend=None):
     """Map discrete action indices to the position each one holds.
 
     Plotting the raw index showed short as 0 and flat as 1 for positions
-    [-1, 0, 1], so a reader took 0 for flat (#1076). Left unchanged when no
-    positions are known or an index falls outside them.
+    [-1, 0, 1], so a reader took 0 for flat (#1076). gym_anytrading encodes
+    short as 0 and long as 1 regardless of positions (#1102). Left unchanged
+    when no mapping is known or an index falls outside it.
     """
-    if not positions:
+    mapped = discrete_indices_to_positions(
+        indices.detach().cpu().numpy(), positions, backend
+    )
+    if mapped is None:
         return indices
-    idx = indices.long()
-    if bool(((idx < 0) | (idx >= len(positions))).any()):
-        return indices
-    return torch.as_tensor(positions, dtype=torch.float32)[idx]
+    return torch.as_tensor(mapped, dtype=torch.float32).reshape(indices.shape)
 
 
 def build_rollout_plot_data(
@@ -180,6 +184,8 @@ def build_rollout_plot_data(
     reward_eta: float = 0.01,
     reward_scale: float = 1.0,
     positions: list[int] | None = None,
+    backend: str | None = None,
+    continuous_action_thresholds: list[float] | None = None,
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
 
@@ -201,9 +207,26 @@ def build_rollout_plot_data(
             # the largest weight. Plot the net exposure instead.
             processed_action = action.sum(dim=-1)
         elif action.ndim > 1 and action.shape[-1] > 1:
-            processed_action = _indices_to_positions(action.argmax(dim=-1), positions)
+            processed_action = _indices_to_positions(
+                action.argmax(dim=-1), positions, backend
+            )
+        elif (
+            not is_portfolio
+            and backend is not None
+            and str(backend).lower() == EnvBackend.GYM_TRADING_CONTINUOUS
+        ):
+            # The rollout holds the actor's raw output; a dead-zone value such
+            # as 0.2 is executed as flat, so plot what was held.
+            processed_action = torch.as_tensor(
+                executed_positions(
+                    action.detach().cpu().numpy(),
+                    positions or list(TradePosition),
+                    continuous_action_thresholds or [-0.33, 0.33],
+                ),
+                dtype=torch.float32,
+            )
         elif not is_portfolio and not action.is_floating_point():
-            processed_action = _indices_to_positions(action, positions)
+            processed_action = _indices_to_positions(action, positions, backend)
         else:
             processed_action = action
         all_actions.append(processed_action[:n_obs])
@@ -592,6 +615,8 @@ def compare_rollouts(
     reward_eta: float = 0.01,
     reward_scale: float = 1.0,
     positions: list[int] | None = None,
+    backend: str | None = None,
+    continuous_action_thresholds: list[float] | None = None,
 ):
     """Compare multiple rollouts and visualize their actions and rewards."""
     data = build_rollout_plot_data(
@@ -610,6 +635,8 @@ def compare_rollouts(
         reward_eta=reward_eta,
         reward_scale=reward_scale,
         positions=positions,
+        backend=backend,
+        continuous_action_thresholds=continuous_action_thresholds,
     )
     reward_plot = plot_rewards(
         data["rewards"],

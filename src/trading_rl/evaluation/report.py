@@ -24,6 +24,7 @@ from trading_rl.evaluation.returns import (
     RewardSeries,
     align_benchmark_to_broker_returns,
     cross_validate_nlv,
+    discrete_indices_to_positions,
     extract_tradingenv_return_series,
     is_broker_backend,
 )
@@ -97,6 +98,7 @@ def _extract_action_array(
     rollout,
     is_portfolio: bool,
     positions: list[int] | None = None,
+    backend: Any = None,
 ) -> np.ndarray:
     action_tensor = rollout.get("action", None)
     if not isinstance(action_tensor, torch.Tensor):
@@ -105,14 +107,20 @@ def _extract_action_array(
     if not is_portfolio and action_tensor.ndim > 1 and action_tensor.shape[-1] > 1:
         action_tensor = action_tensor.argmax(dim=-1)
         actions = action_tensor.numpy().reshape(-1)
-        if positions:
-            indices = actions.astype(int)
-            if np.allclose(actions, indices) and np.all(
-                (0 <= indices) & (indices < len(positions))
-            ):
-                return np.asarray([positions[int(i)] for i in indices], dtype=float)
-        return actions
-    return action_tensor.squeeze().numpy()
+        mapped = discrete_indices_to_positions(actions, positions, backend)
+        return actions if mapped is None else mapped
+    squeezed = action_tensor.squeeze().numpy()
+    # A Categorical spec records one integer index per step, which also has to
+    # become a position or pct_long/pct_short would count raw indices.
+    if (
+        not is_portfolio
+        and not action_tensor.is_floating_point()
+        and squeezed.ndim == 1
+    ):
+        mapped = discrete_indices_to_positions(squeezed, positions, backend)
+        if mapped is not None:
+            return mapped
+    return squeezed
 
 
 def build_evaluation_report_for_trainer(
@@ -265,6 +273,7 @@ def build_evaluation_report_for_trainer(
         rollout,
         is_portfolio=is_portfolio,
         positions=positions,
+        backend=backend,
     )
     if is_portfolio:
         actions = held_actions(

@@ -44,6 +44,7 @@ from trading_rl.evaluation.returns import (
     ReturnSeries,
     RewardSeries,
     align_benchmark_to_broker_returns,
+    discrete_indices_to_positions,
     extract_anytrading_return_series,
     extract_tradingenv_return_series,
     is_anytrading_backend,
@@ -708,14 +709,10 @@ class StrategyEvaluator:
             action_tensor = action_tensor.argmax(dim=-1)
 
         flat_actions = np.asarray(action_tensor, dtype=float).reshape(-1)[:max_steps]
-        positions = self.config.env.positions
-        if positions and flat_actions.size:
-            indices = flat_actions.astype(int)
-            if np.allclose(flat_actions, indices) and np.all(
-                (0 <= indices) & (indices < len(positions))
-            ):
-                return [positions[int(i)] for i in indices]
-        return flat_actions.tolist()
+        mapped = discrete_indices_to_positions(
+            flat_actions, self.config.env.positions, self.config.backend
+        )
+        return flat_actions.tolist() if mapped is None else mapped.tolist()
 
     def evaluate_split(
         self,
@@ -821,6 +818,10 @@ class StrategyEvaluator:
                     reward_eta=self.config.reward_eta,
                     reward_scale=self.config.reward_scale,
                     positions=self.config.env.positions,
+                    backend=str(self.config.backend),
+                    continuous_action_thresholds=list(
+                        self.config.env.continuous_action_thresholds
+                    ),
                 )
                 logger.trace(
                     "evaluate_split: build_rollout_plot_data elapsed_s={:.2f}",

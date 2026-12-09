@@ -160,6 +160,28 @@ def is_anytrading_backend(backend: Any) -> bool:
     }
 
 
+def discrete_indices_to_positions(
+    indices: Any, positions: list[int] | None, backend: Any = None
+) -> np.ndarray | None:
+    """Positions held for discrete action indices, or None when not mappable.
+
+    gym_anytrading fixes its own encoding (0 = short, 1 = long) whatever
+    env.positions lists, so indexing positions would read long as flat for
+    [-1, 0, 1] and short as flat for [0, 1]. Other backends index positions.
+    """
+    idx_f = np.asarray(indices, dtype=float).reshape(-1)
+    idx = idx_f.astype(int)
+    if idx_f.size == 0 or not np.allclose(idx_f, idx):
+        return None
+    if is_anytrading_backend(backend):
+        if np.all((idx == 0) | (idx == 1)):
+            return np.where(idx == 0, -1.0, 1.0)
+        return None
+    if positions and np.all((0 <= idx) & (idx < len(positions))):
+        return np.asarray(positions, dtype=float)[idx]
+    return None
+
+
 def _find_attribute(env: Any, name: str, max_depth: int = 12) -> Any | None:
     """First non-None attribute *name* down a TorchRL/gymnasium wrapper stack."""
     for _ in range(max_depth):
