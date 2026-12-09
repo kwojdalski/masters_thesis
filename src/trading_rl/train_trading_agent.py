@@ -286,6 +286,7 @@ def run_experiment_from_config(config_path: str, n_trials: int = 1) -> str:
     else:
         return run_multiple_experiments(
             n_trials=n_trials,
+            base_seed=config.seed,  # without it every trial drew a random seed
             custom_config=config,
             max_total_seconds=config.max_total_seconds,
         )
