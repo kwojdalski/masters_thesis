@@ -109,3 +109,19 @@ def test_downside_bars_never_exceeds_bar_count() -> None:
     r = rng.normal(loc=0.0, scale=1e-4, size=300)
     rep = _report(r)
     assert 0.0 <= rep.downside_bars <= rep.n_bars
+
+
+def test_reporting_ppy_is_the_returned_bar_rate():
+    """Issue #898: the ladder rung's rate was returned even when steps_per_bar
+    was clamped to 1 (input coarser than the rung) or rounded."""
+    import numpy as np
+
+    from trading_rl.evaluation.metrics import aggregate_to_reporting_frequency
+
+    hourly = np.random.default_rng(0).normal(0, 0.001, 30)
+    out, ppy = aggregate_to_reporting_frequency(hourly, 1638)
+    assert ppy == 1638 and len(out) == 30
+
+    four_hour = np.zeros(500)
+    out, ppy = aggregate_to_reporting_frequency(four_hour, 410)
+    assert len(out) == 250 and ppy == 205
