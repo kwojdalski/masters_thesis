@@ -2,7 +2,7 @@
 """Sync DSH skills from canonical Claude skills and agents.
 
 Sources (canonical):
-  .claude/skills/<name>/skill.md  -> .dsh/skills/<name>/SKILL.md
+  .claude/skills/<name>/skill.md  -> .dsh/skills/<name>/SKILL.md  (either case)
   .claude/agents/<name>.md        -> .dsh/skills/<name>/SKILL.md (inlined, self-contained)
 
 Frontmatter is normalized to what DSH requires (name + description); Claude-only
@@ -63,7 +63,13 @@ def collect() -> dict[str, tuple[str, str]]:
     """Map destination skill name -> (rendered content, provenance)."""
     skills: dict[str, tuple[str, str]] = {}
 
-    for path in sorted(SOURCE_SKILLS.glob("*/skill.md")):
+    # Skill files are spelled both skill.md and SKILL.md. A literal glob only
+    # matches both on a case-insensitive filesystem (default macOS), so on
+    # Linux the SKILL.md ones were dropped and then rmtree'd from DEST.
+    skill_files = [
+        p for p in SOURCE_SKILLS.glob("*/*.md") if p.name.lower() == "skill.md"
+    ]
+    for path in sorted(skill_files):
         frontmatter, body = parse_skill(path)
         name = frontmatter.get("name") or path.parent.name
         if not NAME_RE.fullmatch(name):
