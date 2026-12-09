@@ -1,0 +1,54 @@
+"""Reporting metadata produced by pipeline.evaluation.build_final_metrics."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+
+from trading_rl.config import ExperimentConfig
+from trading_rl.evaluation.metrics import MetricReport
+from trading_rl.pipeline.evaluation import build_final_metrics
+
+
+def _frame(n: int) -> pd.DataFrame:
+    index = pd.date_range("2024-01-01", periods=n, freq="1min", tz="UTC")
+    return pd.DataFrame({"close": range(n)}, index=index, dtype=float)
+
+
+def _final_metrics(
+    config: ExperimentConfig,
+    split_results: dict[str, dict[str, Any]] | None = None,
+    primary_split: str | None = None,
+    n_train: int = 20,
+) -> dict[str, Any]:
+    return build_final_metrics(
+        config=config,
+        effective_experiment_name="t",
+        interrupted=False,
+        logs={},
+        train_df=_frame(n_train),
+        val_df=_frame(10),
+        test_df=_frame(10),
+        n_obs=1,
+        n_act=1,
+        primary_split=primary_split,
+        final_reward=0.0,
+        last_positions=[],
+        evaluation_report=MetricReport.all_nan(),
+        split_results=split_results or {},
+    )
+
+
+def test_single_file_run_is_labelled_by_its_file_not_default_symbol() -> None:
+    # DataConfig.symbols defaults to BTC/USDT (#1014).
+    config = ExperimentConfig()
+    config.data.data_path = "data/raw/synthetic/sine_wave_hft_lob.parquet"
+    assert _final_metrics(config)["unique_symbols"] == ["sine_wave_hft_lob"]
+
+
+def test_explicit_symbols_are_kept() -> None:
+    config = ExperimentConfig()
+    config.data.data_path = "data/raw/synthetic/sine.parquet"
+    config.data.symbols = ["SINE/WAVE"]
+    assert _final_metrics(config)["unique_symbols"] == ["SINE/WAVE"]

@@ -12,7 +12,7 @@ import torch
 
 from logger import log_banner
 from trading_rl.callbacks import ArtifactPaths, MLflowTrainingCallback
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import DataConfig, ExperimentConfig
 from trading_rl.constants import (
     EnvBackend,
     EnvMode,
@@ -818,6 +818,25 @@ def run_primary_split_explainability(
             )
 
 
+def _single_file_symbols(data_cfg: Any) -> list[str]:
+    """Symbol label for a run that trains on one ``data_path``.
+
+    ``DataConfig.symbols`` defaults to the BTC/USDT download symbol, so a
+    scenario that points ``data_path`` elsewhere without naming its symbols
+    would be reported as BTC/USDT. Label it by the file it trains on instead.
+    """
+    defaults = DataConfig()
+    symbols = list(data_cfg.symbols) if data_cfg.symbols else []
+    data_path = getattr(data_cfg, "data_path", None)
+    if (
+        symbols == list(defaults.symbols)
+        and data_path
+        and data_path != defaults.data_path
+    ):
+        return [Path(data_path).stem]
+    return symbols
+
+
 def build_final_metrics(
     *,
     config: ExperimentConfig,
@@ -844,7 +863,7 @@ def build_final_metrics(
     if config.data.data_paths:
         unique_symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
     else:
-        unique_symbols = list(config.data.symbols) if config.data.symbols else []
+        unique_symbols = _single_file_symbols(config.data)
 
     val_data_paths = getattr(config.data, "val_data_paths", None) or []
     memmap_dir_cfg = getattr(config.data, "memmap_dir", None)
