@@ -203,3 +203,79 @@ def test_clear_all_caches_removes_existing_cache_dir(tmp_path) -> None:
     clear_all_caches(str(cache_dir))
 
     assert not cache_dir.exists()
+
+
+def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
+    """Issue #903: features cached under the old formula are not reused."""
+    from trading_rl.data.cache import _formula_signature
+    from trading_rl.features.base import FeatureConfig
+
+    fixed = FeatureConfig(name="q", feature_type="queue_depletion", params={})
+    pinned = FeatureConfig(
+        name="q", feature_type="queue_depletion", params={"legacy_formula": True}
+    )
+    plain = FeatureConfig(name="r", feature_type="log_return", params={})
+    from trading_rl.features.lob_flow_features import QueueDepletionFeature
+
+    version = QueueDepletionFeature.FORMULA_VERSION
+    assert version >= 2
+    assert _formula_signature(fixed) == {"formula_version": version}
+    assert _formula_signature(pinned) == {}
+    assert _formula_signature(plain) == {}
+
+
+def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):
+    """Issue #945: missing counters must load as 0/{}, not None."""
+    import torch
+
+    from trading_rl.trainers.checkpointing import CheckpointManager
+
+    path = tmp_path / "old.pt"
+    torch.save(
+        {"algorithm": "td3", "actor_params_state": {}, "value_params_state": {}}, path
+    )
+    ckpt = CheckpointManager(None, None, 0).load(str(path))
+    assert ckpt.total_count == 0
+    assert ckpt.total_episodes == 0
+    assert ckpt.logs == {}
+    assert ckpt.episode_log_count == 0
+
+
+def test_runtime_hooks_count_cadence_from_the_resumed_step():
+    """Issue #938: hooks must not fire on the first batch after a resume."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        PeriodicExplainabilityHook,
+        TrainerRuntimeHooks,
+    )
+
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks._evaluation = PeriodicEvaluationHook(splits=[], config=None, algorithm="td3")
+    hooks._explainability = PeriodicExplainabilityHook(
+        df=None, max_steps=1, config=None
+    )
+    hooks.resume_at(1_000_000)
+    assert hooks._evaluation.last_step == 1_000_000
+    assert hooks._explainability.last_step == 1_000_000
+
+
+def test_resumed_run_draws_a_different_random_stream():
+    """Issue #910: resuming at step N must not replay the stream from step 0."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume, _resume_seed
+    from trading_rl.pipeline.training import set_seed
+
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    set_seed(42)
+    fresh = torch.rand(3)
+    _reseed_for_resume(SimpleNamespace(seed=42), 1_000_000, log)
+    resumed = torch.rand(3)
+    assert not torch.equal(fresh, resumed)
+    assert _resume_seed(42, 1_000_000) == _resume_seed(42, 1_000_000)

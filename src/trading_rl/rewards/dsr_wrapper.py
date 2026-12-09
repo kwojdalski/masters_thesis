@@ -261,10 +261,21 @@ class DifferentialSharpeRatioAnyTrading:
         if not valid_now:
             return 0.0
 
-        # First step: just store initial value
+        # First step: use the valuation before it (gym_trading_env records the
+        # reset value), so R_1 and the entry fee reach the EMAs; otherwise
+        # just store the current value.
         if self._prev_nlv is None:
-            self._prev_nlv = nlv_now
-            return 0.0
+            try:
+                prev = history["portfolio_valuation", -2]
+            except Exception:
+                prev = None
+            if not isinstance(prev, int | float | np.number):
+                prev = None
+            if prev is None or not (np.isfinite(prev) and prev > 0):
+                self._prev_nlv = nlv_now
+                return 0.0
+            self._prev_nlv = prev
+            valid_prev = True
 
         # Calculate log return
         if valid_prev:

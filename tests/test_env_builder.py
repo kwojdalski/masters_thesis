@@ -535,3 +535,28 @@ class TestNeutralInitialPosition:
         # fallback would be invalid here — fall back to positions[0].
         assert _neutral_position([-1, 1]) == -1
         assert _neutral_position([1, -1]) == 1
+
+
+def test_backends_without_latency_support_reject_latency_and_throttling():
+    """Issue #913: only tradingenv honours these; others silently ignored them."""
+    from trading_rl.envs.builder import _reject_unsupported_execution_params
+
+    def _params(**streaming):
+        base = {
+            "obs_latency_ticks": 0,
+            "exec_latency_ticks": 0,
+            "obs_latency_us": 0.0,
+            "exec_latency_us": 0.0,
+            "action_every_n_steps": 1,
+        }
+        return SimpleNamespace(streaming=SimpleNamespace(**{**base, **streaming}))
+
+    _reject_unsupported_execution_params(_params(), "gym_trading")
+    with pytest.raises(ValueError, match="exec_latency_ticks"):
+        _reject_unsupported_execution_params(
+            _params(exec_latency_ticks=5), "gym_trading"
+        )
+    with pytest.raises(ValueError, match="action_every_n_steps"):
+        _reject_unsupported_execution_params(
+            _params(action_every_n_steps=10), "gym_anytrading"
+        )

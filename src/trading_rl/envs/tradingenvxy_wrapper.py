@@ -40,6 +40,27 @@ logger = get_logger(__name__)
 RUNTIME_POSITION_FEATURE = "feature_position"
 
 
+def _raise_unless_bankrupt(env: Any) -> None:
+    """Re-raise an EndOfEpisodeError that does not mean bankruptcy.
+
+    tradingenv raises it both when NLV drops to zero and when step() is called
+    on an episode that already ended. The second used to come back as a
+    bankruptcy (terminated, reward -1), relabelling a data-exhausted episode.
+    """
+    broker = getattr(env, "broker", None)
+    if broker is None:
+        return
+    try:
+        nlv = broker.net_liquidation_value(raise_if_broke=False)
+    except Exception:
+        return
+    if isinstance(nlv, int | float | np.number) and nlv > 0:
+        raise RuntimeError(
+            f"step() called after the episode ended (NLV {nlv:.2f} is not bankrupt); "
+            "reset the environment first"
+        )
+
+
 class FastTrackRecord(TrackRecord):
     """TrackRecord with O(1) duplicate-timestamp check.
 
@@ -142,6 +163,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         try:
             obs, reward, done, info = self._env.step(action)
         except EndOfEpisodeError:
+            _raise_unless_bankrupt(self._env)
             # Portfolio went bankrupt — end the episode with a penalty reward.
             # TradingEnv observation_space is a Dict (shape=None); reconstruct a
             # zero observation in the same format that normal steps return.
@@ -427,7 +449,10 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         if latency_k > 0:
             logger.info(
                 "latency applied k={} rows: features rows[0..{}] filled at rows[{}..{}]",
-                latency_k, len(df) - latency_k - 1, latency_k, len(df) - 1,
+                latency_k,
+                len(df) - latency_k - 1,
+                latency_k,
+                len(df) - 1,
             )
 
         logger.info(
@@ -793,28 +818,31 @@ class StreamingTradingEnvXY(gym.Env):
         # entry per completed episode, so episodes are matched to their own
         # NLV even when several complete within one collector batch.
         if self._inner_env is not None:
-            # Same reasoning: queue the ending episode's own symbol/date-range
-            # before it gets overwritten below with the next episode's window.
-            self._episode_context_queue.append(
-                (
-                    self._current_episode_symbol,
-                    self._current_episode_start_ts,
-                    self._current_episode_end_ts,
-                )
-            )
+            # Queue the ending episode's symbol/date-range and final NLV
+            # together, and only for an episode that took a step: the trainer
+            # pops one entry from each queue per logged episode, so a reset
+            # with no steps in between (seeding, spec checks, a resumed
+            # collector) used to shift every later episode onto another's
+            # symbol and dates.
             broker = self._inner_env.broker
             if (
                 broker is not None
                 and hasattr(broker, "track_record")
                 and broker.track_record
             ):
-                last_record = broker.track_record[-1]
-                if hasattr(last_record, "context_post") and hasattr(
-                    last_record.context_post, "nlv"
-                ):
-                    self._episode_final_nlv_queue.append(
-                        (float(last_record.context_post.nlv), len(broker.track_record))
+                self._episode_context_queue.append(
+                    (
+                        self._current_episode_symbol,
+                        self._current_episode_start_ts,
+                        self._current_episode_end_ts,
                     )
+                )
+                # The broker's NLV now, after the last step's price move;
+                # the last record's context_post stops one move short.
+                final_nlv = float(broker.net_liquidation_value(raise_if_broke=False))
+                self._episode_final_nlv_queue.append(
+                    (final_nlv, len(broker.track_record))
+                )
         if self._dsr_persist_across_symbols and self._persistent_dsr is not None:
             # Legacy mode: shared object — clear only _prev_nlv.
             self._persistent_dsr.reset(persist_moments=True)
@@ -916,6 +944,7 @@ class StreamingTradingEnvXY(gym.Env):
         try:
             obs, reward, done, info = self._inner_env.step(action)
         except EndOfEpisodeError:
+            _raise_unless_bankrupt(self._inner_env)
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)
             penalty = self._compute_action_penalty(action_val)
             self._prev_action = 0.0

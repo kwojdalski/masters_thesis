@@ -5,6 +5,7 @@ features:
   - name: "close_vel"
     feature_type: "mid_price_velocity"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#925)
       bid_price_col: "bid_px_00"
       ask_price_col: "ask_px_00"
     normalize: true

@@ -125,7 +125,11 @@ class RSIFeature(Feature):
     """Relative Strength Index (RSI).
 
     Momentum oscillator that measures speed and magnitude of price changes.
+    With no price change at all (both averages zero) RSI is neutral, 50, not 0
+    (extreme oversold). ``params.legacy_formula: true`` restores the 0.
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["close"]
@@ -148,6 +152,8 @@ class RSIFeature(Feature):
         # Calculate RS and RSI
         rs = avg_gain / (avg_loss + 1e-8)
         rsi = 100 - (100 / (1 + rs))
+        if not self.config.params.get("legacy_formula", False):
+            rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
 
         # Normalize to [-1, 1] range for consistency
         return (rsi - 50) / 50

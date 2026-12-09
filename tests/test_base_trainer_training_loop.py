@@ -265,3 +265,29 @@ def test_run_training_loop_optimization_starts_when_init_rand_steps_exceeds_buff
     # at batch index 2 (total_count=9), so optimization must start there.
     optimized_batches = [call[0] for call in trainer.optimization_calls]
     assert optimized_batches == [2, 3]
+
+
+def test_on_policy_trainer_is_not_gated_by_init_rand_steps() -> None:
+    """Issue #912: PPO has no random warmup, so its first rollout trains."""
+    trainer = _trainer([_batch(3), _batch(3)], init_rand_steps=100, max_steps=6)
+
+    trainer._run_training_loop()
+
+    assert [call[0] for call in trainer.optimization_calls] == [0, 1]
+
+
+def test_resume_without_buffer_refills_before_training() -> None:
+    """Issue #911: total_count is restored but the buffer is empty."""
+    trainer = _trainer(
+        [_batch(3) for _ in range(4)],
+        init_rand_steps=5,
+        max_steps=1_000,
+        use_replay_buffer=True,
+        replay_buffer=_SpyReplayBuffer(),
+    )
+    trainer.total_count = 100  # restored from a checkpoint saved without buffer
+
+    trainer._run_training_loop()
+
+    # 3, 6 collected since the resume: training starts once 6 > 5.
+    assert [call[0] for call in trainer.optimization_calls] == [1, 2, 3]

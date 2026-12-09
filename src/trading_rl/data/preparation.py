@@ -473,8 +473,11 @@ def _per_symbol_worker(
                 train_df_i, f"train_{orig_idx}", _logger
             )
 
-        if warmup_rows > 0 and warmup_rows < len(train_df_i):
-            train_df_i = train_df_i.iloc[warmup_rows:]
+        # Same rule as the single-file and pooled paths: a day shorter than the
+        # warmup used to be kept whole, unconverged normaliser rows included.
+        train_df_i = _apply_warmup_skip(
+            train_df_i, warmup_rows, _logger, label=f"day file {train_path}"
+        )
 
         memmap_entry = None
         if memmap_dir:

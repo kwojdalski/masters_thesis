@@ -121,3 +121,22 @@ class TestOldEMAsUsed:
         assert rewards[2] == pytest.approx(correct, rel=1e-6)
         # The two formulas produce clearly different results
         assert abs(rewards[2] - wrong) > 0.5
+
+
+def test_first_step_return_reaches_the_emas():
+    """Issue #929: the entry fee of the first step must enter A_t."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.rewards.differential_sharpe import DifferentialSharpeRatio
+
+    dsr = DifferentialSharpeRatio(eta=0.5)
+    record = SimpleNamespace(context_pre=SimpleNamespace(nlv=100.0))
+    env = SimpleNamespace(
+        broker=SimpleNamespace(
+            net_liquidation_value=lambda: 99.0, track_record=[record]
+        )
+    )
+    assert dsr.calculate(env) == 0.0  # D_1 is 0: both EMAs start at 0
+    assert dsr.A_t == pytest.approx(0.5 * np.log(99.0 / 100.0))

@@ -146,9 +146,11 @@ def test_research_uses_the_training_row_filter_and_rejects_unknown_keys() -> Non
     scenario.data.feature_config = "f.yaml"
     scenario.data.filter_lob_levels = 5
     scenario.data.filter_lob_keep_trades = True
+    scenario.data.max_rows_per_file = 20_000
     derived = FeatureResearchConfig.from_experiment_config(scenario)
     assert derived.data.filter_lob_levels == 5
     assert derived.data.filter_lob_keep_trades
+    assert derived.data.max_rows_per_file == 20_000  # issue #916
 
     with pytest.raises(ValueError, match=r"research\.horizon"):
         FeatureResearchConfig.from_dict(

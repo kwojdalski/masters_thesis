@@ -245,15 +245,31 @@ def filter_active_lob(
         ...     df, levels=5, min_spread_bps=0.5, max_spread_bps=50.0
         ... )
     """
+    import inspect
+
     n_original = len(df)
+
+    def _accepted(func) -> dict:
+        # Each stage gets only its own options: forwarding all of them made the
+        # documented min_spread_bps call raise in filter_unchanged_lob.
+        names = set(inspect.signature(func).parameters)
+        return {k: v for k, v in kwargs.items() if k in names}
+
+    unknown = (
+        set(kwargs)
+        - set(inspect.signature(filter_valid_lob).parameters)
+        - set(inspect.signature(filter_unchanged_lob).parameters)
+    )
+    if unknown:
+        raise TypeError(f"filter_active_lob got unexpected options: {sorted(unknown)}")
 
     # First validate (removes invalid data)
     if validate:
-        df = filter_valid_lob(df, levels=levels, **kwargs)
+        df = filter_valid_lob(df, levels=levels, **_accepted(filter_valid_lob))
 
     # Then remove unchanged (removes stale data)
     if remove_unchanged:
-        df = filter_unchanged_lob(df, levels=levels, **kwargs)
+        df = filter_unchanged_lob(df, levels=levels, **_accepted(filter_unchanged_lob))
 
     n_filtered = len(df)
     pct_kept = 100 * n_filtered / n_original if n_original > 0 else 0

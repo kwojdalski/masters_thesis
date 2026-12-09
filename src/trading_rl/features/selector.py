@@ -291,7 +291,9 @@ def _build_icir_score_table(
         )
 
     scores = (
-        pd.DataFrame(rows).sort_values("icir", ascending=False).reset_index(drop=True)
+        pd.DataFrame(rows)
+        .sort_values("icir", ascending=False, key=abs)
+        .reset_index(drop=True)
     )
 
     return scores, ic_series_dict
@@ -664,7 +666,9 @@ def _build_multi_horizon_score_table(
         )
 
     scores = (
-        pd.DataFrame(rows).sort_values("icir", ascending=False).reset_index(drop=True)
+        pd.DataFrame(rows)
+        .sort_values("icir", ascending=False, key=abs)
+        .reset_index(drop=True)
     )
 
     # Get IC series for primary horizon (first in list)
@@ -1234,7 +1238,9 @@ class FeatureSelector:
                 ]
             )
         else:
-            composite_scores = pd.DataFrame(rows).sort_values("icir", ascending=False)
+            composite_scores = pd.DataFrame(rows).sort_values(
+                "icir", ascending=False, key=abs
+            )
 
         # Map selected names back to FeatureConfig instances
         output_name_map = {fc.get_output_name(): fc for fc in feature_configs}
@@ -1338,8 +1344,11 @@ class FeatureSelector:
                     fallback_result = fallback_result or result
                     selected_mask = result.scores["feature"].isin(result.selected_names)
                     selected_scores = result.scores[selected_mask]
+                    # Selection treats ICIR -0.8 as strongly as +0.8, so the
+                    # objective must too; the signed mean penalised configs
+                    # that picked strong negative predictors.
                     config_score = (
-                        selected_scores["icir"].mean()
+                        selected_scores["icir"].abs().mean()
                         if not selected_scores.empty
                         else float("-inf")
                     )

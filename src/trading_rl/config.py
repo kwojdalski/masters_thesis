@@ -625,7 +625,8 @@ def _validate_experiment_config(
         )
     if (
         check_run_length
-        and cfg.training.algorithm.upper() != Algorithm.RANDOM
+        and cfg.training.algorithm.upper()
+        not in (Algorithm.RANDOM, Algorithm.PPO, Algorithm.RECURRENT_PPO)
         and cfg.training.max_steps <= cfg.training.init_rand_steps
     ):
         errors.append(
@@ -944,14 +945,19 @@ class ExperimentConfig:
                 layers.append(OmegaConf.load(str(command_path)))
             cfg = OmegaConf.merge(*layers) if len(layers) > 1 else layers[0]
 
+            # Read the flag after the overrides, so
+            # --config-override data.automated_selection=... takes effect; then
+            # re-apply them so an explicit env.feature_columns still wins.
+            override_cfg = OmegaConf.from_dotlist(overrides) if overrides else None
+            flag_cfg = OmegaConf.merge(cfg, override_cfg) if overrides else cfg
             automated = bool(
-                OmegaConf.select(cfg, "data.automated_selection", default=False)
+                OmegaConf.select(flag_cfg, "data.automated_selection", default=False)
             )
             if automated and selection_path.exists():
                 cfg = OmegaConf.merge(cfg, OmegaConf.load(str(selection_path)))
 
             if overrides:
-                cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(overrides))
+                cfg = OmegaConf.merge(cfg, override_cfg)
             config_dict = OmegaConf.to_container(cfg, resolve=True)
         else:
             if overrides:

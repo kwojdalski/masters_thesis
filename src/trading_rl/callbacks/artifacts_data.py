@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from logger import get_logger as get_project_logger
+from trading_rl.callbacks._tmp import private_tmp_dir
 
 
 def _log_overview_impl(
@@ -96,7 +97,7 @@ def _log_overview_impl(
                             size=0.6,
                         )
                     )
-                temp_path = os.path.join(tempfile.gettempdir(), f"{column}.png")
+                temp_path = os.path.join(private_tmp_dir(), f"{column}.png")
                 p.save(temp_path, width=16, height=10, dpi=225)
                 mlflow.log_artifact(temp_path, f"{artifact_dir}/{plots_subdir}")
                 os.unlink(temp_path)
@@ -128,7 +129,7 @@ def _log_overview_impl(
                     )
                     + thesis_theme()
                 )
-                temp_path = os.path.join(tempfile.gettempdir(), "ohlc_combined.png")
+                temp_path = os.path.join(private_tmp_dir(), "ohlc_combined.png")
                 p_combined.save(temp_path, width=20, height=10, dpi=225)
                 mlflow.log_artifact(temp_path, f"{artifact_dir}/{plots_subdir}")
                 os.unlink(temp_path)
@@ -389,9 +390,7 @@ def _log_feature_vs_return_scatter(df: pd.DataFrame, config: Any) -> None:
                     )
                     + thesis_theme()
                 )
-                temp_path = os.path.join(
-                    tempfile.gettempdir(), f"{feat}_vs_log_return.png"
-                )
+                temp_path = os.path.join(private_tmp_dir(), f"{feat}_vs_log_return.png")
                 p.save(temp_path, width=12, height=8, dpi=225)
                 mlflow.log_artifact(temp_path, "transformed_data_overview/plots")
                 os.unlink(temp_path)
@@ -483,7 +482,7 @@ def _log_oracle_vs_reward_alignment(
                 )
                 + thesis_theme()
             )
-            temp_path = os.path.join(tempfile.gettempdir(), filename)
+            temp_path = os.path.join(private_tmp_dir(), filename)
             p.save(temp_path, width=12, height=8, dpi=225)
             mlflow.log_artifact(temp_path, "transformed_data_overview/plots")
             os.unlink(temp_path)

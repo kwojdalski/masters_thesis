@@ -50,7 +50,7 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     overnight/weekend gaps do not dilute the inferred bar frequency).
     For sub-daily data we average positive in-session deltas instead of using
     the median, because LOB / tick data is bursty. Gaps longer than one hour
-    are treated as session breaks so overnight and weekend closures do not
+    (or 1.5 typical bars, for bars over 40 minutes) are treated as session breaks so overnight and weekend closures do not
     dilute the inferred observation rate.
 
     Returns None when the index is not a DatetimeIndex or contains fewer than
@@ -76,7 +76,11 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     # Sub-daily: preserve quiet periods within a session while excluding market
     # closures. If every gap is a session break, retain the previous span-based
     # fallback rather than inferring from no usable observations.
-    session_break_seconds = 3600
+    # A fixed one-hour cutoff classed every gap of a 2h or 4h series as a
+    # session break, so the fallback averaged in the overnight gaps. Scale the
+    # cutoff with the typical (lower-quartile) bar.
+    typical_delta = float(np.percentile(positive_deltas, 25))
+    session_break_seconds = max(3600.0, 1.5 * typical_delta)
     in_session_deltas = positive_deltas[positive_deltas <= session_break_seconds]
     if in_session_deltas.size:
         effective_delta = float(np.mean(in_session_deltas))

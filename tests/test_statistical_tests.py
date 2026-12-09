@@ -79,3 +79,67 @@ def test_random_baseline_significance_test_uses_full_per_trial_variance():
     # baseline had variance ~100x too small and could spuriously flag
     # significance here.
     assert random_result["t_test"]["p_value"] > 0.05
+
+
+def test_paired_tests_detect_a_constant_edge_over_the_market():
+    """Issues #901/#902: a deterministic benchmark is observed on the same
+    steps as the strategy, so the tests must be paired."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import (
+        MannWhitneyTest,
+        PermutationMeanTest,
+        SharpeBootstrapTest,
+        TTest,
+    )
+
+    rng = np.random.default_rng(0)
+    market = rng.normal(0, 0.01, 2000)
+    strategy = market + 0.0003 + rng.normal(0, 0.0005, 2000)
+    kw = {"n_bootstrap": 300, "n_permutations": 300, "seed": 1}
+    for test in (
+        TTest(),
+        MannWhitneyTest(),
+        PermutationMeanTest(),
+        SharpeBootstrapTest(),
+    ):
+        unpaired = test.run(strategy, market, **kw)
+        paired = test.run(strategy, market, paired=True, **kw)
+        assert unpaired["p_value"] > 0.1, test.name
+        assert paired["p_value"] < 0.01 and paired["paired"], test.name
+
+
+def test_permutation_p_value_is_never_zero():
+    """Issue #927: (k + 1) / (B + 1)."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import PermutationMeanTest
+
+    market = np.random.default_rng(0).normal(0, 0.01, 200)
+    result = PermutationMeanTest().run(market + 1, market, n_permutations=200, seed=0)
+    assert result["p_value"] == 1 / 201
+
+
+def test_sortino_ignores_round_off_downside():
+    """Issue #915: one -1e-16 'loss' must not make Sortino ~1e15."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_test_registry import _sortino_ratio
+
+    r = np.abs(np.random.default_rng(0).normal(0, 0.01, 100))
+    r[5] = -1e-16
+    assert np.isnan(_sortino_ratio(r))
+
+
+def test_comparison_table_uses_the_agent_horizon():
+    """Issue #921: benchmarks are cut to the agent's number of steps."""
+    import numpy as np
+
+    from trading_rl.evaluation.statistical_benchmarks import (
+        build_benchmark_comparison_table,
+    )
+
+    rows = build_benchmark_comparison_table(
+        np.full(100, 0.001), {"buy_and_hold": np.full(300, 0.001)}
+    )
+    assert rows[0]["total_return"] == rows[1]["total_return"]

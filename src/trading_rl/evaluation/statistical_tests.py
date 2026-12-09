@@ -117,8 +117,9 @@ def run_all_statistical_tests(
                     spec.name,
                     int((~pair_mask).sum()),
                 )
+            # Same time steps as the strategy, so the tests are paired.
             baseline_results = run_statistical_tests(
-                s_pair[pair_mask], b_pair[pair_mask], spec.name, config
+                s_pair[pair_mask], b_pair[pair_mask], spec.name, config, paired=True
             )
             baseline_results.update(spec.metadata)
             if "volume_source" in spec.metadata:

@@ -84,7 +84,9 @@ def _build_sharpe_proxy_target(
     tick_log_ret = np.log(price / price.shift(1))
     rolling_vol = tick_log_ret.rolling(vol_window).std()
     forward_ret = np.log(price.shift(-horizon) / price)
-    sharpe_proxy = forward_ret / (rolling_vol + 1e-10)
+    # A flat book has zero realised vol, and +1e-10 turned a one-tick move into
+    # a ~1e6 target that takes the extreme rank. Leave those rows undefined.
+    sharpe_proxy = forward_ret / rolling_vol.where(rolling_vol > 1e-12)
     return sharpe_proxy.rename(f"target_sharpe_h{horizon}_v{vol_window}")
 
 
@@ -389,7 +391,10 @@ _VAL_POOL_CAP = 20_000
 
 def _load_rows(data_path: str, config: FeatureResearchConfig) -> pd.DataFrame:
     """Load one file with the row filter the experiment will train with."""
-    df = load_trading_data(data_path).dropna()
+    df = load_trading_data(data_path)
+    if config.data.max_rows_per_file is not None:
+        df = df.iloc[: config.data.max_rows_per_file]
+    df = df.dropna()
     if config.data.filter_lob_levels is not None:
         df = filter_unchanged_lob(
             df,

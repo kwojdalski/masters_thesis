@@ -82,3 +82,27 @@ class TestBankruptHandler:
 
         assert isinstance(obs, np.ndarray)
         assert isinstance(info, dict)
+
+
+def test_step_after_episode_end_is_not_reported_as_bankruptcy():
+    """Issue #942: EndOfEpisodeError with a solvent broker means stepping a
+    finished episode, which must raise instead of returning reward -1."""
+    from types import SimpleNamespace
+
+    import pytest
+    from tradingenv.broker.broker import EndOfEpisodeError
+
+    from trading_rl.envs.tradingenvxy_wrapper import _raise_unless_bankrupt
+
+    solvent = SimpleNamespace(
+        broker=SimpleNamespace(net_liquidation_value=lambda raise_if_broke=True: 1e6)
+    )
+    broke = SimpleNamespace(
+        broker=SimpleNamespace(net_liquidation_value=lambda raise_if_broke=True: -5.0)
+    )
+    with pytest.raises(RuntimeError, match="after the episode ended"):
+        try:
+            raise EndOfEpisodeError("done")
+        except EndOfEpisodeError:
+            _raise_unless_bankrupt(solvent)
+    _raise_unless_bankrupt(broke)

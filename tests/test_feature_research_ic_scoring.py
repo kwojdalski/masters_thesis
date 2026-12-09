@@ -215,6 +215,15 @@ class TestTargetAlignment:
         assert target.iloc[2] == pytest.approx(expected.iloc[2])
         assert target.iloc[-2:].isna().all()
 
+    def test_sharpe_proxy_target_is_undefined_on_zero_vol_windows(self):
+        """Issue #904: a flat book must not produce a ~1e6 target."""
+        prices = pd.Series([100.0] * 60 + [100.01] * 10)
+        target = _build_sharpe_proxy_target(
+            pd.DataFrame({"close": prices}), horizon=5, vol_window=50
+        )
+        assert target.iloc[55:60].isna().all()
+        assert target.abs().max() < 100
+
     def test_score_table_aligns_feature_with_same_timestamp_forward_target(self):
         rng = np.random.default_rng(123)
         n_train, n_val = 160, 80

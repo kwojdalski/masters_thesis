@@ -9,6 +9,7 @@ import numpy as np
 from scipy import stats
 
 from logger import get_logger
+from trading_rl.evaluation.metrics import _RETURN_EPS
 
 logger = get_logger(__name__)
 
@@ -54,6 +55,9 @@ def _sortino_ratio(returns: np.ndarray, risk_free_rate: float = 0.0) -> float:
     # Using std(negative_returns) is wrong — it centres around the loss mean
     # rather than zero, returning 0 when all losses are equal (NaN Sortino).
     downside = np.minimum(excess_returns, 0.0)
+    # Broker round-off "losses" (~1e-16) are not downside: dividing by them
+    # gave Sortino ratios near 1e15.
+    downside[downside > -_RETURN_EPS] = 0.0
     downside_dev = float(np.sqrt(np.mean(np.square(downside))))
     return _safe_div(float(np.mean(excess_returns)), downside_dev)
 
@@ -95,10 +99,17 @@ class BootstrapTest(StatisticalTest, ABC):
         n_bootstrap: int = 10000,
         confidence_level: float = 0.95,
         seed: int | None = None,
+        paired: bool = False,
         **params,
     ) -> dict[str, Any]:
-        """Run bootstrap test with confidence intervals."""
+        """Run bootstrap test with confidence intervals.
+
+        With ``paired`` the two series are the same time steps (a deterministic
+        benchmark), so each draw takes the same indices from both: drawing them
+        independently drops their covariance and widens the difference CI.
+        """
         rng = np.random.default_rng(seed)
+        paired = paired and len(strategy_returns) == len(baseline_returns)
 
         strategy_metric = self.compute_metric(strategy_returns)
         baseline_metric = self.compute_metric(baseline_returns)
@@ -116,12 +127,17 @@ class BootstrapTest(StatisticalTest, ABC):
         n_baseline = min(len(baseline_returns), n_strategy)
 
         for _ in range(n_bootstrap):
-            strategy_sample = rng.choice(
-                strategy_returns, size=n_strategy, replace=True
-            )
-            baseline_sample = rng.choice(
-                baseline_returns, size=n_baseline, replace=True
-            )
+            if paired:
+                idx = rng.integers(0, n_strategy, n_strategy)
+                strategy_sample = strategy_returns[idx]
+                baseline_sample = baseline_returns[idx]
+            else:
+                strategy_sample = rng.choice(
+                    strategy_returns, size=n_strategy, replace=True
+                )
+                baseline_sample = rng.choice(
+                    baseline_returns, size=n_baseline, replace=True
+                )
 
             s_metric = self.compute_metric(strategy_sample)
             b_metric = self.compute_metric(baseline_sample)
@@ -213,6 +229,7 @@ class BootstrapTest(StatisticalTest, ABC):
             "n_bootstrap": n_requested,
             "n_bootstrap_valid": n_valid,
             "bootstrap_degenerate_fraction": float(degenerate_fraction),
+            "paired": paired,
             "significant": significant,
         }
 
@@ -238,10 +255,19 @@ class PermutationTest(StatisticalTest, ABC):
         n_permutations: int = 10000,
         seed: int | None = None,
         confidence_level: float = 0.95,
+        paired: bool = False,
         **params,
     ) -> dict[str, Any]:
-        """Run permutation test."""
+        """Run permutation test.
+
+        With ``paired`` the null swaps strategy and baseline within each time
+        step (a sign flip of their difference) instead of shuffling the pooled
+        values, which would treat same-period series as independent.
+        """
         rng = np.random.default_rng(seed)
+        strategy_returns = np.asarray(strategy_returns, dtype=float)
+        baseline_returns = np.asarray(baseline_returns, dtype=float)
+        paired = paired and len(strategy_returns) == len(baseline_returns)
 
         observed_stat = self.compute_test_statistic(strategy_returns, baseline_returns)
         pooled = np.concatenate([strategy_returns, baseline_returns])
@@ -249,18 +275,27 @@ class PermutationTest(StatisticalTest, ABC):
 
         perm_stats = []
         for _ in range(n_permutations):
-            rng.shuffle(pooled)
-            perm_strategy = pooled[:n_strategy]
-            perm_baseline = pooled[n_strategy:]
+            if paired:
+                swap = rng.random(n_strategy) < 0.5
+                perm_strategy = np.where(swap, baseline_returns, strategy_returns)
+                perm_baseline = np.where(swap, strategy_returns, baseline_returns)
+            else:
+                rng.shuffle(pooled)
+                perm_strategy = pooled[:n_strategy]
+                perm_baseline = pooled[n_strategy:]
             perm_stats.append(self.compute_test_statistic(perm_strategy, perm_baseline))
 
         perm_stats = np.array(perm_stats)
-        p_value = np.mean(np.abs(perm_stats) >= np.abs(observed_stat))
+        # Count the observed arrangement as one of the permutations (Phipson &
+        # Smyth 2010): a Monte Carlo p-value can never be exactly zero.
+        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat)))
+        p_value = (n_extreme + 1) / (n_permutations + 1)
         return {
             "test_name": self.name,
             "observed_statistic": float(observed_stat),
             "p_value": float(p_value),
             "n_permutations": n_permutations,
+            "paired": paired,
             "significant": p_value < (1 - confidence_level),
         }
 
@@ -302,12 +337,21 @@ class TTest(StatisticalTest):
         confidence_level: float = 0.95,
         **params,
     ) -> dict[str, Any]:
-        """Run two-sample t-test."""
-        t_stat, p_value = stats.ttest_ind(strategy_returns, baseline_returns)
+        """Run a paired t-test, or Welch's t-test for unpaired samples."""
+        paired = bool(params.get("paired")) and len(strategy_returns) == len(
+            baseline_returns
+        )
+        if paired:
+            t_stat, p_value = stats.ttest_rel(strategy_returns, baseline_returns)
+        else:
+            t_stat, p_value = stats.ttest_ind(
+                strategy_returns, baseline_returns, equal_var=False
+            )
         return {
             "test_name": self.name,
             "t_statistic": float(t_stat),
             "p_value": float(p_value),
+            "paired": paired,
             "strategy_mean": float(np.mean(strategy_returns)),
             "baseline_mean": float(np.mean(baseline_returns)),
             "significant": p_value < (1 - confidence_level),
@@ -329,16 +373,31 @@ class MannWhitneyTest(StatisticalTest):
         confidence_level: float = 0.95,
         **params,
     ) -> dict[str, Any]:
-        """Run Mann-Whitney U test."""
-        u_stat, p_value = stats.mannwhitneyu(
-            strategy_returns,
-            baseline_returns,
-            alternative="two-sided",
+        """Run Mann-Whitney U, or the Wilcoxon signed-rank test when paired."""
+        paired = bool(params.get("paired")) and len(strategy_returns) == len(
+            baseline_returns
         )
+        if paired:
+            diff = np.asarray(strategy_returns, float) - np.asarray(
+                baseline_returns, float
+            )
+            if np.all(diff == 0):
+                u_stat, p_value = 0.0, 1.0
+            else:
+                u_stat, p_value = stats.wilcoxon(
+                    diff, zero_method="zsplit", alternative="two-sided"
+                )
+        else:
+            u_stat, p_value = stats.mannwhitneyu(
+                strategy_returns,
+                baseline_returns,
+                alternative="two-sided",
+            )
         return {
             "test_name": self.name,
             "u_statistic": float(u_stat),
             "p_value": float(p_value),
+            "paired": paired,
             "strategy_median": float(np.median(strategy_returns)),
             "baseline_median": float(np.median(baseline_returns)),
             "significant": p_value < (1 - confidence_level),
@@ -424,8 +483,12 @@ def run_statistical_tests(
     benchmark_returns: np.ndarray,
     baseline_name: str,
     config: Any,
+    paired: bool = False,
 ) -> dict[str, Any]:
-    """Run configured statistical tests comparing strategy to one baseline."""
+    """Run configured statistical tests comparing strategy to one baseline.
+
+    ``paired`` marks a baseline observed on the same time steps as the strategy.
+    """
     results = {
         "baseline": baseline_name,
         "n_strategy_samples": len(strategy_returns),
@@ -448,6 +511,7 @@ def run_statistical_tests(
                 "n_permutations": config.n_permutations,
                 "confidence_level": config.confidence_level,
                 "seed": getattr(config, "random_seed", None),
+                "paired": paired,
             }
             results[test_name] = test.run(
                 strategy_returns=strategy_returns,

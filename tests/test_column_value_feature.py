@@ -64,3 +64,21 @@ def test_column_value_feature_normalizes_with_train_fit():
     assert abs(float(train_out["feature_close"].mean())) < 1e-7
     # Test split uses train-fitted scaler, so a shifted series should not be centered.
     assert abs(float(test_out["feature_close"].mean())) > 1.0
+
+
+def test_running_scaler_skips_nan_instead_of_zeroing_the_feature():
+    """Issue #944."""
+    import numpy as np
+    import pytest
+
+    from trading_rl.features.base import RunningMeanStd, TimeWeightedRunningMeanStd
+
+    data = np.array([1, 2, 3, np.nan, 5, 6, 7, 8], dtype=float)
+    finite = data[np.isfinite(data)]
+    scaler = RunningMeanStd().fit(data)
+    assert scaler.mean == pytest.approx(finite.mean())
+    assert np.count_nonzero(scaler.transform(data)) == 7
+
+    tw = TimeWeightedRunningMeanStd()
+    tw.update(data, np.ones_like(data))
+    assert tw.mean == pytest.approx(finite.mean())

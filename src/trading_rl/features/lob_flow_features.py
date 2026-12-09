@@ -14,6 +14,9 @@ from trading_rl.features.registry import register_feature
 class OrderFlowImbalanceFeature(LOBFeature):
     """Best-level order flow imbalance."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())
 
@@ -31,6 +34,9 @@ class OrderFlowImbalanceFeature(LOBFeature):
 @register_feature("ofi_rolling")
 class RollingOFIFeature(LOBFeature):
     """Rolling signed order-flow imbalance over a fixed tick window."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())
@@ -50,33 +56,64 @@ class RollingOFIFeature(LOBFeature):
 
 @register_feature("queue_depletion")
 class QueueDepletionFeature(LOBFeature):
-    """Queue depletion rate at the best bid or ask."""
+    """Queue depletion rate at the best bid or ask.
+
+    The share of the previous best queue that is gone: the size drop while the
+    best price is unchanged, 1 when the price moved away from the mid (the
+    queue was emptied), and 0 when it improved (a new queue, nothing depleted).
+    ``params.legacy_formula: true`` restores the size-only version, which
+    ignored the price and read an emptied queue as 0.
+    """
+
+    FORMULA_VERSION = 3  # 3: computed per session (#925)
+    SESSION_LOCAL = True
+
+    def _side(self) -> str:
+        return self._p("side", "bid").lower()
 
     def _sz_col(self) -> str:
-        side = self._p("side", "bid").lower()
-        if side == "ask":
+        if self._side() == "ask":
             return self._p("ask_size_col", "ask_sz_00")
         return self._p("bid_size_col", "bid_sz_00")
 
+    def _px_col(self) -> str:
+        if self._side() == "ask":
+            return self._p("ask_price_col", "ask_px_00")
+        return self._p("bid_price_col", "bid_px_00")
+
     def required_columns(self) -> list[str]:
-        return [self._sz_col()]
+        if self._p("legacy_formula", False):
+            return [self._sz_col()]
+        return [self._sz_col(), self._px_col()]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         sz = df[self._sz_col()].astype(float)
         prev = sz.shift(1)
-        return safe_divide(np.maximum(prev - sz, 0.0), prev).fillna(0.0)
+        same_level = safe_divide(np.maximum(prev - sz, 0.0), prev).fillna(0.0)
+        if self._p("legacy_formula", False):
+            return same_level
+        px = df[self._px_col()].astype(float)
+        move = px.diff()
+        moved_away = move < 0 if self._side() == "bid" else move > 0
+        improved = move > 0 if self._side() == "bid" else move < 0
+        return same_level.mask(moved_away, 1.0).mask(improved, 0.0)
 
 
 @register_feature("inter_event_time")
 class InterEventTimeFeature(LOBFeature):
     """Log inter-event time between consecutive order book updates."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return []
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
+        # astype(int64) counts in the index's own unit; force nanoseconds.
+        index_ns = pd.DatetimeIndex(df.index).as_unit("ns").astype(np.int64)
         gap_ns = (
-            pd.Series(df.index.astype(np.int64), index=df.index, dtype=float)
+            pd.Series(index_ns, index=df.index, dtype=float)
             .diff()
             .fillna(0.0)
             .clip(lower=0.0)
@@ -86,7 +123,16 @@ class InterEventTimeFeature(LOBFeature):
 
 @register_feature("cancel_to_trade_ratio")
 class CancelToTradeRatioFeature(LOBFeature):
-    """Rolling cancel-to-trade ratio."""
+    """Rolling cancel-to-trade ratio.
+
+    A window with cancels but no trades reads as its cancel count (the ratio
+    with one trade) rather than 0, which is also the no-cancel value and made
+    the feature drop to its minimum exactly where cancellations dominate.
+    ``params.legacy_formula: true`` restores the 0.
+    """
+
+    FORMULA_VERSION = 3  # 3: computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action")]
@@ -99,12 +145,17 @@ class CancelToTradeRatioFeature(LOBFeature):
         trades = (action == MBOAction.TRADE).astype(float)
         rolling_cancels = cancels.rolling(window=window, min_periods=1).sum()
         rolling_trades = trades.rolling(window=window, min_periods=1).sum()
-        return safe_divide(rolling_cancels, rolling_trades)
+        if self._p("legacy_formula", False):
+            return safe_divide(rolling_cancels, rolling_trades)
+        return rolling_cancels / rolling_trades.clip(lower=1.0)
 
 
 @register_feature("ofi_multilevel")
 class MultiLevelOFIFeature(LOBFeature):
     """Multi-level order flow imbalance."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         n = int(self._p("levels", 3))
@@ -170,6 +221,9 @@ class MultiLevelOFIFeature(LOBFeature):
 class TradeArrivalRateFeature(LOBFeature):
     """Rolling trade arrival rate."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return [self._p("action_col", "action")]
 
@@ -183,6 +237,9 @@ class TradeArrivalRateFeature(LOBFeature):
 @register_feature("ofi_autocorrelation")
 class OFIAutocorrelationFeature(LOBFeature):
     """Rolling autocorrelation of order flow imbalance."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return list(self._best_cols().values())

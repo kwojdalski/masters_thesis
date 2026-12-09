@@ -195,3 +195,29 @@ def test_ppo_optimization_step_covers_every_transition_each_epoch() -> None:
         assert covered == list(range(n_transitions)), (
             "each epoch must cover every transition exactly once"
         )
+
+
+def test_ppo_skips_batch_with_non_finite_reward() -> None:
+    """Issue #900: a NaN reward must not reach the optimizer."""
+    trainer = PPOTrainer.__new__(PPOTrainer)
+    trainer.config = SimpleNamespace(
+        ppo=SimpleNamespace(epochs=2),
+        frames_per_batch=4,
+        sample_size=4,
+        log_interval=999,
+        eval_interval=0,
+        max_grad_norm=0,
+    )
+    batch = _ppo_batch()
+    batch["next", "reward"][2] = float("nan")
+    trainer._current_batch = batch
+    trainer.ppo_loss = _FakePpoLoss()
+    trainer.optimizer = _FakeOptimizer()
+    skipped: list[str] = []
+    trainer._record_skipped_batch = lambda reason, exc=None: skipped.append(reason)
+
+    trainer._optimization_step(batch_idx=0, max_length=4, buffer_len=4)
+
+    assert skipped == ["nan/inf in reward"]
+    assert trainer.optimizer.step_calls == 0
+    assert trainer.ppo_loss.value_estimator_calls == []

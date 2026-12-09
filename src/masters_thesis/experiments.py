@@ -150,6 +150,10 @@ _H5_SCENARIOS = [
 # support a claim about latency budgets. Microseconds are the physical unit and
 # carry that claim; events isolate the mechanism.
 _H5_EVENT_SCENARIOS = [
+    # The report compares every arm with this 0-event baseline. Without it the
+    # row came from whatever an earlier h5 run left in the output root, trained
+    # under other overrides or step budgets.
+    "pooled/td3_h5_latency_0_dsr",
     "pooled/td3_h5_events_k1_dsr",
     "pooled/td3_h5_events_k2_dsr",
     "pooled/td3_h5_events_k4_dsr",
@@ -597,11 +601,30 @@ def _run_report(hypothesis: str, args: RunArgs) -> None:
     )
 
 
-def _export_all(scenarios: list[str]) -> None:
+def _export_all(scenarios: list[str], args: RunArgs) -> None:
+    """Publish this run's results: read from the set's output root, not the default.
+
+    Given only the scenario, the export script read output/experiments/<name>,
+    which for a set with its own output_root holds an earlier run's results.
+    """
+    if args.dev:
+        _con.print("[yellow][dev][/yellow] export to thesis skipped for a dev run")
+        return
     export_script = str(_REPO_ROOT / "scripts" / "export_eval_to_thesis.py")
     for scenario in scenarios:
         _con.print(f"  Exporting [cyan]{escape(scenario)}[/cyan] ...")
-        _run_simple(["uv", "run", "python", export_script, scenario])
+        _run_simple(
+            [
+                "uv",
+                "run",
+                "python",
+                export_script,
+                "--input",
+                str(args.experiment_set.output_root / _scenario_name(scenario)),
+                "--experiment-name",
+                scenario.replace("/", "_"),
+            ]
+        )
     _con.print("[green]Thesis snapshots updated.[/green]")
 
 
@@ -660,7 +683,7 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             _con.print(
                 f"\n[bold cyan]=== {hypothesis.upper()}: Export to thesis ===[/bold cyan]"
             )
-            _export_all(scenarios)
+            _export_all(scenarios, args)
     else:
         _con.print(
             f"[dim]=== {hypothesis.upper()}: skipping evaluate, report, and export (--no-evaluate) ===[/dim]"

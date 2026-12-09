@@ -61,6 +61,14 @@ class TestLogReturnScaleIsMultiplicative:
         assert reward == pytest.approx(10000.0 * (nlv_now / nlv_last - 1), rel=1e-3)
         assert reward > 0.5  # would be ~0.0001 under the old divide semantics
 
+    def test_large_move_is_not_clipped_in_scaled_units(self):
+        # A 3 bp loss at scale 1e4 must read -3, not tradingenv's default -2 cap.
+        import math
+
+        reward = _log_return_reward(scale=10000.0, nlv_last=100.0, nlv_now=99.97)
+        assert reward == pytest.approx(10000.0 * math.log(99.97 / 100.0), rel=1e-9)
+        assert reward < -2.5
+
     def test_scale_of_one_is_identity(self):
         nlv_last, nlv_now = 100.0, 101.0
         import math

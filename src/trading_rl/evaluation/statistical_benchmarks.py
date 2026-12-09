@@ -10,6 +10,7 @@ from loguru import logger
 
 from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
+    _RETURN_EPS,
     _drawdown_series,
     _equity_curve,
     aggregate_to_reporting_frequency,
@@ -227,6 +228,8 @@ def _performance_summary(
         annualized_vol = sigma * np.sqrt(periods_per_year)
         if annualized_vol >= _MIN_ANNUAL_VOL:
             downside = np.minimum(excess_returns, 0.0)
+            # Broker round-off "losses" (~1e-16) are not downside (see metrics).
+            downside[downside > -_RETURN_EPS] = 0.0
             downside_dev = float(np.sqrt(np.mean(np.square(downside))))
             sharpe = sharpe_raw(mu_excess, sigma)
             sortino = sortino_raw(mu_excess, downside_dev)
@@ -266,8 +269,16 @@ def build_benchmark_comparison_table(
 ) -> list[dict[str, float | str]]:
     """Build a cross-benchmark comparison table with core performance metrics.
 
-    The random policy's row averages each metric over ``random_trials``.
+    The random policy's row averages each metric over ``random_trials``. Every
+    benchmark is cut to the agent's horizon: a rollout that ended early would
+    otherwise be compared with benchmarks compounded over more steps.
     """
+    n = len(strategy_returns)
+    benchmark_returns = {
+        name: np.asarray(returns)[:n] for name, returns in benchmark_returns.items()
+    }
+    if random_trials:
+        random_trials = [np.asarray(trial)[:n] for trial in random_trials]
     rows: list[dict[str, float | str]] = []
     rows.append(
         {

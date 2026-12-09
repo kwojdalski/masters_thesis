@@ -16,6 +16,18 @@ from logger import get_logger
 logger = get_logger(__name__)
 
 
+def _first_step_prev_nlv(env) -> float | None:
+    """NLV before the first step's trade, or None if the env does not record it."""
+    try:
+        value = env.broker.track_record[-1].context_pre.nlv
+    except (AttributeError, IndexError, TypeError):
+        return None
+    if not isinstance(value, int | float | np.number):
+        return None
+    value = float(value)
+    return value if np.isfinite(value) and value > 0 else None
+
+
 class DifferentialSharpeRatio(AbstractReward):
     """Online Differential Sharpe Ratio reward calculator.
 
@@ -178,10 +190,15 @@ class DifferentialSharpeRatio(AbstractReward):
         # Get current net liquidation value
         nlv_now = env.broker.net_liquidation_value()
 
-        # On first call, initialize previous NLV and return 0
+        # tradingenv first calls this after step 1, so seed the previous NLV
+        # with that step's pre-trade value: storing nlv_now and returning 0
+        # dropped R_1, and with it the fee for opening the first position, from
+        # A_t and B_t. (D_1 is 0 either way, as both EMAs start at 0.)
         if self._prev_nlv is None:
-            self._prev_nlv = nlv_now
-            return 0.0
+            self._prev_nlv = _first_step_prev_nlv(env)
+            if self._prev_nlv is None:
+                self._prev_nlv = nlv_now
+                return 0.0
 
         # Guard against non-positive and non-finite values before log().
         # inf or nan would propagate into the EMA update and permanently corrupt

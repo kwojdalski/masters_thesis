@@ -238,9 +238,94 @@ def test_rsi_matches_wilder_ewm_formula_exactly() -> None:
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
     rs = avg_gain / (avg_loss + 1e-8)
     expected = (100 - (100 / (1 + rs)) - 50) / 50
+    # No move yet on the first row: neutral, not oversold (#930).
+    expected = expected.mask((avg_gain == 0) & (avg_loss == 0), 0.0)
 
     result = RSIFeature(_cfg("rsi", period=period)).compute(df)
 
     np.testing.assert_allclose(result.to_numpy(), expected.to_numpy(), rtol=1e-10)
     assert result.iloc[1] == pytest.approx(1.0, abs=3e-8)
     assert result.iloc[2] < result.iloc[1]
+
+
+def test_queue_depletion_accounts_for_best_price_moves():
+    """Issue #903: an emptied queue reads 1, a price improvement 0."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame(
+        {"bid_px_00": [100, 100, 99.99, 100], "bid_sz_00": [100, 40, 500, 50]}
+    )
+    fixed = FeatureRegistry.create(
+        FeatureConfig(name="q", feature_type="queue_depletion", params={"side": "bid"})
+    )
+    legacy = FeatureRegistry.create(
+        FeatureConfig(
+            name="q",
+            feature_type="queue_depletion",
+            params={"side": "bid", "legacy_formula": True},
+        )
+    )
+    assert list(fixed.compute(df)) == pytest.approx([0, 0.6, 1.0, 0.0])
+    assert list(legacy.compute(df)) == pytest.approx([0, 0.6, 0.0, 0.9])
+
+
+def test_cancel_to_trade_ratio_without_trades_is_the_cancel_count():
+    """Issue #924."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame({"action": ["C"] * 5 + ["T"] + ["C"] * 2})
+    feature = FeatureRegistry.create(
+        FeatureConfig(name="c", feature_type="cancel_to_trade_ratio", params={})
+    )
+    assert list(feature.compute(df)) == pytest.approx([1, 2, 3, 4, 5, 5, 6, 7])
+
+
+def test_rsi_is_neutral_on_a_flat_series():
+    """Issue #930: no moves at all is RSI 50 (feature 0), not oversold (-1)."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame({"close": [100.0] * 5 + [101.0]})
+    feature = FeatureRegistry.create(
+        FeatureConfig(name="rsi", feature_type="rsi", params={})
+    )
+    out = feature.compute(df)
+    assert list(out[:5]) == pytest.approx([0.0] * 5)
+    assert out.iloc[5] == pytest.approx(1.0)
+
+
+def test_willr_warmup_rows_are_neutral(monkeypatch):
+    """Issue #943: warm-up NaN becomes -0.5, not 0 (the overbought extreme)."""
+    import sys
+    import types
+
+    import numpy as np
+    import pandas as pd
+
+    fake = types.SimpleNamespace(
+        WILLR=lambda h, lo, c, timeperiod: np.array([np.nan, np.nan, -20.0])
+    )
+    from trading_rl.features.registry import FeatureRegistry
+
+    # Importing with a fake talib registers features; undo that afterwards.
+    monkeypatch.setattr(FeatureRegistry, "_registry", dict(FeatureRegistry._registry))
+    monkeypatch.setitem(sys.modules, "talib", fake)
+    monkeypatch.delitem(
+        sys.modules, "trading_rl.features.talib_features", raising=False
+    )
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.talib_features import WILLRFeature
+
+    df = pd.DataFrame({"high": [1.0] * 3, "low": [0.0] * 3, "close": [0.5] * 3})
+    out = WILLRFeature(
+        FeatureConfig(name="w", feature_type="willr", params={})
+    ).compute(df)
+    assert list(out) == pytest.approx([-0.5, -0.5, -0.2])

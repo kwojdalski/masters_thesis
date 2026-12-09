@@ -213,6 +213,9 @@ class OrderBookImbalanceFeature(LOBFeature):
 class MidPriceVelocityFeature(LOBFeature):
     """Mid-price velocity: first difference of (bid + ask) / 2."""
 
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
+
     def required_columns(self) -> list[str]:
         return [
             self._p("bid_price_col", "bid_px_00"),
@@ -254,6 +257,9 @@ class MidPriceFutureVelocityFeature(LOBFeature):
 @register_feature("mid_price_acceleration")
 class MidPriceAccelerationFeature(LOBFeature):
     """Mid-price acceleration (second finite difference)."""
+
+    FORMULA_VERSION = 2  # computed per session (#925)
+    SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
         return [

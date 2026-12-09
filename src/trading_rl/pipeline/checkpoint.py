@@ -120,6 +120,31 @@ def _create_resumption_callback(
     return mlflow_callback
 
 
+def _resume_seed(seed: int, step: int) -> int:
+    """Seed for a segment resumed at *step*: same run, different stream."""
+    import numpy as np
+
+    return int(np.random.SeedSequence([seed, step]).generate_state(1)[0] % 2**31)
+
+
+def _reseed_for_resume(config: ExperimentConfig, step: int, logger: Any) -> None:
+    """Move the global RNGs off the stream the run started with.
+
+    The process is seeded with config.seed before the checkpoint loads and the
+    checkpoint stores no RNG state, so a resumed segment replayed the first
+    segment's exploration noise, replay indices and episode offsets.
+    """
+    if config.seed is None or step <= 0:
+        return
+    from trading_rl.pipeline.training import set_seed
+
+    seed = _resume_seed(int(config.seed), int(step))
+    set_seed(seed)
+    logger.info(
+        "reseed resumed run seed={} step={} resume_seed={}", config.seed, step, seed
+    )
+
+
 def setup_checkpoint_resumption(
     checkpoint_path: str,
     trainer: Any,
@@ -153,6 +178,7 @@ def setup_checkpoint_resumption(
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count
     logger.info("load checkpoint step={}", original_steps)
+    _reseed_for_resume(config, original_steps, logger)
 
     if additional_steps:
         trainer.config.max_steps = original_steps + additional_steps

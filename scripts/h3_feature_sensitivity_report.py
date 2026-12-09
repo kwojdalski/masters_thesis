@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -96,8 +97,15 @@ def load_metrics_with_seeds(
     mean_m: dict[str, float] = {}
     std_m: dict[str, float] = {}
     for key in all_keys:
+        # Same rule as results_io._mean_numeric: one inf seed (profit factor
+        # with no losing step) made the mean inf and the std nan.
         vals = [
-            m[key] for m in seed_metrics if key in m and isinstance(m[key], int | float)
+            m[key]
+            for m in seed_metrics
+            if key in m
+            and isinstance(m[key], int | float)
+            and not isinstance(m[key], bool)
+            and math.isfinite(m[key])
         ]
         if vals:
             mean_m[key] = float(np.mean(vals))

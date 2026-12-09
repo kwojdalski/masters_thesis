@@ -145,8 +145,13 @@ class EvaluateCommand(BaseCommand):
                 if split_output is not None:
                     all_results[split] = split_output
 
-            # Write and upload results.json
+            # Write and upload results.json, keeping splits evaluated earlier
+            # for the same checkpoint: `--split test` then `--split val` used to
+            # leave only val.
             out_json = params.output_dir / "results.json"
+            all_results = _merge_earlier_splits(
+                out_json, all_results, checkpoint_path, meta.get("total_count")
+            )
             with out_json.open("w", encoding="utf-8") as f:
                 json.dump(all_results, f, indent=2, default=_json_default)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
@@ -350,7 +355,13 @@ class EvaluateCommand(BaseCommand):
             else None,
             # Needed to turn recorded actions into the positions they stand for.
             env=EvaluatorEnvConfig(
+                name=getattr(config.env, "name", ""),
                 positions=list(config.env.positions),
+                # Equity plots and benchmark lines start from this value; the
+                # 10,000 default disagreed with the broker's actual capital.
+                trading_fees=config.env.trading_fees,
+                borrow_interest_rate=config.env.borrow_interest_rate,
+                initial_portfolio_value=config.env.initial_portfolio_value,
                 price_column=price_column,
                 continuous_action_thresholds=tuple(
                     config.env.continuous_action_thresholds
@@ -1025,6 +1036,33 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 # JSON serialization helper
 # ------------------------------------------------------------------
+
+
+def _merge_earlier_splits(
+    out_json: Path,
+    new_results: dict[str, Any],
+    checkpoint_path: Path | None,
+    trained_steps: int | None,
+) -> dict[str, Any]:
+    """Add splits from an earlier results.json of the same checkpoint."""
+    record = out_json.parent / "evaluated_checkpoint.json"
+    if not (out_json.exists() and record.exists()):
+        return new_results
+    try:
+        earlier_ckpt = json.loads(record.read_text())
+        same = (
+            earlier_ckpt.get("checkpoint")
+            == (str(checkpoint_path) if checkpoint_path else None)
+            and earlier_ckpt.get("trained_steps") == trained_steps
+        )
+        if not same:
+            return new_results
+        earlier = json.loads(out_json.read_text())
+    except (OSError, ValueError):
+        return new_results
+    if not isinstance(earlier, dict):
+        return new_results
+    return {**earlier, **new_results}
 
 
 def _json_default(obj: Any) -> Any:

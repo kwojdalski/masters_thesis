@@ -110,6 +110,11 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
 
         # GAE / value targets computed on the full ordered rollout before any updates.
         ppo_batch = self._current_batch.clone()
+        # One NaN reward makes GAE, the loss and every clipped gradient NaN,
+        # and Adam then writes NaN into all parameters.
+        if not torch.isfinite(ppo_batch["next", "reward"]).all():
+            self._record_skipped_batch("nan/inf in reward")
+            return
         with torch.no_grad():
             self.ppo_loss.value_estimator(
                 ppo_batch,
@@ -133,6 +138,10 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
                 + loss_vals["loss_critic"]
                 + loss_vals["loss_entropy"]
             )
+            if not torch.isfinite(total_loss):
+                self.optimizer.zero_grad()
+                self._record_skipped_batch("nan/inf in loss")
+                continue
             total_loss.backward()
             if self.config.max_grad_norm > 0:
                 torch.nn.utils.clip_grad_norm_(
@@ -145,6 +154,7 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
                 )
             self.optimizer.step()
             self.optimizer.zero_grad()
+            self._consecutive_skips = 0
             self.ppo_loss.actor_network_params.to_module(self.actor)
             self.ppo_loss.critic_network_params.to_module(self.value_net)
 

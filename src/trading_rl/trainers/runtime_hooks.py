@@ -65,6 +65,9 @@ class PeriodicExplainabilityHook:
 _MAX_PROGRESSION_CHECKPOINTS = 25
 
 
+_DENSE_EVAL_MIN_BASELINE = 1e-3
+
+
 class TrainerRuntimeHooks:
     """Manage optional periodic work triggered from the training loop."""
 
@@ -74,7 +77,9 @@ class TrainerRuntimeHooks:
         self.trainer = trainer
         self._evaluation: PeriodicEvaluationHook | None = None
         self._explainability: PeriodicExplainabilityHook | None = None
-        self._eval_consecutive_failures = 0
+        # Per split: one split always failing while another succeeded reset a
+        # shared counter every pass, so the abort never fired.
+        self._eval_consecutive_failures: dict[str, int] = {}
         self._explainability_consecutive_failures = 0
         self._progression_history: dict[str, list[tuple[int, Any]]] = {}
         self._price_plots_logged: set[str] = set()
@@ -82,6 +87,19 @@ class TrainerRuntimeHooks:
         if getattr(getattr(trainer, "config", None), "ipc_enabled", False):
             self._ipc = IpcServer(trainer)
             self._ipc.start()
+
+    def _current_step(self) -> int:
+        return int(getattr(self.trainer, "total_count", 0) or 0)
+
+    def resume_at(self, step: int) -> None:
+        """Count the hook cadence from a restored step, not from zero.
+
+        Otherwise the first batch after a resume always ran a full evaluation
+        and explainability pass, whatever the configured interval.
+        """
+        for hook in (self._evaluation, self._explainability):
+            if hook is not None:
+                hook.last_step = step
 
     def _tracker(self) -> RuntimeTracker | None:
         tracker = getattr(self.trainer, "callback", None)
@@ -119,6 +137,7 @@ class TrainerRuntimeHooks:
             config=config,
             algorithm=algorithm,
             effective_interval=eval_interval,
+            last_step=self._current_step(),
         )
         split_names = [s.split for s in splits]
         logger.info(
@@ -158,6 +177,7 @@ class TrainerRuntimeHooks:
             max_steps=max_steps,
             config=config,
             eval_env=eval_env,
+            last_step=self._current_step(),
         )
         logger.info(
             "Periodic explainability enabled: will analyze every {} training steps",
@@ -296,6 +316,7 @@ class TrainerRuntimeHooks:
             split_names,
         )
 
+        density_votes: list[bool | None] = []
         for split_ctx in hook.splits:
             _t_split = time.monotonic()
             logger.info(
@@ -583,22 +604,23 @@ class TrainerRuntimeHooks:
                         split_ctx.split,
                     )
             except Exception as exc:
-                self._eval_consecutive_failures += 1
+                failures = self._eval_consecutive_failures.get(split_ctx.split, 0) + 1
+                self._eval_consecutive_failures[split_ctx.split] = failures
                 logger.error(
                     "temp eval failed split={} step={} elapsed_s={:.2f} (failure {}/{})",
                     split_ctx.split,
                     step_number,
                     time.monotonic() - _t_split,
-                    self._eval_consecutive_failures,
+                    failures,
                     self._MAX_HOOK_FAILURES,
                 )
-                if self._eval_consecutive_failures >= self._MAX_HOOK_FAILURES:
+                if failures >= self._MAX_HOOK_FAILURES:
                     raise RuntimeError(
                         f"Periodic eval hook failed {self._MAX_HOOK_FAILURES} consecutive times; "
                         "aborting training. Check logs above for the root cause."
                     ) from exc
             else:
-                self._eval_consecutive_failures = 0
+                self._eval_consecutive_failures[split_ctx.split] = 0
                 # Commit the staged progression entry now that the full
                 # evaluation succeeded — history is only modified on success.
                 if _staged_prog_entry is not None:
@@ -617,9 +639,15 @@ class TrainerRuntimeHooks:
                         len(self._progression_history[split_ctx.split]),
                     )
                 if metric_report is not None:
-                    self._update_eval_density(
-                        hook, split_ctx.split, metric_report.total_return, step_number
+                    density_votes.append(
+                        self._update_eval_density(
+                            hook,
+                            split_ctx.split,
+                            metric_report.total_return,
+                            step_number,
+                        )
                     )
+        self._apply_eval_density(hook, density_votes)
 
         # Create and upload train/val progression plot (if we have both splits)
         tracker = self._active_tracker()
@@ -687,31 +715,32 @@ class TrainerRuntimeHooks:
         split: str,
         signal: float,
         step: int,
-    ) -> None:
-        """Shorten or restore the eval interval based on recent reward trend.
+    ) -> bool | None:
+        """Record one split's signal and vote on the eval cadence.
 
-        Dense mode triggers when the most recent `window` evaluations show a
-        relative improvement of at least `threshold` over the preceding `window`
-        evaluations.  The cadence is restored once improvement flattens out.
+        Votes True (dense) when the most recent `window` evaluations show a
+        relative improvement of at least `threshold` over the preceding `window`,
+        False (restore) once improvement has flattened out, None otherwise.
+        `_apply_eval_density` combines the votes of all splits: applying each
+        split's verdict in turn left the last split evaluated in charge.
         """
         import math
 
         cfg = hook.config.training.temp_eval
         if not cfg.dense_enabled:
-            return
+            return None
         if not math.isfinite(signal):
-            return
+            return None
 
         window: int = cfg.dense_window
         threshold: float = cfg.dense_improvement_threshold
         min_evals: int = cfg.dense_min_evals
-        base_interval: int = cfg.interval
 
         history = hook.dense_reward_history.setdefault(split, [])
         history.append((step, signal))
 
         if len(history) < min_evals:
-            return
+            return None
 
         recent_vals = [r for _, r in history[-window:]]
         earlier_start = max(0, len(history) - 2 * window)
@@ -719,38 +748,52 @@ class TrainerRuntimeHooks:
         earlier_vals = [r for _, r in history[earlier_start:earlier_end]]
 
         if not earlier_vals:
-            return
+            return None
 
         recent_mean = sum(recent_vals) / len(recent_vals)
         earlier_mean = sum(earlier_vals) / len(earlier_vals)
-        denominator = abs(earlier_mean) + 1e-12
+        # Floor the denominator at 0.1% total return: dividing by |0| + 1e-12
+        # made a first 1e-7 move from a never-trading baseline a 1e5 change.
+        denominator = max(abs(earlier_mean), _DENSE_EVAL_MIN_BASELINE)
         relative_change = (recent_mean - earlier_mean) / denominator
 
+        if relative_change > threshold:
+            logger.debug(
+                "dense eval vote dense split={} improvement={:.1%} threshold={:.1%}",
+                split,
+                relative_change,
+                threshold,
+            )
+            return True
+        if len(history) >= 2 * window:
+            return False
+        return None
+
+    def _apply_eval_density(
+        self, hook: PeriodicEvaluationHook, votes: list[bool | None]
+    ) -> None:
+        """Dense while any split is improving; restore once all have plateaued."""
+        cfg = hook.config.training.temp_eval
+        if not cfg.dense_enabled:
+            return
+        base_interval: int = cfg.interval
         dense_interval = (
             cfg.dense_interval
             if cfg.dense_interval is not None
             else max(1, base_interval // 2)
         )
-
-        if relative_change > threshold:
-            if hook.effective_interval != dense_interval:
-                hook.effective_interval = dense_interval
-                logger.info(
-                    "dense eval: improvement {:.1%} > threshold {:.1%} split={} "
-                    "interval {} → {}",
-                    relative_change,
-                    threshold,
-                    split,
-                    base_interval,
-                    dense_interval,
-                )
-        elif len(history) >= 2 * window and hook.effective_interval != base_interval:
-            hook.effective_interval = base_interval
+        decided = [v for v in votes if v is not None]
+        if any(decided):
+            target = dense_interval
+        elif decided and len(decided) == len(votes):
+            target = base_interval
+        else:
+            return
+        if hook.effective_interval != target:
             logger.info(
-                "dense eval: plateau detected split={} interval restored to {}",
-                split,
-                base_interval,
+                "dense eval: interval {} -> {}", hook.effective_interval, target
             )
+            hook.effective_interval = target
 
     def _run_temporary_explainability(
         self,

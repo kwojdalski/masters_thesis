@@ -47,6 +47,15 @@ def _compound_return_chunks(
     )
 
 
+def _bar_periods_per_year(periods_per_year: int, steps_per_bar: int) -> int:
+    """Rate of the compounded bars actually returned.
+
+    A ladder rung's own rate is wrong whenever ``steps_per_bar`` was rounded,
+    or clamped to 1 because the input is already coarser than the rung.
+    """
+    return max(1, round(periods_per_year / steps_per_bar))
+
+
 def aggregate_to_reporting_frequency(
     simple_returns: np.ndarray,
     periods_per_year: int,
@@ -72,7 +81,7 @@ def aggregate_to_reporting_frequency(
         if n_bars >= _MIN_SR_OBSERVATIONS:
             return _compound_return_chunks(
                 simple_returns, steps_per_bar
-            ), freq.periods_per_year
+            ), _bar_periods_per_year(periods_per_year, steps_per_bar)
 
     # Fallback: finest ladder entry (5-second) even if < 50 bars.
     finest = _REPORTING_LADDER[-1]
@@ -84,10 +93,10 @@ def aggregate_to_reporting_frequency(
         # series and cap ppy at finest.periods_per_year. This understates
         # annualised vol but avoids both the NaN problem and the astronomical
         # inflation from using the raw tick ppy.
-        return simple_returns, finest.periods_per_year
+        return simple_returns, min(periods_per_year, finest.periods_per_year)
     return _compound_return_chunks(
         simple_returns, steps_per_bar
-    ), finest.periods_per_year
+    ), _bar_periods_per_year(periods_per_year, steps_per_bar)
 
 
 _NAN = float("nan")
@@ -507,8 +516,12 @@ def build_metric_report(
     p95 = float(np.quantile(r, 0.95)) if r.size else np.nan
     p05 = float(np.quantile(r, 0.05)) if r.size else np.nan
     tail_ratio = _safe_div(p95, abs(p05))
-    skew = float(np.mean(((r - mu) / sigma) ** 3)) if sigma > 0 else np.nan
-    kurt = float(np.mean(((r - mu) / sigma) ** 4) - 3) if sigma > 0 else np.nan
+    # Moment estimators standardise by the population std (as scipy.stats does);
+    # the ddof=1 sigma above shrank skew by ((n-1)/n)^1.5 and kurtosis by
+    # ((n-1)/n)^2 before the -3.
+    sigma_pop = float(np.std(r)) if r.size > 1 else 0.0
+    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 else np.nan
+    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 else np.nan
 
     # Trade statistics on the raw per-step series (_r_finite), not the compounded
     # reporting bars: at bar resolution a mildly-drifting session makes every bar

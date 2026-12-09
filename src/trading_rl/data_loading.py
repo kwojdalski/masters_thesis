@@ -293,7 +293,10 @@ def save_symbol_memmap(
     _replace_array(data_path, numeric_df.to_numpy(dtype=np.float32))
 
     try:
-        index_ns = df.index.astype(np.int64).to_numpy()
+        index = df.index
+        if isinstance(index, pd.DatetimeIndex):
+            index = index.as_unit("ns")  # the file stores nanoseconds
+        index_ns = index.astype(np.int64).to_numpy()
     except (TypeError, AttributeError):
         index_ns = np.arange(len(df), dtype=np.int64)
     index_path = output_dir / f"{prefix}_train_index.npy"

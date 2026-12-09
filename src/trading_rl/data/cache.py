@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import yaml
 
 from logger import get_logger
 from trading_rl.constants import EvalSymbolSelection, SplitName
@@ -30,6 +29,21 @@ def _epsilon_signature(feature_config: Any) -> dict[str, float]:
     """Key entry for a non-default epsilon; empty otherwise, so old keys hold."""
     epsilon = getattr(feature_config, "normalization_epsilon", 1e-4)
     return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
+
+
+def _formula_signature(feature_config: Any) -> dict[str, int]:
+    """Key entry for a feature whose formula was corrected; empty otherwise.
+
+    A feature class bumps ``FORMULA_VERSION`` when its output changes, so
+    features cached under the old formula are not served again. A config that
+    pins ``params.legacy_formula: true`` keeps the old output and the old key.
+    """
+    from trading_rl.features.registry import FeatureRegistry
+
+    feature_class = FeatureRegistry._registry.get(feature_config.feature_type)
+    version = getattr(feature_class, "FORMULA_VERSION", 1)
+    legacy = bool((feature_config.params or {}).get("legacy_formula", False))
+    return {} if version == 1 or legacy else {"formula_version": version}
 
 
 def _sig_without_sizes(sig: dict) -> dict:
@@ -248,9 +262,22 @@ def _prepared_cache_compatible(
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
+        single_series = len(getattr(config.data, "data_paths", None) or []) <= 1
         for split, expected in expected_rows.items():
             cached = metadata_rows.get(split)
-            if expected is not None and (cached is None or cached < expected):
+            # Splits are contiguous slices of one series, cut by position. A
+            # longer cached train or val, truncated on load, moves the later
+            # splits: val would start at row 1000 instead of 500, with unused
+            # rows between the splits. Only the test tail may be cut.
+            too_short = cached is None or cached < expected if expected else False
+            moved = (
+                single_series
+                and expected is not None
+                and cached is not None
+                and split != SplitName.TEST
+                and cached != expected
+            )
+            if too_short or moved:
                 logger.info(
                     "prepared cache metadata row mismatch split={} expected={} actual={}",
                     split,
@@ -379,25 +406,17 @@ def _pipeline_uses_global(feature_pipeline: Any) -> bool:
 
 
 def _yaml_uses_global(feature_config_path: str) -> bool:
-    """Return True if any normalised feature in the yaml depends on the training rows."""
+    """Return True if any normalised feature in the yaml depends on the training rows.
+
+    Parsed by the real pipeline loader: re-reading the YAML by hand assumed
+    ``normalize`` defaults to False (FeatureConfig defaults to True) and honoured
+    a top-level ``normalization_method`` the loader ignores, so a globally
+    normalised feature could drop train_size from the cache key.
+    """
     try:
-        with open(feature_config_path) as f:
-            cfg = yaml.safe_load(f)
-        global_default = (
-            cfg.get("normalization_method", NormalizationMethod.RUNNING)
-            == NormalizationMethod.GLOBAL
-        )
-        for fc in cfg.get("features", []):
-            if not fc.get("normalize", False):
-                continue
-            method = fc.get(
-                "normalization_method",
-                NormalizationMethod.GLOBAL
-                if global_default
-                else NormalizationMethod.RUNNING,
-            )
-            if _depends_on_train_rows(method, fc.get("reset_on_session_break", True)):
-                return True
+        from trading_rl.features.pipeline import FeaturePipeline
+
+        return _pipeline_uses_global(FeaturePipeline.from_yaml(feature_config_path))
     except Exception as exc:
         logger.warning(
             "could not parse feature config for GLOBAL detection, assuming GLOBAL "
@@ -405,7 +424,6 @@ def _yaml_uses_global(feature_config_path: str) -> bool:
             exc,
         )
         return True
-    return False
 
 
 def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
@@ -455,6 +473,7 @@ def _feature_cache_key(
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
                 **_epsilon_signature(fc),
+                **_formula_signature(fc),
             }
             for fc in feature_pipeline.feature_configs
         ]
