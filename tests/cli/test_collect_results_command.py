@@ -58,3 +58,33 @@ def test_overwrite_replaces_previous_output(tmp_path: Path) -> None:
     assert not (tmp_path / "out" / "dqn").exists()
     manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
     assert manifest["algorithms"] == ["ppo"]
+
+
+def test_all_benchmarks_in_results_get_a_row(tmp_path: Path) -> None:
+    src = tmp_path / "src_ppo"
+    src.mkdir()
+    bench = {
+        "benchmark_metrics": {"total_return": 0.01},
+        "relative_metrics": {"information_ratio": 1.0},
+    }
+    names = ["buy_and_hold", "short_and_hold", "max_profit", "random_actions"]
+    (src / "results.json").write_text(
+        json.dumps(
+            {
+                "test": {
+                    "n_steps": 1,
+                    "metrics": {"total_return": 0.1},
+                    "benchmarks": dict.fromkeys(names, bench),
+                }
+            }
+        )
+    )
+    CollectResultsCommand(Console()).execute(
+        CollectResultsParams(
+            algorithms=["ppo"], dirs=[str(src)], output_dir=tmp_path / "out"
+        )
+    )
+    rows = json.loads(
+        (tmp_path / "out" / "comparison" / "benchmark_table.json").read_text()
+    )
+    assert [r["benchmark"] for r in rows] == names

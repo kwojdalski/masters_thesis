@@ -39,8 +39,6 @@ _METRIC_KEYS = [
     "cvar_95",
 ]
 
-_BENCHMARK_NAMES = ["buy_and_hold", "twap", "vwap", "random_actions"]
-
 
 class CollectResultsCommand(BaseCommand):
     """Merge per-algorithm evaluation results into masters_thesis_results/."""
@@ -112,9 +110,10 @@ class CollectResultsCommand(BaseCommand):
                 all_rows.append(row)
 
                 # Benchmark comparisons
-                for bench_name in _BENCHMARK_NAMES:
-                    bench = (split_data.get("benchmarks") or {}).get(bench_name)
-                    if bench is None:
+                # Iterate what results.json holds, not a fixed list: any enabled
+                # benchmark (short_and_hold, max_profit, ...) must get a row.
+                for bench_name, bench in (split_data.get("benchmarks") or {}).items():
+                    if not isinstance(bench, dict):
                         continue
                     bench_metrics = bench.get("benchmark_metrics") or {}
                     relative = bench.get("relative_metrics") or {}
