@@ -371,4 +371,4 @@ initialisation, though these trials were not exported as reproducible
 artifacts. A full multi-seed study at the training budget used in the main
 experiments was
 not carried out, so single-run variance remains a limitation (Section 6.1;
-@sec-execution-realism).
+@sec-limitations-and-future-research).
