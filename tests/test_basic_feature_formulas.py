@@ -238,6 +238,8 @@ def test_rsi_matches_wilder_ewm_formula_exactly() -> None:
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
     rs = avg_gain / (avg_loss + 1e-8)
     expected = (100 - (100 / (1 + rs)) - 50) / 50
+    # No move yet on the first row: neutral, not oversold (#930).
+    expected = expected.mask((avg_gain == 0) & (avg_loss == 0), 0.0)
 
     result = RSIFeature(_cfg("rsi", period=period)).compute(df)
 
@@ -282,3 +284,19 @@ def test_cancel_to_trade_ratio_without_trades_is_the_cancel_count():
         FeatureConfig(name="c", feature_type="cancel_to_trade_ratio", params={})
     )
     assert list(feature.compute(df)) == pytest.approx([1, 2, 3, 4, 5, 5, 6, 7])
+
+
+def test_rsi_is_neutral_on_a_flat_series():
+    """Issue #930: no moves at all is RSI 50 (feature 0), not oversold (-1)."""
+    import pandas as pd
+
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    df = pd.DataFrame({"close": [100.0] * 5 + [101.0]})
+    feature = FeatureRegistry.create(
+        FeatureConfig(name="rsi", feature_type="rsi", params={})
+    )
+    out = feature.compute(df)
+    assert list(out[:5]) == pytest.approx([0.0] * 5)
+    assert out.iloc[5] == pytest.approx(1.0)
