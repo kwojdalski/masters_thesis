@@ -181,7 +181,15 @@ Hypothesis 4 failure differs from its own control only in reward. The two
 configurations that did train are those pairing the curated ten-feature state
 with the Differential Sharpe reward. Because no single design factor separates
 the runs that trained from those that did not, the remaining candidates are the
-training hyperparameters every comparison holds fixed. Alternative reward
+training hyperparameters every comparison holds fixed. One of them is the
+update-to-data ratio: each 200-step collection batch is followed by five
+gradient steps, a ratio of $0.025$. That is roughly 12,500 critic and 6,250
+actor updates over the 500,000-step budget of the sensitivity sweeps, and
+roughly 75,000 critic updates over the three million steps of
+@sec-h1-algorithm-comparison, whereas the original TD3 experiments performed
+one update per environment step [@Fujimoto2018]. Undertraining is therefore a
+candidate explanation for the saturation, though not an established one,
+since the ten-feature run that did train used the same ratio. Alternative reward
 scalings tried during development did not recover the log-return run. A
 systematic sweep over reward scaling, actor learning rate,
 and exploration noise, with the saturation rate logged as a first-class
