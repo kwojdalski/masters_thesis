@@ -1085,6 +1085,10 @@ def _check_positions_one_sided(config: ExperimentConfig) -> Finding | None:
 
 def _check_effective_training_steps(config: ExperimentConfig) -> Finding | None:
     """WARN: max_steps - init_rand_steps < 1000 → almost no gradient updates will occur."""
+    # Only replay-buffer trainers gate updates on init_rand_steps
+    # (training_loop warmup_steps); PPO/RANDOM train on every collected step.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     effective = config.training.max_steps - config.training.init_rand_steps
     if effective < 1000:
         approx_updates = effective // config.training.frames_per_batch
