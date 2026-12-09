@@ -658,6 +658,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             exec_latency=make_latency_model(
                 params.streaming.exec_latency_ticks, params.streaming.exec_latency_us
             ),
+            action_every_n_steps=params.streaming.action_every_n_steps,
         )
         env = GymWrapper(base_env)
         with warnings.catch_warnings():

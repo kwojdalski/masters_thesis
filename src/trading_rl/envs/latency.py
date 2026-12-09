@@ -403,6 +403,13 @@ class ActionThrottle:
     def enabled(self) -> bool:
         return self.every_n > 1
 
+    @property
+    def next_is_held(self) -> bool:
+        """True when the next ``filter`` call replays the held action."""
+        return self.enabled and not (
+            self._step % self.every_n == 0 or self._held is None
+        )
+
     def reset(self) -> None:
         """Clear the held action at an episode boundary."""
         self._step = 0

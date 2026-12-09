@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import EnvBackend
@@ -58,3 +59,54 @@ def test_tradingenv_factory_reads_execution_settings_from_config_1064():
     gym_env = getattr(inner, "_env", inner)
     assert isinstance(gym_env, GymnasiumTradingEnvWrapper)
     assert gym_env._action_penalty_lambda == 0.5
+
+
+def _rising_df(n: int = 14) -> pd.DataFrame:
+    close = 100 * 1.01 ** np.arange(n)
+    return pd.DataFrame(
+        {"close": close, "feature_a": np.zeros(n)},
+        index=pd.date_range("2024-01-01", periods=n, freq="min"),
+    )
+
+
+def _shares_per_step(every_n: int, steps: int = 8) -> list[float]:
+    import torch
+
+    from trading_rl.envs.tradingenvxy_wrapper import (
+        GymnasiumTradingEnvWrapper,
+        TradingEnvXYFactory,
+    )
+
+    env = TradingEnvXYFactory().make(
+        df=_rising_df(),
+        feature_columns=["feature_a"],
+        price_column="close",
+        fee=1e-3,
+        action_every_n_steps=every_n,
+    )
+    wrapper = env.base_env
+    while not isinstance(wrapper, GymnasiumTradingEnvWrapper):
+        wrapper = wrapper.env if hasattr(wrapper, "env") else wrapper._env
+    td = env.reset()
+    shares = []
+    for _ in range(steps):
+        td["action"] = torch.tensor([-1.0])
+        td = env.step(td)
+        shares.append(float(sum(wrapper._env.broker.holdings_quantity.values())))
+        td = td["next"]
+    return shares
+
+
+def test_held_short_is_not_rebalanced_on_held_steps_1054():
+    unthrottled = _shares_per_step(1)
+    throttled = _shares_per_step(3)
+
+    # Unthrottled behaviour is unchanged: the short is re-targeted every tick.
+    # Decisions at steps 0 and 3 (0-indexed); steps 1-2 and 4-5 hold the position.
+    # Tolerance covers mid-vs-bid/ask mark-to-market rounding on the re-sent
+    # current weights; a real re-target moves the share count by ~1e-2 relative.
+    assert throttled[1] == pytest.approx(throttled[0], rel=1e-6)
+    assert throttled[2] == pytest.approx(throttled[0], rel=1e-6)
+    assert throttled[4] == pytest.approx(throttled[3], rel=1e-6)
+    assert throttled[5] == pytest.approx(throttled[3], rel=1e-6)
+    assert unthrottled[1] != pytest.approx(unthrottled[0], rel=1e-4)
