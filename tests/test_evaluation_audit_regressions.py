@@ -198,3 +198,13 @@ def test_plot_stride_never_exceeds_the_point_cap() -> None:
     data = build_rollout_plot_data([rollout], 75_000, max_plot_points=50_000)
     assert data["stride"] == 2
     assert len(data["rewards"]) <= 50_000
+
+
+def test_progression_total_return_is_simple_not_log() -> None:
+    """Issue #949: +10% must plot as 0.10, not ln(1.1)."""
+    from trading_rl.evaluation.plots import create_train_val_progression_plot
+    from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
+
+    r = ReturnSeries(np.array([0.05, 0.1 / 1.05 - 0.05 / 1.05]), ReturnKind.SIMPLE)
+    plot = create_train_val_progression_plot([(1, r), (2, r)], [], 1.0)
+    np.testing.assert_allclose(plot.data["Value"], [0.1, 0.1], atol=1e-9)

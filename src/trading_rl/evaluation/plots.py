@@ -1039,7 +1039,8 @@ def create_train_val_progression_plot(
 
     for training_step, returns in train_history:
         if metric == "total_return":
-            y = float(returns.to_cumulative_log(include_initial=False).values[-1])
+            # Simple total return, as in MetricReport.total_return.
+            y = float(returns.to_equity(1.0).values[-1]) - 1.0
         elif metric == "final_portfolio_value":
             equity = returns.to_equity(initial_portfolio_value)
             y = float(equity.values[-1])
@@ -1055,7 +1056,8 @@ def create_train_val_progression_plot(
 
     for training_step, returns in val_history:
         if metric == "total_return":
-            y = float(returns.to_cumulative_log(include_initial=False).values[-1])
+            # Simple total return, as in MetricReport.total_return.
+            y = float(returns.to_equity(1.0).values[-1]) - 1.0
         elif metric == "final_portfolio_value":
             equity = returns.to_equity(initial_portfolio_value)
             y = float(equity.values[-1])
@@ -1078,8 +1080,6 @@ def create_train_val_progression_plot(
         f"Each point shows the deterministic policy evaluated on {metric.replace('_', ' ')} "
         "at that training checkpoint."
     )
-    if metric == "total_return":
-        caption_text += " (log scale)"
 
     return (
         ggplot(df, aes(x="Training_Step", y="Value", color="Split", linetype="Split"))
