@@ -265,3 +265,61 @@ def test_sine_period_spans_samples_per_period(tmp_path: Path) -> None:
     # One full period later the wave is back at the same phase (past the 5-bar
     # smoothing warmup).
     assert close[110:200] == pytest.approx(close[10:100], abs=1e-6)
+
+
+def test_bars_are_not_fabricated_across_a_closed_market(tmp_path: Path) -> None:
+    """Issue #1057: the night between two sessions has no bars."""
+    index = pd.to_datetime(
+        [
+            "2024-03-04 15:00",
+            "2024-03-04 16:10",
+            "2024-03-04 20:30",
+            "2024-03-05 15:05",
+        ]
+    )
+    trades = pd.DataFrame({"price": [1.0, 2.0, 3.0, 4.0], "volume": 1}, index=index)
+
+    bars = _fetcher(tmp_path)._convert_to_ohlcv(trades, "trades", "1h")
+
+    assert (bars["volume"] > 0).sum() == 4
+    # 16:00 -> 20:00 is a 4 h gap: still flat-filled; the night is not.
+    assert bars.index.max() == pd.Timestamp("2024-03-05 15:00")
+    assert pd.Timestamp("2024-03-05 03:00") not in bars.index
+    assert pd.Timestamp("2024-03-04 22:00") not in bars.index
+
+
+def test_research_selects_inside_the_rl_training_rows() -> None:
+    """Issue #1058: research val rows must precede the RL validation split."""
+    scenario = ExperimentConfig()
+    scenario.data.feature_config = "f.yaml"
+    scenario.data.train_size = 1000
+    scenario.data.validation_size = 300
+    scenario.data.val_data_paths = None
+    derived = FeatureResearchConfig.from_experiment_config(scenario)
+    assert derived.data.train_size == 800
+    assert derived.data.validation_size == 200
+    assert derived.data.train_size + derived.data.validation_size == 1000
+
+
+def test_research_scores_the_feature_groups_training_builds(tmp_path: Path) -> None:
+    """Issue #1062: data.feature_groups wins over data.feature_config."""
+    from trading_rl.feature_research.service import _research_pipeline
+
+    groups = tmp_path / "groups.yaml"
+    groups.write_text(
+        "groups:\n  g:\n    features:\n"
+        "      - {name: lr, feature_type: log_return, normalize: false}\n"
+    )
+    flat = tmp_path / "flat.yaml"
+    flat.write_text("features:\n  - {name: hi, feature_type: high, normalize: false}\n")
+    scenario = ExperimentConfig()
+    scenario.data.feature_config = str(flat)
+    scenario.data.feature_groups = str(groups)
+
+    derived = FeatureResearchConfig.from_experiment_config(scenario)
+
+    assert derived.data.feature_groups == str(groups)
+    names = [fc.name for fc in _research_pipeline(derived.data).feature_configs]
+    assert names == ["lr"]
+
+    assert FeatureResearchConfig.from_dict({"data": {"feature_groups": str(groups)}})

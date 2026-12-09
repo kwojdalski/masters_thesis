@@ -79,7 +79,9 @@ class TrendFeature(Feature):
 
     Normalization is controlled by FeatureConfig.normalization_method:
     - "none": raw ratio (e.g. 1.05 = +5% from start) — no look-ahead bias
-    - "running": causal z-score via Welford's algorithm — no look-ahead bias
+    - "running": z-score via Welford's algorithm; causal (no look-ahead) only
+      with reset_on_session_break=True, otherwise stats are frozen on the
+      training frame like "global"
     - "rolling": causal rolling window z-score — no look-ahead bias
     - "global": StandardScaler fit on training data — mild look-ahead (train set only)
     """

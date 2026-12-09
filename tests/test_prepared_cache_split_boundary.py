@@ -51,3 +51,34 @@ def test_unset_validation_size_does_not_reuse_a_cache_with_another_test_size(
     assert not _prepared_cache_compatible(
         _single_series_config(raw, test_size=2), tmp_path, None, log
     )
+
+
+def test_pooled_cache_with_a_larger_train_size_is_rejected(tmp_path: Path) -> None:
+    """Issue #1059: pooled symbols cut val/test after their own train rows."""
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    for split in ("train", "val", "test"):
+        pd.DataFrame({"a": [1.0]}).to_parquet(tmp_path / f"{split}_prepared.parquet")
+
+    def pooled(train_size: int) -> ExperimentConfig:
+        config = _single_series_config(raw, test_size=4)
+        config.data.data_paths = [str(raw), str(raw)]
+        config.data.validation_size = 4
+        config.data.train_size = train_size
+        return config
+
+    built = pooled(20)
+    _prepared_cache_metadata_path(tmp_path).write_text(
+        json.dumps(
+            {
+                "config_signature": json.loads(
+                    json.dumps(_config_cache_signature(built))
+                ),
+                "split_rows": {"train": 20, "val": 8, "test": 8},
+            }
+        )
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+
+    assert _prepared_cache_compatible(built, tmp_path, None, log)
+    assert not _prepared_cache_compatible(pooled(10), tmp_path, None, log)

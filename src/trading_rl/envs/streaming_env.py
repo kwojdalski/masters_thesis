@@ -13,7 +13,7 @@ import pandas as pd
 from gym_trading_env.environments import TradingEnv
 
 from logger import get_logger
-from trading_rl.data_loading import MemmapPaths
+from trading_rl.data_loading import MemmapPaths, memmap_window_index
 
 logger = get_logger(__name__)
 
@@ -89,7 +89,7 @@ class StreamingTradingEnv(TradingEnv):
             del data_mm, index_mm
 
         try:
-            index = pd.DatetimeIndex(window_index_ns)
+            index = memmap_window_index(window_index_ns)
         except (ValueError, OverflowError) as e:
             logger.warning(
                 "Could not parse timestamps for symbol {}, using RangeIndex: {}",

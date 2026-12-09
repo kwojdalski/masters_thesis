@@ -25,7 +25,7 @@ from tradingenv.transmitter import Transmitter
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import ActionPenaltyType, RewardType
-from trading_rl.data_loading import MemmapPaths
+from trading_rl.data_loading import MemmapPaths, memmap_window_index
 from trading_rl.envs.latency import (
     ActionThrottle,
     LatencyModel,
@@ -849,7 +849,7 @@ class StreamingTradingEnvXY(gym.Env):
         finally:
             del data_mm, index_mm
         try:
-            index = pd.DatetimeIndex(window_index)
+            index = memmap_window_index(window_index)
         except (ValueError, OverflowError) as e:
             logger.warning(
                 "Could not parse timestamps dtype={} error={}, using RangeIndex",

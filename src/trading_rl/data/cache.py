@@ -31,6 +31,22 @@ def _epsilon_signature(feature_config: Any) -> dict[str, float]:
     return {} if epsilon == 1e-4 else {"normalization_epsilon": epsilon}
 
 
+def _normalization_signature(feature_config: Any) -> dict[str, Any]:
+    """Key entries for the corrected session-aware running normalisers.
+
+    ``normalization_min_periods == 1`` and ``legacy_time_weights`` are the old
+    outputs and keep the old key.
+    """
+    entry: dict[str, Any] = {}
+    fc = feature_config
+    if fc.normalize and fc.normalization_method == "running":
+        if fc.reset_on_session_break and fc.normalization_min_periods != 1:
+            entry["normalization_min_periods"] = fc.normalization_min_periods
+        if fc.use_time_weights and not fc.legacy_time_weights:
+            entry["time_weights"] = 2
+    return entry
+
+
 def _formula_signature(feature_config: Any) -> dict[str, int]:
     """Key entry for a feature whose formula was corrected; empty otherwise.
 
@@ -298,7 +314,9 @@ def _prepared_cache_compatible(
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
-        single_series = len(getattr(config.data, "data_paths", None) or []) <= 1
+        # Pooled symbols still cut val/test right after their own train rows, so
+        # only per-day mode (separate val files) is exempt from the check.
+        single_series = not getattr(config.data, "val_data_paths", None)
         for split, expected in expected_rows.items():
             cached = metadata_rows.get(split)
             # Splits are contiguous slices of one series, cut by position. A
@@ -516,6 +534,7 @@ def _feature_cache_key(
                 "output_name": fc.output_name,
                 "domain": str(fc.domain),
                 **_epsilon_signature(fc),
+                **_normalization_signature(fc),
                 **_formula_signature(fc),
             }
             for fc in feature_pipeline.feature_configs

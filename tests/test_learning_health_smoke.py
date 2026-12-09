@@ -67,6 +67,8 @@ def _write_feature_config(path: Path) -> Path:
         '  - name: "lag1"\n'
         '    feature_type: "return_lag"\n'
         "    normalize: true\n"
+        # 80 rows: the default 10-tick warm-up would zero most of a batch.
+        "    normalization_min_periods: 1\n"
         "    params:\n"
         '      column: "close"\n'
         "      lag: 1\n"
