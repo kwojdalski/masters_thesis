@@ -58,8 +58,13 @@ class ExperimentsCommand(BaseCommand):
         if not targets:
             self.console.print("[yellow]No experiments matched for deletion.[/yellow]")
             raise typer.Exit(0)
+        # Resolve before deleting anything so a non-sqlite URI cannot leave the
+        # experiments soft-deleted but not purged.
+        db_path = self._resolve_sqlite_path(params.tracking_uri)
         if params.dry_run:
-            self.console.print("[yellow]Dry run: experiments to soft-delete[/yellow]")
+            self.console.print(
+                "[yellow]Dry run: experiments to permanently delete[/yellow]"
+            )
             for exp in targets:
                 self.console.print(f"  {exp.name}")
             raise typer.Exit(0)
@@ -68,14 +73,15 @@ class ExperimentsCommand(BaseCommand):
             raise typer.Exit(0)
         for exp in targets:
             mlflow.delete_experiment(exp.experiment_id)
-        db_path = self._resolve_sqlite_path(params.tracking_uri)
-        pattern = re.compile(params.delete) if params.delete else None
+        # Purge only what the user confirmed; re-matching by pattern would also
+        # wipe previously trashed (restorable) experiments they never listed.
         self._purge_experiments_sqlite(
             db_path,
-            pattern,
-            params.delete_all or not params.delete,
+            None,
+            False,
             dry_run=False,
             force=True,
+            experiment_ids={str(exp.experiment_id) for exp in targets},
         )
         self.console.print(
             f"[green]Permanently deleted {len(targets)} experiment(s).[/green]"
@@ -114,6 +120,7 @@ class ExperimentsCommand(BaseCommand):
         delete_all: bool,
         dry_run: bool,
         force: bool,
+        experiment_ids: set[str] | None = None,
     ) -> None:
         import sqlite3
 
@@ -125,7 +132,11 @@ class ExperimentsCommand(BaseCommand):
         targets = [
             (exp_id, name)
             for exp_id, name in rows
-            if delete_all or (pattern and pattern.search(name))
+            if (
+                str(exp_id) in experiment_ids
+                if experiment_ids is not None
+                else delete_all or (pattern and pattern.search(name))
+            )
         ]
 
         if not targets:
