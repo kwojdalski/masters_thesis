@@ -137,7 +137,9 @@ def _make_kv_format(fmt: str) -> Any:
         highlighted = _highlight_kv(raw)
         # Escape bare braces so format_map doesn't misinterpret message content.
         safe = highlighted.replace("{", "{{").replace("}", "}}")
-        return fmt.replace("{message}", safe, 1) + "\n"
+        # A callable format must request the traceback itself; loguru appends
+        # "{exception}" only for string formats.
+        return fmt.replace("{message}", safe, 1) + "\n{exception}"
 
     return _format
 
