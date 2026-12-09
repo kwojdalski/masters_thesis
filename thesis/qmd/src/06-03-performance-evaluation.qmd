@@ -235,6 +235,21 @@ from thesis_tables import table_note
 table_note(source="Author's own calculations.", note=_prov_note() or None)
 ```
 
+@fig-eval-rewards plots the training reward, not wealth. Each series is the
+running sum of the per-step Differential Sharpe Ratio (@eq-dsr), and each
+term is the first-order change that step's return causes in an exponentially
+weighted Sharpe estimate with a memory of about $1/\eta = 100$ events
+[@Moody1998]. The running sum therefore accumulates Sharpe improvements
+relative to the recent past, not returns. A policy that compounds a small,
+steady gain earns little further reward once the estimator has adapted to it,
+and loses reward on any step that falls below the recent mean or raises the
+recent variance. The figure shows the consequence directly. TD3 and DDPG have
+almost identical equity curves on AAPL in @fig-eval-equity, yet TD3 ends with a
+negative cumulative reward and DDPG with a positive one, while PPO ends with by
+far the highest cumulative reward despite the lowest terminal portfolio value
+of the three learners. The reward curves describe training dynamics and do not
+rank performance; the ranking is in @tbl-h1-algo-comparison.
+
 ```{python}
 #| label: cell-eval-positions
 #| output: asis
