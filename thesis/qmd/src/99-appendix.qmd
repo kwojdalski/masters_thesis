@@ -244,17 +244,17 @@ reproducibility.
 \begin{algorithmic}
 \REQUIRE Processed environments from @alg-setup; PPO hyperparameters
 \ENSURE Trained policy $\pi_\theta$, evaluation metrics
-\STATE Initialise stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\phi$
+\STATE Initialise stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\psi$
 \FOR{each batch iteration $k = 1, \ldots, \texttt{max\_steps} / \texttt{frames\_per\_batch}$}
   \STATE Collect trajectory $\mathcal{T}_k$ of $\texttt{frames\_per\_batch}$ steps using $\pi_\theta$
-  \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\phi$ on $\mathcal{T}_k$
+  \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\psi$ on $\mathcal{T}_k$
   \FOR{each PPO epoch $j = 1, \ldots, K$}
     \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{T}_k$
     \STATE Compute probability ratio: $\rho_t(\theta) \leftarrow \pi_\theta(a_t \mid s_t) / \pi_{\theta_{\text{old}}}(a_t \mid s_t)$
     \STATE Compute clipped objective: $\mathcal{L}^{\text{CLIP}} \leftarrow \mathbb{E}\!\left[\min\!\left(\rho_t(\theta) \hat{A}_t,\; \operatorname{clip}\!\left(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\right)\hat{A}_t\right)\right]$
-    \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\phi(s) - V^{\text{target}}\right)$
+    \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\psi(s) - V^{\text{target}}\right)$
     \STATE Compute entropy bonus: $\mathcal{L}^{H} \leftarrow c_1 \mathcal{H}(\pi_\theta(\cdot \mid s))$
-    \STATE Update $\theta$, $\phi$ jointly: minimise $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
+    \STATE Update $\theta$, $\psi$ jointly: minimise $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
   \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
@@ -273,7 +273,7 @@ reproducibility.
 **For PPO:**
 
 - $\pi_\theta$ is the stochastic actor (TanhNormal distribution)
-- $V_\phi$ is the state value network
+- $V_\psi$ is the state value network
 - $\hat{A}_t$ are GAE advantage estimates
 - $\rho_t(\theta)$ is the probability ratio between new and old policies
 - $\epsilon$ is the clipping threshold
