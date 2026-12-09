@@ -14,7 +14,7 @@ import torch
 import torch.multiprocessing as mp
 import torchrl.collectors.collectors as torchrl_collectors
 from tensordict.nn import InteractionType, set_composite_lp_aggregate
-from torchrl.collectors import SyncDataCollector
+from torchrl.collectors import Collector
 from torchrl.data import LazyTensorStorage, ReplayBuffer
 from torchrl.envs.utils import set_exploration_type
 
@@ -196,13 +196,21 @@ def _patch_torchrl_trajectory_pool() -> None:
     twice is safe.
 
     TorchRL ≤0.11 exposed _TrajectoryPool on torchrl.collectors.collectors;
-    TorchRL 0.12+ moved it to torchrl.collectors.utils.  We patch whichever
-    module currently owns the name.
+    0.12 moved it to torchrl.collectors.utils, and 0.15 imports it by name into
+    the collector implementation modules, so patching utils alone no longer
+    reaches the single-process Collector. Patch every module holding the name.
     """
-    import torchrl.collectors.utils as _tc_utils
+    import importlib
+
+    modules = [torchrl_collectors]
+    for name in ("utils", "_single", "_runner", "_multi_base"):
+        try:
+            modules.append(importlib.import_module(f"torchrl.collectors.{name}"))
+        except ImportError:
+            continue
 
     patched = False
-    for _mod in (torchrl_collectors, _tc_utils):
+    for _mod in modules:
         if (
             hasattr(_mod, "_TrajectoryPool")
             and _mod._TrajectoryPool is not _LocalTrajectoryPool
@@ -350,21 +358,26 @@ def _build_sync_data_collector(
     env: Any,
     actor: Any,
     config: TrainingConfig,
-) -> SyncDataCollector:
-    """Construct TorchRL's collector while suppressing its current deprecation noise."""
+) -> Collector:
+    """Construct TorchRL's single-process collector."""
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
             message="SyncDataCollector has been deprecated.*",
             category=DeprecationWarning,
         )
-        return SyncDataCollector(
+        return Collector(
             create_env_fn=lambda: env,
             policy=actor,
             frames_per_batch=config.frames_per_batch,
             # Unbounded: the training loop stops on config.max_steps, which a
             # resume with --additional-steps raises after this is built.
             total_frames=-1,
+            # Add the transforms the policy needs (InitTracker marks episode
+            # starts, which stateful exploration noise resets on). torchrl
+            # 0.16 makes this the default; opting in now keeps behaviour the
+            # same across that upgrade.
+            auto_register_policy_transforms=True,
         )
 
 
@@ -724,7 +737,7 @@ class BaseTrainer(ABC):
             if self._eval_env is None:
                 logger.warning(
                     "{} _evaluate: no dedicated eval env set; skipping periodic eval "
-                    "to avoid corrupting SyncDataCollector state",
+                    "to avoid corrupting the collector state",
                     self._algo_label,
                 )
                 return

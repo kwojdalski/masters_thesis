@@ -278,7 +278,7 @@ class PPOTrainer(BaseTrainer):
             if self._eval_env is None:
                 logger.warning(
                     "ppo _evaluate: no dedicated eval env set; using training env "
-                    "which may corrupt SyncDataCollector state"
+                    "which may corrupt the collector state"
                 )
             try:
                 with set_exploration_type(InteractionType.MODE):
@@ -383,7 +383,7 @@ class PPOTrainer(BaseTrainer):
         if env_for_plot is None:
             logger.warning(
                 "skipping action probabilities plot: no eval env provided "
-                "and using the training env risks corrupting SyncDataCollector state"
+                "and using the training env risks corrupting the collector state"
             )
             return None
         try:
