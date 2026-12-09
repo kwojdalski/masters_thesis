@@ -371,17 +371,29 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         # Pop explicit override kwargs before they leak into TradingEnv(**kwargs).
         include_position_feature_override = kwargs.pop("include_position_feature", None)
         obs_clip_override = kwargs.pop("obs_clip", None)
-        action_penalty_lambda = float(kwargs.pop("action_penalty_lambda", 0.0))
-        action_penalty_type = kwargs.pop(
+        # Explicit kwargs win (the builder passes them); otherwise fall back to
+        # config.env so the public create_environment(df, config) path does not
+        # silently drop them (#1064).
+        env_cfg_defaults = getattr(config, "env", None)
+
+        def _from_config(name: str, default: Any) -> Any:
+            return (
+                kwargs.pop(name)
+                if name in kwargs
+                else getattr(env_cfg_defaults, name, default)
+            )
+
+        action_penalty_lambda = float(_from_config("action_penalty_lambda", 0.0))
+        action_penalty_type = _from_config(
             "action_penalty_type", ActionPenaltyType.QUADRATIC
         )
-        execution_price = kwargs.pop("execution_price", "mid")
+        execution_price = _from_config("execution_price", "mid")
         # The builder resolves latency from config and passes it explicitly;
         # fall back to resolving from config for direct callers.
         latency_ticks_override = kwargs.pop("latency_ticks", None)
-        action_every_n_steps = int(kwargs.pop("action_every_n_steps", 1) or 1)
-        bid_column = kwargs.pop("bid_column", "bid_px_00")
-        ask_column = kwargs.pop("ask_column", "ask_px_00")
+        action_every_n_steps = int(_from_config("action_every_n_steps", 1) or 1)
+        bid_column = _from_config("bid_column", "bid_px_00")
+        ask_column = _from_config("ask_column", "ask_px_00")
 
         # Backward compatibility with legacy list-style parameter.
         legacy_price_columns = kwargs.pop("price_columns", None)
