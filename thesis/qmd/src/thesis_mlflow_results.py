@@ -395,11 +395,20 @@ def find_exported_plot_data(
             if isinstance(recorded.get("runs"), dict):
                 provenance["runs"] = list(recorded["runs"])
                 provenance["checkpoint_step"] = recorded.get("checkpoint_step")
-            for key in ("n_obs", "symbols"):
+            for key in ("n_obs", "symbols", "split"):
                 if recorded.get(key) is not None:
                     provenance[key] = recorded[key]
         except Exception as exc:
             _log_fallback("reading exported rollout provenance", exc)
+
+    # Whether the rollout is the checkpoint behind the results tables is
+    # something to check, not assume: a re-export from an earlier checkpoint
+    # would otherwise be captioned as the table's own.
+    trained = load_experiment_hyperparams(experiment_name).get("trained_steps")
+    steps = provenance.get("training_steps")
+    provenance["same_checkpoint_as_tables"] = (
+        None if trained is None or steps is None else int(trained) == int(steps)
+    )
 
     return data, provenance
 

@@ -109,10 +109,19 @@ def _prov_note() -> str:
             "weights. Tables 4 and 5 aggregate six instruments; this is one."
         )
     else:
+        # Claim "same checkpoint" and "test split" only when provenance
+        # confirms them; otherwise say what was recorded.
+        _split = _plot_prov.get("split") or "test"
+        _same = _plot_prov.get("same_checkpoint_as_tables")
+        _steps = f"{_plot_prov['training_steps']:,}-step"
+        _ckpt = (
+            f"the same {_steps} checkpoint as the results tables"
+            if _same
+            else f"a {_steps} checkpoint not confirmed to match the results tables"
+        )
         note = (
-            f"Rollout shown is {syms} from the same {_plot_prov['training_steps']:,}-step "
-            f"checkpoint as the results tables, evaluated over "
-            f"{_plot_prov['n_obs']:,} test-split steps."
+            f"Rollout shown is {syms} from {_ckpt}, evaluated over "
+            f"{_plot_prov['n_obs']:,} {_split}-split steps."
         )
     # The MLflow run id identifies the artifact for anyone re-deriving the
     # figure, but it means nothing to a reader of the submitted document, so it
