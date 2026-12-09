@@ -123,3 +123,17 @@ def test_eval_stage_needs_experiment_output_not_mlflow(tmp_path: Path) -> None:
     assert not Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
     (run_dir / "results.json").write_text("{}")
     assert Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
+
+
+def test_dataset_stages_are_gated_on_the_tree_they_read(tmp_path: Path) -> None:
+    """X18: prepared parquet alone must not run the memmap/raw-data stages."""
+    (tmp_path / "data" / "prepared").mkdir(parents=True)
+    for name in ("feature-stats", "feature-correlations", "tick-breakeven"):
+        assert ThesisExportRegistry.get(name).run(repo_root=tmp_path).status == (
+            "skipped"
+        )
+    (tmp_path / "data" / "memmap").mkdir()
+    assert ThesisExportRegistry.get("feature-stats").missing(tmp_path) == []
+    assert ThesisExportRegistry.get("tick-breakeven").missing(tmp_path) == [
+        Requirement.RAW_DATA
+    ]
