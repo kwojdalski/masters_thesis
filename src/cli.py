@@ -659,7 +659,7 @@ def evaluate(
         "--save-rollout",
         help=(
             "Save per-step rollout data (action, simple_return, cumulative_log_return) "
-            "to <output>/<split>_rollout.csv for offline plotting or analysis."
+            "to <output>/<split>_rollout.parquet for offline plotting or analysis."
         ),
     ),
     save_trades: bool = typer.Option(
