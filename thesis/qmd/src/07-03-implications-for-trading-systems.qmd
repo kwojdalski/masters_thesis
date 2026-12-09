@@ -22,12 +22,15 @@ microstructure literature in @sec-ch-literature-review motivates most directly.
 selection rationale implied.** TD3 was chosen for its three stability
 mechanisms, namely clipped double Q-learning, delayed policy updates, and
 target policy smoothing (@sec-td3-lineage). On this data those mechanisms
-produced no measurable advantage. TD3 and DDPG, which has none of them, are
-indistinguishable on cumulative return, and PPO separates from neither
-(Section 6.1). All three separate cleanly from a random policy. The comparison
-therefore locates the learnable signal in the state representation and the
-reward rather than in the choice among continuous-control algorithms, at least
-at this training budget and on this window. The continuous action space itself
+produced no measurable advantage for TD3. DDPG, which has none of them,
+records a slightly higher cumulative return on all six instruments. PPO
+records the lowest cumulative return on every instrument but the highest
+Sharpe ratio on five of the six, and no learner dominates on return, Sharpe
+ratio, and drawdown at once (@sec-h1-algorithm-comparison); no formal test of
+these differences was run. All three separate cleanly from a random policy, by
+about three orders of magnitude. At this training budget and on this window,
+the choice among continuous-control algorithms changes the profile of the
+result more than its order of magnitude. The continuous action space itself
 remains motivated on design grounds, since the economically correct position
 magnitude varies with signal strength (Section 4.1), but no discrete-action
 baseline was trained here to test that argument empirically.

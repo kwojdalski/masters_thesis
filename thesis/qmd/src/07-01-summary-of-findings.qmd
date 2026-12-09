@@ -13,7 +13,8 @@ that outperforms the passive benchmarks on this held-out window under frictionle
 execution (Section 6.1), which supports a coherent, risk-controlled policy but not
 benchmark-dominating or deployable performance. TD3, DDPG,
 and PPO also separate cleanly from a random policy while remaining
-indistinguishable from one another (Section 6.1). These results support a
+within the same order of magnitude of one another, none dominating on return,
+Sharpe ratio, and drawdown at once (Section 6.1). These results support a
 learnable relationship under the specified simulator. They do not establish
 deployable performance. In the transaction-cost sweep, the learned policies
 collapse at the higher fee levels (Section 6.2). Re-pricing the Hypothesis 1 action path at
