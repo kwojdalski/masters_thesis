@@ -52,3 +52,19 @@ def test_explicit_symbols_are_kept() -> None:
     config.data.data_path = "data/raw/synthetic/sine.parquet"
     config.data.symbols = ["SINE/WAVE"]
     assert _final_metrics(config)["unique_symbols"] == ["SINE/WAVE"]
+
+
+def test_per_symbol_entry_lists_only_its_symbol() -> None:
+    # val__AAPL used to inherit the full training symbol list (#1037).
+    config = ExperimentConfig()
+    config.data.data_paths = [
+        "data/AAPL/AAPL_2024-01-02.parquet",
+        "data/MSFT/MSFT_2024-01-02.parquet",
+    ]
+    entry = {
+        "final_reward": 0.0,
+        "last_positions": [],
+        "evaluation_report": MetricReport.all_nan(),
+    }
+    out = _final_metrics(config, split_results={"val__AAPL": dict(entry)})
+    assert out["split_results"]["val__AAPL"]["symbols"] == ["AAPL"]

@@ -921,7 +921,13 @@ def build_final_metrics(
         if df is not None and not df.empty:
             entry["date_start"] = _fmt_ts(df.index[0])
             entry["date_end"] = _fmt_ts(df.index[-1])
-        entry["symbols"] = split_symbols.get(split, unique_symbols)
+        if split in split_symbols:
+            entry["symbols"] = split_symbols[split]
+        elif "__" in split:
+            # Per-symbol keys (val__AAPL) cover exactly that one symbol.
+            entry["symbols"] = [split.split("__", 1)[1]]
+        else:
+            entry["symbols"] = unique_symbols
         enriched_split_results[split] = entry
 
     _end_frame = split_frames.get(primary_split) if primary_split else None
