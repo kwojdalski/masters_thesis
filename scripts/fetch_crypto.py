@@ -215,7 +215,7 @@ def download_crypto(
         typer.echo("   OHLCV data: open, high, low, close, volume")
 
     except Exception as e:
-        logger.error(f"Failed to download data: {e}", exc_info=True)
+        logger.opt(exception=True).error("Failed to download data: {}", e)
         logger.info("\nTroubleshooting:")
         logger.info("1. Check your internet connection")
         logger.info("2. Verify the symbol exists on the exchange")
