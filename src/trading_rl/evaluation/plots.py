@@ -176,7 +176,11 @@ def build_rollout_plot_data(
     all_actions = []
     for rollout in rollouts:
         action = rollout["action"].squeeze()
-        if action.ndim > 1 and action.shape[-1] > 1:
+        if action.ndim > 1 and action.shape[-1] > 1 and is_portfolio:
+            # Weight rows, not one-hot choices: argmax would plot the index of
+            # the largest weight. Plot the net exposure instead.
+            processed_action = action.sum(dim=-1)
+        elif action.ndim > 1 and action.shape[-1] > 1:
             processed_action = action.argmax(dim=-1)
         else:
             processed_action = action

@@ -173,3 +173,17 @@ def test_every_shipped_scenario_passes_validation() -> None:
     for path in sorted(root.rglob("train.yaml")):
         for command in ("train", "evaluate"):
             ExperimentConfig.load(path.parent, command=command)
+
+
+def test_portfolio_weight_rows_plot_net_exposure_not_argmax() -> None:
+    """Issue #906."""
+    weights = torch.tensor(
+        [[0.1, 0.7, 0.2], [0.5, 0.2, 0.3], [0.0, 0.0, 1.0], [0.3, -0.3, 0.4]]
+    )
+    rollout = TensorDict(
+        {"action": weights, "next": {"reward": torch.zeros(4, 1)}}, batch_size=[4]
+    )
+    data = build_rollout_plot_data([rollout], 4, is_portfolio=True)
+    np.testing.assert_allclose(
+        data["actions"]["Actions"], [1.0, 1.0, 1.0, 0.4], atol=1e-6
+    )
