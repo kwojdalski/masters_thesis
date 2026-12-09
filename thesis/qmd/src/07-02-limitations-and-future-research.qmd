@@ -124,9 +124,10 @@ systematic internalizers, market makers, and prime brokers) appears to the
 agent as unexplained noise. This noise both limits value-estimate precision and
 raises reward variance. This creates a structural information asymmetry
 between academic research, confined to public data, and well-resourced
-industry participants. The results here are best read as a lower bound on
-what such participants could achieve with the same technique, not as a
-statement about the technique's ceiling. The reward signal inherits this
+industry participants. On the information side, the state used here
+is a lower bound on what such participants could feed the same technique, so
+the results say nothing about its ceiling. On the execution side, by contrast,
+@sec-simulation-assumptions treats the reported figures as an upper bound. The reward signal inherits this
 noise directly, since tick-level returns are dominated by bid-ask bounce and
 transient order-flow effects the agent cannot attribute to a cause. This
 constraint on learning exists independently of algorithm or reward
