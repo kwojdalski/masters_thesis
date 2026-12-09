@@ -232,8 +232,12 @@ def _configure_periodic_hooks(
                 continue
             # Slice df to temp_eval_max_steps rows so the env is small and fast to
             # build; the full split is reserved for final evaluation.
+            # +1 row so the env can take the final step; head_rows avoids
+            # materialising a lazy split just to slice it.
             temp_df = (
-                df.iloc[:temp_eval_max_steps] if len(df) > temp_eval_max_steps else df
+                df.head_rows(temp_eval_max_steps + 1)
+                if hasattr(df, "head_rows")
+                else df.iloc[: temp_eval_max_steps + 1]
             )
             ctx = build_evaluation_context_for_split(
                 split=split_name, df=temp_df, config=config
@@ -242,7 +246,9 @@ def _configure_periodic_hooks(
                 SplitEvalContext(
                     split=split_name,
                     df=ctx.df,
-                    max_steps=min(ctx.max_steps, temp_eval_max_steps),
+                    # Not ctx.max_steps: that applies eval_fraction, which sizes
+                    # only the final evaluation, to the already truncated frame.
+                    max_steps=min(len(ctx.df) - 1, temp_eval_max_steps),
                     eval_env=ctx.env,
                 )
             )

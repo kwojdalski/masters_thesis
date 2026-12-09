@@ -436,3 +436,58 @@ def test_runtime_hooks_teardown_closes_enabled_hook_envs():
 
     assert eval_env.closed and expl_env.closed
     assert hooks._evaluation is None and hooks._explainability is None
+
+
+def test_periodic_eval_rolls_out_exactly_temp_eval_max_steps(monkeypatch):
+    """#1146: max_steps+1 rows, and no eval_fraction scaling of the budget."""
+
+    class _HookTrainer:
+        def setup_periodic_evaluation(self, **kwargs: Any) -> None:
+            self.eval_kwargs = kwargs
+
+        def setup_periodic_explainability(self, **kwargs: Any) -> None:
+            pass
+
+    df = pd.DataFrame({"close": [float(i) for i in range(20)]})
+    dataset = PreparedDataset(
+        train_df=df,
+        val_df=df,
+        test_df=df,
+        feature_columns=["close"],
+        price_column="close",
+        raw_columns=["close"],
+        feature_pipeline_state={},
+    )
+    trainer = _HookTrainer()
+    runtime = ExperimentRuntime(
+        logger=_Logger(),
+        effective_experiment_name="hooks",
+        prepared_dataset=dataset,
+        training_bundle=TrainingBundle(
+            train_env=object(),
+            trainer=trainer,
+            mlflow_callback=None,
+            algorithm="TD3",
+            n_obs=1,
+            n_act=1,
+        ),
+    )
+    config = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(splits=["val"], max_steps=8, interval=10),
+        ),
+        explainability=SimpleNamespace(
+            n_steps=1, enabled=False, temp_explainability_interval=None
+        ),
+    )
+    monkeypatch.setattr(
+        runner,
+        "build_evaluation_context_for_split",
+        lambda *, split, df, config: SimpleNamespace(
+            split=split, df=df, max_steps=4, env="e"
+        ),
+    )
+    runner._configure_periodic_hooks(runtime=runtime, config=config)
+    ctx = trainer.eval_kwargs["splits"][0]
+    assert len(ctx.df) == 9
+    assert ctx.max_steps == 8
