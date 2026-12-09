@@ -412,5 +412,7 @@ def create_environment(
         )
     else:
         # gym_anytrading backends (forex, stocks)
+        # positions is only an action-set check; gym.make rejects it (#1066).
+        kwargs.pop("positions", None)
         factory = get_environment_factory(backend, config=config, **kwargs)
         return factory.make(df, **kwargs)
