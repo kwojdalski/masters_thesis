@@ -11,6 +11,7 @@ from rich.console import Console
 from cli.commands.checkpoints_command import (
     CheckpointsCommand,
     CheckpointsParams,
+    _parse_checkpoint_step,
 )
 
 
@@ -28,3 +29,15 @@ def test_remove_deletes_replay_buffer_directory(tmp_path: Path) -> None:
 
     assert not ckpt.exists()
     assert not buf.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "step"),
+    [
+        ("exp_checkpoint_step_100.pt", 100),
+        ("exp_checkpoint_interrupt_step_250_20260101_000000.pt", 250),
+        ("exp_checkpoint.pt", None),
+    ],
+)
+def test_parse_checkpoint_step(name: str, step: int | None) -> None:
+    assert _parse_checkpoint_step(name) == step

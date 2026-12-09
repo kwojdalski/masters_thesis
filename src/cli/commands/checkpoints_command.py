@@ -24,17 +24,14 @@ class CheckpointsParams:
     dry_run: bool = False
 
 
+_STEP_IN_NAME = re.compile(r"_step_(\d+)")
+
+
 def _parse_checkpoint_step(filename: str) -> int | None:
-    marker = "_checkpoint_step_"
-    if marker not in filename:
-        return None
-    suffix = filename.split(marker, 1)[1]
-    if suffix.endswith(".pt"):
-        suffix = suffix[:-3]
-    try:
-        return int(suffix)
-    except ValueError:
-        return None
+    # Same rule as checkpoint_progress (periodic and interrupt names); not
+    # imported because that module loads torch.
+    match = _STEP_IN_NAME.search(filename)
+    return int(match.group(1)) if match else None
 
 
 def _buffer_dir(path: Path) -> Path:
