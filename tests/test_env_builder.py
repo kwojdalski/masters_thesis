@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -579,3 +580,36 @@ def test_neutral_position_keeps_fractional_entries_1065():
 
     assert _neutral_position([-0.5, 0.5, 1]) == -0.5
     assert _neutral_position([-0.5, 0, 0.5]) == 0
+
+
+def test_streaming_tradingenv_treats_listed_feature_position_as_runtime_1067(
+    monkeypatch,
+):
+    import trading_rl.envs.tradingenvxy_wrapper as xy_module
+
+    captured = {}
+
+    class FakeXY:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(xy_module, "StreamingTradingEnvXY", FakeXY)
+    monkeypatch.setattr(builder_module, "GymWrapper", lambda env: env)
+    monkeypatch.setattr(builder_module, "TransformedEnv", lambda env, t: env)
+    monkeypatch.setattr(builder_module, "StepCounter", lambda: None)
+
+    params = _params("TD3", EnvBackend.TRADINGENV)
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a", "feature_position"]
+        ),
+    )
+    assert params.trading_env.include_position_feature is False
+
+    AlgorithmicEnvironmentBuilder()._create_streaming_tradingenv(
+        [SimpleNamespace(columns=["close", "feature_a"])], 12, params
+    )
+
+    assert captured["feature_columns"] == ["feature_a"]
+    assert captured["runtime_feature_columns"] == ["feature_position"]

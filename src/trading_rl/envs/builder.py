@@ -601,6 +601,8 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
     ) -> TransformedEnv:
         from trading_rl.envs.latency import make_latency_model
         from trading_rl.envs.tradingenvxy_wrapper import (
+            RUNTIME_POSITION_FEATURE,
+            SUPPORTED_RUNTIME_FEATURES,
             StreamingTradingEnvXY,
             _with_held_actions,
         )
@@ -611,9 +613,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
                 c for c in memmap_paths[0].columns if c.startswith("feature_")
             ]
 
-        runtime_cols = (
-            ["feature_position"] if params.trading_env.include_position_feature else []
-        )
+        # Classify by name, as the in-memory factory does: a feature_position
+        # listed without include_position_feature would otherwise be read from
+        # the memmap, where it does not exist (#1067).
+        runtime_cols = [c for c in feature_columns if c in SUPPORTED_RUNTIME_FEATURES]
+        if (
+            params.trading_env.include_position_feature
+            and RUNTIME_POSITION_FEATURE not in runtime_cols
+        ):
+            runtime_cols.append(RUNTIME_POSITION_FEATURE)
         # feature_position lives in the env at runtime, not in the memmap data
         static_feature_columns = [c for c in feature_columns if c not in runtime_cols]
 
