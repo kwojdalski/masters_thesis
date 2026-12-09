@@ -4,17 +4,19 @@ Five findings from the experiments generalise beyond the specific
 configurations tested, in the sense that they concern the design of the
 learning problem rather than the particular agent trained here.
 
-**State specification dominated algorithm choice.** Feature specification
-determined whether training succeeded at all. Of three feature sets run under
-an identical budget and architecture, only the curated ten-feature set
-converged to a trading policy; both a three-feature subset and a
-thirty-three-feature superset saturated at a fixed position and never trained
-(Section 6.3). Because two of the three runs did not optimise, this does not
-establish that a richer state improves returns. It does show that a poorly
-chosen state can block learning outright, which no amount of algorithm tuning
-recovers. The microstructure literature reviewed in @sec-ch-literature-review motivates which
-quantities belong in the state: order-flow imbalance, spread regime, book
-shape, and temporal encoding.
+**Whether training succeeded depended on the joint choice of state and
+reward, not on the state alone.** Of three feature sets run under an identical
+budget and architecture, only the curated ten-feature set converged to a
+trading policy; a three-feature subset and a thirty-three-feature superset both
+saturated at a fixed position (@sec-h3-feature-specification). The same
+ten-feature state also failed to train when paired with the log-return reward
+(@sec-h4-reward-design), so no single design factor separates the runs that
+trained from those that did not (@sec-limitations-and-future-research). The
+comparison therefore shows neither that a richer state improves returns nor
+that state design is the binding constraint. The state that did train is built
+from order-book and order-count imbalance, the queue-weighted midpoint and its
+divergence, depth slopes, and order flow, which are the quantities the
+microstructure literature in @sec-ch-literature-review motivates most directly.
 
 **The choice among continuous-control algorithms mattered less than the
 selection rationale implied.** TD3 was chosen for its three stability
