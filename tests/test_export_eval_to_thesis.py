@@ -399,3 +399,31 @@ def test_hyperparams_fall_back_to_the_mlflow_effective_config(tmp_path: Path) ->
     )
     assert hyperparams["hyperparams_source"] == "mlflow_effective_config:run_full"
     assert hyperparams["max_steps"] == 3000
+
+
+def test_statistical_tests_are_carried_per_symbol_into_the_snapshot() -> None:
+    """evaluate stores the significance tests per split entry; the export kept
+    only the benchmark table and dropped them (#707)."""
+
+    def _entry(p: float) -> dict:
+        return {
+            "metrics": {"total_return": 0.0},
+            "statistical_tests": {
+                "enabled": True,
+                "tests_configured": ["t_test"],
+                "baselines": [
+                    {
+                        "baseline": "buy_and_hold",
+                        "t_test": {"p_value": p, "significant": p < 0.05},
+                    }
+                ],
+            },
+        }
+
+    results = {"test__AAPL": _entry(0.01), "test__TSLA": _entry(0.40)}
+    payload = export_eval_to_thesis._load_statistical_tests(results, "test")
+
+    assert payload["tests_configured"] == ["t_test"]
+    assert [b["symbol"] for b in payload["baselines"]] == ["AAPL", "TSLA"]
+    assert [b["t_test"]["p_value"] for b in payload["baselines"]] == [0.01, 0.40]
+    assert export_eval_to_thesis._load_statistical_tests({}, "test") is None

@@ -172,6 +172,45 @@ def _per_symbol_summary(results: dict) -> dict:
     }
 
 
+def _load_statistical_tests(results: dict, source_split: str | None) -> dict | None:
+    """Significance tests evaluate ran on the exported split, per baseline.
+
+    evaluate stores them in each split entry's ``statistical_tests``; the export
+    used to keep only the benchmark comparison table, so the t-test,
+    Mann-Whitney and bootstrap results never reached the thesis. Per-symbol
+    results stay separate, tagged with their symbol: a mean of p-values is not
+    a p-value. Adapted from #707.
+    """
+    if source_split is None:
+        return None
+    pooled, per_symbol = _split_entries(results, source_split)
+    entries = per_symbol or pooled
+    baselines: list[dict] = []
+    tests_configured: list[str] = []
+    source_keys: list[str] = []
+    for source_key, entry in sorted(entries.items()):
+        payload = entry.get("statistical_tests") if isinstance(entry, dict) else None
+        if not isinstance(payload, dict) or not payload.get("enabled", False):
+            continue
+        source_keys.append(source_key)
+        for name in payload.get("tests_configured", []):
+            if name not in tests_configured:
+                tests_configured.append(name)
+        symbol = source_key[len(source_split) :].lstrip("_") if per_symbol else None
+        for baseline in payload.get("baselines", []):
+            if isinstance(baseline, dict):
+                baselines.append({**baseline, **({"symbol": symbol} if symbol else {})})
+    if not baselines:
+        return None
+    return {
+        "enabled": True,
+        "tests_configured": tests_configured,
+        "baselines": baselines,
+        "__source_split__": source_split,
+        "__source_keys__": source_keys,
+    }
+
+
 def _load_benchmark_table(
     eval_dir: Path, *, include_training_tables: bool = False
 ) -> tuple[dict | None, str | None]:
@@ -905,6 +944,7 @@ def main() -> int:
 
     plot_relpaths = _copy_plots(plots, snapshot_dir) if plots else {}
 
+    statistical_tests = _load_statistical_tests(results, source_split)
     statistical_tests_file: str | None = None
     if benchmark_table is not None:
         if benchmark_split != source_split:
@@ -921,7 +961,20 @@ def main() -> int:
         logger.info(
             "benchmark table: {} strategies from {!r} split", n_rows, benchmark_split
         )
-    else:
+    if statistical_tests is not None:
+        # The benchmark rows stay embedded: the thesis formatter reads them here.
+        if benchmark_table is not None:
+            statistical_tests["benchmark_comparison_table"] = benchmark_table.get(
+                "benchmark_comparison_table", []
+            )
+        _write_json(snapshot_dir / "statistical_tests.json", statistical_tests)
+        statistical_tests_file = "statistical_tests.json"
+        logger.info(
+            "statistical tests: {} baseline comparisons from {} entries",
+            len(statistical_tests["baselines"]),
+            len(statistical_tests["__source_keys__"]),
+        )
+    elif benchmark_table is None:
         # A table from an earlier export would otherwise sit beside new metrics.
         (snapshot_dir / "statistical_tests.json").unlink(missing_ok=True)
 
