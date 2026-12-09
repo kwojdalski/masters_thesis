@@ -253,3 +253,25 @@ def test_plot_importance_merged_stacks_two_plots() -> None:
     # plotnine's "/" (patchworklib-style) composition returns a stacked object,
     # not a plain ggplot -- just verify it builds without raising.
     assert merged is not None
+
+
+def test_proxy_discrete_ppo_actor_is_deterministic_and_feature_sensitive() -> None:
+    """A sampled one-hot action gave every feature the same permutation
+    importance and broke IntegratedGradients (issue #977)."""
+    from trading_rl.models import create_ppo_actor
+
+    torch.manual_seed(0)
+    actor = create_ppo_actor(n_obs=5, n_act=3, hidden_dims=[8])
+    proxy = ActorCaptumProxy(actor)
+    obs = torch.randn(16, 5)
+
+    # MODE: repeated calls agree despite the actor's RANDOM default.
+    assert torch.equal(proxy(obs), proxy(obs))
+
+    analyzer = RLInterpretabilityAnalyzer(
+        SimpleNamespace(actor=actor), [f"f{i}" for i in range(5)]
+    )
+    # IG used to raise "Target not provided" on the multi-element output.
+    df = analyzer.compute_global_ig(obs)
+    assert len(df) == 5
+    assert (df["importance"] > 0).any()
