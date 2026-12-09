@@ -206,8 +206,9 @@ non-recursive or computationally intractable at tick frequency. Third, it can
 become unstable when the denominator of @eq-dsr
 is small (early in training or during low-variance regimes), amplifying
 microstructure noise into extreme reward values. The implementation clamps
-$D_t$ to $[-10, 10]$, following standard reward-clipping practice
-[@Mnih2015].^[In the DSR scenario, the reward scale is $\kappa = 1$. At tick
+$D_t$ to $[-10, 10]$ as a numerical safeguard, in the spirit of the reward clipping
+used in DQN, which clips to $[-1, 1]$ [@Mnih2015]; the wider bound suffices here
+because the DSR signal at tick frequency is already of order one.^[In the DSR scenario, the reward scale is $\kappa = 1$. At tick
 frequency the empirical variance term dominates $\varepsilon = 10^{-20}$ by
 several orders of magnitude, so the resulting signal falls naturally in a
 well-conditioned $\mathcal{O}(1)$ range for the Adam optimiser and Huber
