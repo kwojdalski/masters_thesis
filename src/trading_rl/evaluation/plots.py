@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
+import torch
 from plotnine import (
     aes,
     element_text,
@@ -147,6 +148,21 @@ _REWARD_TYPE_LABELS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
+def _indices_to_positions(indices, positions: list[int] | None):
+    """Map discrete action indices to the position each one holds.
+
+    Plotting the raw index showed short as 0 and flat as 1 for positions
+    [-1, 0, 1], so a reader took 0 for flat (#1076). Left unchanged when no
+    positions are known or an index falls outside them.
+    """
+    if not positions:
+        return indices
+    idx = indices.long()
+    if bool(((idx < 0) | (idx >= len(positions))).any()):
+        return indices
+    return torch.as_tensor(positions, dtype=torch.float32)[idx]
+
+
 def build_rollout_plot_data(
     rollouts,
     n_obs: int,
@@ -162,6 +178,7 @@ def build_rollout_plot_data(
     benchmark_price_column: str = "close",
     reward_eta: float = 0.01,
     reward_scale: float = 1.0,
+    positions: list[int] | None = None,
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
 
@@ -183,7 +200,9 @@ def build_rollout_plot_data(
             # the largest weight. Plot the net exposure instead.
             processed_action = action.sum(dim=-1)
         elif action.ndim > 1 and action.shape[-1] > 1:
-            processed_action = action.argmax(dim=-1)
+            processed_action = _indices_to_positions(action.argmax(dim=-1), positions)
+        elif not is_portfolio and not action.is_floating_point():
+            processed_action = _indices_to_positions(action, positions)
         else:
             processed_action = action
         all_actions.append(processed_action[:n_obs])
@@ -397,6 +416,7 @@ def build_rollout_plot_data(
         "date_str": date_str,
         "reward_type": reward_type,
         "is_portfolio": is_portfolio,
+        "actions_are_positions": bool(positions) and not is_portfolio,
         "training_steps": training_steps,
         "training_episodes": training_episodes,
         "n_obs": n_obs,
@@ -460,6 +480,7 @@ def plot_actions(
     n_obs: int | None = None,
     date_str: str = "",
     allocation_ma_window: int = 500,
+    actions_are_positions: bool = False,
 ) -> ggplot:
     """Build actions/portfolio-allocation ggplot from a pre-built DataFrame.
 
@@ -472,6 +493,10 @@ def plot_actions(
         action_prefix = "Portfolio weight output by the agent at each step.\nRange [-1, 1]: -1 = fully short, 0 = flat, +1 = fully long."
         if df_ma is not None:
             action_prefix += f"\nDashed line represents the mean position over {allocation_ma_window} steps."
+    elif actions_are_positions:
+        y_label = "Position"
+        title = "Position Comparison"
+        action_prefix = "Position held after the agent's discrete action at each step.\n-1 = short, 0 = flat, +1 = long."
     else:
         y_label = "Actions"
         title = "Actions Comparison"
@@ -551,6 +576,7 @@ def compare_rollouts(
     benchmark_price_column: str = "close",
     reward_eta: float = 0.01,
     reward_scale: float = 1.0,
+    positions: list[int] | None = None,
 ):
     """Compare multiple rollouts and visualize their actions and rewards."""
     data = build_rollout_plot_data(
@@ -568,6 +594,7 @@ def compare_rollouts(
         benchmark_price_column=benchmark_price_column,
         reward_eta=reward_eta,
         reward_scale=reward_scale,
+        positions=positions,
     )
     reward_plot = plot_rewards(
         data["rewards"],
@@ -588,6 +615,7 @@ def compare_rollouts(
         n_obs=data["n_obs"],
         date_str=data["date_str"],
         allocation_ma_window=data.get("allocation_ma_window") or allocation_ma_window,
+        actions_are_positions=data.get("actions_are_positions", False),
     )
     return reward_plot, action_plot
 

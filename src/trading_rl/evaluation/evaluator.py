@@ -810,6 +810,7 @@ class StrategyEvaluator:
                     benchmark_price_column=self.config.price_column,
                     reward_eta=self.config.reward_eta,
                     reward_scale=self.config.reward_scale,
+                    positions=self.config.env.positions,
                 )
                 logger.trace(
                     "evaluate_split: build_rollout_plot_data elapsed_s={:.2f}",
@@ -838,6 +839,9 @@ class StrategyEvaluator:
                         date_str=rollout_data["date_str"],
                         allocation_ma_window=rollout_data.get("allocation_ma_window")
                         or self.config.allocation_ma_window,
+                        actions_are_positions=rollout_data.get(
+                            "actions_are_positions", False
+                        ),
                     )
 
             if "portfolio_value" in enabled:
