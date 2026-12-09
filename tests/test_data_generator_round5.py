@@ -1,0 +1,59 @@
+"""Data generator fixes: drift OHLC, mean-reversion config key, log levels."""
+
+from __future__ import annotations
+
+import textwrap
+from unittest.mock import MagicMock
+
+import numpy as np
+import pandas as pd
+
+from data_generator import PriceDataGenerator
+from data_generator._config import dispatch_from_config
+from data_generator._drift import generate_upward_drift_pattern
+from data_generator._types import _log_level_name
+
+
+def _drift(tmp_path, **kw):
+    return generate_upward_drift_pattern(
+        tmp_path, "d.parquet", MagicMock(), n_samples=2000, seed=0, **kw
+    )
+
+
+def test_drift_open_is_previous_close_inside_the_bar(tmp_path):
+    """Issue #1136."""
+    df = _drift(tmp_path, drift_rate=0.0015, volatility=0.0)
+    assert (df["open"] <= df["high"]).all() and (df["open"] >= df["low"]).all()
+    assert (df["low"] <= df["close"]).all() and (df["high"] >= df["close"]).all()
+    assert np.isclose(df["open"], df["low"]).mean() < 0.01
+    legacy = _drift(tmp_path, drift_rate=0.0015, volatility=0.0, legacy_ohlc=True)
+    assert np.isclose(legacy["open"], legacy["low"]).mean() > 0.9
+
+
+def test_mean_reversion_honours_base_price(tmp_path):
+    """Issue #1137."""
+    cfg = tmp_path / "mr.yaml"
+    cfg.write_text(
+        textwrap.dedent(
+            """
+            data_generator:
+              pattern_type: mean_reversion
+              n_samples: 200
+              base_price: 100.0
+              volatility: 0.001
+              shock_probability: 0.0
+            """
+        )
+    )
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    df = dispatch_from_config(gen, str(cfg), "mr.parquet")
+    assert isinstance(df, pd.DataFrame)
+    assert df["close"].mean() < 1000
+
+
+def test_trace_and_numeric_levels_map_to_loguru_names():
+    """Issue #1138."""
+    assert _log_level_name("TRACE") == "TRACE"
+    assert _log_level_name(5) == "TRACE"
+    assert _log_level_name("success") == "SUCCESS"
+    assert _log_level_name(20) == "INFO"
