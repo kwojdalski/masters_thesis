@@ -1,6 +1,6 @@
 ## Implications for Trading-System Design {#sec-implications-and-recommendations}
 
-Five findings from the experiments generalise beyond the specific
+Five findings from the experiments generalize beyond the specific
 configurations tested, in the sense that they concern the design of the
 learning problem rather than the particular agent trained here.
 
@@ -36,18 +36,18 @@ magnitude varies with signal strength (Section 4.1), but no discrete-action
 baseline was trained here to test that argument empirically.
 
 **Chronological evaluation discipline is a precondition, not a refinement.**
-Any lookahead, whether features computed from future data, normalisation fit
+Any lookahead, whether features computed from future data, normalization fit
 on the full dataset, or non-sequential splits, produces a materially
 optimistic out-of-sample assessment. In high-frequency settings, where signal
 decay is measured in seconds, even mild lookahead can manufacture the
-appearance of a viable strategy from a leakage artefact. Two constructions
-avoid it: fitting the normalisation on the training split alone and applying
+appearance of a viable strategy from a leakage artifact. Two constructions
+avoid it: fitting the normalization on the training split alone and applying
 it frozen, or computing it as a strictly causal online transformation. This
 thesis uses the second, with statistics maintained per symbol and reset at
 session boundaries, and verifies the property directly rather than asserting
 it (@sec-feature-normalization-and-causality-preservation).
 
-**Reward optimisation and financial evaluation measure different things.** A
+**Reward optimization and financial evaluation measure different things.** A
 shaped reward such as the Differential Sharpe Ratio is a training objective,
 not a performance report (Section 4.3). Treating a high training DSR as
 evidence of held-out Sharpe performance conflates the two, and the separation

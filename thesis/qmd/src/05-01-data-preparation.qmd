@@ -310,7 +310,7 @@ performance optimistic relative to realistic spread-crossing execution.
 
 ### Dataset Split Summary {#sec-dataset-split-summary}
 
-@tbl-dataset-splits summarises the row counts and timestamp ranges of
+@tbl-dataset-splits summarizes the row counts and timestamp ranges of
 the training, validation, and test subsets for the pooled six-asset
 dataset used in the primary experiment. Row counts reflect the number
 of order-book events that pass the level-0–4 filter after chronological
@@ -380,7 +380,7 @@ else:
 ### Feature Statistics {#sec-feature-statistics}
 
 For most engineered features, means near zero and standard deviations near one
-confirm that causal running normalisation operates as intended. The order-flow
+confirm that causal running normalization operates as intended. The order-flow
 and book-shape features are markedly heavy-tailed: rare aggressive orders drive
 pre-clipping z-scores beyond $\pm 500$ and push excess kurtosis into the
 thousands for the OFI family, but the environment bounds the values received by

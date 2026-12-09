@@ -43,7 +43,7 @@ This section varies the proportional transaction cost while holding the
 algorithm, feature set, and reward fixed, on a baseline with the selected
 10-feature set and Differential Sharpe Ratio reward. A separate policy is
 trained at each fee level. The comparison tests whether performance and learned
-behaviour are sensitive to the cost assumption. It does not isolate the
+behavior are sensitive to the cost assumption. It does not isolate the
 mechanical effect of fees when a trained policy becomes degenerate.
 
 ::: {.content-visible when-format="pdf"}
@@ -112,7 +112,7 @@ positive, but the policy is fully short and turnover rounds to zero. At 1 basis
 point, the policy is fully long and turnover also rounds to zero. Its small
 negative return cannot be read as an active strategy losing through recurring
 trading costs. It primarily reflects passive price drift. The comparison
-therefore shows that learned behaviour is highly sensitive to modest modeled
+therefore shows that learned behavior is highly sensitive to modest modeled
 costs. It does not show that an otherwise
 functioning policy becomes unprofitable at a precise fee. The evidence supports
 a positive result under frictionless execution, not a cost-independent or
@@ -125,7 +125,7 @@ response at each fee level. It is therefore not equivalent to repricing one
 fixed policy. Explicit bid/ask execution is also needed to represent a spread
 that changes over time.
 
-The break between 0.01 and 0.1 basis points is a change in learned behaviour,
+The break between 0.01 and 0.1 basis points is a change in learned behavior,
 not a sign reversal in aggregate return. It is the point at which the policy
 stops trading altogether. The minimum price increment for these instruments is
 one cent, so the smallest possible move in the
@@ -154,7 +154,7 @@ scale comparison. On this evidence, it cannot explain why the six instruments
 break together rather than in sequence.
 
 The evidence therefore partially supports Hypothesis 2. Performance and
-learned behaviour are materially sensitive to the transaction-cost assumption.
+learned behavior are materially sensitive to the transaction-cost assumption.
 However, the predicted sign threshold is not established. The 0.1-basis-point
 aggregate return is slightly positive, while the 0.1- and 1-basis-point
 policies are static and saturated. Because each scenario was trained separately,
@@ -255,7 +255,7 @@ optimization failure documented for the log-return run in Hypothesis 4 below,
 and the two runs saturate at *opposite* bounds. That rules out a directional
 effect of feature count, in which fewer or more features push the policy the
 same way; it does not rule out a stability effect, in which an extreme feature
-count in either direction destabilises this training setup. Every scenario
+count in either direction destabilizes this training setup. Every scenario
 configuration also uses the same seed (42), so this evidence cannot separate a
 configuration that fails under any seed from one that fails under this seed. A genuine feature-quality effect would be visible as a
 difference between trained policies, not as the difference between one trained
@@ -353,7 +353,7 @@ remains a plausible but not fully isolated contributor.]
 Two observations support reading this as an optimization failure rather than a
 learned preference for passive exposure. First, a saturated policy would be
 expected to sit at a neutral position if it had learned that trading is
-unprofitable, not at a bound. Second, the same degenerate behaviour appears in
+unprofitable, not at a bound. Second, the same degenerate behavior appears in
 scenarios that do not share this reward. The minimal-feature and full-feature
 runs of Hypothesis 3 both saturate under the Differential Sharpe objective, the
 minimal run fully long and the 33-feature run fully short. A single frozen run
@@ -385,8 +385,8 @@ alternative chronological splits, or repeated random seeds.
 Seed-level robustness was informally spot-checked outside the formal hypotheses:
 a small number of independent short-budget TD3 trials with different random
 seeds, using the baseline configuration, suggested that the reported
-performance reflects systematic learning rather than a single favourable
-initialisation, though these trials were not exported as reproducible
+performance reflects systematic learning rather than a single favorable
+initialization, though these trials were not exported as reproducible
 artifacts. A full multi-seed study at the training budget used in the main
 experiments was
 not carried out, so single-run variance remains a limitation (Section 6.1;

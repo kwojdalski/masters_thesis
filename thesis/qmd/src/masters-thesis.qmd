@@ -225,7 +225,7 @@ re-pricing the zero-fee path at the bid/ask reverses its sign. Of three feature 
 the curated ten-feature microstructure state converged, leaving feature choice
 unresolved. Only the Differential Sharpe objective produced a trading policy;
 the log-return objective did not train, so that comparison turns on whether
-optimisation succeeded rather than on what the objective rewards. The
+optimization succeeded rather than on what the objective rewards. The
 contribution is a reproducible pipeline from order-book features through
 Differential Sharpe Ratio reward design to out-of-sample evaluation.
 

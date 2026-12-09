@@ -124,7 +124,7 @@ experimental framework and deployment-ready trading-system performance.
 The omissions also share a direction. Unlimited displayed size, guaranteed
 fills, mid-point valuation, zero delay, and the absence of any footprint in the
 book each relax a constraint that a real participant faces, and each does so in
-the agent's favour. They therefore cannot offset one another. The reported
+the agent's favor. They therefore cannot offset one another. The reported
 performance is an upper bound on what the same policy would achieve under any
 more realistic execution model, not a central estimate subject to two-sided
 error.

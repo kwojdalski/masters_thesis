@@ -1,4 +1,4 @@
-### Behaviour of the Learned Policies
+### Behavior of the Learned Policies
 
 Returns, turnover, and path-dependent risk measures from the same held-out run
 as the tables above show whether the agent behaves economically coherently, and
@@ -292,7 +292,7 @@ _ma_note = (
     f"the trained policies sit at one bound or the other at almost every step "
     f"and change sign at roughly half of them, so at this horizontal scale "
     f"each would render as a solid block spanning the full range and hide the "
-    f"others. That behaviour is reported instead as turnover and as % long / "
+    f"others. That behavior is reported instead as turnover and as % long / "
     f"% short in Tables 4 and 5."
     if _ma_w
     else ""
@@ -377,7 +377,7 @@ locate the binding constraint in the mode of execution rather than in the
 quality of the signal.
 
 Taken together, the benchmark comparison establishes that the agent's
-outperformance is not a positioning artefact. Win rate ($20.4\%$ against
+outperformance is not a positioning artifact. Win rate ($20.4\%$ against
 approximately $10\%$) and profit factor ($3.41$ against $1.00$) both exceed
 every passive benchmark by a wide margin, so the return gap reflects the
 quality of individual position changes rather than a fortunate net exposure.
@@ -386,7 +386,7 @@ The agent clears the existence bar: it extracts a signal the passive benchmarks
 do not, with better trade-level economics and a shallower maximum drawdown. The
 comparison is, however, run under mid-price execution with zero fees. That is not a neutral choice: zero-cost execution is a subsidy
 proportional to turnover, so a comparison whose only asymmetry is the spread the
-active strategy does not pay favours the higher-turnover reinforcement learning policy
+active strategy does not pay favors the higher-turnover reinforcement learning policy
 over the near-static passive benchmarks. Any spread-crossing cost both erases the
 agent's own frictionless return (Section 6.2) and narrows its measured advantage
 over buy-and-hold. The benchmark comparison thus supports the existence half of

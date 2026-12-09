@@ -51,7 +51,7 @@ if _citation_problems:
     )
 ```
 
-The tables below catalogue every feature type implemented in the feature
+The tables below catalog every feature type implemented in the feature
 registry. The subset used in the main
 state-space experiment is marked in the **In model** column: $\checkmark$ indicates
 all variants are used, while a specific parameter value indicates only that
@@ -217,19 +217,19 @@ reproducibility.
 \begin{algorithmic}
 \REQUIRE Processed environments from @alg-setup; DDPG hyperparameters
 \ENSURE Trained policy $\mu_\phi$, evaluation metrics
-\STATE Initialise actor $\mu_\phi$, critic $Q_\theta$, target networks $\mu_{\phi'}$, $Q_{\theta'}$, replay buffer $\mathcal{D}$
+\STATE Initialize actor $\mu_\phi$, critic $Q_\theta$, target networks $\mu_{\phi'}$, $Q_{\theta'}$, replay buffer $\mathcal{D}$
 \FOR{each step $t = 1, \ldots, \texttt{max\_steps}$}
   \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
   \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
   \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{D}$
   \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot Q_{\theta'}(s_{t+1},\, \mu_{\phi'}(s_{t+1}))$
-  \STATE Update critic by minimising $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_\theta(s_t, a_t)\right)$
+  \STATE Update critic by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_\theta(s_t, a_t)\right)$
   \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_\theta(s_t,\, \mu_\phi(s_t))$
   \STATE Soft-update targets: $\theta' \leftarrow \tau\theta + (1-\tau)\theta'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
 \STATE Evaluate deterministic policy $\mu_\phi$ on test split
-\STATE Compute financial performance metrics from realised return series
+\STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
 ```
@@ -244,7 +244,7 @@ reproducibility.
 \begin{algorithmic}
 \REQUIRE Processed environments from @alg-setup; PPO hyperparameters
 \ENSURE Trained policy $\pi_\theta$, evaluation metrics
-\STATE Initialise stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\psi$
+\STATE Initialize stochastic actor $\pi_\theta$ (TanhNormal), value network $V_\psi$
 \FOR{each batch iteration $k = 1, \ldots, \texttt{max\_steps} / \texttt{frames\_per\_batch}$}
   \STATE Collect trajectory $\mathcal{T}_k$ of $\texttt{frames\_per\_batch}$ steps using $\pi_\theta$
   \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\psi$ on $\mathcal{T}_k$
@@ -254,12 +254,12 @@ reproducibility.
     \STATE Compute clipped objective: $\mathcal{L}^{\text{CLIP}} \leftarrow \mathbb{E}\!\left[\min\!\left(\rho_t(\theta) \hat{A}_t,\; \operatorname{clip}\!\left(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\right)\hat{A}_t\right)\right]$
     \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\psi(s) - V^{\text{target}}\right)$
     \STATE Compute entropy bonus: $\mathcal{L}^{H} \leftarrow c_1 \mathcal{H}(\pi_\theta(\cdot \mid s))$
-    \STATE Update $\theta$, $\psi$ jointly: minimise $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
+    \STATE Update $\theta$, $\psi$ jointly: minimize $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
   \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
 \STATE Evaluate policy mode $\tanh(\mu_\theta(s))$ on test split
-\STATE Compute financial performance metrics from realised return series
+\STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
 ```
@@ -418,7 +418,7 @@ cost at which a single minimum-tick move stops covering the fee. It is a
 property of the price grid, computed from raw prices and independent of any
 policy.
 
-The realised bid-ask half-spread over the same session is reported beside it,
+The realized bid-ask half-spread over the same session is reported beside it,
 because the two are easily conflated and measure different things. The
 break-even fee is the scale at which a minimum quote movement stops paying for
 itself; the half-spread is the cost actually incurred when crossing the quote
@@ -435,7 +435,7 @@ cost.
 
 ```{python}
 #| label: tbl-tick-breakeven-fee
-#| tbl-cap: "Per-instrument break-even transaction fee and realised half-spread."
+#| tbl-cap: "Per-instrument break-even transaction fee and realized half-spread."
 #| echo: false
 #| warning: false
 
@@ -467,7 +467,7 @@ if _tick_path.exists():
             "Break-even fee, in basis points, is the proportional trading cost at "
             "which a one-sided minimum-tick move stops covering the fee: (half of "
             "the one-cent minimum price increment / mean mid-price) x 10,000. "
-            "Half-spread, also in basis points, is the mean realised cost of "
+            "Half-spread, also in basis points, is the mean realized cost of "
             "crossing the quoted spread: ((ask - bid) / 2 / mid) x 10,000. Ratio "
             "is half-spread divided by break-even fee, showing how far the two "
             "scales diverge. Mean price is in US dollars, over the 2 March 2026 "
@@ -494,7 +494,7 @@ bid/ask, on AAPL, and reports that charging the spread turns the gross profit
 negative. @tbl-bid-ask-repricing extends that calculation to all six
 instruments, using each instrument's mean relative half-spread from
 @tbl-tick-breakeven-fee and the same TD3 checkpoint's per-instrument test
-rollout. The spread cost is the realised turnover of that instrument's action
+rollout. The spread cost is the realized turnover of that instrument's action
 path (the sum of absolute position changes) times its mean relative
 half-spread; the breakeven fee is the per-step gross return divided by the
 per-step turnover, exactly as in @sec-execution-realism.
@@ -572,10 +572,10 @@ else:
 
 @tbl-feature-stats reports distributional statistics for all engineered
 microstructure features computed over the training split, after skipping the
-first 500 events to allow rolling-window features to stabilise. Means close to
-zero and standard deviations near one confirm that causal running normalisation
+first 500 events to allow rolling-window features to stabilize. Means close to
+zero and standard deviations near one confirm that causal running normalization
 is operating as intended. Q1, Q2, and Q3 show the interquartile spread; Skew and
-Kurt (excess kurtosis) characterise the shape of each marginal distribution.
+Kurt (excess kurtosis) characterize the shape of each marginal distribution.
 
 Several features, most notably `ofi` and `ofi_multilevel_3l`, exhibit extreme
 minimum and maximum values despite their near-unit standard deviations. This is
@@ -587,7 +587,7 @@ quiet majority, these rare spikes emerge as z-scores beyond $\pm 500$ for
 `ofi` and beyond $\pm 300$ for `ofi_multilevel_3l`, and produce the large
 positive excess kurtosis visible for OFI features.
 
-The values in @tbl-feature-stats are post-normalisation but pre-clipping. The
+The values in @tbl-feature-stats are post-normalization but pre-clipping. The
 environment applies a hard observation clip of $[-5, 5]$ through `obs_clip`, so
 the policy network never receives the extreme tails shown in the table.
 
