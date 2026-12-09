@@ -142,31 +142,31 @@ features:
   # ---------------------------------------------------------------------------
   - name: "bid_px_00_vel"
     feature_type: "column_diff"
-    params: {column: "bid_px_00"}
+    params: {column: "bid_px_00", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "bid_px_01_vel"
     feature_type: "column_diff"
-    params: {column: "bid_px_01"}
+    params: {column: "bid_px_01", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "bid_px_02_vel"
     feature_type: "column_diff"
-    params: {column: "bid_px_02"}
+    params: {column: "bid_px_02", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "bid_px_03_vel"
     feature_type: "column_diff"
-    params: {column: "bid_px_03"}
+    params: {column: "bid_px_03", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "bid_px_04_vel"
     feature_type: "column_diff"
-    params: {column: "bid_px_04"}
+    params: {column: "bid_px_04", legacy_formula: true}
     normalize: true
     domain: "hft"
 
@@ -175,30 +175,30 @@ features:
   # ---------------------------------------------------------------------------
   - name: "ask_px_00_vel"
     feature_type: "column_diff"
-    params: {column: "ask_px_00"}
+    params: {column: "ask_px_00", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "ask_px_01_vel"
     feature_type: "column_diff"
-    params: {column: "ask_px_01"}
+    params: {column: "ask_px_01", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "ask_px_02_vel"
     feature_type: "column_diff"
-    params: {column: "ask_px_02"}
+    params: {column: "ask_px_02", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "ask_px_03_vel"
     feature_type: "column_diff"
-    params: {column: "ask_px_03"}
+    params: {column: "ask_px_03", legacy_formula: true}
     normalize: true
     domain: "hft"
 
   - name: "ask_px_04_vel"
     feature_type: "column_diff"
-    params: {column: "ask_px_04"}
+    params: {column: "ask_px_04", legacy_formula: true}
     normalize: true
     domain: "hft"

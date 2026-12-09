@@ -269,6 +269,32 @@ class TestTrainingResultsExport:
         assert payload["val"]["n_steps"] == 0
         assert payload["val"]["metrics"] == {"total_return": -0.02}
 
+    def test_save_training_results_json_honours_metrics_enabled(
+        self, tmp_path: Path
+    ) -> None:
+        # The evaluate CLI filters by config.metrics; training must match (#986).
+        config = self._config(tmp_path)
+        config.metrics = SimpleNamespace(enabled_set=frozenset({"sharpe_ratio"}))
+        final_metrics = {
+            "split_results": {
+                "test": {
+                    "final_reward": 0.0,
+                    "last_positions": [],
+                    "evaluation_report": MetricReport(
+                        total_return=0.12,
+                        sharpe_ratio=1.5,
+                        annualized_return_cagr=0.3,
+                        calmar_ratio=2.0,
+                    ),
+                }
+            }
+        }
+
+        out_path = save_training_results_json(config, final_metrics)
+
+        payload = json.loads(out_path.read_text(encoding="utf-8"))
+        assert payload["test"]["metrics"] == {"sharpe_ratio": 1.5}
+
     def test_save_training_results_json_sanitises_nan_and_infinity_for_valid_json(
         self, tmp_path: Path
     ) -> None:

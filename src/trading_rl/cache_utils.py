@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 # The only cache directory with a fixed, well-known default location (see
 # EnvConfig.feature_cache_dir in trading_rl/config.py). prepared_data_dir and
@@ -34,3 +35,17 @@ def clear_all_caches(path: str | None = None) -> None:
         cache_dir = Path(p)
         if cache_dir.exists():
             shutil.rmtree(cache_dir)
+
+
+def clear_configured_caches(config: Any) -> list[str]:
+    """Clear the feature cache the given experiment config actually uses.
+
+    Scenarios and experiment sets often point ``data.feature_cache_dir`` away
+    from the default, so clearing only DEFAULT_CACHE_DIRS would leave the cache
+    the run is about to reuse. Returns the directories that were targeted.
+    """
+    cache_dir = getattr(getattr(config, "data", None), "feature_cache_dir", None)
+    if not cache_dir:
+        return []
+    clear_all_caches(str(cache_dir))
+    return [str(cache_dir)]

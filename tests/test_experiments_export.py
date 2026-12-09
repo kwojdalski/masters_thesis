@@ -25,6 +25,8 @@ def test_export_uses_the_set_output_root(monkeypatch, tmp_path):
         tmp_path / ex._scenario_name("pooled/td3_x")
     )
     assert cmd[cmd.index("--experiment-name") + 1] == "pooled_td3_x"
+    # Issue #975: the scenario rides along so hyperparams.json is exported.
+    assert "pooled/td3_x" in cmd
 
 
 def test_dev_run_is_not_exported(monkeypatch, tmp_path):
@@ -37,3 +39,10 @@ def test_dev_run_is_not_exported(monkeypatch, tmp_path):
 def test_h5e_runs_its_own_baseline_arm():
     """Issue #923."""
     assert "pooled/td3_h5_latency_0_dsr" in ex._H5_EVENT_SCENARIOS
+
+
+def test_shipped_sets_run_the_h5e_baseline_arm():
+    """Issue #953: a set's h5e list takes precedence over _H5_EVENT_SCENARIOS."""
+    for name in ("full", "debug"):
+        h5e = ex._load_experiment_set(name).hypotheses["h5e"]
+        assert "pooled/td3_h5_latency_0_dsr" in h5e, name

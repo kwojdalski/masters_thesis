@@ -7,7 +7,7 @@ import os
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -145,8 +145,14 @@ class _HHMMSSElapsedColumn(ProgressColumn):
         )
 
 
+# What the global options last asked for, so that the hidden per-command copies
+# add to it instead of resetting it.
+_requested_logging: dict[str, Any] = {"verbose": False, "log_regex": None}
+
+
 def _configure_logging(verbose: bool, log_regex: str | None) -> None:
     """Configure logging based on CLI context."""
+    _requested_logging.update(verbose=verbose, log_regex=log_regex)
     env_level = os.environ.get("LOG_LEVEL", "").upper()
     if env_level not in {"TRACE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         env_level = ""
@@ -468,6 +474,7 @@ def data_generate(
 
     upward_drift_params = UpwardDriftParams(
         enabled=kind == SyntheticKind.UPWARD_DRIFT,
+        base_price=base_price,
         drift_samples=drift_samples,
         drift_rate=drift_rate,
         drift_volatility=drift_volatility,
@@ -507,7 +514,10 @@ def train(
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
-        help="Additional steps to train when resuming (requires --from-checkpoint)",
+        help=(
+            "Additional steps to train when resuming "
+            "(requires --from-checkpoint or --from-last-checkpoint)"
+        ),
     ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v", hidden=True, help="Use the global option instead"
@@ -560,7 +570,15 @@ def train(
     """
 
     if verbose or log_regex:
-        _configure_logging(verbose, log_regex)
+        _configure_logging(
+            verbose or _requested_logging["verbose"],
+            log_regex or _requested_logging["log_regex"],
+        )
+
+    if additional_steps and not (from_checkpoint or from_last_checkpoint):
+        raise typer.BadParameter(
+            "--additional-steps needs --from-checkpoint or --from-last-checkpoint."
+        )
 
     if trials > 1:
         if from_checkpoint or from_last_checkpoint or additional_steps:
@@ -581,12 +599,6 @@ def train(
 
     from cli.commands import TrainingCommand, TrainingParams
 
-    if clear_cache:
-        from trading_rl.cache_utils import clear_all_caches
-
-        clear_all_caches()
-        console.print("[green]Caches cleared.[/green]")
-
     params = TrainingParams(
         config_file=Path(config_file) if config_file else None,
         config_overrides=config_override,
@@ -595,6 +607,7 @@ def train(
         from_last_checkpoint=from_last_checkpoint,
         additional_steps=additional_steps,
         interactive=interactive,
+        clear_cache=clear_cache,
     )
 
     TrainingCommand(console).execute(params)
@@ -659,7 +672,7 @@ def evaluate(
         "--save-rollout",
         help=(
             "Save per-step rollout data (action, simple_return, cumulative_log_return) "
-            "to <output>/<split>_rollout.csv for offline plotting or analysis."
+            "to <output>/<split>_rollout.parquet for offline plotting or analysis."
         ),
     ),
     save_trades: bool = typer.Option(
@@ -1331,7 +1344,17 @@ def artifact_remove(
     experiment: ExperimentFilter = None,
     prefix: PrefixOption = None,
     tracking_uri: TrackingUriOption = None,
-    limit: RunLimit = 50,
+    # Unlimited by default: removing from only the newest runs would silently
+    # leave the artifacts of older runs behind.
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            "-n",
+            help="Only the newest N runs per experiment (default: all runs)",
+            show_default=False,
+        ),
+    ] = None,
     yes: YesOption = False,
     dry_run: DryRunOption = False,
 ):

@@ -1,5 +1,7 @@
 """Issues #931 and #932: microsecond indexes must be read as nanoseconds."""
 
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -33,3 +35,15 @@ def test_hft_dedup_keeps_microsecond_dates():
     )
     assert out.index.is_unique
     assert (out.index.year == 2026).all()
+
+
+def test_hft_index_adjustment_logs_the_duplicates_it_removed() -> None:
+    from trading_rl.data.hft import _deduplicate_hft_index_single
+
+    messages: list[tuple] = []
+    log = SimpleNamespace(info=lambda *a, **k: messages.append(a))
+    index = pd.DatetimeIndex(["2024-01-02 09:30:00"] * 5)
+
+    _deduplicate_hft_index_single(pd.DataFrame({"x": range(5)}, index=index), "t", log)
+
+    assert messages[-1][2] == 4  # four of five timestamps repeat an earlier one

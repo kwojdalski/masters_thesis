@@ -186,7 +186,8 @@ def build_evaluation_report_for_trainer(
 
     if strategy_simple_returns is not None:
         strategy_simple_returns = np.asarray(strategy_simple_returns, dtype=float)
-    elif reward_type == RewardType.LOG_RETURN:
+    elif reward_type == RewardType.LOG_RETURN and not is_broker_backend(backend):
+        # Broker rewards are scaled and clipped; see above.
         strategy_log_returns = (
             rollout["next", "reward"].detach().cpu().reshape(-1).numpy()[:max_steps]
         )

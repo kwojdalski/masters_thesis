@@ -504,3 +504,65 @@ class TestBuildPerDaySplits:
         # In non-memmap mode both symbols' val/test are concatenated
         assert len(val_df) == n_per  # 6 per symbol × 2
         assert len(test_df) == n_per
+
+
+def test_per_day_train_sample_follows_the_eval_symbol(tmp_path, monkeypatch):
+    """With symbol_index=1 the train sample must be MSFT's, like val/test."""
+    from trading_rl.data_loading import save_symbol_memmap
+
+    paths = {
+        name: str(tmp_path / f"{name}.parquet")
+        for name in ("AAPL_train", "MSFT_train", "AAPL_val", "MSFT_val")
+    }
+    for p in paths.values():
+        pd.DataFrame({"close": [1.0]}).to_parquet(p)
+
+    def _worker(args):
+        index = pd.date_range("2020-01-01", periods=20, freq="1min")
+        results = []
+        for orig_idx in args.train_indices:
+            df = pd.DataFrame(
+                {"close": np.full(20, 100.0 * (orig_idx + 1))}, index=index
+            )
+            mp = save_symbol_memmap(
+                df, Path(args.memmap_dir_str), str(orig_idx), symbol=args.symbol
+            )
+            results.append(
+                (
+                    orig_idx,
+                    {
+                        "data_path": str(mp.data_path),
+                        "index_path": str(mp.index_path),
+                        "n_rows": mp.n_rows,
+                        "columns": mp.columns,
+                        "symbol": mp.symbol,
+                    },
+                )
+            )
+        val = pd.DataFrame({"close": np.arange(10.0)}, index=index[:10])
+        vp = Path(args.tmp_dir_str) / f"{args.val_index}_val.parquet"
+        tp = Path(args.tmp_dir_str) / f"{args.val_index}_test.parquet"
+        val.iloc[:5].to_parquet(vp)
+        val.iloc[5:].to_parquet(tp)
+        return (
+            args.symbol,
+            results,
+            {"val": str(vp), "test": str(tp)},
+            args.val_index,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+    monkeypatch.setattr("trading_rl.data.preparation._per_symbol_worker", _worker)
+    train_df, _, _, _, _ = _build_per_day_splits(
+        _make_config(train_size=20, validation_size=5, test_size=5),
+        _TEST_LOGGER,
+        train_paths=[paths["AAPL_train"], paths["MSFT_train"]],
+        val_paths=[paths["AAPL_val"], paths["MSFT_val"]],
+        memmap_dir=tmp_path / "mm",
+        symbol_index=1,
+    )
+
+    assert train_df["close"].iloc[0] == pytest.approx(200.0)

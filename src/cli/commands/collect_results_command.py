@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import typer
 from rich.console import Console
 
 from trading_rl.evaluation.asset_meta import write_asset_meta
@@ -60,8 +61,11 @@ class CollectResultsCommand(BaseCommand):
         out = params.output_dir
         if out.exists() and not params.overwrite:
             self.console.print(
-                f"[yellow]Output dir already exists: {out}. Use --overwrite to replace.[/yellow]"
+                f"[red]Output dir already exists: {out}. Use --overwrite to replace.[/red]"
             )
+            raise typer.Exit(1)
+        if out.exists():
+            self._clear_previous(out)
         out.mkdir(parents=True, exist_ok=True)
         (out / "comparison").mkdir(exist_ok=True)
 
@@ -167,6 +171,19 @@ class CollectResultsCommand(BaseCommand):
         self.console.print(f"  Splits     : {len(all_rows)}")
         self.console.print(f"  Benchmarks : {len(all_benchmarks)} rows")
 
+    def _clear_previous(self, out: Path) -> None:
+        """Drop what an earlier collect wrote, so old algorithm folders do not
+        linger next to tables that no longer include them. Other files in a
+        user-chosen directory are left alone."""
+        manifest = out / "manifest.json"
+        try:
+            old_algos = json.loads(manifest.read_text()).get("algorithms", [])
+        except (OSError, ValueError):
+            old_algos = []
+        for name in [*old_algos, "comparison"]:
+            shutil.rmtree(out / name, ignore_errors=True)
+        manifest.unlink(missing_ok=True)
+
     def _copy_plots(self, src_dir: Path, plots_dir: Path) -> None:
         pngs = list(src_dir.glob("*.png"))
         if not pngs:
@@ -180,9 +197,10 @@ class CollectResultsCommand(BaseCommand):
 
 
 def _symbol_from_split_key(key: str) -> str:
-    """'test_AAPL' → 'AAPL', 'val_MSFT' → 'MSFT', 'test' → 'test'."""
+    """'test_AAPL' → 'AAPL', 'val__MSFT' → 'MSFT', 'test' → 'test'."""
     parts = key.split("_", 1)
-    return parts[1] if len(parts) == 2 else key
+    # Training-written results.json uses a double underscore ("val__MSFT").
+    return parts[1].lstrip("_") if len(parts) == 2 else key
 
 
 def _write_json(path: Path, data: Any) -> None:

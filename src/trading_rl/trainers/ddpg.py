@@ -59,6 +59,10 @@ class DDPGTrainer(BaseTrainer):
             actor_network=actor,
             value_network=value_net,
             loss_function=config.loss_function,
+            # TorchRL defaults to delay_actor=False, which aliases the target
+            # actor to the live one so the Bellman target would use mu, not mu'.
+            delay_actor=True,
+            delay_value=True,
         )
         # gamma can no longer be passed to the constructor (TorchRL raises
         # TypeError); must be set via make_value_estimator instead.

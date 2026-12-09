@@ -17,6 +17,7 @@ from plotnine import (
     labs,
 )
 from tensordict import TensorDict
+from tensordict.nn import InteractionType, set_interaction_type
 
 from logger import get_logger
 from trading_rl.evaluation.thesis_theme import thesis_theme
@@ -45,19 +46,27 @@ class ActorCaptumProxy(nn.Module):
             {self.observation_key: obs_tensor}, batch_size=obs_tensor.shape[:-1]
         )
 
-        # Run the actor (TensorDictModule)
-        result_td = self.actor(td)
+        # MODE so a stochastic actor returns its deterministic output instead of
+        # a random draw, which would give every feature the same importance.
+        with set_interaction_type(InteractionType.MODE):
+            result_td = self.actor(td)
 
-        # We want to attribute the 'action' or the distribution 'loc' (mean)
+        # We want to attribute the distribution 'loc' (mean) for continuous actors.
         if "loc" in result_td.keys():
             return result_td["loc"]
-        elif "action" in result_td.keys():
-            # For discrete actions, attribution is tricky;
-            # for continuous, 'action' is what we want.
+        if "probs" in result_td.keys():
+            # Discrete actors: a sampled one-hot action is non-differentiable and
+            # random. Use the expected action index, which is smooth in the
+            # observation and a single output per sample (Captum needs that when
+            # no target is given).
+            probs = result_td["probs"]
+            idx = torch.arange(probs.shape[-1], dtype=probs.dtype, device=probs.device)
+            return (probs * idx).sum(dim=-1, keepdim=True)
+        if "action" in result_td.keys():
             return result_td["action"].float()
 
         raise ValueError(
-            "Actor output TensorDict must contain 'loc' or 'action' for attribution."
+            "Actor output TensorDict must contain 'loc', 'probs' or 'action' for attribution."
         )
 
 

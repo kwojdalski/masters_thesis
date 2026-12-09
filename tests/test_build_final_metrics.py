@@ -1,0 +1,102 @@
+"""Reporting metadata produced by pipeline.evaluation.build_final_metrics."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+
+from trading_rl.config import ExperimentConfig
+from trading_rl.evaluation.metrics import MetricReport
+from trading_rl.pipeline.evaluation import build_final_metrics
+
+
+def _frame(n: int) -> pd.DataFrame:
+    index = pd.date_range("2024-01-01", periods=n, freq="1min", tz="UTC")
+    return pd.DataFrame({"close": range(n)}, index=index, dtype=float)
+
+
+def _final_metrics(
+    config: ExperimentConfig,
+    split_results: dict[str, dict[str, Any]] | None = None,
+    primary_split: str | None = None,
+    n_train: int = 20,
+) -> dict[str, Any]:
+    return build_final_metrics(
+        config=config,
+        effective_experiment_name="t",
+        interrupted=False,
+        logs={},
+        train_df=_frame(n_train),
+        val_df=_frame(10),
+        test_df=_frame(10),
+        n_obs=1,
+        n_act=1,
+        primary_split=primary_split,
+        final_reward=0.0,
+        last_positions=[],
+        evaluation_report=MetricReport.all_nan(),
+        split_results=split_results or {},
+    )
+
+
+def test_single_file_run_is_labelled_by_its_file_not_default_symbol() -> None:
+    # DataConfig.symbols defaults to BTC/USDT (#1014).
+    config = ExperimentConfig()
+    config.data.data_path = "data/raw/synthetic/sine_wave_hft_lob.parquet"
+    assert _final_metrics(config)["unique_symbols"] == ["sine_wave_hft_lob"]
+
+
+def test_explicit_symbols_are_kept() -> None:
+    config = ExperimentConfig()
+    config.data.data_path = "data/raw/synthetic/sine.parquet"
+    config.data.symbols = ["SINE/WAVE"]
+    assert _final_metrics(config)["unique_symbols"] == ["SINE/WAVE"]
+
+
+def test_per_symbol_entry_lists_only_its_symbol() -> None:
+    # val__AAPL used to inherit the full training symbol list (#1037).
+    config = ExperimentConfig()
+    config.data.data_paths = [
+        "data/AAPL/AAPL_2024-01-02.parquet",
+        "data/MSFT/MSFT_2024-01-02.parquet",
+    ]
+    entry = {
+        "final_reward": 0.0,
+        "last_positions": [],
+        "evaluation_report": MetricReport.all_nan(),
+    }
+    out = _final_metrics(config, split_results={"val__AAPL": dict(entry)})
+    assert out["split_results"]["val__AAPL"]["symbols"] == ["AAPL"]
+
+
+def test_eval_steps_is_the_primary_splits_rollout_length() -> None:
+    # Used to be resolve_eval_steps(len(val_df)) whatever split was scored (#999).
+    config = ExperimentConfig()
+    entry = {
+        "final_reward": 0.0,
+        "last_positions": [],
+        "evaluation_report": MetricReport.all_nan(),
+        "eval_steps": 7,
+    }
+    out = _final_metrics(config, split_results={"test": entry}, primary_split="test")
+    assert out["eval_steps"] == 7
+
+
+def test_eval_steps_falls_back_without_evaluated_split() -> None:
+    config = ExperimentConfig()
+    out = _final_metrics(config)
+    assert out["eval_steps"] == config.evaluation.resolve_eval_steps(10)
+
+
+def test_episode_length_is_train_rows_without_streaming() -> None:
+    # The EnvConfig default of 10_000 was reported for every run (#1013).
+    config = ExperimentConfig()
+    assert _final_metrics(config, n_train=20)["episode_length"] == 20
+
+
+def test_episode_length_is_streaming_length_with_memmap() -> None:
+    config = ExperimentConfig()
+    config.data.memmap_dir = "data/memmap"
+    config.env.streaming_episode_length = 500
+    assert _final_metrics(config)["episode_length"] == 500

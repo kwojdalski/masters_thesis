@@ -254,3 +254,14 @@ def test_epsilon_option_restores_the_scale_of_small_features() -> None:
 
     assert _std() < 0.05  # the default is unchanged
     assert _std(normalization_epsilon=1e-14) == pytest.approx(1.0, abs=0.1)
+
+
+def test_sine_period_spans_samples_per_period(tmp_path: Path) -> None:
+    PriceDataGenerator(output_dir=str(tmp_path)).generate_sine_wave_pattern(
+        output_file="sine.parquet", n_periods=5, samples_per_period=100
+    )
+    close = pd.read_parquet(tmp_path / "sine.parquet")["close"].to_numpy()
+
+    # One full period later the wave is back at the same phase (past the 5-bar
+    # smoothing warmup).
+    assert close[110:200] == pytest.approx(close[10:100], abs=1e-6)

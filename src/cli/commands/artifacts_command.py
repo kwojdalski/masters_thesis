@@ -24,7 +24,7 @@ class ArtifactsParams:
     delete_all: bool = False
     force: bool = False
     dry_run: bool = False
-    max_runs: int = 50
+    max_runs: int | None = 50  # None: every run
 
 
 class ArtifactsCommand(BaseCommand):
@@ -74,14 +74,16 @@ class ArtifactsCommand(BaseCommand):
             ):
                 self.console.print("[yellow]Deletion cancelled.[/yellow]")
                 raise typer.Exit(0)
-            for entry in targets:
+            deleted = sum(
                 self._delete_artifact_path(
                     client,
                     params.run_id,
                     entry.path,
                     getattr(run.info, "artifact_uri", None),
                 )
-            self.console.print(f"[green]Deleted {len(targets)} artifacts.[/green]")
+                for entry in targets
+            )
+            self._report_deleted(deleted, len(targets))
             return
         self._print_run_artifacts(exp_name, run, artifacts_list)
 
@@ -148,7 +150,7 @@ class ArtifactsCommand(BaseCommand):
             else:
                 runs = mlflow.search_runs(
                     experiment_ids=[exp["experiment_id"]],
-                    max_results=params.max_runs,
+                    max_results=params.max_runs or 100_000,
                     order_by=["start_time DESC"],
                 )
                 if runs.empty:
@@ -192,21 +194,27 @@ class ArtifactsCommand(BaseCommand):
                 ):
                     self.console.print("[yellow]Deletion cancelled.[/yellow]")
                     raise typer.Exit(0)
+                deleted = 0
                 for run_id_val, artifact_uri, entry in delete_targets:
                     if not artifact_uri:
                         run_info = client.get_run(run_id_val)
                         artifact_uri = getattr(run_info.info, "artifact_uri", None)
-                    if isinstance(entry, dict):
-                        self._delete_artifact_path(
-                            client, run_id_val, entry["path"], artifact_uri
-                        )
-                    else:
-                        self._delete_artifact_path(
-                            client, run_id_val, entry.path, artifact_uri
-                        )
-                self.console.print(
-                    f"[green]Deleted {len(delete_targets)} artifacts.[/green]"
-                )
+                    entry_path = (
+                        entry["path"] if isinstance(entry, dict) else entry.path
+                    )
+                    deleted += self._delete_artifact_path(
+                        client, run_id_val, entry_path, artifact_uri
+                    )
+                self._report_deleted(deleted, len(delete_targets))
+
+    def _report_deleted(self, deleted: int, requested: int) -> None:
+        if deleted == requested:
+            self.console.print(f"[green]Deleted {deleted} artifacts.[/green]")
+        else:
+            self.console.print(
+                f"[yellow]Deleted {deleted} of {requested} artifacts; the rest "
+                "could not be removed (unsupported backend or already gone).[/yellow]"
+            )
 
     def _print_run_artifacts(
         self, exp_name: str, run: Any, artifacts_list: list
@@ -362,15 +370,19 @@ class ArtifactsCommand(BaseCommand):
 
     def _delete_artifacts_file_store(
         self, artifact_uri: str | None, entries: list[dict[str, str | int]]
-    ) -> None:
+    ) -> int:
+        """Delete files under a local artifact root; returns how many were removed."""
         if not artifact_uri:
-            return
+            return 0
         parsed = urlparse(artifact_uri)
         if parsed.scheme not in ("", "file"):
-            return
+            return 0
         base_path = Path(parsed.path or artifact_uri)
+        removed = 0
         for entry in entries:
             path = base_path / entry["path"]
+            if path.exists():
+                removed += 1
             path.unlink(missing_ok=True)
         for path in sorted(base_path.rglob("*"), reverse=True):
             if path.is_dir():
@@ -378,6 +390,7 @@ class ArtifactsCommand(BaseCommand):
                     path.rmdir()
                 except OSError:
                     continue
+        return removed
 
     def _delete_artifact_path(
         self,
@@ -385,23 +398,27 @@ class ArtifactsCommand(BaseCommand):
         run_id: str,
         artifact_path: str,
         artifact_uri: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Delete one artifact; False when nothing was actually removed."""
         import mlflow
 
         if hasattr(client, "delete_artifacts"):
             client.delete_artifacts(run_id, artifact_path)
-            return
+            return True
         if hasattr(mlflow, "artifacts") and hasattr(
             mlflow.artifacts, "delete_artifacts"
         ):
             mlflow.artifacts.delete_artifacts(run_id, artifact_path)
-            return
-        if artifact_uri:
-            self._delete_artifacts_file_store(artifact_uri, [{"path": artifact_path}])
-            return
+            return True
+        if artifact_uri and self._delete_artifacts_file_store(
+            artifact_uri, [{"path": artifact_path}]
+        ):
+            return True
         self.console.print(
-            f"[yellow]Skipping delete for {run_id}:{artifact_path} (unsupported backend).[/yellow]"
+            f"[yellow]Skipping delete for {run_id}:{artifact_path} "
+            "(unsupported backend or artifact missing).[/yellow]"
         )
+        return False
 
     def _confirm_delete(self, items: list[str], force: bool) -> bool:
         if force:

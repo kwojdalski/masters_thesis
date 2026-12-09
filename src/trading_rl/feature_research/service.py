@@ -8,6 +8,7 @@ framework and emits a reduced feature configuration for later RL experiments.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,11 @@ from sklearn.linear_model import LinearRegression
 
 from logger import get_logger
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
-from trading_rl.data.cache import lob_filter_signature
+from trading_rl.data.cache import (
+    _epsilon_signature,
+    _formula_signature,
+    lob_filter_signature,
+)
 from trading_rl.data.lob_filters import filter_unchanged_lob
 from trading_rl.data_utils import load_trading_data
 from trading_rl.evaluation.asset_meta import write_asset_meta
@@ -419,6 +424,31 @@ def _sample_rows(
     )
 
 
+def _drop_warmup(
+    train_features: pd.DataFrame,
+    train_price_df: pd.DataFrame,
+    warmup_rows: int,
+    symbol: str,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Drop the cold-start rows that training discards, after the cache.
+
+    Training computes features over the whole train split and then skips the
+    first rows, where the running normaliser has not converged. Scoring them
+    would rank features on rows the agent never sees.
+    """
+    if warmup_rows <= 0:
+        return train_features, train_price_df
+    if warmup_rows >= len(train_features):
+        logger.warning(
+            "warmup_rows={} >= train rows={} for '{}'; scoring them unskipped",
+            warmup_rows,
+            len(train_features),
+            symbol,
+        )
+        return train_features, train_price_df
+    return train_features.iloc[warmup_rows:], train_price_df.iloc[warmup_rows:]
+
+
 def _score_single_symbol(
     data_path: str,
     config: FeatureResearchConfig,
@@ -468,12 +498,24 @@ def _score_single_symbol(
             if _feat_cfg_path and Path(_feat_cfg_path).exists()
             else "default"
         )
+        # A corrected feature formula changes the values behind an unchanged
+        # YAML, so its version must be part of the key (as in data/cache.py).
+        # Empty when every feature is on its original formula, so old keys hold.
+        _formula_sig = ""
+        if _feat_cfg_path and Path(_feat_cfg_path).exists():
+            _marks = {
+                fc.name: {**_formula_signature(fc), **_epsilon_signature(fc)}
+                for fc in FeaturePipeline.from_yaml(_feat_cfg_path).feature_configs
+            }
+            _marks = {name: mark for name, mark in _marks.items() if mark}
+            if _marks:
+                _formula_sig = "|" + json.dumps(_marks, sort_keys=True)
         _file_mtime = Path(data_path).stat().st_mtime_ns
         _filter_sig = lob_filter_signature(
             config.data.filter_lob_levels, config.data.filter_lob_keep_trades
         )
         cache_key = hashlib.md5(
-            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}".encode(),
+            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}{_formula_sig}".encode(),
             usedforsecurity=False,
         ).hexdigest()
         cache_entry = Path(config.data.feature_cache_dir) / f"fr_{cache_key}"
@@ -492,6 +534,9 @@ def _score_single_symbol(
                     config.data.feature_config
                 ).feature_configs
             ]
+            train_features, train_price_df = _drop_warmup(
+                train_features, train_price_df, config.data.warmup_rows, symbol
+            )
             scores = _build_score_table(
                 train_features,
                 val_features,
@@ -577,6 +622,9 @@ def _score_single_symbol(
             "feature research cache write symbol={} key={}", symbol, cache_key[:8]
         )
 
+    train_features, train_price_df = _drop_warmup(
+        train_features, train_price_df, config.data.warmup_rows, symbol
+    )
     scores = _build_score_table(
         train_features,
         val_features,
@@ -696,8 +744,11 @@ def run_feature_research(
         ).round(1)
         scores = scores.merge(sig_counts, on="feature", how="left")
     else:
-        scores["n_files_significant"] = 1
-        scores["pct_files_significant"] = 100.0
+        # The one file counts only for features that clear the threshold.
+        scores["n_files_significant"] = (
+            scores["icir"].abs() >= config.research.icir_threshold
+        ).astype(int)
+        scores["pct_files_significant"] = scores["n_files_significant"] * 100.0
 
     feature_cols = scores["feature"].tolist()
     pooled_val_features = pd.concat(all_val_features, ignore_index=True)

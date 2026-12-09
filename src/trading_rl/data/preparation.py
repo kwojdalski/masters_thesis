@@ -162,6 +162,28 @@ class PrepareDataConfig:
         )
 
 
+def _drop_incomplete_rows(df: pd.DataFrame, label: str, logger: Any) -> pd.DataFrame:
+    """``dropna()`` that reports how many rows went and which columns caused it.
+
+    Dropped LOB rows leave gaps that diff/lag features read as consecutive
+    events, so the count must be visible.
+    """
+    nan_counts = df.isna().sum()
+    nan_counts = nan_counts[nan_counts > 0]
+    cleaned = df.dropna()
+    if nan_counts.empty:
+        return cleaned
+    logger.warning(
+        "drop rows with NaN source={} before={} after={} dropped={} columns={}",
+        label,
+        len(df),
+        len(cleaned),
+        len(df) - len(cleaned),
+        nan_counts.to_dict(),
+    )
+    return cleaned
+
+
 def resolve_feature_pipeline(config: Any, logger: Any) -> Any:
     """Return a FeaturePipeline built from feature_groups or feature_config
     YAML, or None if neither is set.
@@ -371,7 +393,7 @@ def _per_symbol_worker(
     _logger.configure(patcher=_add_worker_tag)
 
     from trading_rl.constants import EnvBackend, EnvMode
-    from trading_rl.data.cache import lob_filter_signature
+    from trading_rl.data.cache import lob_filter_signature, pipeline_formula_signature
     from trading_rl.data.hft import _deduplicate_hft_index_single
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
@@ -385,7 +407,7 @@ def _per_symbol_worker(
         df = load_trading_data(path)
         if max_rows_per_file is not None:
             df = df.iloc[:max_rows_per_file]
-        df = df.dropna()
+        df = _drop_incomplete_rows(df, path, _logger)
         if filter_lob_levels is not None:
             from trading_rl.data.lob_filters import filter_unchanged_lob
 
@@ -404,11 +426,14 @@ def _per_symbol_worker(
             if (_cfg and _cfg.exists())
             else "default"
         )
+        # Appended only when a formula was corrected, so existing keys hold.
+        formulas = pipeline_formula_signature(pipeline.feature_configs)
+        formula_sig = f"|{sorted(formulas.items())}" if formulas else ""
         key = _hashlib.md5(
             (
                 f"{_Path(path).name}|{mtime}"
                 f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
-                f"|maxrows{max_rows_per_file}|{cfg_sig}"
+                f"|maxrows{max_rows_per_file}|{cfg_sig}{formula_sig}"
             ).encode(),
             usedforsecurity=False,
         ).hexdigest()
@@ -743,7 +768,13 @@ def _build_per_day_splits(
     # read from the tmp val parquet of the first symbol.
     first_train_df: pd.DataFrame | None = None
     if memmap_dir and collected_memmap_paths:
-        mp0 = collected_memmap_paths[0]
+        # The sample must come from the symbol val/test are taken from, or the
+        # train-split evaluation reports a different instrument.
+        eval_symbol = _symbol_of(val_paths[target_val_idx], known_symbols)
+        mp0 = next(
+            (mp for mp in collected_memmap_paths if mp.symbol == eval_symbol),
+            collected_memmap_paths[0],
+        )
         data = np.load(mp0.data_path, mmap_mode="r")
         idx_ns = np.load(mp0.index_path, allow_pickle=True)
         # Index is stored as int64 nanosecond timestamps — restore as DatetimeIndex.
@@ -1290,7 +1321,7 @@ def prepare_data(
     df = load_trading_data(data_path)
     if cfg.max_rows_per_file is not None:
         df = df.iloc[: cfg.max_rows_per_file]
-    df = df.dropna()
+    df = _drop_incomplete_rows(df, str(data_path), logger)
     if cfg.filter_lob_levels is not None:
         from trading_rl.data.lob_filters import filter_unchanged_lob
 

@@ -108,19 +108,23 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
 
 
 def _check_sample_size_vs_init_rand(config: ExperimentConfig) -> Finding | None:
-    """FATAL (off-policy): sample_size > init_rand_steps → first buffer sample crashes."""
+    """WARN (off-policy): sample_size > init_rand_steps → early batches repeat rows.
+
+    The replay buffer samples with replacement, so an undersized buffer does not
+    crash; the first updates just reuse the same few transitions.
+    """
     if not _is_off_policy(config.training.algorithm):
         return None
     s = config.training.sample_size
     r = config.training.init_rand_steps
     if s > r:
         return Finding(
-            severity=Severity.FATAL,
+            severity=Severity.WARN,
             parameter="training.sample_size / training.init_rand_steps",
             message=(
-                f"sample_size={s} > init_rand_steps={r}: the replay buffer will have "
-                f"fewer than {s} transitions when the first sampling attempt is made, "
-                "causing an immediate crash."
+                f"sample_size={s} > init_rand_steps={r}: the first updates may draw "
+                f"batches of {s} with replacement from fewer than {s} transitions, "
+                "so early gradients repeat the same few rows."
             ),
             suggestion=f"Set init_rand_steps >= sample_size (e.g. {max(s, 1000):_}).",
         )
@@ -128,16 +132,20 @@ def _check_sample_size_vs_init_rand(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_sample_size_vs_buffer(config: ExperimentConfig) -> Finding | None:
-    """FATAL: sample_size > buffer_size → can never draw a full batch."""
+    """WARN: sample_size > buffer_size → every batch repeats rows.
+
+    Sampling is with replacement, so this trains, but each batch holds duplicates.
+    """
     s = config.training.sample_size
     b = config.training.buffer_size
     if s > b:
         return Finding(
-            severity=Severity.FATAL,
+            severity=Severity.WARN,
             parameter="training.sample_size / training.buffer_size",
             message=(
-                f"sample_size={s} > buffer_size={b}: the buffer can never hold a full "
-                "mini-batch, so every sampling call will fail."
+                f"sample_size={s} > buffer_size={b}: batches are drawn with "
+                f"replacement from at most {b} transitions, so every batch "
+                "contains duplicates."
             ),
             suggestion=f"Set buffer_size >= sample_size (e.g. {s * 10:_}).",
         )
@@ -145,19 +153,22 @@ def _check_sample_size_vs_buffer(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_ppo_minibatch_vs_batch(config: ExperimentConfig) -> Finding | None:
-    """FATAL (PPO): sample_size > frames_per_batch → mini-batch larger than rollout."""
+    """WARN (PPO): sample_size > frames_per_batch → one minibatch per epoch.
+
+    SamplerWithoutReplacement returns the whole rollout, so this trains, but
+    minibatching is effectively off.
+    """
     if not _uses_ppo_minibatching(config.training.algorithm):
         return None
     s = config.training.sample_size
     f = config.training.frames_per_batch
     if s > f:
         return Finding(
-            severity=Severity.FATAL,
+            severity=Severity.WARN,
             parameter="training.sample_size / training.frames_per_batch",
             message=(
-                f"sample_size={s} > frames_per_batch={f}: PPO mini-batch is larger "
-                "than the collected rollout — the dataloader will be empty and training "
-                "will crash or silently skip all updates."
+                f"sample_size={s} > frames_per_batch={f}: PPO uses one minibatch "
+                "holding the whole rollout per epoch, so minibatching is off."
             ),
             suggestion=f"Set sample_size <= frames_per_batch (e.g. {max(1, f // 4):_}).",
         )
@@ -1074,6 +1085,10 @@ def _check_positions_one_sided(config: ExperimentConfig) -> Finding | None:
 
 def _check_effective_training_steps(config: ExperimentConfig) -> Finding | None:
     """WARN: max_steps - init_rand_steps < 1000 → almost no gradient updates will occur."""
+    # Only replay-buffer trainers gate updates on init_rand_steps
+    # (training_loop warmup_steps); PPO/RANDOM train on every collected step.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     effective = config.training.max_steps - config.training.init_rand_steps
     if effective < 1000:
         approx_updates = effective // config.training.frames_per_batch
@@ -1295,6 +1310,11 @@ def _check_no_neutral_position(config: ExperimentConfig) -> Finding | None:
 
 def _check_temp_eval_shorter_than_final(config: ExperimentConfig) -> Finding | None:
     """WARN: temp_eval.max_steps < eval_steps → periodic eval runs fewer steps than final eval."""
+    # Without a positive interval no periodic eval runs (experiment_runner),
+    # so its step cap cannot matter.
+    interval = config.training.temp_eval.interval
+    if interval is None or interval <= 0:
+        return None
     temp_max = config.training.temp_eval.max_steps
     final_steps = _effective_eval_steps(config)
     if final_steps is not None and temp_max < final_steps:
@@ -1876,13 +1896,13 @@ def _check_action_bounds_asymmetry(config: ExperimentConfig) -> Finding | None:
 _ALL_CHECKS = [
     # FATAL first
     _check_reward_scale_zero,
-    _check_sample_size_vs_init_rand,
-    _check_sample_size_vs_buffer,
-    _check_ppo_minibatch_vs_batch,
     _check_streaming_episode_vs_train_size,
     _check_oracle_features_require_opt_in,
     _check_train_size_vs_warmup_rows,
     # WARN
+    _check_sample_size_vs_init_rand,
+    _check_sample_size_vs_buffer,
+    _check_ppo_minibatch_vs_batch,
     _check_frames_per_batch_vs_train_size,
     _check_init_rand_overflows_buffer,
     _check_init_rand_too_small,

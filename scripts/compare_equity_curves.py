@@ -71,7 +71,11 @@ _AGENT_COLORS: list[str] = [
 
 
 def _csv_path(log_dir: str | Path, split: str, symbol: str) -> Path:
-    return Path(log_dir) / f"{split}_{symbol}_portfolio_value_plot.csv"
+    name = f"{split}_{symbol}_portfolio_value_plot.csv"
+    # evaluate --per-symbol writes under per_symbol/<SYM>/; older runs wrote
+    # at the top level.
+    per_symbol = Path(log_dir) / "per_symbol" / symbol / name
+    return per_symbol if per_symbol.exists() else Path(log_dir) / name
 
 
 def _load_csv(log_dir: str | Path, split: str, symbol: str) -> pd.DataFrame:

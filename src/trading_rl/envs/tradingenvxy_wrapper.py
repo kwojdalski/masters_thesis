@@ -11,7 +11,7 @@ import gymnasium as gym
 import numpy as np
 import pandas as pd
 from torchrl.envs import GymWrapper, TransformedEnv
-from torchrl.envs.transforms import RenameTransform
+from torchrl.envs.transforms import RenameTransform, Transform
 from tradingenv import TradingEnv
 from tradingenv.broker.broker import EndOfEpisodeError
 from tradingenv.broker.fees import BrokerFees
@@ -104,6 +104,41 @@ class FastTradingEnv(TradingEnv):
 SUPPORTED_RUNTIME_FEATURES = {RUNTIME_POSITION_FEATURE}
 
 
+class HeldActionTransform(Transform):
+    """Throttle actions on the TorchRL side and record the executed action.
+
+    Throttling inside the gym env swaps the action after TorchRL has already
+    stored the policy's proposal, so replay buffers, PPO log-probs and episode
+    stats saw actions that never ran. Here the held action is both sent to the
+    env and written back into the stored transition.
+    """
+
+    def __init__(self, every_n: int, action_key: str = "action") -> None:
+        super().__init__(in_keys_inv=[action_key], out_keys_inv=[action_key])
+        self._action_key = action_key
+        self._throttle = ActionThrottle(every_n)
+
+    def _inv_call(self, tensordict):
+        action = tensordict.get(self._action_key)
+        executed = self._throttle.filter(action.clone())
+        # TransformedEnv hands the inverse transforms a shallow copy, so set()
+        # would only change the env's input. Writing into the shared tensor is
+        # what makes the collector store the executed action.
+        action.copy_(executed)
+        return tensordict
+
+    def _reset(self, tensordict, tensordict_reset):
+        self._throttle.reset()
+        return tensordict_reset
+
+
+def _with_held_actions(env: TransformedEnv, every_n: int) -> TransformedEnv:
+    if every_n <= 1:
+        return env
+    env.append_transform(HeldActionTransform(every_n))
+    return env
+
+
 class GymnasiumTradingEnvWrapper(gym.Env):
     """Gymnasium-compatible wrapper for TradingEnv (old Gym API).
 
@@ -118,8 +153,10 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action_penalty_lambda: float = 0.0,
         action_penalty_type: str | ActionPenaltyType = ActionPenaltyType.QUADRATIC,
         action_every_n_steps: int = 1,
+        reward_scale: float = 1.0,
     ):
         self._env = trading_env
+        self._reward_scale = float(reward_scale)
         self._throttle = ActionThrottle(action_every_n_steps)
         self.observation_space = trading_env.observation_space
         self.action_space = trading_env.action_space
@@ -127,15 +164,23 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action = 0.0
+        # FIFO of (final_nlv, n_steps) per completed episode, snapshotted in
+        # reset() before the broker is replaced. The collector auto-resets on
+        # done, so by the time episode stats are logged the live broker already
+        # belongs to the next episode (same reason as StreamingTradingEnvXY).
+        self._episode_final_nlv_queue: list[tuple[float, int]] = []
 
     def _compute_action_penalty(self, action: float) -> float:
-        if self._action_penalty_lambda == 0.0:
+        # The env reward is already multiplied by reward_scale; the penalty must
+        # be too, or its weight against the P&L term shrinks as the scale grows.
+        lam = self._action_penalty_lambda * self._reward_scale
+        if lam == 0.0:
             return 0.0
         if self._action_penalty_type == ActionPenaltyType.QUADRATIC:
-            return self._action_penalty_lambda * action**2
+            return lam * action**2
         if self._action_penalty_type == ActionPenaltyType.ABSOLUTE:
-            return self._action_penalty_lambda * abs(action)
-        return self._action_penalty_lambda * (action - self._prev_action) ** 2
+            return lam * abs(action)
+        return lam * (action - self._prev_action) ** 2
 
     def _clip_obs(self, obs):
         if self._obs_clip is None:
@@ -148,6 +193,16 @@ class GymnasiumTradingEnvWrapper(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         """Reset and return (observation, info) tuple."""
+        # Only for an episode that took a step: a reset with no steps in between
+        # (seeding, spec checks) would otherwise shift every later entry.
+        broker = getattr(self._env, "broker", None)
+        if broker is not None and getattr(broker, "track_record", None):
+            self._episode_final_nlv_queue.append(
+                (
+                    float(broker.net_liquidation_value(raise_if_broke=False)),
+                    len(broker.track_record),
+                )
+            )
         obs = self._env.reset()
         self._prev_action = 0.0
         self._throttle.reset()
@@ -549,7 +604,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             obs_clip=obs_clip,
             action_penalty_lambda=action_penalty_lambda,
             action_penalty_type=action_penalty_type,
-            action_every_n_steps=action_every_n_steps,
+            reward_scale=reward_scale,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -559,6 +614,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             RenameTransform(in_keys=["CustomFeature"], out_keys=["observation"]),
         )
         wrapped_env = self._wrap_with_step_counter(wrapped_env)
+        wrapped_env = _with_held_actions(wrapped_env, action_every_n_steps)
         logger.trace("env wrapping done")
 
         logger.info("create TradingEnv environment done")
@@ -804,10 +860,27 @@ class StreamingTradingEnvXY(gym.Env):
 
     def _next_symbol_idx(self) -> int:
         if not self._symbol_queue:
-            order = list(range(len(self._memmap_paths)))
+            # Only files long enough for a full window are ever queued. Drawing
+            # from all files and counting skips made reset() raise "no symbol
+            # has enough rows" whenever short files were drawn back to back
+            # across a queue refill, although a valid file existed.
+            order = [
+                i
+                for i, mp in enumerate(self._memmap_paths)
+                if mp.n_rows >= self._episode_length
+            ]
+            if not order:
+                raise RuntimeError(
+                    f"No symbol files have enough rows for episode_length={self._episode_length}. "
+                    "Reduce episode_length or provide longer data files."
+                )
             self._symbol_rng.shuffle(order)
             self._symbol_queue = order
-        return self._symbol_queue.pop()
+        idx = self._symbol_queue.pop()
+        if self._memmap_paths[idx].n_rows < self._episode_length:
+            # Stale entry (queue prefilled before episode_length was known).
+            return self._next_symbol_idx()
+        return idx
 
     def reset(self, *, seed=None, options=None):
         if seed is not None:
@@ -848,24 +921,8 @@ class StreamingTradingEnvXY(gym.Env):
             self._persistent_dsr.reset(persist_moments=True)
         # New episode: forget the held action so the first step is a decision.
         self._throttle.reset()
-        attempts = 0
-        while True:
-            file_idx = self._next_symbol_idx()
-            mp = self._memmap_paths[file_idx]
-            if mp.n_rows >= self._episode_length:
-                break
-            logger.warning(
-                "StreamingTradingEnvXY: skipping symbol {} ({} rows < episode_length {})",
-                file_idx,
-                mp.n_rows,
-                self._episode_length,
-            )
-            attempts += 1
-            if attempts >= len(self._memmap_paths):
-                raise RuntimeError(
-                    f"No symbol files have enough rows for episode_length={self._episode_length}. "
-                    "Reduce episode_length or provide longer data files."
-                )
+        file_idx = self._next_symbol_idx()
+        mp = self._memmap_paths[file_idx]
         max_start = mp.n_rows - self._episode_length
         # Use max_start + 1 to include final valid start position (numpy.integers is exclusive)
         start = int(self._symbol_rng.integers(0, max_start + 1))
@@ -927,7 +984,8 @@ class StreamingTradingEnvXY(gym.Env):
         return self._extract_obs(obs), {}
 
     def _compute_action_penalty(self, action: float) -> float:
-        lam = self._action_penalty_lambda
+        # Scaled like the reward it is subtracted from (see the in-memory env).
+        lam = self._action_penalty_lambda * self._reward_scale
         if lam == 0.0:
             return 0.0
         if self._action_penalty_type == ActionPenaltyType.QUADRATIC:

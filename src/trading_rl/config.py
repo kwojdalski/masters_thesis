@@ -612,6 +612,14 @@ def _validate_experiment_config(
     """
     errors: list[str] = []
 
+    # Nothing moves trainers, models or the policy loader off the CPU, so any
+    # other value would be accepted and silently ignored.
+    if str(cfg.device).lower() != "cpu":
+        errors.append(
+            f"device={cfg.device!r} is not supported: training and evaluation "
+            "always run on CPU"
+        )
+
     # Training hyperparameters
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
@@ -834,7 +842,7 @@ class ExperimentConfig:
 
     # Reproducibility
     seed: int | None = None
-    device: str = "cpu"  # or "cuda"
+    device: str = "cpu"  # only "cpu" is supported; validation rejects others
 
     # Experiment metadata
     experiment_name: str = "ddpg_trading"
@@ -1104,21 +1112,24 @@ class ExperimentConfig:
             "random": BenchmarkName.RANDOM_ACTIONS,
         }
         bench_dict = config_dict.get("benchmarks", {})
+        # Legacy bool keys apply on top of an explicit `enabled` list too, so a
+        # `--config-override benchmarks.twap=true` is not silently dropped.
         if "enabled" in bench_dict:
-            config.benchmarks.enabled = [
-                BenchmarkName(v) for v in bench_dict["enabled"]
-            ]
+            enabled_list = [BenchmarkName(v) for v in bench_dict["enabled"]]
         else:
-            enabled: set[BenchmarkName] = set(config.benchmarks.enabled)
-            for old_key, bname in _BOOL_TO_BENCHMARK.items():
-                if old_key in bench_dict:
-                    if bench_dict[old_key]:
-                        enabled.add(bname)
-                    else:
-                        enabled.discard(bname)
-            config.benchmarks.enabled = sorted(
-                enabled, key=lambda b: list(BenchmarkName).index(b)
+            enabled_list = list(config.benchmarks.enabled)
+        for old_key, bname in _BOOL_TO_BENCHMARK.items():
+            if old_key in bench_dict:
+                if bench_dict[old_key]:
+                    if bname not in enabled_list:
+                        enabled_list.append(bname)
+                else:
+                    enabled_list = [b for b in enabled_list if b != bname]
+        if "enabled" not in bench_dict:
+            enabled_list = sorted(
+                set(enabled_list), key=lambda b: list(BenchmarkName).index(b)
             )
+        config.benchmarks.enabled = enabled_list
         for key, value in bench_dict.items():
             if key in _BOOL_TO_BENCHMARK or key == "enabled":
                 continue
@@ -1134,6 +1145,9 @@ class ExperimentConfig:
                 config.metrics.enabled = [
                     MetricName(v) for v in metrics_dict["enabled"]
                 ]
+            unknown_keys.extend(
+                f"metrics.{key}" for key in metrics_dict if key != "enabled"
+            )
 
         known = {f.name for f in dataclasses.fields(cls)} | _NON_CONFIG_SECTIONS
         unknown_keys.extend(str(key) for key in config_dict if key not in known)
@@ -1233,6 +1247,9 @@ class MLflowCallbackParams:
     reward_type: str
     reward_scale: float
     action_positions: list[int]
+    # Episode stats map logged actions to the position the backend executed.
+    action_backend: str | None = None
+    action_thresholds: list[float] | None = None
 
     @classmethod
     def from_config(
@@ -1261,6 +1278,8 @@ class MLflowCallbackParams:
             reward_type=config.env.reward_type,
             reward_scale=config.env.reward_scale,
             action_positions=config.env.positions,
+            action_backend=config.env.backend,
+            action_thresholds=list(config.env.continuous_action_thresholds),
         )
 
 
@@ -1336,7 +1355,11 @@ class EvaluationRunParams:
             allocation_ma_window=config.training.allocation_ma_window,
             eval_plots=tuple(config.evaluation.eval_plots),
             benchmarks=benchmarks_from_config(config.benchmarks),
-            n_total_symbols=len(data_paths) if data_paths else None,
+            # Per-day scenarios list one file per (symbol, day); count symbols,
+            # as build_final_metrics does, not files.
+            n_total_symbols=(
+                len({Path(p).parent.name for p in data_paths}) if data_paths else None
+            ),
             env_name=config.env.name,
             positions=config.env.positions,
             mode=config.env.mode,

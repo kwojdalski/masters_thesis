@@ -83,9 +83,10 @@ def main() -> int:
     # --- commit ---
     _run([_GIT, "add", str(_PDF)])
 
-    # Check whether there is actually something staged.
+    # Pathspec-limited: other staged files must neither count as a PDF change
+    # nor be swept into this commit and force-pushed under its message.
     diff = subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
-        [_GIT, "diff", "--cached", "--quiet"],
+        [_GIT, "diff", "--cached", "--quiet", "--", str(_PDF)],
         cwd=_REPO_ROOT,
         check=False,
     )
@@ -95,7 +96,7 @@ def main() -> int:
 
     timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     msg = f"Chore: update rendered thesis PDF ({timestamp})"
-    _run([_GIT, "commit", "-m", msg])
+    _run([_GIT, "commit", "-m", msg, "--only", "--", str(_PDF)])
 
     # --- push ---
     push_flag = "--force" if args.force else "--force-with-lease"

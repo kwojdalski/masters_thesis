@@ -78,7 +78,8 @@ if df.iloc[:, 1:].isin(["—"]).all().all():
 else:
     display_df(df)
     table_note(source="Author's own calculations.")
-    show_table_meta(finished, audit=_audit)
+    for _exp, *_ in _fees_scenarios:
+        show_table_meta(load_experiment_snapshot(_exp).latest_finished, audit=_audit)
 ```
 
 ::: {.table-note}
@@ -205,7 +206,8 @@ if all(row.get("Sharpe", "—") == "—" for row in rows):
     print("No Hypothesis 3 results available. Run: uv run thesis-experiments h3")
 else:
     display(comparison_table_html(rows, _FEATURE_COLS, index_col="Feature Set"))
-    show_table_meta(finished, audit=_audit)
+    for _exp, *_ in _FEATURE_SCENARIOS:
+        show_table_meta(load_experiment_snapshot(_exp).latest_finished, audit=_audit)
 ```
 
 ::: {.table-note}
@@ -299,7 +301,8 @@ if df.iloc[:, 1:].isin(["—"]).all().all():
 else:
     display_df(df)
     table_note(source="Author's own calculations.")
-    show_table_meta(finished, audit=_audit)
+    for _exp, *_ in _reward_scenarios:
+        show_table_meta(load_experiment_snapshot(_exp).latest_finished, audit=_audit)
 ```
 
 ::: {.table-note}

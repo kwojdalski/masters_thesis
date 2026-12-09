@@ -146,7 +146,9 @@ def log_raw_data_overview(df: pd.DataFrame, config: Any) -> None:
     """Log raw (pre-transformation) dataset overview, sample, and visuals to MLflow."""
     raw_cols = [c for c in df.columns if not str(c).startswith("feature_")]
     raw_df = df[raw_cols] if raw_cols else df
-    mlflow.log_param("data_source", config.data.data_path)
+    # data_path is ignored when data_paths is set (pooled runs).
+    sources = config.data.data_paths or [config.data.data_path]
+    mlflow.log_param("data_source", ",".join(str(p) for p in sources)[:500])
     _log_overview_impl(raw_df, config, "raw_data_overview", "Raw Data")
 
 

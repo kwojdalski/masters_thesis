@@ -19,6 +19,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -64,7 +66,12 @@ def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
             full_key = f"{prefix}.{k}" if prefix else k
             out.update(_flatten(v, full_key))
     elif isinstance(obj, list) and prefix.split(".")[-1] in _SUMMARISE_LISTS:
-        out[prefix] = f"[{len(obj)} paths]"
+        # The hash keeps lists of equal length but different files distinct
+        # in the comparison, which works on these display strings.
+        digest = hashlib.sha1(  # noqa: S324 -- display fingerprint, not security
+            json.dumps(obj, default=str).encode()
+        ).hexdigest()[:8]
+        out[prefix] = f"[{len(obj)} paths, sha1:{digest}]"
     else:
         out[prefix] = obj
     return out
