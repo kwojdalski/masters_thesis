@@ -57,6 +57,15 @@ below any tradable margin; the question that binds the result is therefore not
 whether the difference is distinguishable from zero but whether it exceeds the
 cost of trading on it. That is assessed by the transaction-cost
 sweep in Section 6.2 and the fixed-path bid/ask repricing in Section 7.2.
+The hypotheses are accordingly not cast as formal null and alternative pairs
+with a significance level and test statistic. With one trained run per
+configuration, the run-to-run variance that such a test would need is not
+observed, and a test on per-step returns within one run would treat the
+dependent steps of a single policy as independent evidence. Each hypothesis is
+instead judged descriptively, by whether the reported metrics separate from the
+random control and the passive benchmarks by more than the cost of trading on
+the difference, and the verdicts in @sec-ch-results should be read as
+single-run evidence of that kind.
 
 Each hypothesis is tested as a single-factor comparison. Scenarios differ only in
 the quantity under study — the transaction-cost rate for Hypothesis 2, the

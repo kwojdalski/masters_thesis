@@ -765,9 +765,10 @@ introduce look-ahead bias or circular reasoning.
 ```
 
 The figure below shows the six major stages of the implemented pipeline at a
-glance. Not every stage's output is reported in this thesis: significance
-testing and explainability are implemented and exercised, but their results are
-not among the reported findings.
+glance. Not every stage's output is reported in this thesis: the pipeline
+includes stages for significance testing and explainability, but no results
+from them are reported, and the hypotheses are judged against an economic
+threshold rather than by significance tests (@sec-ch-introduction).
 
 ![The six major stages of the experimental pipeline, from data acquisition through post-training evaluation.](diagrams/fig-experimental-pipeline.svg){#fig-experimental-pipeline fig-align="center" width="3.61in" fig-pos="H"}
 
