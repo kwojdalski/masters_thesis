@@ -1104,21 +1104,24 @@ class ExperimentConfig:
             "random": BenchmarkName.RANDOM_ACTIONS,
         }
         bench_dict = config_dict.get("benchmarks", {})
+        # Legacy bool keys apply on top of an explicit `enabled` list too, so a
+        # `--config-override benchmarks.twap=true` is not silently dropped.
         if "enabled" in bench_dict:
-            config.benchmarks.enabled = [
-                BenchmarkName(v) for v in bench_dict["enabled"]
-            ]
+            enabled_list = [BenchmarkName(v) for v in bench_dict["enabled"]]
         else:
-            enabled: set[BenchmarkName] = set(config.benchmarks.enabled)
-            for old_key, bname in _BOOL_TO_BENCHMARK.items():
-                if old_key in bench_dict:
-                    if bench_dict[old_key]:
-                        enabled.add(bname)
-                    else:
-                        enabled.discard(bname)
-            config.benchmarks.enabled = sorted(
-                enabled, key=lambda b: list(BenchmarkName).index(b)
+            enabled_list = list(config.benchmarks.enabled)
+        for old_key, bname in _BOOL_TO_BENCHMARK.items():
+            if old_key in bench_dict:
+                if bench_dict[old_key]:
+                    if bname not in enabled_list:
+                        enabled_list.append(bname)
+                else:
+                    enabled_list = [b for b in enabled_list if b != bname]
+        if "enabled" not in bench_dict:
+            enabled_list = sorted(
+                set(enabled_list), key=lambda b: list(BenchmarkName).index(b)
             )
+        config.benchmarks.enabled = enabled_list
         for key, value in bench_dict.items():
             if key in _BOOL_TO_BENCHMARK or key == "enabled":
                 continue
