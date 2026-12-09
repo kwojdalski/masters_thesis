@@ -104,7 +104,7 @@ class DayOfWeekSinFeature(Feature):
             raise ValueError("day_of_week_sin requires DataFrame with DatetimeIndex")
 
         # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1)
-        day_of_week = df.index.dayofweek
+        day_of_week = df.index.day_of_week
         day_fraction = day_of_week / 7.0
 
         # Apply sine transformation
@@ -138,7 +138,7 @@ class DayOfWeekCosFeature(Feature):
             raise ValueError("day_of_week_cos requires DataFrame with DatetimeIndex")
 
         # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1)
-        day_of_week = df.index.dayofweek
+        day_of_week = df.index.day_of_week
         day_fraction = day_of_week / 7.0
 
         # Apply cosine transformation
