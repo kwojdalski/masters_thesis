@@ -169,6 +169,14 @@ class EpisodeStatsTracker:
             # summation) actually fires.
             reward_scale = getattr(callback, "reward_scale", 1.0)
             portfolio_valuation = initial_val * np.exp(episode_reward / reward_scale)
+            # Prefer the broker's own value when the env records it: the
+            # collected rewards include the action penalty, which never left the
+            # account, so exp(sum(reward)) understates the real NLV. Popped for
+            # every episode so the queue stays aligned with logged episodes.
+            final_nlv, nlv_steps = self._get_last_episode_final_nlv()
+            if final_nlv is not None:
+                portfolio_valuation = final_nlv
+                episode_steps = nlv_steps
         elif reward_type == RewardType.DIFFERENTIAL_SHARPE:
             final_nlv, episode_steps = self._get_last_episode_final_nlv()
             if final_nlv is not None:

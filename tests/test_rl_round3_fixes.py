@@ -200,3 +200,27 @@ def test_in_memory_env_snapshots_final_nlv_before_reset() -> None:
     # The live broker now belongs to the new episode; the queue must keep the
     # finished one's value.
     assert wrapper._episode_final_nlv_queue == [(pytest.approx(ended), steps)]
+
+
+def test_log_return_episode_logs_env_nlv_not_penalised_reward_sum() -> None:
+    from collections import defaultdict
+
+    from tests.test_base_trainer_episode_stats import _Callback
+    from trading_rl.trainers.episode_stats import EpisodeStatsTracker
+
+    tracker = EpisodeStatsTracker(
+        env=object(),
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        # A flat price with a 1.0 penalty total: the account is untouched.
+        get_last_episode_final_nlv=lambda: (1_000_000.0, 3),
+        get_current_episode_context=lambda: (None, None, None),
+    )
+    callback = _Callback()
+    tracker._log_completed_episode(
+        episode_rewards=[-0.2, -0.3, -0.5],
+        actions=[1.0, 1.0, 1.0],
+        callback=callback,
+    )
+
+    assert callback.calls[0]["portfolio_valuation"] == 1_000_000.0
