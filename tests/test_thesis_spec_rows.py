@@ -49,3 +49,11 @@ def test_small_fee_not_rounded_to_zero(monkeypatch):
     assert "0.000" not in _rows(monkeypatch, hp)["Transaction fee"]
     hp["trading_fees"] = 0.0
     assert _rows(monkeypatch, hp)["Transaction fee"].startswith("0.000")
+
+
+def test_split_row_describes_the_event_count_split(monkeypatch):
+    # #1154: the split halves each file by event count; the clock midpoint
+    # (17:45 UTC) is not where val ends.
+    split = _rows(monkeypatch, _full_hp())["Validation/test data"]
+    assert "by event count" in split
+    assert "session midpoint" not in split

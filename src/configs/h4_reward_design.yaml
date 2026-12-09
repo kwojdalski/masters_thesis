@@ -7,9 +7,17 @@
 # One sensitivity axis: log-return baseline vs DSR. Every variant points to a
 # log_dir produced by `cli.py train <scenario>`.
 #
-# Run order to reproduce:
-#   uv run python src/cli.py train pooled/td3_h4_reward_logreturn      # log-return baseline
-#   uv run python src/cli.py train pooled/td3_h4_reward_dsr  # DSR
+# Run training + evaluation with:
+#   uv run thesis-experiments h4
+#
+# The log_dirs below are where thesis-experiments writes. A bare
+# `cli.py train pooled/td3_h4_reward_logreturn` writes to output/experiments/pooled_td3_h4_reward_logreturn
+# instead (the scenario path prefix becomes part of the name), so a manual run
+# needs the directory pinned for train and evaluate alike, e.g.:
+#   uv run python src/cli.py train pooled/td3_h4_reward_logreturn \
+#     --config-override logging.log_dir=output/experiments/td3_h4_reward_logreturn
+#   uv run python src/cli.py evaluate pooled/td3_h4_reward_logreturn --output output/experiments/td3_h4_reward_logreturn \
+#     --config-override logging.log_dir=output/experiments/td3_h4_reward_logreturn
 
 axes:
   - name: reward_design

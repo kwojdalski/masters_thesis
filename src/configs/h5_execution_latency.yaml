@@ -15,12 +15,17 @@
 # different physical delay per symbol. FixedTimedLatency resolves the
 # microsecond value to a row offset from each episode's own timestamps.
 #
-# Run order to reproduce:
-#   uv run python src/cli.py train pooled/td3_h5_latency_0_dsr  # 0 us = the H1 configuration
-#   uv run python src/cli.py train pooled/td3_h5_latency_10us_dsr
-#   uv run python src/cli.py train pooled/td3_h5_latency_100us_dsr
-#   uv run python src/cli.py train pooled/td3_h5_latency_1ms_dsr
-#   uv run python src/cli.py train pooled/td3_h5_latency_5ms_dsr
+# Run training + evaluation with:
+#   uv run thesis-experiments h5
+#
+# The log_dirs below are where thesis-experiments writes. A bare
+# `cli.py train pooled/td3_h5_latency_0_dsr` writes to output/experiments/pooled_td3_h5_latency_0_dsr
+# instead (the scenario path prefix becomes part of the name), so a manual run
+# needs the directory pinned for train and evaluate alike, e.g.:
+#   uv run python src/cli.py train pooled/td3_h5_latency_0_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h5_latency_0_dsr
+#   uv run python src/cli.py evaluate pooled/td3_h5_latency_0_dsr --output output/experiments/td3_h5_latency_0_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h5_latency_0_dsr
 
 axes:
   - name: execution_latency
