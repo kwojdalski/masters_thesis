@@ -78,6 +78,7 @@ class TradingEnvParams:
     obs_clip: float | None = 5.0
     action_penalty_lambda: float = 0.0
     action_penalty_type: str = "quadratic"
+    legacy_bankruptcy_reward: bool = False
     execution_price: str = "mid"
     bid_column: str = "bid_px_00"
     ask_column: str = "ask_px_00"
@@ -156,6 +157,9 @@ class EnvBuildParams:
             obs_clip=getattr(env, "obs_clip", 5.0),
             action_penalty_lambda=getattr(env, "action_penalty_lambda", 0.0),
             action_penalty_type=getattr(env, "action_penalty_type", "quadratic"),
+            legacy_bankruptcy_reward=bool(
+                getattr(env, "legacy_bankruptcy_reward", False)
+            ),
             execution_price=getattr(env, "execution_price", "mid"),
             bid_column=getattr(env, "bid_column", "bid_px_00"),
             ask_column=getattr(env, "ask_column", "ask_px_00"),
@@ -435,6 +439,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             obs_clip=params.trading_env.obs_clip,
             action_penalty_lambda=params.trading_env.action_penalty_lambda,
             action_penalty_type=params.trading_env.action_penalty_type,
+            legacy_bankruptcy_reward=params.trading_env.legacy_bankruptcy_reward,
             execution_price=params.trading_env.execution_price,
             bid_column=params.trading_env.bid_column,
             ask_column=params.trading_env.ask_column,
@@ -660,6 +665,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             seed=params.common.seed,
             action_penalty_lambda=params.trading_env.action_penalty_lambda,
             action_penalty_type=params.trading_env.action_penalty_type,
+            legacy_bankruptcy_reward=params.trading_env.legacy_bankruptcy_reward,
             execution_price=params.trading_env.execution_price,
             bid_column=params.trading_env.bid_column,
             ask_column=params.trading_env.ask_column,

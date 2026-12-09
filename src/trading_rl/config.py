@@ -258,6 +258,13 @@ class EnvConfig:
     # leftover reward_scale value does.
     reward_scale: float = 1.0
 
+    # Terminal reward on bankruptcy. Corrected default is -reward_scale (same
+    # units as the scaled reward and action penalty). True restores the old
+    # fixed -1.0, which a single losing bp already matched once reward_scale
+    # is ~1e4; shipped configs with reward_scale != 1 pin it to keep their
+    # training dynamics.
+    legacy_bankruptcy_reward: bool = False
+
     # Action penalty: subtracted from the reward at each step to discourage bang-bang (±1) behavior.
     # Off by default (lambda=0). Penalty types:
     #   "quadratic"        → lambda * action^2
