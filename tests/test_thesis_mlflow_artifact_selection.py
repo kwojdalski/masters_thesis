@@ -56,3 +56,14 @@ def test_per_symbol_plot_data_prefers_test_over_val(tmr, tmp_path):
 
     assert data["rewards"]["split"].iloc[0] == "test_AAPL"
     assert data["split"] == "test"
+
+
+def test_final_plots_are_found_under_their_split_dir(tmr, tmp_path):
+    """X9: final plots live in evaluation_plots/<split>/, not at its root."""
+    final = tmp_path / "evaluation_plots" / "test" / "t1_rewards.png"
+    temp = tmp_path / "evaluation_plots_temp" / "val" / "step_1" / "t0_rewards.png"
+    for path in (final, temp):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+
+    assert tmr.find_evaluation_plots(str(tmp_path))["rewards"] == final

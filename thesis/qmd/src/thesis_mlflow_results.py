@@ -452,10 +452,19 @@ def find_evaluation_plots(
     if artifact_dir is not None:
         final_dir = artifact_dir / "evaluation_plots"
         if final_dir.exists():
+            # log_evaluation_plots writes to evaluation_plots/<split>/, never
+            # to the root, so globbing only the root fell through to the
+            # training-time evaluation_plots_temp/ snapshots below. Per-symbol
+            # <split>_<SYMBOL>/ dirs are left out: one instrument is not the
+            # scenario's figure (see _load_latest_json_artifact).
+            search_dirs = [final_dir / s for s in ("test", "val", "train")]
+            search_dirs.append(final_dir)
             for key, pattern in plot_keys.items():
-                p = _latest_file(list(final_dir.glob(pattern)))
-                if p is not None:
-                    found[key] = p
+                for d in search_dirs:
+                    p = _latest_file(list(d.glob(pattern)))
+                    if p is not None:
+                        found[key] = p
+                        break
 
         if len(found) < len(plot_keys):
             temp_dir = artifact_dir / "evaluation_plots_temp"
