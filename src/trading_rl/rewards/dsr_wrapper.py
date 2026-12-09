@@ -130,8 +130,10 @@ class StatefulRewardWrapper(gym.Wrapper):
         # Replace reward with custom reward function
         # gym_anytrading exposes _get_info() method
         if isinstance(self.env, AnyTradingLogReturnWrapper):
+            # Two values, so DSR's first call can seed _prev_nlv with the
+            # reset value instead of dropping the first step's return.
             custom_reward = float(
-                self.reward_fn({"portfolio_valuation": [info["portfolio_valuation"]]})
+                self.reward_fn({"portfolio_valuation": self.env.portfolio_values[-2:]})
             )
         elif hasattr(self.env.unwrapped, "_get_info"):
             # gym_anytrading pattern
@@ -268,7 +270,11 @@ class DifferentialSharpeRatioAnyTrading:
             try:
                 prev = history["portfolio_valuation", -2]
             except Exception:
-                prev = None
+                # Plain dict of lists (anytrading) rather than a HistoryTracker.
+                try:
+                    prev = history["portfolio_valuation"][-2]
+                except Exception:
+                    prev = None
             if not isinstance(prev, int | float | np.number):
                 prev = None
             if prev is None or not (np.isfinite(prev) and prev > 0):

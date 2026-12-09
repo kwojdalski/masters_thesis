@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 
 from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
@@ -132,3 +133,15 @@ def test_anytrading_warns_that_feature_columns_are_ignored() -> None:
     builder._create_anytrading_env(df, _params("PPO"), "gym_anytrading.forex")
 
     assert any("feature_a" in m and "ignores" in m for m in messages)
+
+
+def test_anytrading_dsr_counts_the_first_step_return() -> None:
+    from trading_rl.rewards.dsr_wrapper import DifferentialSharpeRatioAnyTrading
+
+    dsr = DifferentialSharpeRatioAnyTrading(eta=0.1, clip_reward=None)
+    # Value path as AnyTradingLogReturnWrapper publishes it: reset value first.
+    dsr({"portfolio_valuation": [1.0, 0.98687]})
+
+    assert dsr._prev_nlv == 0.98687
+    assert dsr.A_t == pytest.approx(0.1 * np.log(0.98687))
+    assert dsr.B_t == pytest.approx(0.1 * np.log(0.98687) ** 2)
