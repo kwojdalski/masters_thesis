@@ -10,6 +10,7 @@ from loguru import logger
 
 from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
+    _MIN_ANNUALIZATION_YEARS,
     _RETURN_EPS,
     _drawdown_series,
     _equity_curve,
@@ -244,7 +245,11 @@ def _performance_summary(
 
     equity = np.cumprod(1.0 + r)
     total_return = float(equity[-1] - 1.0)
-    if 0 < periods_per_year <= 252:
+    # Too-short windows are not annualised, as in build_metric_report (#1073).
+    if (
+        0 < periods_per_year <= 252
+        and r.size / periods_per_year >= _MIN_ANNUALIZATION_YEARS
+    ):
         years = max(r.size / periods_per_year, 1e-12)
         log_eq = np.log(max(float(equity[-1]), 1e-12))
         cagr = float(np.expm1(np.clip(log_eq / years, -50.0, 50.0)))
