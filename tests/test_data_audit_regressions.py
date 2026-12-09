@@ -265,3 +265,24 @@ def test_sine_period_spans_samples_per_period(tmp_path: Path) -> None:
     # One full period later the wave is back at the same phase (past the 5-bar
     # smoothing warmup).
     assert close[110:200] == pytest.approx(close[10:100], abs=1e-6)
+
+
+def test_bars_are_not_fabricated_across_a_closed_market(tmp_path: Path) -> None:
+    """Issue #1057: the night between two sessions has no bars."""
+    index = pd.to_datetime(
+        [
+            "2024-03-04 15:00",
+            "2024-03-04 16:10",
+            "2024-03-04 20:30",
+            "2024-03-05 15:05",
+        ]
+    )
+    trades = pd.DataFrame({"price": [1.0, 2.0, 3.0, 4.0], "volume": 1}, index=index)
+
+    bars = _fetcher(tmp_path)._convert_to_ohlcv(trades, "trades", "1h")
+
+    assert (bars["volume"] > 0).sum() == 4
+    # 16:00 -> 20:00 is a 4 h gap: still flat-filled; the night is not.
+    assert bars.index.max() == pd.Timestamp("2024-03-05 15:00")
+    assert pd.Timestamp("2024-03-05 03:00") not in bars.index
+    assert pd.Timestamp("2024-03-04 22:00") not in bars.index
