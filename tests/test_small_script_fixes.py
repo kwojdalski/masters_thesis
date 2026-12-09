@@ -68,3 +68,25 @@ def test_split_parquet_picks_widest_range_over_single_day(tmp_path: Path, monkey
     monkeypatch.setattr(split_parquet_by_day, "SOURCE_DIR", tmp_path)
 
     assert split_parquet_by_day.find_source("AAPL") == tmp_path / names[0]
+
+
+def test_compare_equity_curves_keeps_final_step_and_skips_empty(tmp_path: Path):
+    """X20: the stride dropped the final step; an empty CSV raised IndexError."""
+    import pandas as pd
+
+    name = "test_AAPL_portfolio_value_plot.csv"
+    full, empty = tmp_path / "full", tmp_path / "empty"
+    full.mkdir()
+    empty.mkdir()
+    pd.DataFrame(
+        {"Steps": range(5), "Run": "Deterministic", "Portfolio_Value": range(5)}
+    ).to_csv(full / name, index=False)
+    pd.DataFrame(columns=["Steps", "Run", "Portfolio_Value"]).to_csv(
+        empty / name, index=False
+    )
+
+    merged = compare_equity_curves.build_merged_df(
+        [(str(empty), "empty"), (str(full), "agent")], "AAPL", "test", stride=3
+    )
+
+    assert sorted(merged["Steps"]) == [0, 3, 4]

@@ -110,6 +110,9 @@ def build_merged_df(
             continue
 
         all_steps = sorted(raw["Steps"].unique())
+        if not all_steps:
+            print(f"WARNING: no rows in equity CSV for '{label}' — skipping")
+            continue
         n_steps = len(all_steps)
 
         # Apples-to-apples: step count check
@@ -132,7 +135,10 @@ def build_merged_df(
                     f"reference={reference_bah:.2f} — scenarios may use different data"
                 )
 
-        keep_steps = set(all_steps[::stride])
+        # Always keep the final step: all_steps[::stride] drops it unless the
+        # length is a multiple of the stride, which cut off the end of every
+        # equity curve, the value the comparison is mostly read for.
+        keep_steps = set(all_steps[::stride]) | {all_steps[-1]}
 
         # Add benchmarks once (they are identical across scenarios on the same data)
         if not benchmarks_added:
