@@ -37,7 +37,7 @@ def test_resolve_per_symbol_splits_keeps_each_symbol_separate(monkeypatch) -> No
         "MSFT_2026-03-02_raw.parquet": _df(200.0),
     }
 
-    def fake_prepare(path, config, checkpoint_path=None):
+    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True):
         return frames[path.name]
 
     monkeypatch.setattr(command, "_prepare_arbitrary_df", fake_prepare)
@@ -65,7 +65,7 @@ def test_resolve_per_symbol_splits_can_select_test_only(monkeypatch) -> None:
     monkeypatch.setattr(
         command,
         "_prepare_arbitrary_df",
-        lambda path, config, checkpoint_path=None: frames[path.name],
+        lambda path, config, checkpoint_path=None, allow_fit=True: frames[path.name],
     )
 
     splits, split_dfs = command._resolve_per_symbol_splits(
@@ -134,3 +134,34 @@ def test_only_rejects_unknown_component() -> None:
 
     with pytest.raises(typer.BadParameter, match="metric"):
         _command().execute(EvaluateParams(config_file=None, only=["metric"]))
+
+
+def test_per_symbol_refuses_to_fit_pipeline_on_eval_data(monkeypatch, tmp_path) -> None:
+    import pytest
+
+    import cli.commands.evaluate_command as ec
+    import trading_rl.data.loading as loading
+
+    data_path = tmp_path / "AAPL_2026-03-02_raw.parquet"
+    data_path.write_bytes(b"")
+    fitted: list[bool] = []
+
+    class _Pipeline:
+        def fit(self, df):
+            fitted.append(True)
+
+    monkeypatch.setattr(loading, "load_trading_data", lambda p: _df(100.0))
+    monkeypatch.setattr(ec, "resolve_feature_pipeline", lambda c, log: object())
+    monkeypatch.setattr(
+        loading,
+        "build_feature_pipeline_with_state",
+        lambda *a, **k: SimpleNamespace(pipeline=_Pipeline(), restored=False),
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(feature_config="features.yaml"),
+        env=SimpleNamespace(mode="mft", backend=""),
+    )
+
+    with pytest.raises(RuntimeError, match="leak"):
+        _command()._prepare_arbitrary_df(data_path, config, None, allow_fit=False)
+    assert not fitted

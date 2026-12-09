@@ -539,7 +539,11 @@ class EvaluateCommand(BaseCommand):
     # ------------------------------------------------------------------
 
     def _prepare_arbitrary_df(
-        self, data_path: Path, config: Any, checkpoint_path: Path | None = None
+        self,
+        data_path: Path,
+        config: Any,
+        checkpoint_path: Path | None = None,
+        allow_fit: bool = True,
     ) -> pd.DataFrame:
         """Load a raw parquet file, apply the scenario's feature pipeline, and return a prepared DataFrame.
 
@@ -551,6 +555,9 @@ class EvaluateCommand(BaseCommand):
             data_path: Path to the eval data file
             config: Experiment config
             checkpoint_path: Path to checkpoint (used to restore training pipeline state)
+            allow_fit: Fit a fresh pipeline on this data when the checkpoint has no
+                pipeline state. Only meant for explicit ``--input`` sanity checks;
+                val/test splits must not leak their own statistics.
         """
         import hashlib
 
@@ -637,6 +644,12 @@ class EvaluateCommand(BaseCommand):
                 self.console.print(
                     "[dim]  Restored training pipeline state from "
                     f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
+                )
+            elif not allow_fit:
+                raise RuntimeError(
+                    "pipeline state unavailable in the checkpoint - refusing to "
+                    "fit a fresh pipeline on evaluation data (would leak "
+                    "eval-set statistics). Use --input for sanity checks."
                 )
             else:
                 self.logger.warning(
@@ -758,7 +771,9 @@ class EvaluateCommand(BaseCommand):
                 self.console.print(
                     f"[dim]  {symbol}: computing features ({Path(val_path).name})[/dim]"
                 )
-                df = self._prepare_arbitrary_df(Path(val_path), config, checkpoint_path)
+                df = self._prepare_arbitrary_df(
+                    Path(val_path), config, checkpoint_path, allow_fit=False
+                )
                 mid = len(df) // 2
                 if SplitName.VAL in requested:
                     key = f"val_{symbol}"
