@@ -18,7 +18,8 @@ empirical sensitivity tests, not through a theoretical signal-ceiling claim.
 
 For the evaluated Hypothesis 1 action path, priced over the AAPL test window,
 the estimated spread-crossing cost is roughly fifteen times the gross profit, and
-the breakeven proportional fee is on the order of $4 \times 10^{-6}$. Both
+the policy breakeven proportional fee (@tbl-bid-ask-repricing) is on the order
+of $4 \times 10^{-6}$. Both
 follow from the realised turnover of that path and the mean relative
 half-spread on the same window; the second is simply the per-step gross return
 divided by the per-step cost of crossing.

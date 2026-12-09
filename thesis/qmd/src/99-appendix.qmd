@@ -414,7 +414,9 @@ else:
 instruments is one cent, so the smallest possible one-sided move in the
 mid-price is half a cent. At each instrument's mean price over the evaluation
 window (2 March 2026), this sets a break-even fee: the proportional trading
-cost at which a single minimum-tick move stops covering the fee.
+cost at which a single minimum-tick move stops covering the fee. It is a
+property of the price grid, computed from raw prices and independent of any
+policy.
 
 The realised bid-ask half-spread over the same session is reported beside it,
 because the two are easily conflated and measure different things. The
@@ -451,12 +453,14 @@ if _tick_path.exists():
     df = pd.DataFrame(json.loads(_tick_path.read_text()))
     df["Symbol"] = df["symbol"]
     df["Mean Price"] = df["mean_price"].apply(lambda x: f"{x:,.2f}")
-    df["Break-Even Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.3f}")
+    df["Tick-Move Break-Even Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.3f}")
     df["Half-Spread"] = df["half_spread_bp_mean"].apply(lambda x: f"{x:.3f}")
     df["Ratio"] = (df["half_spread_bp_mean"] / df["breakeven_fee_bp"]).apply(
         lambda x: f"{x:.1f}"
     )
-    display_df(df[["Symbol", "Mean Price", "Break-Even Fee", "Half-Spread", "Ratio"]])
+    display_df(
+        df[["Symbol", "Mean Price", "Tick-Move Break-Even Fee", "Half-Spread", "Ratio"]]
+    )
     table_note(
         source="Author's own calculations based on DataBento Nasdaq MBP-10 data.",
         note=(
@@ -518,7 +522,7 @@ if _repricing_path.exists():
     df["Spread Cost"] = df["spread_cost"].apply(lambda x: f"{x:.3f}")
     df["Ratio"] = df["cost_to_profit_ratio"].apply(lambda x: f"{x:.1f}")
     df["Net PnL"] = df["net_pnl"].apply(lambda x: f"{x:.3f}")
-    df["Breakeven Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.4f}")
+    df["Policy Breakeven Fee"] = df["breakeven_fee_bp"].apply(lambda x: f"{x:.4f}")
     display_df(
         df[
             [
@@ -527,7 +531,7 @@ if _repricing_path.exists():
                 "Spread Cost",
                 "Ratio",
                 "Net PnL",
-                "Breakeven Fee",
+                "Policy Breakeven Fee",
             ]
         ]
     )
@@ -542,8 +546,11 @@ if _repricing_path.exists():
             "relative half-spread. Ratio is Spread Cost divided by Gross PnL. Net "
             "PnL is Gross PnL minus Spread Cost, and is negative for every "
             "instrument, so the fixed action path is unprofitable under bid/ask "
-            "execution on all six. Breakeven Fee, in basis points, is the "
-            "per-step gross return divided by the per-step turnover. These "
+            "execution on all six. Policy Breakeven Fee, in basis points, is the "
+            "per-step gross return divided by the per-step turnover: the fee at "
+            "which this policy's gross return just pays its trading cost. It is "
+            "not the tick-move break-even of @tbl-tick-breakeven-fee, which "
+            "depends only on price geometry. These "
             "figures re-price a fixed policy; they are not a retrained result "
             "(@sec-execution-realism)."
         ),
