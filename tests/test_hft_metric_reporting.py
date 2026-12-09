@@ -83,3 +83,23 @@ def test_benchmark_table_artifact_drops_cagr_and_calmar(tmp_path: Path) -> None:
         assert "annualized_return_cagr" not in row
         assert "calmar_ratio" not in row
         assert math.isfinite(row["total_return"])
+
+
+def test_benchmark_table_artifact_is_strict_json(tmp_path: Path) -> None:
+    """NaN metrics must be written as null, not the bare NaN token (issue #1039)."""
+    split_df = pd.DataFrame({"close": [100.0, 100.1]})
+
+    json_path, _ = save_benchmark_table_artifact(
+        "test",
+        split_df,
+        bench_out={},
+        strategy_metrics={"total_return": float("nan"), "sharpe_ratio": 1.0},
+        output_dir=tmp_path,
+    )
+
+    def _reject(token: str):
+        raise ValueError(token)
+
+    rows = json.loads(json_path.read_text(), parse_constant=_reject)["rows"]
+    assert rows[0]["total_return"] is None
+    assert rows[0]["sharpe_ratio"] == 1.0
