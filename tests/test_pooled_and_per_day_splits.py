@@ -566,3 +566,66 @@ def test_per_day_train_sample_follows_the_eval_symbol(tmp_path, monkeypatch):
     )
 
     assert train_df["close"].iloc[0] == pytest.approx(200.0)
+
+
+def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
+    tmp_path, monkeypatch
+) -> None:
+    """On a prepared-cache hit the train-eval sample must come from the same
+    symbol as the rotated val/test, not from the symbol that built the cache."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import pandas as pd
+
+    from trading_rl.data import preparation as prep
+    from trading_rl.data_loading import MemmapPaths
+
+    prepared = tmp_path / "prepared"
+    memmap = tmp_path / "memmap"
+    prepared.mkdir()
+    memmap.mkdir()
+    syms = ["AAA", "BBB"]
+    idx = pd.date_range("2024-01-01", periods=10, freq="s")
+    mps = []
+    for k, s in enumerate(syms):
+        pd.DataFrame({"x": [float(k)] * 10}, index=idx).to_parquet(
+            prepared / f"val_{s}_prepared.parquet"
+        )
+        pd.DataFrame({"x": [float(k)] * 10}, index=idx).to_parquet(
+            prepared / f"test_{s}_prepared.parquet"
+        )
+        np.save(memmap / f"{s}.npy", np.full((10, 1), float(k), dtype="float32"))
+        np.save(memmap / f"{s}_idx.npy", idx.as_unit("ns").asi8)
+        mps.append(
+            MemmapPaths(memmap / f"{s}.npy", memmap / f"{s}_idx.npy", 10, ["x"], s)
+        )
+    cached_train = pd.DataFrame({"x": [0.0] * 10}, index=idx)
+
+    monkeypatch.setattr(prep, "_prepared_cache_compatible", lambda *a, **k: True)
+    monkeypatch.setattr(prep, "_load_prepared_pipeline_state", lambda *a, **k: {})
+    monkeypatch.setattr(
+        prep,
+        "load_prepared_splits",
+        lambda d: {"train": cached_train, "val": cached_train, "test": cached_train},
+    )
+    monkeypatch.setattr(prep, "load_memmap_paths", lambda *a, **k: mps)
+    monkeypatch.setattr(prep, "memmap_limits", lambda d: (None, None))
+    monkeypatch.setattr(prep, "_record_eval_symbol", lambda *a, **k: None)
+    monkeypatch.setattr(prep, "_make_dataset", lambda tr, va, te, *a, **k: (tr, va, te))
+    data = SimpleNamespace(
+        lazy_load=True,
+        prepared_data_dir=str(prepared),
+        memmap_dir=str(memmap),
+        val_data_paths=[f"/x/{s}/val.parquet" for s in syms],
+        eval_symbol_selection="rotated",
+        train_size=None,
+        validation_size=None,
+        test_size=None,
+    )
+    cfg = SimpleNamespace(data=data, seed=1)
+    train, val, _ = prep.build_prepared_dataset(
+        cfg, SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None)
+    )
+    assert float(val.iloc[0]["x"]) == 1.0
+    assert float(train.iloc[0]["x"]) == 1.0
