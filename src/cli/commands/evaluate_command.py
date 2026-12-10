@@ -21,6 +21,7 @@ from trading_rl.callbacks.artifacts import (
 )
 from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
     _sanitise_non_finite,
@@ -427,8 +428,11 @@ class EvaluateCommand(BaseCommand):
 
         if "benchmarks" in components or "stats" in components:
             self.console.print("[dim]  Building benchmarks...[/dim]")
+            # Filled-at rows: benchmarks and paired tests must match the agent's
+            # latency-shifted price path.
+            bench_df = latency_price_frame(split_df, config.env)
             benchmarks, _ = BenchmarkEngine.build(
-                split_df, config.benchmarks, price_column
+                bench_df, config.benchmarks, price_column
             )
 
             random_trials: list[Any] | None = None
@@ -441,7 +445,7 @@ class EvaluateCommand(BaseCommand):
                     self.console.print("[dim]  Computing random baseline...[/dim]")
                     _price_col = getattr(config.env, "price_column", None) or "close"
                     random_trials = compute_random_returns_from_prices(
-                        split_df[_price_col],
+                        bench_df[_price_col],
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=resolve_random_benchmark_seed(config),

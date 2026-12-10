@@ -27,6 +27,7 @@ from trading_rl.data.preparation import (
     resolve_feature_pipeline,
 )
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
+from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation import (
     EvaluationContext,
     MetricReport,
@@ -249,7 +250,7 @@ def _random_baseline_trials(
     training-time tests and `evaluate` agree for the same split.
     """
     return compute_random_returns_from_prices(
-        split_ctx.df[price_column],
+        latency_price_frame(split_ctx.df, config.env)[price_column],
         split_ctx.max_steps,
         n_trials=config.benchmarks.n_random_trials,
         seed=resolve_random_benchmark_seed(config),
@@ -279,7 +280,9 @@ def run_statistical_tests_for_split(
 
         price_column = config.env.price_column or "close"
         benchmarks, _bench_meta = BenchmarkEngine.build(
-            split_ctx.df, config.benchmarks, price_column
+            latency_price_frame(split_ctx.df, config.env),
+            config.benchmarks,
+            price_column,
         )
 
         random_trials = None
@@ -337,7 +340,9 @@ def _save_benchmark_table_for_split(
     periods_per_year = _periods_per_year_from_index(
         split_ctx.df
     ) or periods_per_year_from_timeframe(getattr(config.data, "timeframe", "1d"))
-    benchmarks, _ = BenchmarkEngine.build(split_ctx.df, config.benchmarks, price_column)
+    benchmarks, _ = BenchmarkEngine.build(
+        latency_price_frame(split_ctx.df, config.env), config.benchmarks, price_column
+    )
 
     random_trials: list[np.ndarray] | None = None
     if config.benchmarks.is_random:

@@ -197,6 +197,6 @@ def test_pipeline_random_baseline_is_seeded(monkeypatch):
         benchmarks=SimpleNamespace(random_seed=None, n_random_trials=2),
         env=SimpleNamespace(trading_fees=0.0),
     )
-    ctx = SimpleNamespace(df={"close": [1, 2]}, max_steps=1)
+    ctx = SimpleNamespace(df=pd.DataFrame({"close": [1.0, 2.0]}), max_steps=1)
     ev._random_baseline_trials(ctx, cfg, "close")
     assert seen["seed"] == 5

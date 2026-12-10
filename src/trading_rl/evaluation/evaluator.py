@@ -30,7 +30,7 @@ from trading_rl.constants import (
     TradePosition,
 )
 from trading_rl.continuous_action_wrapper import executed_positions
-from trading_rl.envs.latency import held_actions
+from trading_rl.envs.latency import held_actions, latency_price_frame
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.plots import (
     build_equity_plot_data,
@@ -615,6 +615,8 @@ class StrategyEvaluator:
         Returns:
             MetricReport with all computed metrics.
         """
+        # Benchmarks must sit on the rows the agent was filled at (latency shift).
+        df = latency_price_frame(df, getattr(self.config, "env", None))
         # Get price column for benchmark comparison
         price_column = self.config.price_column
         if price_column not in df.columns:
@@ -798,6 +800,7 @@ class StrategyEvaluator:
         if self.config.enable_plots:
             enabled = set(self.config.eval_plots)
             plots = {}
+            bench_df = latency_price_frame(df, getattr(self.config, "env", None))
 
             if "rewards" in enabled or "positions" in enabled:
                 _t = time.monotonic()
@@ -806,7 +809,7 @@ class StrategyEvaluator:
                     [rollout],
                     max_steps,
                     is_portfolio=is_portfolio,
-                    df=df,
+                    df=bench_df,
                     reward_type=self.config.reward_type,
                     max_plot_points=self.config.max_plot_points,
                     show_allocation_ma=self.config.show_allocation_ma,
@@ -867,7 +870,8 @@ class StrategyEvaluator:
                         equity_data = build_equity_plot_data(
                             None,
                             max_steps,
-                            df_prices=df,
+                            df_prices=bench_df,
+                            broker_returns=is_broker_backend(self.config.backend),
                             actual_returns_list=[plot_series],
                             initial_portfolio_value=self.config.env.initial_portfolio_value,
                             benchmark_price_column=self.config.price_column,

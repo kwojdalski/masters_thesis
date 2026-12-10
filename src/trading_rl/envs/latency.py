@@ -441,3 +441,15 @@ class ActionThrottle:
             self._held = action
         self._step += 1
         return self._held
+
+
+def latency_price_frame(df: pd.DataFrame, env_config: object) -> pd.DataFrame:
+    """Rows the agent is filled at under the configured latency.
+
+    Benchmarks, alpha/beta, paired tests and the equity plot must be built on
+    this frame, not on ``df``: with ``k > 0`` the agent's return ``i`` covers the
+    price move ``(i-1+k) -> (i+k)``, so an unshifted benchmark would be paired
+    with a different move. Returns ``df`` unchanged when no latency is set.
+    """
+    k = resolve_total_latency_ticks(env_config, df.index)
+    return split_for_latency(df, k)[1]
