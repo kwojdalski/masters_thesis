@@ -295,6 +295,22 @@ def make_latency_model(ticks: int = 0, us: float = 0.0) -> LatencyModel | None:
     return None
 
 
+def make_combined_latency_models(
+    obs_ticks: int, obs_us: float, exe_ticks: int, exe_us: float
+) -> tuple[LatencyModel | None, LatencyModel | None]:
+    """Build (obs, exec) latency models, merging two timed delays into one.
+
+    Shared by the evaluation resolver and the streaming training builder so
+    both floor the summed microseconds once instead of each separately.
+    """
+    if obs_ticks <= 0 and exe_ticks <= 0 and obs_us > 0.0 and exe_us > 0.0:
+        # Both delays are timed: add the microseconds before converting to
+        # rows, otherwise each is floored separately and e.g. 50us + 50us on a
+        # 100us grid resolves to 0 rows instead of 1.
+        return make_latency_model(0, obs_us + exe_us), None
+    return make_latency_model(obs_ticks, obs_us), make_latency_model(exe_ticks, exe_us)
+
+
 def resolve_total_latency_ticks(
     env_config: object,
     index: pd.Index,
@@ -309,19 +325,12 @@ def resolve_total_latency_ticks(
 
     Returns 0 when no latency is configured, so callers can skip the shift.
     """
-    obs_ticks = int(getattr(env_config, "obs_latency_ticks", 0) or 0)
-    obs_us = float(getattr(env_config, "obs_latency_us", 0.0) or 0.0)
-    exe_ticks = int(getattr(env_config, "exec_latency_ticks", 0) or 0)
-    exe_us = float(getattr(env_config, "exec_latency_us", 0.0) or 0.0)
-    if obs_ticks <= 0 and exe_ticks <= 0 and obs_us > 0.0 and exe_us > 0.0:
-        # Both delays are timed: add the microseconds before converting to
-        # rows, otherwise each is floored separately and e.g. 50us + 50us on a
-        # 100us grid resolves to 0 rows instead of 1.
-        obs = make_latency_model(0, obs_us + exe_us)
-        exe = None
-    else:
-        obs = make_latency_model(obs_ticks, obs_us)
-        exe = make_latency_model(exe_ticks, exe_us)
+    obs, exe = make_combined_latency_models(
+        int(getattr(env_config, "obs_latency_ticks", 0) or 0),
+        float(getattr(env_config, "obs_latency_us", 0.0) or 0.0),
+        int(getattr(env_config, "exec_latency_ticks", 0) or 0),
+        float(getattr(env_config, "exec_latency_us", 0.0) or 0.0),
+    )
     if obs is None and exe is None:
         return 0
     rng = rng if rng is not None else np.random.default_rng(0)

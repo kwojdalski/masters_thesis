@@ -621,7 +621,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         episode_length: int,
         params: EnvBuildParams,
     ) -> TransformedEnv:
-        from trading_rl.envs.latency import make_latency_model
+        from trading_rl.envs.latency import make_combined_latency_models
         from trading_rl.envs.tradingenvxy_wrapper import (
             RUNTIME_POSITION_FEATURE,
             SUPPORTED_RUNTIME_FEATURES,
@@ -650,6 +650,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         # feature_position lives in the env at runtime, not in the memmap data
         static_feature_columns = [c for c in feature_columns if c not in runtime_cols]
 
+        _obs_latency, _exec_latency = make_combined_latency_models(
+            params.streaming.obs_latency_ticks,
+            params.streaming.obs_latency_us,
+            params.streaming.exec_latency_ticks,
+            params.streaming.exec_latency_us,
+        )
         base_env = StreamingTradingEnvXY(
             memmap_paths=memmap_paths,
             episode_length=episode_length,
@@ -669,12 +675,8 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             execution_price=params.trading_env.execution_price,
             bid_column=params.trading_env.bid_column,
             ask_column=params.trading_env.ask_column,
-            obs_latency=make_latency_model(
-                params.streaming.obs_latency_ticks, params.streaming.obs_latency_us
-            ),
-            exec_latency=make_latency_model(
-                params.streaming.exec_latency_ticks, params.streaming.exec_latency_us
-            ),
+            obs_latency=_obs_latency,
+            exec_latency=_exec_latency,
             action_every_n_steps=params.streaming.action_every_n_steps,
         )
         env = GymWrapper(base_env)
