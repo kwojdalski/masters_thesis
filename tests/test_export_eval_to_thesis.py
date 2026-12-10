@@ -574,3 +574,22 @@ def test_effective_config_newer_than_checkpoint_is_refused(tmp_path: Path) -> No
     assert export_eval_to_thesis._effective_config_path(eval_dir) == (
         eval_dir / "effective_config.yaml"
     )
+
+
+def test_find_plots_prefers_pooled_over_per_symbol_names(tmp_path: Path) -> None:
+    """Top-level test_AAPL_* files are one symbol's; pooled ones win (#1174)."""
+    for name in ("test_reward_plot.png", "test_action_plot.png"):
+        (tmp_path / name).write_bytes(b"pooled")
+    for name in ("test_AAPL_reward_plot.png", "test_AAPL_action_plot.png"):
+        (tmp_path / name).write_bytes(b"aapl")
+
+    found = export_eval_to_thesis._find_plots([tmp_path])
+
+    assert found["rewards"].read_bytes() == b"pooled"
+    assert found["positions"].read_bytes() == b"pooled"
+
+
+def test_find_plots_ignores_top_level_per_symbol_only(tmp_path: Path) -> None:
+    (tmp_path / "test_AAPL_reward_plot.png").write_bytes(b"aapl")
+
+    assert export_eval_to_thesis._find_plots([tmp_path]) == {}

@@ -324,25 +324,32 @@ def _load_benchmark_table(
 def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
     """Find reward, position, and portfolio value plots in the given directories.
 
-    Checks directories in order, preferring test_* files.  Returns as soon
-    as both mandatory plots ('rewards' and 'positions') are found.
+    Checks directories in order and returns as soon as both mandatory plots
+    ('rewards' and 'positions') are found. Evaluate writes the pooled plot as
+    ``test_<name>_plot.png``; ``test_<SYM>_<name>_plot.png`` is one symbol's and
+    would stand, unlabelled, for the pooled scenario, so it is only taken from a
+    directory that was pointed at a single symbol (``per_symbol/<SYM>``).
     """
+    kinds = {
+        "rewards": "reward",
+        "positions": "action",
+        "portfolio_value": "portfolio_value",
+    }
     found: dict[str, Path] = {}
     for d in search_dirs:
         if not d.exists():
             continue
-        if "rewards" not in found:
-            candidates = sorted(d.glob("test_*_reward_plot.png"))
-            if candidates:
-                found["rewards"] = candidates[0]
-        if "positions" not in found:
-            candidates = sorted(d.glob("test_*_action_plot.png"))
-            if candidates:
-                found["positions"] = candidates[0]
-        if "portfolio_value" not in found:
-            candidates = sorted(d.glob("test_*_portfolio_value_plot.png"))
-            if candidates:
-                found["portfolio_value"] = candidates[0]
+        single_symbol_dir = d.parent.name == "per_symbol"
+        for key, name in kinds.items():
+            if key in found:
+                continue
+            pooled = d / f"test_{name}_plot.png"
+            if pooled.exists():
+                found[key] = pooled
+            elif single_symbol_dir:
+                candidates = sorted(d.glob(f"test_*_{name}_plot.png"))
+                if candidates:
+                    found[key] = candidates[0]
         if "rewards" in found and "positions" in found:
             break
     return found
