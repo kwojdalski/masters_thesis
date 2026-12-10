@@ -636,6 +636,15 @@ def _validate_experiment_config(
             "always run on CPU"
         )
 
+    # An unknown value would silently fall back to symbol 0 for every seed.
+    if str(cfg.data.eval_symbol_selection) not in {
+        m.value for m in EvalSymbolSelection
+    }:
+        errors.append(
+            f"data.eval_symbol_selection={cfg.data.eval_symbol_selection!r} is not "
+            f"one of {sorted(m.value for m in EvalSymbolSelection)}"
+        )
+
     # Training hyperparameters
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")

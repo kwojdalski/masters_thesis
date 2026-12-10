@@ -98,7 +98,11 @@ def _resolve_symbol_index(
             n_symbols,
         )
         return idx
-    # EvalSymbolSelection.FIRST or unrecognised
+    if strategy != EvalSymbolSelection.FIRST:
+        raise ValueError(
+            f"unknown eval_symbol_selection {strategy!r}; expected one of "
+            f"{[m.value for m in EvalSymbolSelection]}"
+        )
     return 0
 
 

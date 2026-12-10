@@ -165,3 +165,15 @@ def test_per_day_mode_skips_streaming_episode_vs_train_size_checks() -> None:
     assert any(f.severity == Severity.FATAL for f in _findings_for(config, param))
     config.data.val_data_paths = ["data/raw/AAA/val.parquet"]
     assert _findings_for(config, param) == []
+
+
+def test_unknown_eval_symbol_selection_is_rejected() -> None:
+    import pytest
+
+    from trading_rl.data.preparation import _resolve_symbol_index
+
+    with pytest.raises(ValueError, match="eval_symbol_selection"):
+        ExperimentConfig.from_dict({"data": {"eval_symbol_selection": "rotatd"}})
+    with pytest.raises(ValueError, match="eval_symbol_selection"):
+        _resolve_symbol_index("rotatd", 6, seed=3)
+    assert _resolve_symbol_index("rotated", 6, seed=3) == 3
