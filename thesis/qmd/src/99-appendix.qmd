@@ -218,16 +218,24 @@ reproducibility.
 \REQUIRE Processed environments from @alg-setup; DDPG hyperparameters
 \ENSURE Trained policy $\mu_\phi$, evaluation metrics
 \STATE Initialize actor $\mu_\phi$, critic $Q_\theta$, target networks $\mu_{\phi'}$, $Q_{\theta'}$, replay buffer $\mathcal{D}$
-\FOR{each step $t = 1, \ldots, \texttt{max\_steps}$}
-  \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
-  \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
+\WHILE{collected environment steps $< \texttt{max\_steps}$}
+  \FOR{$\texttt{frames\_per\_batch}$ environment steps}
+    \IF{collected steps $< \texttt{init\_rand\_steps}$}
+      \STATE Draw $a_t$ uniformly from $[-1, 1]$
+    \ELSE
+      \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
+    \ENDIF
+    \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
+  \ENDFOR
+  \FOR{$\texttt{optim\_steps\_per\_batch}$ updates}
   \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{D}$
   \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot Q_{\theta'}(s_{t+1},\, \mu_{\phi'}(s_{t+1}))$
   \STATE Update critic by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_\theta(s_t, a_t)\right)$
   \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_\theta(s_t,\, \mu_\phi(s_t))$
   \STATE Soft-update targets: $\theta' \leftarrow \tau\theta + (1-\tau)\theta'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
+  \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
-\ENDFOR
+\ENDWHILE
 \STATE Evaluate deterministic policy $\mu_\phi$ on test split
 \STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
