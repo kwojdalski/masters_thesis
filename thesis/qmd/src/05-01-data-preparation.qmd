@@ -183,11 +183,13 @@ Normalization of microstructure features presents a methodological challenge for
 
 To preserve causality, this study employs a **cumulative running normalization**
 scheme. For each feature, the mean and variance used to standardize the
-observation at step $t$ are updated incrementally from the mean and variance
-at step $t-1$, following Welford's online algorithm [@Welford1962]. This
-requires no buffer of past observations and no pass over future data, updates
-in $O(1)$ per step, and remains numerically stable even for the near-empty
-denominators of early-session observations.
+observation at step $t$ are computed from running sums and sums of squares of the observations
+before step $t$ within the current session, with the variance taken as the mean
+of squares minus the squared mean (the incremental scheme of Welford
+[@Welford1962] is the numerically more stable alternative and is not what the
+session-aware path uses). This requires no pass over future data and updates in
+$O(1)$ per step. Until ten prior observations exist in a session
+(`normalization_min_periods`), the normalized value is set to exactly zero.
 
 The resulting normalized value is the single-feature case of @eq-z-score
 (@sec-ch-design), with the feature index $i$ suppressed and the running mean and
@@ -206,7 +208,7 @@ chosen, this transformation never uses future information.
 
 The continuous-time nature of equity markets introduces regime discontinuities at session boundaries. Overnight and weekend price gaps, changes in order-flow patterns between the opening auction and continuous trading, and differences in liquidity across intraday periods all represent shifts in the underlying data-generating process. A naive cumulative normalization that spans these boundaries would allow statistics from the previous session to contaminate the current session's representation. For example, a $5\%$ overnight price decline would make the opening trade appear as an extreme outlier when normalized against statistics that include the previous day's stable prices, even though such gaps are expected in continuous-time markets.
 
-To address this, running statistics are **reset at session boundaries**. A session break is defined as a time gap exceeding one hour, which distinguishes short intraday interruptions (e.g., lunch recess) from genuine overnight or weekend closures. At each boundary, $\bar{x}$ and $\sigma^2$ are reinitialized to their default values ($\bar{x}=0, \sigma^2=1$), and the accumulation process begins anew for the next session. This prevents the overnight gap from distorting the morning's normalization statistics and ensures that each trading session's features are scaled relative to that session's own empirical distribution.
+To address this, running statistics are **reset at session boundaries**. A session break is defined as a time gap exceeding one hour, which distinguishes short intraday interruptions (e.g., lunch recess) from genuine overnight or weekend closures. At each boundary, the accumulated sums are discarded and the accumulation process begins anew for the next session. This prevents the overnight gap from distorting the morning's normalization statistics and ensures that each trading session's features are scaled relative to that session's own empirical distribution.
 
 #### Event-Time vs. Continuous-Time Weighting
 
