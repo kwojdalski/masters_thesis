@@ -358,8 +358,9 @@ def _per_symbol_worker(
     Returns
     -------
     symbol : str
-    train_results : list of (original_train_index, memmap_paths_dict | None)
-        memmap_paths_dict keys: data_path, index_path, n_rows, columns
+    train_results : list of (original_train_index, entry)
+        With memmap_dir the entry keys are data_path, index_path, n_rows,
+        columns, symbol; without it, train_parquet (the transformed day).
     val_entry : {val_str: path_str, test_str: path_str} | None
     val_index : int | None
     """
@@ -525,6 +526,12 @@ def _per_symbol_worker(
                 "columns": mp.columns,
                 "symbol": mp.symbol,
             }
+        else:
+            # Without memmaps the parent trains on this frame directly, so it
+            # must get the transformed training day back.
+            train_p = tmp_dir / f"{orig_idx}_train.parquet"
+            train_df_i.to_parquet(train_p)
+            memmap_entry = {"train_parquet": str(train_p)}
         train_results.append((orig_idx, memmap_entry))
         del train_df_i
         _gc.collect()
@@ -779,10 +786,9 @@ def _build_per_day_splits(
             raise RuntimeError(f"Missing val result for val_paths[{j}]")
         val_tmp.append({"val": Path(entry["val"]), "test": Path(entry["test"])})
 
-    # first_train_df: load the first training file (index 0) directly from its
-    # already-written memmap or re-transform from tmp parquet — cheapest is to
-    # just read the first memmap back as a DataFrame if it exists, otherwise
-    # read from the tmp val parquet of the first symbol.
+    # first_train_df: with memmaps it is a train-eval sample read back from the
+    # eval symbol's memmap; without them it is the frame the env trains on, so
+    # it is every transformed training day (one symbol in that mode).
     first_train_df: pd.DataFrame | None = None
     if memmap_dir and collected_memmap_paths:
         # The sample must come from the symbol val/test are taken from, or the
@@ -793,9 +799,13 @@ def _build_per_day_splits(
             collected_memmap_paths[0],
         )
         first_train_df = _train_sample_from_memmap(mp0)
-    elif val_tmp:
-        # Fallback: use the representative val slice as a surrogate
-        first_train_df = pd.read_parquet(val_tmp[0]["val"])
+    elif not memmap_dir:
+        first_train_df = pd.concat(
+            [
+                pd.read_parquet(train_memmap_by_idx[i]["train_parquet"])
+                for i in range(len(train_paths))
+            ]
+        )
 
     if memmap_dir:
         _si = min(symbol_index, len(val_tmp) - 1)

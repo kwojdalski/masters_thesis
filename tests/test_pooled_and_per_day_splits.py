@@ -254,7 +254,19 @@ def _fake_worker_factory(n_val_rows: int = 10):
         tmp_dir_str = args.tmp_dir_str
 
         tmp_dir = Path(tmp_dir_str)
-        train_results = [(idx, None) for idx in train_indices]
+        train_results = []
+        for idx in train_indices:
+            entry = None
+            if args.memmap_dir_str is None:
+                # Real worker contract: without memmaps the transformed day
+                # comes back as a tmp parquet the parent trains on.
+                train_p = tmp_dir / f"{idx}_train.parquet"
+                pd.DataFrame(
+                    {"close": [float(idx)]},
+                    index=pd.date_range("2019-01-01", periods=1, freq="1min"),
+                ).to_parquet(train_p)
+                entry = {"train_parquet": str(train_p)}
+            train_results.append((idx, entry))
 
         val_entry = None
         if val_path is not None and val_index is not None:
@@ -629,3 +641,71 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
     )
     assert float(val.iloc[0]["x"]) == 1.0
     assert float(train.iloc[0]["x"]) == 1.0
+
+
+def test_per_day_without_memmap_trains_on_the_training_days(tmp_path, monkeypatch):
+    """#1250: without memmap_dir, train_df was symbol 0's validation half."""
+    from trading_rl.data.preparation import build_prepared_dataset
+
+    rng = np.random.default_rng(0)
+
+    def _lob(day: str) -> pd.DataFrame:
+        n = 400
+        bid = 100 + np.cumsum(rng.normal(0, 0.01, n)).round(2)
+        return pd.DataFrame(
+            {
+                "bid_px_00": bid,
+                "ask_px_00": bid + 0.01,
+                "bid_sz_00": rng.integers(1, 500, n).astype(float),
+                "ask_sz_00": rng.integers(1, 500, n).astype(float),
+            },
+            index=pd.date_range(f"{day} 14:30", periods=n, freq="100ms"),
+        )
+
+    (tmp_path / "AAPL").mkdir()
+    train_p = tmp_path / "AAPL" / "AAPL_2026-02-25_raw.parquet"
+    val_p = tmp_path / "AAPL" / "AAPL_2026-03-02_raw.parquet"
+    _lob("2026-02-25").to_parquet(train_p)
+    _lob("2026-03-02").to_parquet(val_p)
+    feature_yaml = tmp_path / "f.yaml"
+    feature_yaml.write_text(
+        "features:\n  - name: bp\n    feature_type: book_pressure\n"
+        "    params: {level: 0}\n"
+    )
+    data = types.SimpleNamespace(
+        data_paths=[str(train_p)],
+        val_data_paths=[str(val_p)],
+        feature_config=str(feature_yaml),
+        feature_groups=None,
+        filter_lob_levels=None,
+        filter_lob_keep_trades=False,
+        max_rows_per_file=None,
+        warmup_rows=0,
+        feature_cache_dir=None,
+        n_workers=1,
+        symbols=None,
+        train_size=None,
+        validation_size=None,
+        test_size=None,
+        lazy_load=False,
+        prepared_data_dir=None,
+        memmap_dir=None,
+        eval_symbol_selection="first",
+    )
+    cfg = types.SimpleNamespace(
+        data=data,
+        env=types.SimpleNamespace(
+            mode="hft", backend="streaming", price_column="close", feature_columns=None
+        ),
+        logging=types.SimpleNamespace(log_dir=str(tmp_path / "logs")),
+        seed=0,
+    )
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+
+    ds = build_prepared_dataset(cfg, _TEST_LOGGER)
+
+    assert set(ds.train_df.index.normalize().unique()) == {pd.Timestamp("2026-02-25")}
+    assert len(ds.train_df) == 400
+    assert ds.train_df.index.max() < ds.val_df.index.min()
