@@ -266,7 +266,7 @@ reproducibility.
   \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR
-\STATE Evaluate policy mode $\tanh(\mu_\theta(s))$ on test split
+\STATE Evaluate deterministic action $\tanh(\mu_\theta(s))$ (median of the policy) on test split
 \STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
