@@ -821,11 +821,10 @@ wheels = [
 
 [[package]]
 name = "databento"
-version = "0.92.0"
+version = "0.93.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
-    { name = "certifi" },
     { name = "databento-dbn" },
     { name = "numpy" },
     { name = "pandas" },
@@ -834,30 +833,30 @@ dependencies = [
     { name = "requests" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fa/35/3da370ed2ce0028d37f6df9f942871b3a2d81c6dc29d169563f12c794ff9/databento-0.92.0.tar.gz", hash = "sha256:b32b3d28902e232e9723b071b25f9b2fb1410d8e4bb90af548011fbb4f16a864", size = 84734, upload-time = "2026-12-02T00:16:51.609Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/73/86eae07bafeb27999629eda985f592b4f794b97c0ea00dd539e63020aa98/databento-0.93.0.tar.gz", hash = "sha256:48dab4d51992a47e4f6f2fecbb035018b7e3169d1eec901f2ebff078122f4f0a", size = 84893, upload-time = "2026-12-10T03:31:45.199Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/78/b79d48fff6721f5192b9737b7c2231a5acf7c1090ebb8d0f9c789fa318cb/databento-0.92.0-py3-none-any.whl", hash = "sha256:0f194049516c73f169c0889444ec98de6b4f4a700d4b004ed61760dce995dcb4", size = 101324, upload-time = "2026-12-02T00:16:50.239Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/46/04700afdc15ef0d9a09e2da1416754501e07f584c2a831a8d3d009beee8f/databento-0.93.0-py3-none-any.whl", hash = "sha256:cde5cf36be39fa29a6280265e559e9df2d4697be321f35178dbece9feb99a4b2", size = 101470, upload-time = "2026-12-10T03:31:43.957Z" },
 ]
 
 [[package]]
 name = "databento-dbn"
-version = "0.76.0"
+version = "0.77.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/85/4ac83bbc84b6f1af2c508600b4b8394c757dc06292b7475c9eae8772c922/databento_dbn-0.76.0-cp312-cp312-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:f3f30271386e0902f8abba60973d556f9c2ff0296843b4535f5aebc4bc277c51", size = 6612744, upload-time = "2026-12-01T16:54:49.578Z" },
-    { url = "https://files.pythonhosted.org/packages/3c/ac/635a1d3ab591921b1d8684aa75d8f1e22dbbca3f57a8e8c05fcbc1f15ccb/databento_dbn-0.76.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:05e608457ccee8a18301831e09ff4065d6f133914d672c1bca3e982ea19eabb7", size = 3423431, upload-time = "2026-12-01T16:54:51.395Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/eb/0e3f106aee34f526b6a1a17a0ba18893d19c452043c99ecd51406314820d/databento_dbn-0.76.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0f402ee031cbdf49975485e06c58539ded849695e864128fc1a889ca3918c8bb", size = 3844642, upload-time = "2026-12-01T16:54:52.867Z" },
-    { url = "https://files.pythonhosted.org/packages/7a/c5/5d921692c48bde97247ce6a235c85fc56dea590c211dd5e069a00055250a/databento_dbn-0.76.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:cf8e9ace164f6b0e290fb1bdf11cafe1cdf0816a40f13d9414b7d5eb71cc53fc", size = 3811826, upload-time = "2026-12-01T16:54:54.655Z" },
-    { url = "https://files.pythonhosted.org/packages/08/90/88bf79eb8b8adf00c5083b2121752db2ecd508ebd3333a89d16c12328276/databento_dbn-0.76.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:90511723b9e1611eed4add6a12cae786349096db459f583ca34ae15dcbbc8c78", size = 4057654, upload-time = "2026-12-01T16:54:56.306Z" },
-    { url = "https://files.pythonhosted.org/packages/a1/d3/1ebe57933ef53b5235b75c147d118d7492f1e8f61c91a30c4d32ffa64e19/databento_dbn-0.76.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:a3efc41e836b657457d438f5f7a4ae244f38b34362ad197a4bf07d9d07d5193f", size = 4245090, upload-time = "2026-12-01T16:54:57.813Z" },
-    { url = "https://files.pythonhosted.org/packages/2c/0a/d08d92608322b5251b5a326e22547563ac88937df33526f3b49c90f98cd6/databento_dbn-0.76.0-cp312-cp312-win_amd64.whl", hash = "sha256:bf13419f76b90ea688c6a69435b4a65e7a9abb523b9d7abb787d680a816eb39d", size = 3021779, upload-time = "2026-12-01T16:54:59.671Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/e2/d0f15268338e0cbb051da7b2d2a651eb998297c223c21cafd972db3b8c5f/databento_dbn-0.76.0-cp313-cp313-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:74e9e1fa6ff42d25db68050cc3820188f8b3c2f06dd263c01e325d747afe9377", size = 6614905, upload-time = "2026-12-01T16:55:01.229Z" },
-    { url = "https://files.pythonhosted.org/packages/fa/6f/5c67f649df8c67a33a0504ca181a160c1ed01e9198a7c1cf9e00ed2cd3d7/databento_dbn-0.76.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:edc869754eae79f08bf5c5d208b969aed191049071f452bf8c12cfec409e6ad4", size = 3427275, upload-time = "2026-12-01T16:55:02.706Z" },
-    { url = "https://files.pythonhosted.org/packages/64/ed/d6f92114371a1197d2cebca9f1a6ac224d04527e1a6ad53a6bdc897eb222/databento_dbn-0.76.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:bc5594429dec7f50b487470ac68b13ad2ec9ab95add596d9a2427eeb252ba730", size = 3845311, upload-time = "2026-12-01T16:55:04.195Z" },
-    { url = "https://files.pythonhosted.org/packages/15/08/565c042f86fc88410e3359f7a9113cd299eca307ee2e690b7837d3ab64ac/databento_dbn-0.76.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d46da51308595eb4af2f940adae332b1ce17d2303e63859a0572824d9d9da071", size = 3813747, upload-time = "2026-12-01T16:55:05.887Z" },
-    { url = "https://files.pythonhosted.org/packages/be/53/16b07f194ff00145a8fffdabef0de3754cb46da198738385d13dad1e267f/databento_dbn-0.76.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:b8d831afc4db7143d217c0a32bc93b1b0aa6784bd05602f6df702df0db623469", size = 4056823, upload-time = "2026-12-01T16:55:07.864Z" },
-    { url = "https://files.pythonhosted.org/packages/e6/76/e38996449fa5979d67e334f665ffb42af37a3efd751734165f62a9312424/databento_dbn-0.76.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:ade0f23d22492cd8761d170f5dd340841f247ffa6077c1522ebb1ae2f8c933aa", size = 4246089, upload-time = "2026-12-01T16:55:09.359Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/8d/6116e42346d5400769667c1ed5026e7228495abf35e8abfa2673f6e2a2ea/databento_dbn-0.76.0-cp313-cp313-win_amd64.whl", hash = "sha256:8b70808c0adf301535f4d445622437ae07956f1d5db7cfc115bf17737e3cf4a2", size = 3020435, upload-time = "2026-12-01T16:55:10.913Z" },
+    { url = "https://files.pythonhosted.org/packages/17/d7/a6b461df35647ff651794c8c900d4a463b97da50b24e6c3fb96ef8b9bb80/databento_dbn-0.77.0-cp312-cp312-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:b27ab98320725cc603310121f5798d5c7d7e04cb11692ea75344b5ca3d4d6224", size = 7016468, upload-time = "2026-12-08T23:58:59.613Z" },
+    { url = "https://files.pythonhosted.org/packages/93/0d/281b121c5ec073b384ffadf3ed2794c8429b7bd27a5f15f0be52910e924a/databento_dbn-0.77.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:1170c4ea09586151808a15b263894ac299a67d1c0eb5b98a43007cb7579be29e", size = 3620013, upload-time = "2026-12-08T23:59:01.222Z" },
+    { url = "https://files.pythonhosted.org/packages/00/0b/070c9727d7e113ee6b4c7161a53bedc908e08d0735005dab2fe71bb5f984/databento_dbn-0.77.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7f2377f7eb36957e9d1b4b4b2093805a3a0ddbc725ca77a605a5133c998e76a6", size = 4117057, upload-time = "2026-12-08T23:59:02.982Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/a5/34487d814867cee79accf4f00a8ccd7bce6c9074d37e5cca12506708f4d0/databento_dbn-0.77.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4dcbf682d193d73937c735bae315f5eecf4cd65b6936ed1acb5c1f75c46f49fb", size = 4060296, upload-time = "2026-12-08T23:59:04.37Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/67/c4963992b854552b49be421cee386414dacaa533befed79158bbac8480a0/databento_dbn-0.77.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:7f9e4f5d5f795c487981e13508d35598fde138c0866062501e41712ef793e639", size = 4320252, upload-time = "2026-12-08T23:59:05.59Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/a9/7f59af797516c6cc49526fa78e2ad7f3a3588b754624627909bc5ea49605/databento_dbn-0.77.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:72a89d67c21b66899f5ae366f0bffcf6d5691c835cedc228ce8664bcba1a43c0", size = 4491227, upload-time = "2026-12-08T23:59:06.812Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/26/7da0780d2075143f0653e88a4e39540fa84d69403b72ed7afc33a020124b/databento_dbn-0.77.0-cp312-cp312-win_amd64.whl", hash = "sha256:9f1544d9690d67ef70c441d6ec4eb20ea26d8906c360f47b0b8bdb1610cbcf3e", size = 3277742, upload-time = "2026-12-08T23:59:08.47Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/8a/1b83f209f3c7d215a18d2b81e7cb74347ab61b015ec50d6db2c0bf697dbb/databento_dbn-0.77.0-cp313-cp313-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:07d9dd8caebd57737549b39075ae699aeb9d0b7857a3fdf075d6a2a30bfa28f1", size = 7015529, upload-time = "2026-12-08T23:59:10.19Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/df/5f9e55e3e3068ecc43b726cf7fec2565e8150229a689670020f05d6fbad4/databento_dbn-0.77.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:fdc0971f1e5b394b7ec32529d1a0a04fef75521d9acf6881022dd0302d44bdac", size = 3619590, upload-time = "2026-12-08T23:59:11.681Z" },
+    { url = "https://files.pythonhosted.org/packages/61/e3/7437dde6e97f1f6ec4a8e5e8743b9ed7a86c1150a964968338a8ee1efa8b/databento_dbn-0.77.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f7275a2143d833516d83a838805970d7c482cff2d8d0aa557b3079ee8fec5272", size = 4115667, upload-time = "2026-12-08T23:59:12.933Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/8c/421081531b0ad12a8dcd6bbb2235f68eba706323f54661cf31c58a3a2aad/databento_dbn-0.77.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6abdf988b5009ed6faaedbbd33e5786fa00fba300c58df7e872546c8003247ac", size = 4059386, upload-time = "2026-12-08T23:59:14.126Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/0f/384caa5fc7681f70351545c4cb4164d18eb0da93cb84746379f57df6cc6f/databento_dbn-0.77.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:888fd8e619a3e9e422ac0c7f9bbe3c0bf9269d1ac2b5ec09ed50727bc3e62785", size = 4319502, upload-time = "2026-12-08T23:59:15.33Z" },
+    { url = "https://files.pythonhosted.org/packages/73/db/1ba35d50e3dfbf88da761cb9ff073484a56e637d18a6b1d257e47a173325/databento_dbn-0.77.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:bdf2101749ebe4684b547f929ddfbdf04b8c09331e1989c26a92d19788f64f3e", size = 4489168, upload-time = "2026-12-08T23:59:16.488Z" },
+    { url = "https://files.pythonhosted.org/packages/33/04/d465319a1dd0e9cd88286165a397c02de74b12734af9fe94c973189a20a9/databento_dbn-0.77.0-cp313-cp313-win_amd64.whl", hash = "sha256:8713e2ad5411d578ded61c993b1322d3b6b3dd16090a47239dfa042e3a53c61e", size = 3278431, upload-time = "2026-12-08T23:59:17.836Z" },
 ]
 
 [[package]]
@@ -2359,7 +2358,7 @@ dev = [
 requires-dist = [
     { name = "black", specifier = ">=24.3.0" },
     { name = "captum", specifier = ">=0.9" },
-    { name = "databento", specifier = ">=0.52.0" },
+    { name = "databento", specifier = ">=0.93.0" },
     { name = "gdown", specifier = ">=5.2.1" },
     { name = "google-api-python-client", specifier = ">=2.193.0" },
     { name = "google-auth", specifier = ">=2.49.1" },
