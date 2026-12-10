@@ -40,6 +40,18 @@ _ALL_COMPONENTS = frozenset({"metrics", "benchmarks", "plots", "stats"})
 _PERF_ROWS = PERF_ROWS
 
 
+def resolve_random_benchmark_seed(config: Any) -> int:
+    """Seed for the random-actions benchmark; never None.
+
+    An unseeded generator makes the random_actions row change on every
+    evaluate, so fall back to the experiment seed (then 42).
+    """
+    seed = getattr(getattr(config, "benchmarks", None), "random_seed", None)
+    if seed is None:
+        seed = getattr(config, "seed", None)
+    return 42 if seed is None else int(seed)
+
+
 @dataclass
 class EvaluateParams:
     """Parameters for the standalone evaluate command."""
@@ -441,7 +453,7 @@ class EvaluateCommand(BaseCommand):
                         split_df[_price_col],
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
-                        seed=getattr(config.benchmarks, "random_seed", None),
+                        seed=resolve_random_benchmark_seed(config),
                         trading_fees=getattr(config.env, "trading_fees", 0.0),
                     )
                 except Exception as _rand_err:
