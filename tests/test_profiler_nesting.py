@@ -2,7 +2,7 @@ from trading_rl.profiler import PipelineProfiler
 
 
 def test_nested_stages_not_double_counted(monkeypatch) -> None:
-    t = iter([0.0, 1.0, 3.0, 4.0])
+    t = iter([0.0, 0.0, 1.0, 3.0, 4.0])
     monkeypatch.setattr("trading_rl.profiler.time.monotonic", lambda: next(t))
     p = PipelineProfiler(level=1)
     p._wall_start = 0.0

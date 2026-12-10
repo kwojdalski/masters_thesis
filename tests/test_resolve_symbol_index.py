@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from trading_rl.data.preparation import _resolve_symbol_index
 
 
@@ -13,11 +15,13 @@ class TestStrategyFirst:
         for n in [1, 3, 10, 100]:
             assert _resolve_symbol_index("first", n_symbols=n) == 0
 
-    def test_unknown_strategy_falls_back_to_first(self):
-        assert _resolve_symbol_index("unknown_xyz", n_symbols=5) == 0
+    def test_unknown_strategy_is_rejected(self):
+        with pytest.raises(ValueError, match="eval_symbol_selection"):
+            _resolve_symbol_index("unknown_xyz", n_symbols=5)
 
-    def test_empty_strategy_string_falls_back_to_first(self):
-        assert _resolve_symbol_index("", n_symbols=5) == 0
+    def test_empty_strategy_string_is_rejected(self):
+        with pytest.raises(ValueError, match="eval_symbol_selection"):
+            _resolve_symbol_index("", n_symbols=5)
 
 
 class TestStrategyRandom:
