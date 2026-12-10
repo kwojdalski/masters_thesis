@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -54,7 +54,8 @@ class EvaluateParams:
     only: list[str] | None = None
     output_dir: Path = field(default_factory=lambda: Path("./eval_results"))
     config_overrides: list[str] | None = None
-    tracking_uri: str = "sqlite:///mlflow.db"
+    # None means the config's tracking.tracking_uri, the store training used.
+    tracking_uri: str | None = None
     no_mlflow: bool = False
     data_path: Path | None = None
     save_rollout: bool = False
@@ -94,6 +95,14 @@ class EvaluateCommand(BaseCommand):
 
         config = self._load_config(params)
         self.console.print(f"[blue]Experiment: {config.experiment_name}[/blue]")
+        if params.tracking_uri is None:
+            params = replace(
+                params,
+                tracking_uri=getattr(
+                    getattr(config, "tracking", None), "tracking_uri", None
+                )
+                or "sqlite:///mlflow.db",
+            )
 
         algorithm = getattr(config.training, "algorithm", "").upper()
         is_random = algorithm == "RANDOM"

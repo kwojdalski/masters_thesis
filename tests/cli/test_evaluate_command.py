@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 from rich.console import Console
 
 from cli.commands.evaluate_command import EvaluateCommand, EvaluateParams, _json_default
@@ -200,3 +201,38 @@ def test_pipeline_random_baseline_is_seeded(monkeypatch):
     ctx = SimpleNamespace(df=pd.DataFrame({"close": [1.0, 2.0]}), max_steps=1)
     ev._random_baseline_trials(ctx, cfg, "close")
     assert seen["seed"] == 5
+
+
+class _StopAfterTrackingUri(Exception):
+    pass
+
+
+def _tracking_uri_seen(monkeypatch, params: EvaluateParams) -> str:
+    command = _command()
+    config = SimpleNamespace(
+        experiment_name="exp",
+        tracking=SimpleNamespace(tracking_uri="sqlite:///other.db"),
+        training=SimpleNamespace(algorithm="TD3"),
+    )
+    monkeypatch.setattr(command, "_load_config", lambda p: config)
+    seen: list[str] = []
+
+    def fake_resolve_checkpoint(cfg, p):
+        seen.append(p.tracking_uri)
+        raise _StopAfterTrackingUri
+
+    monkeypatch.setattr(command, "_resolve_checkpoint", fake_resolve_checkpoint)
+    # execute turns the stop into typer.Exit; only the recorded URI matters.
+    with pytest.raises(Exception):  # noqa: B017
+        command.execute(params)
+    return seen[0]
+
+
+def test_evaluate_defaults_to_config_tracking_uri(monkeypatch) -> None:
+    """#1253: evaluate logs to the store training used."""
+    assert _tracking_uri_seen(monkeypatch, EvaluateParams()) == "sqlite:///other.db"
+
+
+def test_evaluate_explicit_tracking_uri_wins(monkeypatch) -> None:
+    params = EvaluateParams(tracking_uri="sqlite:///cli.db")
+    assert _tracking_uri_seen(monkeypatch, params) == "sqlite:///cli.db"
