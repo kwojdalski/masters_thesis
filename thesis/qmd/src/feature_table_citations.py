@@ -38,7 +38,7 @@ CITATION_KEYS: dict[str, list[str]] = {
     "price_vamp": [],
     "depth_ratio": ["Bouchaud2002"],
     "spread_bps": ["Kyle1985", "GlostenMilgrom1985"],
-    "spread_ratio": ["Easley2012"],
+    "spread_ratio": [],
     "bid_convexity": ["Bouchaud2002"],
     "ask_convexity": ["Bouchaud2002"],
     "bid_slope": ["Bouchaud2002", "Kyle1985"],
@@ -159,7 +159,9 @@ def validate_table(qmd_path: str | Path) -> list[str]:
         feature = name.group(1).replace("\\", "")
         seen.add(feature)
         if feature not in CITATION_KEYS:
-            problems.append(f"{feature}: present in the table but absent from CITATION_KEYS")
+            problems.append(
+                f"{feature}: present in the table but absent from CITATION_KEYS"
+            )
             continue
         expected = cite(*CITATION_KEYS[feature])
         if cols[5] != expected:
