@@ -41,7 +41,10 @@ the scenario configurations defining each hypothesis test in @sec-ch-results, an
 evaluation and statistical-testing code behind every reported figure all reside
 there. Experiments are specified declaratively, so each scenario compared in
 Chapters [-@sec-ch-results] and [-@sec-ch-conclusions] can be re-run from its configuration file without modifying
-source code. That matters for more than convenience: normalization from past
+source code. The exceptions are the sweeps of Sections 6.2 to 6.4 and the
+latency arms, which were launched with command-line overrides (500,000 training
+steps and evaluation on the first 10% of the test window) that the shipped
+configurations do not record and which must be passed again to reproduce them. That matters for more than convenience: normalization from past
 observations only, chronological splits, and one varying factor per hypothesis
 are properties of the implementation, so the repository is what makes them
 auditable rather than merely asserted.
