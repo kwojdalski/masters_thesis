@@ -499,6 +499,10 @@ class BaseTrainer(ABC):
         # Counters used by off-policy trainers; harmless for on-policy ones.
         self.successful_batches = 0
         self.skipped_batches = 0
+        # Completed critic updates. TD3's policy_delay phase is keyed to this,
+        # not to the global optimisation step, which also counts the batches
+        # collected during random warm-up and the skipped (non-finite) ones.
+        self._critic_updates = 0
         self._consecutive_skips = 0
 
     @property
@@ -548,6 +552,9 @@ class BaseTrainer(ABC):
 
     def _should_update_actor(self, current_step: int) -> bool:
         """Whether to run the actor/target update this step.
+
+        ``current_step`` is the 0-based index of the critic update just made
+        (not the global optimisation step).
 
         Default: every step (DDPG, SAC). TD3 overrides for ``policy_delay``.
         """
@@ -640,9 +647,12 @@ class BaseTrainer(ABC):
             # step each loss was computed at.
             self.logs["loss_value_step"].append(current_step)
 
+            critic_update_idx = getattr(self, "_critic_updates", 0)
+            self._critic_updates = critic_update_idx + 1
+
             actor_updated = False
             actor_loss = None
-            if self._should_update_actor(current_step):
+            if self._should_update_actor(critic_update_idx):
                 actor_loss, extra_metrics = self._update_actor_and_targets(sample)
                 self.logs["loss_actor"].append(actor_loss)
                 self.logs["loss_actor_step"].append(current_step)

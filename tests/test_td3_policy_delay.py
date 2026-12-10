@@ -185,3 +185,35 @@ def test_td3_optimization_step_normalizes_shapes_and_delays_actor_update() -> No
     assert len(calls) == 3
     assert [c[2] for c in calls] == pytest.approx([0.30, 0.30, 0.30])
     assert sum(c[1] is not None for c in calls) == 1
+
+
+def test_td3_policy_delay_phase_ignores_warmup_batches() -> None:
+    """The first actor update comes after ``policy_delay`` critic updates even
+    when the global optimisation step is offset by warm-up batches (the thesis
+    config starts optimising at batch 125, global step 125)."""
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.config = SimpleNamespace(
+        optim_steps_per_batch=1,
+        sample_size=4,
+        log_interval=999,
+        eval_interval=0,
+        max_grad_norm=0,
+    )
+    trainer.policy_delay = 2
+    trainer.replay_buffer = _FakeReplayBuffer(_td3_sample())
+    trainer.td3_loss = _FakeTd3Loss()
+    trainer.optimizer_value = _FakeOptimizer()
+    trainer.optimizer_actor = _FakeOptimizer()
+    trainer.updater = _FakeUpdater()
+    trainer.logs = defaultdict(list)
+    trainer.callback = _Recorder()
+    trainer.actor = object()
+    trainer.value_net = object()
+    trainer.successful_batches = 0
+    trainer.skipped_batches = 0
+    trainer._log_step_offset = 0
+
+    trainer._optimization_step(batch_idx=125, max_length=4, buffer_len=4)
+    assert trainer.optimizer_actor.step_calls == 0
+    trainer._optimization_step(batch_idx=126, max_length=4, buffer_len=4)
+    assert trainer.optimizer_actor.step_calls == 1
