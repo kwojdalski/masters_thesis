@@ -49,6 +49,9 @@ from trading_rl.evaluation.returns import (
     is_anytrading_backend,
     is_broker_backend,
 )
+from trading_rl.evaluation.statistical_benchmarks import (
+    resolve_random_benchmark_seed,
+)
 from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
 
@@ -249,7 +252,7 @@ def _random_baseline_trials(
         split_ctx.df[price_column],
         split_ctx.max_steps,
         n_trials=config.benchmarks.n_random_trials,
-        seed=config.benchmarks.random_seed,
+        seed=resolve_random_benchmark_seed(config),
         trading_fees=config.env.trading_fees,
     )
 

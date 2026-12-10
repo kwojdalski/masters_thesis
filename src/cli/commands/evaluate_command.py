@@ -28,6 +28,9 @@ from trading_rl.evaluation.benchmark_table import (
     save_benchmark_table_artifact,
 )
 from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backend
+from trading_rl.evaluation.statistical_benchmarks import (
+    resolve_random_benchmark_seed,
+)
 from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 from .base_command import BaseCommand
@@ -38,18 +41,6 @@ if TYPE_CHECKING:
 _ALL_COMPONENTS = frozenset({"metrics", "benchmarks", "plots", "stats"})
 
 _PERF_ROWS = PERF_ROWS
-
-
-def resolve_random_benchmark_seed(config: Any) -> int:
-    """Seed for the random-actions benchmark; never None.
-
-    An unseeded generator makes the random_actions row change on every
-    evaluate, so fall back to the experiment seed (then 42).
-    """
-    seed = getattr(getattr(config, "benchmarks", None), "random_seed", None)
-    if seed is None:
-        seed = getattr(config, "seed", None)
-    return 42 if seed is None else int(seed)
 
 
 @dataclass
