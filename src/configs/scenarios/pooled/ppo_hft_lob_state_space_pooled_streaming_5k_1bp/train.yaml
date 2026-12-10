@@ -39,7 +39,7 @@ data:
   eval_symbol_selection: rotated
 env:
   backend: tradingenv
-  trading_fees: 0.000001
+  trading_fees: 0.0001
   price_column: close
   include_position_feature: true
   streaming_episode_length: 5000
