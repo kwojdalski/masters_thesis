@@ -1050,12 +1050,22 @@ class ExperimentConfig:
             path: Path to a YAML file **or** a scenario directory.
             command: Command-specific overlay to load from the directory
                 (e.g. ``"evaluate"`` merges ``evaluate.yaml`` on top of
-                ``train.yaml``). Ignored when *path* is a file.
+                ``train.yaml``). A ``train.yaml``/``evaluate.yaml`` path inside
+                a scenario directory loads that directory; ``evaluate.yaml``
+                implies ``command="evaluate"``. Ignored for other files.
             overrides: Optional OmegaConf dotlist overrides applied last.
         """
         path = Path(path)
         if path.is_dir():
             return cls.from_scenario(path, command=command, overrides=overrides)
+        # A command file inside a scenario directory loads like the directory.
+        # Read alone it lost observation.yaml (and train.yaml, for evaluate.yaml)
+        # while keeping the same derived experiment name and log_dir.
+        if path.stem in _COMMAND_STEMS and (path.parent / "train.yaml").is_file():
+            file_command = (command or "train") if path.stem == "train" else path.stem
+            return cls.from_scenario(
+                path.parent, command=file_command, overrides=overrides
+            )
         return cls.from_yaml(path, overrides=overrides)
 
     @classmethod
