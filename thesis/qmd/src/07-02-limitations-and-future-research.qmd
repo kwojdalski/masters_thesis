@@ -120,7 +120,9 @@ trained and evaluated on the same six instruments, and has never encountered a
 different week, market condition, or instrument outside that set.
 No sub-period, regime-conditional or walk-forward test was possible: every
 out-of-sample figure in @sec-ch-results is conditional on the afternoon half
-of one session, 16:53 to 21:00 UTC on 2 March 2026 (@tbl-dataset-splits).
+of one session: the second half of each instrument's events on 2 March 2026 by
+count, starting between about 16:52 and 17:19 UTC depending on the instrument and
+ending at 21:00 UTC (@tbl-dataset-splits).
 This is a necessary but not sufficient condition for practical utility: the
 results establish that the learning problem is tractable in this window, not
 that the policy generalizes beyond it. The comparisons are also based on a
@@ -177,10 +179,11 @@ optimization that lands arbitrarily rather than of a systematic response to the
 factor under test. The four non-zero-latency arms of the latency sweep, described
 with the zero-latency assumption above, saturate the same way, all fully long.
 
-The two higher-fee runs of Hypothesis 2 also hold a constant position, but they
-are a different case and are excluded from this count. There the fee exceeds
-the per-step edge, so ceasing to trade is the profit-maximizing response rather
-than a failure to learn one; Section 6.2 reads the collapse that way. The runs
+The two higher-fee runs of Hypothesis 2 also hold a constant position at a
+bound (one fully short, one fully long) and are left out of this count only
+because they carry a fee. Section 6.2 cannot tell fee-driven inactivity from the
+same optimization failure, so they should not be read as a separate,
+profit-maximizing case. The runs
 counted here saturate with no transaction cost at all, so nothing in the
 environment rewards standing still.
 
