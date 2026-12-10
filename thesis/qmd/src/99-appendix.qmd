@@ -346,7 +346,7 @@ if _inv_path.exists():
         source="Author's own calculations based on DataBento Nasdaq MBP-10 data.",
         note=(
             "Counts are taken before the level-0–4 filter described in "
-            "@sec-dataset-split-summary. Mean and median Δt use positive "
+            "@sec-preprocessing-splitting. Mean and median Δt use positive "
             "within-session inter-event deltas only, so overnight gaps are excluded "
             "from the training split. Training aggregates all three days per symbol "
             "(February 25–27, 2026); validation and test each cover one chronological "
