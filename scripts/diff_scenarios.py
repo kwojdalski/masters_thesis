@@ -12,7 +12,7 @@ Usage:
     # Show ALL keys, not just differing ones
     uv run python scripts/diff_scenarios.py --all pooled/td3_... pooled/ddpg_...
 
-    # Compare a specific YAML file within the scenario (default: train.yaml)
+    # Compare one YAML file only (default: every YAML file in the scenario)
     uv run python scripts/diff_scenarios.py --file evaluate.yaml pooled/td3_... pooled/ddpg_...
 """
 
@@ -56,6 +56,21 @@ def _load(scenario_dir: Path, filename: str) -> dict[str, Any]:
         return {}
     with yaml_path.open() as f:
         return yaml.safe_load(f) or {}
+
+
+def load_scenario(scenario_dir: Path, filename: str | None) -> dict[str, Any]:
+    """Flat config of one scenario.
+
+    With no *filename* every component file (train/observation/evaluate...) is
+    merged under a ``<file stem>.`` prefix: a scenario is the union of them, and
+    arms that differ only in observation.yaml must not look identical.
+    """
+    if filename is not None:
+        return _flatten(_load(scenario_dir, filename))
+    flat: dict[str, Any] = {}
+    for path in sorted(scenario_dir.glob("*.yaml")):
+        flat.update(_flatten(_load(scenario_dir, path.name), path.stem))
+    return flat
 
 
 def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
@@ -102,8 +117,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--file",
-        default="train.yaml",
-        help="YAML file to compare within each scenario dir (default: train.yaml)",
+        default=None,
+        help="Compare only this YAML file within each scenario dir "
+        "(default: all of them, keys prefixed by file name)",
     )
     args = parser.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
@@ -115,7 +131,7 @@ def main() -> None:
 
     dirs = [_resolve(s) for s in args.scenarios]
     labels = [d.name for d in dirs]
-    configs = [_flatten(_load(d, args.file)) for d in dirs]
+    configs = [load_scenario(d, args.file) for d in dirs]
 
     all_keys = sorted({k for cfg in configs for k in cfg})
 
@@ -145,9 +161,8 @@ def main() -> None:
                 styled.append(f"[yellow]{v}[/yellow]")
         t.add_row(key, *styled)
 
-    title = (
-        f"Differing keys ({args.file})" if not args.all else f"All keys ({args.file})"
-    )
+    scope = args.file or "all files"
+    title = f"Differing keys ({scope})" if not args.all else f"All keys ({scope})"
     console.print()
     console.print(f"[bold]{title}[/bold]  [dim]({len(all_keys)} keys shown)[/dim]")
     console.print(t)

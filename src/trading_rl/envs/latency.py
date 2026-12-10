@@ -309,14 +309,19 @@ def resolve_total_latency_ticks(
 
     Returns 0 when no latency is configured, so callers can skip the shift.
     """
-    obs = make_latency_model(
-        int(getattr(env_config, "obs_latency_ticks", 0) or 0),
-        float(getattr(env_config, "obs_latency_us", 0.0) or 0.0),
-    )
-    exe = make_latency_model(
-        int(getattr(env_config, "exec_latency_ticks", 0) or 0),
-        float(getattr(env_config, "exec_latency_us", 0.0) or 0.0),
-    )
+    obs_ticks = int(getattr(env_config, "obs_latency_ticks", 0) or 0)
+    obs_us = float(getattr(env_config, "obs_latency_us", 0.0) or 0.0)
+    exe_ticks = int(getattr(env_config, "exec_latency_ticks", 0) or 0)
+    exe_us = float(getattr(env_config, "exec_latency_us", 0.0) or 0.0)
+    if obs_ticks <= 0 and exe_ticks <= 0 and obs_us > 0.0 and exe_us > 0.0:
+        # Both delays are timed: add the microseconds before converting to
+        # rows, otherwise each is floored separately and e.g. 50us + 50us on a
+        # 100us grid resolves to 0 rows instead of 1.
+        obs = make_latency_model(0, obs_us + exe_us)
+        exe = None
+    else:
+        obs = make_latency_model(obs_ticks, obs_us)
+        exe = make_latency_model(exe_ticks, exe_us)
     if obs is None and exe is None:
         return 0
     rng = rng if rng is not None else np.random.default_rng(0)

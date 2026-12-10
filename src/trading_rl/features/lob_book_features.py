@@ -118,7 +118,14 @@ class DepthRatioFeature(LOBFeature):
 
 @register_feature("vwmp_skew")
 class VWMPSkewFeature(LOBFeature):
-    """Volume-weighted mid-price skew."""
+    """Volume-weighted mid-price skew.
+
+    A book with no depth on the used levels has no weighted price; it reads as
+    the mid (skew 0). ``params.legacy_formula: true`` restores the old zero
+    price, which gave (0 - mid) / spread.
+    """
+
+    FORMULA_VERSION = 2  # 2: empty book reads as the mid (#1163)
 
     def required_columns(self) -> list[str]:
         bpp = self._p("bid_price_prefix", "bid_px_")
@@ -158,6 +165,8 @@ class VWMPSkewFeature(LOBFeature):
         bid_0 = df[f"{bpp}00"].astype(float)
         ask_0 = df[f"{app}00"].astype(float)
         mid = (bid_0 + ask_0) / 2.0
+        if not self._p("legacy_formula", False):
+            vwmp = vwmp.where(total_vol != 0, mid)
         spread = ask_0 - bid_0
         return safe_divide(vwmp - mid, spread)
 
@@ -354,9 +363,25 @@ class OrderCountImbalanceFeature(LOBFeature):
         return safe_divide(bid - ask, bid + ask)
 
 
+def _side_is_empty(df: pd.DataFrame, sz_cols: list[str]) -> pd.Series:
+    return (df[sz_cols].astype(float).fillna(0.0) <= 0).all(axis=1)
+
+
+def _mid(df: pd.DataFrame, bpp: str, app: str) -> pd.Series:
+    return (df[f"{bpp}00"].astype(float) + df[f"{app}00"].astype(float)) / 2.0
+
+
 @register_feature("price_vamp")
 class PriceVampFeature(LOBFeature):
-    """Volume adjusted mid price (VAMP)."""
+    """Volume adjusted mid price (VAMP).
+
+    A side with no depth has no impact price: the other side stands in for it,
+    and the mid when both are empty. ``params.legacy_formula: true`` restores
+    the old zero price for an empty side, which pulled the average to about
+    half the mid.
+    """
+
+    FORMULA_VERSION = 2  # 2: an empty side falls back to the other (#1163)
 
     def required_columns(self) -> list[str]:
         n = int(self._p("levels", 5))
@@ -397,4 +422,11 @@ class PriceVampFeature(LOBFeature):
         ask_not = pd.Series(ask_notional, index=df.index, dtype=float)
         p1 = impact_price_side(ask_px_cols, ask_sz_cols, df, ask_not)
         p2 = impact_price_side(bid_px_cols, bid_sz_cols, df, bid_not)
+        if self._p("legacy_formula", False):
+            return (p1 + p2) / 2.0
+        # impact_price_side reports an empty side as 0.0, not a price.
+        empty1 = _side_is_empty(df, ask_sz_cols)
+        empty2 = _side_is_empty(df, bid_sz_cols)
+        p1 = p1.mask(empty1, p2).mask(empty1 & empty2, _mid(df, bpp, app))
+        p2 = p2.mask(empty2, p1)
         return (p1 + p2) / 2.0

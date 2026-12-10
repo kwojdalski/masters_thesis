@@ -165,3 +165,16 @@ def test_per_symbol_refuses_to_fit_pipeline_on_eval_data(monkeypatch, tmp_path) 
     with pytest.raises(RuntimeError, match="leak"):
         _command()._prepare_arbitrary_df(data_path, config, None, allow_fit=False)
     assert not fitted
+
+
+def test_random_benchmark_seed_falls_back_to_config_seed():
+    from types import SimpleNamespace
+
+    from cli.commands.evaluate_command import resolve_random_benchmark_seed
+
+    cfg = SimpleNamespace(benchmarks=SimpleNamespace(random_seed=None), seed=7)
+    assert resolve_random_benchmark_seed(cfg) == 7
+    cfg.benchmarks.random_seed = 3
+    assert resolve_random_benchmark_seed(cfg) == 3
+    cfg = SimpleNamespace(benchmarks=SimpleNamespace(random_seed=None), seed=None)
+    assert resolve_random_benchmark_seed(cfg) == 42

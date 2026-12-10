@@ -41,3 +41,22 @@ def test_remove_deletes_replay_buffer_directory(tmp_path: Path) -> None:
 )
 def test_parse_checkpoint_step(name: str, step: int | None) -> None:
     assert _parse_checkpoint_step(name) == step
+
+
+def test_final_checkpoints_group_under_their_experiment(tmp_path: Path) -> None:
+    """Finals are named after the MLflow run; group by the recorded experiment (#1178)."""
+    import torch
+
+    torch.save(
+        {"mlflow_experiment_name": "exp_a", "total_count": 500},
+        tmp_path / "calm-orbit-hotel_checkpoint.pt",
+    )
+    (tmp_path / "exp_a_checkpoint_step_100.pt").write_bytes(b"x")
+    console = Console(record=True, width=200)
+
+    CheckpointsCommand(console).execute(CheckpointsParams(log_dir=tmp_path))
+
+    out = console.export_text()
+    assert out.count("Experiment: exp_a") == 1
+    assert "Experiment: calm-orbit-hotel" not in out
+    assert "500" in out

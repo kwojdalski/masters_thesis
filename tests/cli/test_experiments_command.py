@@ -63,3 +63,46 @@ def test_purge_follows_mlflow_resolved_tracking_uri(store):
 def test_resolve_sqlite_path_uses_mlflow_uri(store, tmp_path):
     cmd = ExperimentsCommand(Console())
     assert cmd._resolve_sqlite_path(None) == str(tmp_path / "mlflow.db")
+
+
+def test_purge_removes_inputs_and_experiment_rows(tmp_path):
+    """Purge left inputs, input_tags, experiment_tags and datasets behind (#1182)."""
+    import sqlite3
+
+    import pandas as pd
+
+    db = tmp_path / "mlflow.db"
+    uri = f"sqlite:///{db}"
+    mlflow.set_tracking_uri(uri)
+    try:
+        client = mlflow.MlflowClient(uri)
+        exp = client.create_experiment("gone", tags={"k": "v"})
+        with mlflow.start_run(experiment_id=exp):
+            mlflow.log_input(
+                mlflow.data.from_pandas(pd.DataFrame({"a": [1]})), context="train"
+            )
+            mlflow.log_param("p", 1)
+        client.delete_experiment(exp)
+
+        con = sqlite3.connect(db)
+        assert con.execute("SELECT COUNT(*) FROM inputs").fetchone()[0] > 0
+        con.close()
+
+        ExperimentsCommand(Console()).execute(
+            ExperimentsParams(tracking_uri=uri, delete="gone", purge=True, force=True)
+        )
+
+        con = sqlite3.connect(db)
+        for table, where in (
+            ("inputs", "1=1"),
+            ("input_tags", "1=1"),
+            ("datasets", "1=1"),
+            ("experiment_tags", f"experiment_id = {exp}"),
+            ("runs", "1=1"),
+            ("params", "1=1"),
+        ):
+            n = con.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}").fetchone()[0]  # noqa: S608
+            assert n == 0, table
+        con.close()
+    finally:
+        mlflow.set_tracking_uri("sqlite:///:memory:")

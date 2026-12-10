@@ -108,6 +108,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 3
 
   - name: "hft_price_vamp"
@@ -117,6 +118,7 @@ features:
     reset_on_session_break: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 5
       notional: 1000
 

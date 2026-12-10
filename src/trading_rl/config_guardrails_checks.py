@@ -179,6 +179,10 @@ def _check_streaming_episode_vs_train_size(config: ExperimentConfig) -> Finding 
     """FATAL (streaming): episode_length > train_size → environment runs out of data."""
     if not getattr(config.data, "memmap_dir", None):
         return None
+    # Per-day mode streams every day file in full; train_size only truncates the
+    # in-memory train-eval sample, so it says nothing about episode capacity.
+    if getattr(config.data, "val_data_paths", None):
+        return None
     ep = config.env.streaming_episode_length
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
@@ -1026,6 +1030,10 @@ def _check_actor_lr_dominates_value_lr(config: ExperimentConfig) -> Finding | No
 def _check_streaming_episode_too_long(config: ExperimentConfig) -> Finding | None:
     """WARN (streaming): episode_length > 50% of train_size → very few distinct episodes."""
     if not getattr(config.data, "memmap_dir", None):
+        return None
+    # Per-day mode streams every day file in full; train_size only truncates the
+    # in-memory train-eval sample, so it says nothing about episode capacity.
+    if getattr(config.data, "val_data_paths", None):
         return None
     ep = config.env.streaming_episode_length
     ts = config.data.train_size

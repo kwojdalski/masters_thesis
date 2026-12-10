@@ -459,6 +459,17 @@ def test_resolve_total_latency_ticks_resolves_microseconds_against_timestamps() 
     assert resolve_total_latency_ticks(cfg, _frame(100).index) == 3  # 30 us spacing
 
 
+def test_resolve_total_latency_ticks_adds_microseconds_before_flooring() -> None:
+    """20us + 20us on a 30us grid is one row, not 0 + 0."""
+    cfg = _EnvCfg(
+        obs_latency_ticks=0,
+        exec_latency_ticks=0,
+        obs_latency_us=20.0,
+        exec_latency_us=20.0,
+    )
+    assert resolve_total_latency_ticks(cfg, _frame(100).index) == 1
+
+
 # ---------------------------------------------------------------------------
 # ActionThrottle
 # ---------------------------------------------------------------------------

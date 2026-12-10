@@ -124,16 +124,18 @@ class MLflowTrainingCallback:
     def log_training_step(
         self,
         step: int,
-        actor_loss: float,
+        actor_loss: float | None,
         value_loss: float,
         extra_metrics: dict[str, float] | None = None,
     ):
         """Log losses from a training step to MLflow."""
-        self.intermediate_losses["actor"].append(actor_loss)
+        # actor_loss is None on delayed-update (TD3 policy_delay) critic-only steps.
+        if actor_loss is not None:
+            self.intermediate_losses["actor"].append(actor_loss)
+            mlflow.log_metric("actor_loss", actor_loss, step=step)
         self.intermediate_losses["value"].append(value_loss)
         self.step_count = step
 
-        mlflow.log_metric("actor_loss", actor_loss, step=step)
         mlflow.log_metric("value_loss", value_loss, step=step)
 
         mlflow.log_metric("total_steps_trained", step, step=step)

@@ -62,27 +62,28 @@ ThesisExportRegistry.register(
     )
 )
 
-# Order 15, ahead of the order-20 group, and the reason is a genuine overlap.
-# This stage does not compute anything: it copies four files out of
+# Order 15. This stage computes nothing: it copies files out of
 # reports/peek/<scenario>/, the gitignored scratch that `cli.py data preview
-# --export` writes. Two of those four -- correlations.csv and
-# feature_stats.csv -- are also produced, from the memmaps directly, by the
-# feature-correlations and feature-stats stages below. Sorting inside a group
-# is alphabetical, so at equal order "peek" would run last and overwrite the
-# freshly computed pair with whatever the scratch happened to hold; the
-# checked-in correlations.csv is 2,370 bytes against the scratch copy's 740,
-# because the computed version is the current one. Running first makes the
-# computed stages authoritative and leaves peek owning only the two files
-# nothing else writes: raw_file_inventory.json and splits.json.
+# --export` writes. The scratch also holds correlations.csv and feature_stats.csv,
+# but those come from the staging frame, and the feature-correlations and
+# feature-stats stages compute the real ones from the memmaps (for the non-dsr
+# scenario, so they never land in this scenario's directory). Copying the
+# scratch pair here would leave stale, wrongly-sourced tables beside
+# splits.json, so peek owns only splits.json and raw_file_inventory.json.
 #
-# It also means this stage is only as fresh as the last `data preview
-# --export`, which is not part of the pipeline. That is the remaining
-# staleness hole a manifest would surface.
+# It is only as fresh as the last `data preview --export`, which is not part of
+# the pipeline. That is the remaining staleness hole a manifest would surface.
 ThesisExportRegistry.register(
     Stage(
         name="peek",
         description="Split sizes, timestamp ranges and the raw file inventory",
-        command=_script("export_peek_to_thesis.py", _H1_SCENARIO),
+        command=_script(
+            "export_peek_to_thesis.py",
+            _H1_SCENARIO,
+            "--files",
+            "splits.json",
+            "raw_file_inventory.json",
+        ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
     )

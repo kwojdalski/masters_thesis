@@ -236,9 +236,14 @@ class TradeArrivalRateFeature(LOBFeature):
 
 @register_feature("ofi_autocorrelation")
 class OFIAutocorrelationFeature(LOBFeature):
-    """Rolling autocorrelation of order flow imbalance."""
+    """Rolling autocorrelation of order flow imbalance.
 
-    FORMULA_VERSION = 2  # computed per session (#925)
+    Reads 0 until the window holds at least ``min(window, max(window // 2, 10))``
+    observations: a lag-1 correlation of two or three pairs is exactly +-1.
+    ``params.legacy_formula: true`` restores the 2-observation warm-up.
+    """
+
+    FORMULA_VERSION = 3  # 3: no autocorrelation from a handful of pairs (#1162)
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
@@ -254,8 +259,12 @@ class OFIAutocorrelationFeature(LOBFeature):
             bid_size_col=c["bid_sz"],
             ask_size_col=c["ask_sz"],
         )
+        if self._p("legacy_formula", False):
+            min_periods = 2
+        else:
+            min_periods = min(window, max(window // 2, 10))
         return (
-            ofi.rolling(window=window, min_periods=2)
+            ofi.rolling(window=window, min_periods=min_periods)
             .apply(
                 lambda x: x.autocorr(lag=1) if len(x) >= 2 else 0.0,
                 raw=False,

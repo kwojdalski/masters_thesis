@@ -98,7 +98,11 @@ def _resolve_symbol_index(
             n_symbols,
         )
         return idx
-    # EvalSymbolSelection.FIRST or unrecognised
+    if strategy != EvalSymbolSelection.FIRST:
+        raise ValueError(
+            f"unknown eval_symbol_selection {strategy!r}; expected one of "
+            f"{[m.value for m in EvalSymbolSelection]}"
+        )
     return 0
 
 
@@ -564,6 +568,18 @@ def _per_symbol_worker(
     return symbol, train_results, val_entry, val_index, pipeline_state
 
 
+def _train_sample_from_memmap(mp: MemmapPaths) -> pd.DataFrame:
+    """Read one memmapped training file back as a DataFrame (train-eval sample)."""
+    data = np.load(mp.data_path, mmap_mode="r")
+    idx_ns = np.load(mp.index_path, allow_pickle=True)
+    # Index is stored as int64 nanosecond timestamps; restore as DatetimeIndex.
+    return pd.DataFrame(
+        data,
+        index=pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]"),
+        columns=mp.columns,
+    )
+
+
 def _build_per_day_splits(
     config: Any,
     logger: Any,
@@ -776,14 +792,7 @@ def _build_per_day_splits(
             (mp for mp in collected_memmap_paths if mp.symbol == eval_symbol),
             collected_memmap_paths[0],
         )
-        data = np.load(mp0.data_path, mmap_mode="r")
-        idx_ns = np.load(mp0.index_path, allow_pickle=True)
-        # Index is stored as int64 nanosecond timestamps — restore as DatetimeIndex.
-        first_train_df = pd.DataFrame(
-            data,
-            index=pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]"),
-            columns=mp0.columns,
-        )
+        first_train_df = _train_sample_from_memmap(mp0)
     elif val_tmp:
         # Fallback: use the representative val slice as a surrogate
         first_train_df = pd.read_parquet(val_tmp[0]["val"])
@@ -1102,6 +1111,22 @@ def build_prepared_dataset(
                     if test_size_cfg is not None
                     else _test_ldf
                 )
+                # The cached train sample belongs to whichever symbol built the
+                # cache; the train-eval split must come from the same symbol as
+                # val/test, as in _build_per_day_splits (#996).
+                _mp_sym = next(
+                    (mp for mp in (memmap_paths or []) if mp.symbol == _sym), None
+                )
+                if _mp_sym is not None:
+                    train_df = _train_sample_from_memmap(_mp_sym)
+                    if train_size_cfg is not None:
+                        train_df = train_df.iloc[:train_size_cfg]
+                else:
+                    logger.warning(
+                        "cache-hit: no memmap for eval symbol {}; keeping cached "
+                        "train sample (may be another symbol)",
+                        _sym,
+                    )
                 _record_eval_symbol(config, _sym)
                 logger.info("cache-hit rotated val/test sym={} idx={}", _sym, _idx)
 
