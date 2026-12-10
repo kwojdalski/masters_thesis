@@ -204,6 +204,63 @@ class TestOFI:
         assert not (result == 0).all()
 
 
+def _ofi_frame(bid_px, bid_sz, ask_px, ask_sz):
+    return pd.DataFrame(
+        {
+            "bid_px_00": bid_px,
+            "bid_sz_00": bid_sz,
+            "ask_px_00": ask_px,
+            "ask_sz_00": ask_sz,
+        }
+    )
+
+
+class TestOFIFormula:
+    """Cont et al. (2014) best-level events, derived by hand."""
+
+    def test_bid_improvement_then_retreat(self):
+        # Ask fixed at 101 with unchanged size 30 -> ask event 0.
+        # Row1 bid 100 -> 100.5: +bid_sz[1] = +40.
+        # Row2 bid 100.5 -> 100: -prev_bid_sz = -40.
+        df = _ofi_frame(
+            [100.0, 100.5, 100.0], [50.0, 40.0, 70.0], [101.0] * 3, [30.0] * 3
+        )
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 40.0, -40.0])
+
+    def test_ask_improvement_and_retreat(self):
+        # Bid fixed with unchanged size. Row1 ask 101 -> 100.8: ask event
+        # +ask_sz[1] = 25, ofi = -25. Row2 ask 100.8 -> 101: ask event
+        # -prev_ask_sz = -25, ofi = +25.
+        df = _ofi_frame(
+            [100.0] * 3, [50.0] * 3, [101.0, 100.8, 101.0], [30.0, 25.0, 60.0]
+        )
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, -25.0, 25.0])
+
+    def test_same_price_size_change(self):
+        # Bid size +10 at an unchanged price is buy pressure (+10); ask size
+        # +4 at an unchanged price is sell pressure (-4).
+        df = _ofi_frame([100.0] * 2, [50.0, 60.0], [101.0] * 2, [30.0, 34.0])
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 6.0])
+
+    def test_rolling_is_sum_not_mean(self):
+        df = _ofi_frame(
+            [100.0, 100.5, 100.0, 100.0],
+            [50.0, 40.0, 70.0, 75.0],
+            [101.0] * 4,
+            [30.0] * 4,
+        )
+        # ofi = [0, 40, -40, +5]; window 2 sums: [0, 40, 0, -35].
+        result = _compute("ofi_rolling", df, window=2)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 40.0, 0.0, -35.0])
+        ofi = _compute("ofi", df)
+        np.testing.assert_allclose(
+            result.to_numpy(), ofi.rolling(2, min_periods=1).sum().to_numpy()
+        )
+
+
 class TestRollingOFI:
     def test_first_row_zero(self, lob_df):
         result = _compute("ofi_rolling", lob_df, window=10)
@@ -280,6 +337,19 @@ class TestOrderCountImbalance:
 
 
 class TestSignedTradeFlow:
+    def test_buy_aggressor_positive(self):
+        # Buy-aggressor ("B") trade of 100 adds +100; sell-aggressor ("A")
+        # trade of 40 subtracts 40; non-trade rows contribute nothing.
+        df = pd.DataFrame(
+            {
+                "action": ["T", "T", "A"],
+                "side": ["B", "A", "B"],
+                "size": [100.0, 40.0, 999.0],
+            }
+        )
+        result = _compute("signed_trade_flow", df, window=3)
+        np.testing.assert_allclose(result.to_numpy(), [100.0, 60.0, 60.0])
+
     def test_range(self, lob_df):
         result = _compute("signed_trade_flow", lob_df, window=50)
         assert result.notna().all()
