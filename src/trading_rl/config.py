@@ -1382,6 +1382,10 @@ class EvaluationRunParams:
     initial_portfolio_value: float
     continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
     action_every_n_steps: int = 1
+    obs_latency_ticks: int = 0
+    exec_latency_ticks: int = 0
+    obs_latency_us: float = 0.0
+    exec_latency_us: float = 0.0
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "EvaluationRunParams":
@@ -1413,4 +1417,8 @@ class EvaluationRunParams:
                 getattr(config.env, "continuous_action_thresholds", (-0.33, 0.33))
             ),
             action_every_n_steps=getattr(config.env, "action_every_n_steps", 1),
+            obs_latency_ticks=int(getattr(config.env, "obs_latency_ticks", 0) or 0),
+            exec_latency_ticks=int(getattr(config.env, "exec_latency_ticks", 0) or 0),
+            obs_latency_us=float(getattr(config.env, "obs_latency_us", 0.0) or 0.0),
+            exec_latency_us=float(getattr(config.env, "exec_latency_us", 0.0) or 0.0),
         )

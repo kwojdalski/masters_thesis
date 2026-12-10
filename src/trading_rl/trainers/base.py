@@ -250,7 +250,10 @@ def _run_evaluation(
     eval_config_kwargs: dict[str, Any] = {}
 
     if params:
-        from trading_rl.evaluation.evaluator import EvaluatorEnvConfig
+        from trading_rl.evaluation.evaluator import (
+            EvaluatorEnvConfig,
+            latency_fields_from_env,
+        )
 
         eval_config_kwargs = {
             "reward_type": params.reward_type,
@@ -278,6 +281,7 @@ def _run_evaluation(
                 price_column=params.price_column,
                 continuous_action_thresholds=params.continuous_action_thresholds,
                 action_every_n_steps=params.action_every_n_steps,
+                **latency_fields_from_env(params),
             ),
         }
 

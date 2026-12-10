@@ -303,7 +303,10 @@ class EvaluateCommand(BaseCommand):
             BenchmarkEngine,
             benchmarks_from_config,
         )
-        from trading_rl.evaluation.evaluator import EvaluatorEnvConfig
+        from trading_rl.evaluation.evaluator import (
+            EvaluatorEnvConfig,
+            latency_fields_from_env,
+        )
         from trading_rl.evaluation.report import _periods_per_year_from_index
         from trading_rl.pipeline.evaluation import build_evaluation_context_for_split
 
@@ -381,6 +384,7 @@ class EvaluateCommand(BaseCommand):
                     config.env.continuous_action_thresholds
                 ),
                 action_every_n_steps=config.env.action_every_n_steps,
+                **latency_fields_from_env(config.env),
             ),
         )
 
