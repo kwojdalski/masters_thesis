@@ -162,3 +162,10 @@ def test_dry_run_strict_exits_zero_when_everything_is_runnable(monkeypatch) -> N
     result = CliRunner().invoke(export.app, ["--dry-run", "--strict"])
     assert result.exit_code == 0, result.output
     assert "would run" in result.output
+
+
+def test_peek_stage_copies_only_the_files_it_owns() -> None:
+    """The scratch feature tables come from the staging frame (#1180)."""
+    command = {s.name: s for s in ThesisExportRegistry.stages()}["peek"].command
+    files = command[command.index("--files") + 1 :]
+    assert set(files) == {"splits.json", "raw_file_inventory.json"}
