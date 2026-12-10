@@ -473,3 +473,13 @@ def test_hourly_series_reports_cagr_and_calmar() -> None:
     assert report.periods_per_year_used == 273
     assert np.isfinite(report.annualized_return_cagr)
     assert np.isfinite(report.calmar_ratio)
+
+
+def test_sharpe_meta_does_not_claim_window_length_comparability():
+    """Per-bar Sharpe depends on the window-derived bar size (#1207)."""
+    from trading_rl.evaluation.metric_meta import METRIC_META
+
+    metas = METRIC_META.values() if isinstance(METRIC_META, dict) else METRIC_META
+    desc = next(m.description for m in metas if m.key == "sharpe_ratio")
+    assert "comparable across evaluation windows" not in desc
+    assert "same bar size" in desc

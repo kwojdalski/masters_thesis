@@ -96,7 +96,10 @@ METRIC_META: list[MetricMeta] = [
         ".3f",
         "Risk-adjusted",
         "Mean excess bar return divided by its standard deviation: μ / σ. "
-        "Not annualised — comparable across evaluation windows of different length.",
+        "Not annualised. The bar size is chosen from the window length, and the "
+        "per-bar ratio scales roughly with the square root of the bar length, so "
+        "values are only comparable between runs reported at the same bar size "
+        "(periods_per_year_used).",
     ),
     MetricMeta(
         "sharpe_expost",
