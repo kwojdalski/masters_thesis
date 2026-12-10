@@ -140,12 +140,41 @@ class TestMicropriceDivergence:
         result = _compute("microprice_divergence", df)
         assert result.iloc[0] == pytest.approx(0.0, abs=1e-10)
 
+    def test_positive_when_ask_side_thin(self):
+        # microprice = (ask_sz*bid_px + bid_sz*ask_px) / (bid_sz + ask_sz)
+        #            = (50*100 + 200*100.2) / 250 = 100.16; mid = 100.1.
+        df = pd.DataFrame(
+            {
+                "bid_px_00": [100.0],
+                "ask_px_00": [100.2],
+                "bid_sz_00": [200.0],
+                "ask_sz_00": [50.0],
+            }
+        )
+        result = _compute("microprice_divergence", df)
+        assert result.iloc[0] == pytest.approx(0.06)
+
 
 class TestOrderBookImbalance:
     def test_range(self, lob_df):
         result = _compute("order_book_imbalance", lob_df, levels=3)
         assert result.notna().all()
         assert (result >= -1).all() and (result <= 1).all()
+
+    def test_bid_heavy_book_is_positive(self):
+        # (bid - ask) / (bid + ask) = (300 - 100) / 400 = 0.5
+        df = pd.DataFrame(
+            {
+                "bid_sz_00": [300.0],
+                "bid_sz_01": [0.0],
+                "bid_sz_02": [0.0],
+                "ask_sz_00": [100.0],
+                "ask_sz_01": [0.0],
+                "ask_sz_02": [0.0],
+            }
+        )
+        result = _compute("order_book_imbalance", df, levels=3)
+        assert result.iloc[0] == pytest.approx(0.5)
 
 
 class TestDepthRatio:
@@ -170,6 +199,23 @@ class TestBidAskSlope:
     def test_ask_slope_positive(self, lob_df):
         result = _compute("bid_ask_slope", lob_df, side="ask", levels=5)
         assert result.notna().all()
+        # Ask prices rise down the book, so the ask slope must be positive.
+        assert (result > 0).all()
+
+    def test_ask_slope_exact_value(self):
+        # (ask_px_04 - ask_px_00) / total ask size = (100.5 - 100.1) / 500
+        df = pd.DataFrame(
+            {
+                "ask_px_00": [100.1],
+                "ask_px_01": [100.2],
+                "ask_px_02": [100.3],
+                "ask_px_03": [100.4],
+                "ask_px_04": [100.5],
+                **{f"ask_sz_{i:02d}": [100.0] for i in range(5)},
+            }
+        )
+        result = _compute("bid_ask_slope", df, side="ask", levels=5)
+        assert result.iloc[0] == pytest.approx(0.4 / 500.0)
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +231,63 @@ class TestOFI:
     def test_not_all_zero(self, lob_df):
         result = _compute("ofi", lob_df)
         assert not (result == 0).all()
+
+
+def _ofi_frame(bid_px, bid_sz, ask_px, ask_sz):
+    return pd.DataFrame(
+        {
+            "bid_px_00": bid_px,
+            "bid_sz_00": bid_sz,
+            "ask_px_00": ask_px,
+            "ask_sz_00": ask_sz,
+        }
+    )
+
+
+class TestOFIFormula:
+    """Cont et al. (2014) best-level events, derived by hand."""
+
+    def test_bid_improvement_then_retreat(self):
+        # Ask fixed at 101 with unchanged size 30 -> ask event 0.
+        # Row1 bid 100 -> 100.5: +bid_sz[1] = +40.
+        # Row2 bid 100.5 -> 100: -prev_bid_sz = -40.
+        df = _ofi_frame(
+            [100.0, 100.5, 100.0], [50.0, 40.0, 70.0], [101.0] * 3, [30.0] * 3
+        )
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 40.0, -40.0])
+
+    def test_ask_improvement_and_retreat(self):
+        # Bid fixed with unchanged size. Row1 ask 101 -> 100.8: ask event
+        # +ask_sz[1] = 25, ofi = -25. Row2 ask 100.8 -> 101: ask event
+        # -prev_ask_sz = -25, ofi = +25.
+        df = _ofi_frame(
+            [100.0] * 3, [50.0] * 3, [101.0, 100.8, 101.0], [30.0, 25.0, 60.0]
+        )
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, -25.0, 25.0])
+
+    def test_same_price_size_change(self):
+        # Bid size +10 at an unchanged price is buy pressure (+10); ask size
+        # +4 at an unchanged price is sell pressure (-4).
+        df = _ofi_frame([100.0] * 2, [50.0, 60.0], [101.0] * 2, [30.0, 34.0])
+        result = _compute("ofi", df)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 6.0])
+
+    def test_rolling_is_sum_not_mean(self):
+        df = _ofi_frame(
+            [100.0, 100.5, 100.0, 100.0],
+            [50.0, 40.0, 70.0, 75.0],
+            [101.0] * 4,
+            [30.0] * 4,
+        )
+        # ofi = [0, 40, -40, +5]; window 2 sums: [0, 40, 0, -35].
+        result = _compute("ofi_rolling", df, window=2)
+        np.testing.assert_allclose(result.to_numpy(), [0.0, 40.0, 0.0, -35.0])
+        ofi = _compute("ofi", df)
+        np.testing.assert_allclose(
+            result.to_numpy(), ofi.rolling(2, min_periods=1).sum().to_numpy()
+        )
 
 
 class TestRollingOFI:
@@ -261,8 +364,27 @@ class TestOrderCountImbalance:
         result = _compute("order_count_imbalance", lob_df, level=0)
         assert (result >= -1).all() and (result <= 1).all()
 
+    def test_more_bid_orders_is_positive(self):
+        # (bid_ct - ask_ct) / (bid_ct + ask_ct) = (3 - 1) / 4 = 0.5
+        df = pd.DataFrame({"bid_ct_00": [3], "ask_ct_00": [1]})
+        result = _compute("order_count_imbalance", df, level=0)
+        assert result.iloc[0] == pytest.approx(0.5)
+
 
 class TestSignedTradeFlow:
+    def test_buy_aggressor_positive(self):
+        # Buy-aggressor ("B") trade of 100 adds +100; sell-aggressor ("A")
+        # trade of 40 subtracts 40; non-trade rows contribute nothing.
+        df = pd.DataFrame(
+            {
+                "action": ["T", "T", "A"],
+                "side": ["B", "A", "B"],
+                "size": [100.0, 40.0, 999.0],
+            }
+        )
+        result = _compute("signed_trade_flow", df, window=3)
+        np.testing.assert_allclose(result.to_numpy(), [100.0, 60.0, 60.0])
+
     def test_range(self, lob_df):
         result = _compute("signed_trade_flow", lob_df, window=50)
         assert result.notna().all()
