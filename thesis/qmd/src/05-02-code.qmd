@@ -11,7 +11,7 @@ feature definitions, split feasibility, and column compatibility before any
 computation begins, preventing wasted runs from invalid experimental
 specifications. A condensed summary of the main specification is provided in
 Appendix B. A high-level overview of the full pipeline is provided
-in Appendix K, spanning data acquisition and offline feature research through
+in Appendix [-@sec-appendix-pipeline], spanning data acquisition and offline feature research through
 preparation, pre-training configuration checks, training, and post-training
 evaluation. The complete machine-readable diagram is maintained alongside
 the source code in `docs/workflow.d2`.
@@ -98,7 +98,7 @@ entropy bonuses rather than explicit noise injection.
 \end{algorithm}
 ```
 
-DDPG (@alg-ddpg, Appendix @sec-appendix-baseline-algorithms) follows the
+DDPG (@alg-ddpg, Appendix [-@sec-appendix-baseline-algorithms]) follows the
 same loop as @alg-td3 with three simplifications. It uses a single critic in
 place of the twin critics, so the Bellman target uses
 $Q_{\theta'}(s_{t+1}, \mu_{\phi'}(s_{t+1}))$ directly, without the minimum. The actor is
@@ -120,7 +120,7 @@ The notation follows the conventions established in @sec-ch-reinforcement-learni
 - $\gamma$ is the discount factor; $\alpha$ is the learning rate
 
 Concrete values are listed in Appendix B; DDPG's and PPO's own symbols are
-defined alongside their algorithms in Appendix @sec-appendix-baseline-algorithms.
+defined alongside their algorithms in Appendix [-@sec-appendix-baseline-algorithms].
 
 ### Sanity Checks
 
