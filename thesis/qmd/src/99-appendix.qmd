@@ -573,7 +573,7 @@ else:
 microstructure features computed over the training split, after skipping the
 first 500 events to allow rolling-window features to stabilize. Means close to
 zero and standard deviations near one confirm that causal running normalization
-is operating as intended. Q1, Q2, and Q3 show the interquartile spread; Skew and
+is operating as intended. The median is shown in the Median column; Skew and
 Kurt (excess kurtosis) characterize the shape of each marginal distribution.
 
 Several features, most notably `ofi` and `ofi_multilevel_3l`, exhibit extreme
@@ -646,11 +646,9 @@ if _corr_path.exists():
 else:
     missing_data_notice(
         "correlations.csv not found — run: "
-        "`uv run python src/cli.py peek dataset "
-        "-s pooled/td3_hft_lob_state_space_pooled_streaming_selected "
-        "--corr --export`, then: "
-        "`uv run python scripts/export_peek_to_thesis.py "
-        "--scenario pooled/td3_hft_lob_state_space_pooled_streaming_selected`"
+        "`uv run python "
+        "scripts/export_streaming_feature_correlations_to_thesis.py "
+        "pooled/td3_hft_lob_state_space_pooled_streaming_selected`"
     )
 ```
 
