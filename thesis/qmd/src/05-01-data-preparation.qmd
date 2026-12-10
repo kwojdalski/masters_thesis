@@ -80,7 +80,7 @@ two-sided quote, is used only for reward and portfolio valuation.
 Unless stated otherwise, all timestamps in this thesis are reported in UTC and
 all monetary values in US dollars.
 
-@tbl-raw-sample shows four consecutive events from the AAPL feed at market open on 25 February 2026. The four events span roughly 9 milliseconds, illustrating the sub-millisecond cadence typical of the feed. Each row advances the state of the order book. The first event is a resting limit-order addition on the bid side at a non-top-of-book level. The second is a trade print that consumes displayed size at the best ask. The third and fourth are additions that refresh the ask side after the trade.
+@tbl-raw-sample shows four consecutive events from the AAPL feed at market open on 25 February 2026. The four events span roughly 9 milliseconds, illustrating the sub-millisecond cadence typical of the feed. Each row advances the state of the order book. The first event is a resting limit-order addition on the bid side at a non-top-of-book level. The second is a trade print at 271.65, inside the spread, that leaves the displayed best quotes and sizes unchanged. The third and fourth are additions that refresh the ask side after the trade.
 
 | Timestamp | Action | Side | Price | Size | Best Bid | Best Ask | Bid Sz | Ask Sz |
 |:---|:---:|:---:|---:|---:|---:|---:|---:|---:|
@@ -363,8 +363,8 @@ if _splits_path.exists():
         legend=(
             "Events: order-book events passing the level-0–4 filter. First / "
             "Last timestamp: split endpoints, trimmed to whole seconds. Δt: "
-            "inter-event time, computed from positive within-session deltas "
-            "only, so the overnight gaps between the three training sessions "
+            "inter-event time, pooled across the six instruments and computed "
+            "from positive within-session deltas only, so the overnight gaps between the three training sessions "
             "are excluded."
         ),
     )
