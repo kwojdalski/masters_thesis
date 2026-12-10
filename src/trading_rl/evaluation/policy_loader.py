@@ -109,6 +109,10 @@ class PolicyLoader:
                 spec=spec,
                 gru_num_layers=sum("gru.weight_ih_l" in key for key in state_dict),
             )
+        elif algorithm == "linear":
+            from trading_rl.trainers.linear_trainer import build_linear_actor
+
+            actor = build_linear_actor(int(checkpoint["n_features"]), n_obs, n_act)
         elif algorithm in ("td3", "ddpg"):
             actor = PolicyLoader._build_continuous_actor(
                 n_obs, n_act, hidden_dims, spec
