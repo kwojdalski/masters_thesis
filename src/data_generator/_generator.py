@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from ._io import copy_data, list_source_files, load_data, log_dataset_summary
 from ._mean_reversion import generate_mean_reversion_pattern
 from ._sine import generate_hft_sine_wave_lob, generate_sine_wave_pattern
 from ._trending import generate_trending_pattern
-from ._types import DEFAULT_SYNTHETIC_START_DATE, _parse_log_level
+from ._types import DEFAULT_SYNTHETIC_START_DATE, _log_level_name
 
 
 class PriceDataGenerator:
@@ -35,7 +34,7 @@ class PriceDataGenerator:
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         requested_level = log_level or os.getenv("DATA_GENERATOR_LOG_LEVEL")
         if requested_level is not None:
-            setup_logging(level=logging.getLevelName(_parse_log_level(requested_level)))
+            setup_logging(level=_log_level_name(requested_level))
 
         self.source_dir = Path(source_dir)
         self.output_dir = Path(output_dir)
@@ -172,6 +171,7 @@ class PriceDataGenerator:
         pullback_floor: float = 0.995,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         seed: int | None = None,
+        legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
         return generate_upward_drift_pattern(
             self.output_dir,
@@ -184,6 +184,7 @@ class PriceDataGenerator:
             pullback_floor=pullback_floor,
             start_date=start_date,
             seed=seed,
+            legacy_ohlc=legacy_ohlc,
         )
 
     def generate_random_walk_pattern(

@@ -31,6 +31,8 @@ features:
   - <<: *norm_false
     name: "trend"
     feature_type: "trend"
+    params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1107)
 
   - <<: *norm_true
     name: "simple_return"
@@ -72,6 +74,7 @@ features:
     feature_type: "amihud_illiquidity"
     params:
       window: 1
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 
   # ---------------------------------------------------------------------------
   # Volatility features
@@ -156,6 +159,7 @@ features:
     name: "talib_rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14
 
   - <<: *norm_true

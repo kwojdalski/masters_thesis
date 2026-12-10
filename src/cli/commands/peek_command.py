@@ -755,10 +755,11 @@ class PeekCommand(BaseCommand):
 
         available = [c for c in feat_cols if c in dataset.train_df.columns]
         feat_df = dataset.train_df[available].iloc[effective_skip:]
-        # Align: log_rets has one fewer row than prices
-        n = min(len(log_rets), len(feat_df) - 1)
+        # log_rets[t] = log(p[t+1] / p[t]) is the return the agent earns after
+        # observing feature[t]; pairing it with feature[t+1] would be look-ahead.
+        n = min(len(log_rets), len(feat_df))
         log_rets = log_rets[:n]
-        feat_aligned = feat_df.iloc[1 : n + 1]
+        feat_aligned = feat_df.iloc[:n]
 
         rows = []
         for col in feat_cols:

@@ -54,7 +54,8 @@ def _config(backend: str, positions: list[int] | None = None) -> SimpleNamespace
             feature_columns=["feature_a", "feature_b"],
             reward_type=RewardType.LOG_RETURN,
             reward_eta=0.01,
-        )
+        ),
+        training=SimpleNamespace(algorithm="TD3"),
     )
 
 
@@ -336,3 +337,24 @@ def test_bankruptcy_step_gets_penalty_not_zero_1063() -> None:
     assert info["portfolio_valuation"] <= 0
     assert terminated
     assert reward == _INVALID_VALUATION_PENALTY
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"reward_scale": 100.0},
+        {"action_penalty_lambda": 0.5},
+        {"execution_price": "bid_ask"},
+    ],
+)
+def test_public_gym_factory_rejects_settings_it_cannot_honour(override):
+    """#1126: same guards as the builder, not a silent drop."""
+    from trading_rl.config import ExperimentConfig
+
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_TRADING_DISCRETE
+    for key, value in override.items():
+        setattr(cfg.env, key, value)
+    df = pd.DataFrame({"close": np.linspace(100, 110, 20)})
+    with pytest.raises(ValueError, match="not supported"):
+        trading_envs.create_environment(df, cfg)

@@ -163,7 +163,9 @@ def LogContext(
             logger, e, operation, {"duration_seconds": duration, "operation": operation}
         )
         raise
-    finally:
+    else:
+        # Not in finally: a failed operation was already reported as an error
+        # and must not also read "complete".
         duration = time.time() - start_time
 
         if log_end and is_level_enabled(level.upper()):

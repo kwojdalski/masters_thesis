@@ -17,12 +17,11 @@ profit. The execution limitation must therefore be assessed through the
 empirical sensitivity tests, not through a theoretical signal-ceiling claim.
 
 For the evaluated Hypothesis 1 action path, priced over the AAPL test window,
-the estimated spread-crossing cost is roughly fifteen times the gross profit, and
+the estimated spread-crossing cost is roughly eleven times the gross profit, and
 the policy breakeven proportional fee (@tbl-bid-ask-repricing) is on the order
-of $4 \times 10^{-6}$. Both
-follow from the realized turnover of that path and the mean relative
-half-spread on the same window; the second is simply the per-step gross return
-divided by the per-step cost of crossing.
+of $4 \times 10^{-6}$. The first charges each position change on that path
+at the relative half-spread quoted at that event; the second is simply the
+per-step gross return divided by the per-step turnover.
 The Hypothesis 2 sweep is not a direct estimate of this break-even point. Each
 fee scenario uses a separately trained policy, and the two higher-fee runs collapse
 to static positions. Charging the spread on the identical action path, rather
@@ -45,9 +44,9 @@ not sufficient.
 The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
 (@sec-appendix-bid-ask-repricing) extends it to the other five instruments,
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
-the half-spread already reported per instrument in @tbl-tick-breakeven-fee.
-The spread cost exceeds the gross profit on every instrument, from roughly 15
-times on AAPL to roughly 38 times on META, and the net result after charging
+the half-spread quoted at each of its position changes.
+The spread cost exceeds the gross profit on every instrument, from roughly 11
+times on AAPL to roughly 28 times on META, and the net result after charging
 the spread is negative on all six. The reversal is therefore not specific to
 AAPL: it is the same fixed-spread subsidy removed on every instrument the
 policy was evaluated on. As above, this re-prices a fixed action path rather

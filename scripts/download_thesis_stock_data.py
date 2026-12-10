@@ -2,8 +2,9 @@
 """Download stock data required by the thesis experiments.
 
 This is a thin wrapper around ``scripts/fetch_stocks.py``. It downloads the
-raw Databento files needed by the thesis and then derives the filtered files
-that the scenario YAML files reference.
+raw Databento files needed by the thesis, filters them to US market hours and
+splits them into the per-day files the scenario YAML files reference
+(``<output>/daily/{SYM}/{SYM}_{DATE}_raw_mbp-10_us_hours.parquet``).
 
 Usage:
     uv run python scripts/download_thesis_stock_data.py
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
+import pandas as pd
 import pyarrow.parquet as pq
 import typer
 from dotenv import find_dotenv, load_dotenv
@@ -59,6 +61,17 @@ class ThesisStockDownload:
     @property
     def filtered_filename(self) -> str:
         return f"{Path(self.raw_filename).stem}_us_hours.parquet"
+
+    def daily_files(self, output_dir: Path) -> list[Path]:
+        """Per-day files the scenario configs read, one per business day."""
+        days = pd.bdate_range(self.start_date, self.end_date)
+        return [
+            output_dir
+            / "daily"
+            / self.symbol
+            / f"{self.symbol}_{d:%Y-%m-%d}_raw_{self.schema}_us_hours.parquet"
+            for d in days
+        ]
 
 
 THESIS_DOWNLOADS = [
@@ -163,7 +176,17 @@ def _print_summary_table(jobs: list[ThesisStockDownload], output_dir: Path) -> N
     total_rows = 0
     for job in jobs:
         filtered_file = output_dir / job.filtered_filename
-        if filtered_file.exists():
+        missing_days = [p for p in job.daily_files(output_dir) if not p.exists()]
+        if missing_days:
+            # The scenarios read the daily files, so a multi-day file alone
+            # is not a usable dataset.
+            table.add_row(
+                job.symbol,
+                f"daily/{job.symbol}/",
+                "—",
+                f"[red]missing {len(missing_days)} daily[/red]",
+            )
+        elif filtered_file.exists():
             try:
                 n_rows = pq.read_metadata(filtered_file).num_rows
                 total_rows += n_rows
@@ -188,6 +211,19 @@ def _print_summary_table(jobs: list[ThesisStockDownload], output_dir: Path) -> N
     table.add_row("[bold]Total[/bold]", "", f"[bold]{total_rows:,}[/bold]", "")
     console.print(table)
     logger.info("summary total_rows={} n_files={}", total_rows, len(jobs))
+
+
+def split_command(output_dir: Path, symbols: list[str]) -> list[str]:
+    return [
+        "uv",
+        "run",
+        "python",
+        "scripts/split_parquet_by_day.py",
+        "--source-dir",
+        str(output_dir),
+        "--symbols",
+        ",".join(symbols),
+    ]
 
 
 def filter_command(input_file: Path, output_file: Path) -> list[str]:
@@ -294,6 +330,11 @@ def main(
             logger.debug("filter input={} output={}", raw_file, filtered_file)
             run_command(filter_command(raw_file, filtered_file), dry_run=dry_run)
             filtered += 1
+
+    if not skip_filter:
+        split_symbols = [j.symbol for j in THESIS_DOWNLOADS if j.filter_us_hours]
+        logger.info("split per day symbols={}", ",".join(split_symbols))
+        run_command(split_command(output_dir, split_symbols), dry_run=dry_run)
 
     logger.info(
         "thesis data download complete downloaded={} filtered={} skipped={}",

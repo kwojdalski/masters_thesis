@@ -409,23 +409,14 @@ with LogContext(logger, "Training Loop"):
                         )
                         del eval_rollout
 
-                # Update training progress counters:
-                # - data.numel() returns total number of elements in the batch
-                # - data["next", "done"].sum() counts completed episodes in batch
-                total_count += data.numel()  # Increment total environment steps
-                total_episodes += data[
-                    "next", "done"
-                ].sum()  # Increment completed episodes
+        # Counted once per collected batch: inside the optim loop each batch
+        # was added optim_steps times, stopping training at 1/optim_steps of
+        # max_steps and inflating the logged step and episode totals.
+        total_count += data.numel()
+        total_episodes += data["next", "done"].sum()
 
-                # Check if we've exceeded maximum training steps
-                if total_count >= max_steps:
-                    logger.info(
-                        f"Training stopped after reaching maximum steps: {max_steps}"
-                    )
-                    break
-
-        # Break outer loop if inner loop was broken
         if total_count >= max_steps:
+            logger.info(f"Training stopped after reaching maximum steps: {max_steps}")
             break
 
 t1 = time.time()

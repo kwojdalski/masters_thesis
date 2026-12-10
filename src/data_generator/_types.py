@@ -20,16 +20,29 @@ class PatternType(StrEnum):
 DEFAULT_SYNTHETIC_START_DATE = "2024-01-01"
 
 
+# Loguru levels, not stdlib logging's: the generators log mostly at TRACE and
+# stdlib's getLevelName() has no name for 5 or 25.
+_LEVEL_MAP = {
+    "CRITICAL": 50,
+    "ERROR": 40,
+    "WARNING": 30,
+    "SUCCESS": 25,
+    "INFO": 20,
+    "DEBUG": 10,
+    "TRACE": 5,
+    "NOTSET": 0,
+}
+
+
+def _log_level_name(level: int | str | None) -> str:
+    """Loguru level name for a name or number (nearest named level at or below)."""
+    number = _parse_log_level(level)
+    return next(name for name, value in _LEVEL_MAP.items() if value <= number)
+
+
 def _parse_log_level(level: int | str | None) -> int:
     """Convert log level provided as string or int into numeric constant."""
-    level_map = {
-        "CRITICAL": 50,
-        "ERROR": 40,
-        "WARNING": 30,
-        "INFO": 20,
-        "DEBUG": 10,
-        "NOTSET": 0,
-    }
+    level_map = _LEVEL_MAP
     if isinstance(level, int):
         return level
     if isinstance(level, str):

@@ -106,3 +106,35 @@ def test_step_after_episode_end_is_not_reported_as_bankruptcy():
         except EndOfEpisodeError:
             _raise_unless_bankrupt(solvent)
     _raise_unless_bankrupt(broke)
+
+
+class TestBankruptcyRewardUnits:
+    """#1100: ruin reward lives in the same units as the scaled reward."""
+
+    def _wrapper(self, **kw) -> GymnasiumTradingEnvWrapper:
+        inner = MagicMock()
+        inner.observation_space = gym.spaces.Box(
+            low=-np.inf, high=np.inf, shape=(2,), dtype=np.float32
+        )
+        inner.action_space = gym.spaces.Box(
+            low=-1.0, high=1.0, shape=(1,), dtype=np.float32
+        )
+        inner.step.side_effect = EndOfEpisodeError("bankrupt")
+        return GymnasiumTradingEnvWrapper(inner, reward_scale=1e4, **kw)
+
+    def test_scaled_by_default(self):
+        reward = self._wrapper().step(np.array([0.0]))[1]
+        assert reward == pytest.approx(-1e4)
+
+    def test_legacy_flag_keeps_fixed_minus_one(self):
+        reward = self._wrapper(legacy_bankruptcy_reward=True).step(np.array([0.0]))[1]
+        assert reward == pytest.approx(-1.0)
+
+    def test_flag_reaches_env_build_params(self):
+        from trading_rl.config import ExperimentConfig
+        from trading_rl.envs import EnvBuildParams
+
+        cfg = ExperimentConfig()
+        assert not EnvBuildParams.from_config(cfg).trading_env.legacy_bankruptcy_reward
+        cfg.env.legacy_bankruptcy_reward = True
+        assert EnvBuildParams.from_config(cfg).trading_env.legacy_bankruptcy_reward

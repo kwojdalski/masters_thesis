@@ -32,6 +32,7 @@ env:
   obs_clip: 5.0
   reward_type: log_return
   reward_scale: 333.3333333333333
+  legacy_bankruptcy_reward: true
   execution_price: mid
   bid_column: bid_px_00
   ask_column: ask_px_00

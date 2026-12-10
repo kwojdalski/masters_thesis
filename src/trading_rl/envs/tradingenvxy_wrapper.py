@@ -200,9 +200,11 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action_penalty_type: str | ActionPenaltyType = ActionPenaltyType.QUADRATIC,
         action_every_n_steps: int = 1,
         reward_scale: float = 1.0,
+        legacy_bankruptcy_reward: bool = False,
     ):
         self._env = trading_env
         self._reward_scale = float(reward_scale)
+        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -self._reward_scale
         self._throttle = ActionThrottle(action_every_n_steps)
         self.observation_space = trading_env.observation_space
         self.action_space = trading_env.action_space
@@ -280,7 +282,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
                     for k, v in self.observation_space.spaces.items()
                 }
             self._prev_action = 0.0
-            return obs, -1.0 - penalty, True, False, {"bankrupt": True}
+            return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         reward = float(reward) - penalty
         self._prev_action = action_value
         # Distinguish bankruptcy (terminated) from data exhaustion (truncated).
@@ -440,6 +442,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         action_penalty_type = _from_config(
             "action_penalty_type", ActionPenaltyType.QUADRATIC
         )
+        legacy_bankruptcy_reward = bool(_from_config("legacy_bankruptcy_reward", False))
         execution_price = _from_config("execution_price", "mid")
         # The builder resolves latency from config and passes it explicitly;
         # fall back to resolving from config for direct callers.
@@ -673,6 +676,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             # steps are held so it can skip the rebalance.
             action_every_n_steps=action_every_n_steps,
             reward_scale=reward_scale,
+            legacy_bankruptcy_reward=legacy_bankruptcy_reward,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -733,6 +737,7 @@ class StreamingTradingEnvXY(gym.Env):
         dsr_persist_across_symbols: bool = False,
         action_penalty_lambda: float = 0.0,
         action_penalty_type: str | ActionPenaltyType = ActionPenaltyType.QUADRATIC,
+        legacy_bankruptcy_reward: bool = False,
         execution_price: str = "mid",
         bid_column: str = "bid_px_00",
         ask_column: str = "ask_px_00",
@@ -754,6 +759,7 @@ class StreamingTradingEnvXY(gym.Env):
         self._reward_type = reward_type
         self._reward_eta = reward_eta
         self._reward_scale = reward_scale
+        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -float(reward_scale)
         self._runtime_feature_columns = runtime_feature_columns or []
         self._obs_clip = obs_clip
         self._dsr_persist_across_symbols = dsr_persist_across_symbols
@@ -1078,7 +1084,7 @@ class StreamingTradingEnvXY(gym.Env):
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)
             penalty = self._compute_action_penalty(action_val)
             self._prev_action = 0.0
-            return obs, -1.0 - penalty, True, False, {"bankrupt": True}
+            return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         penalty = self._compute_action_penalty(action_val)
         reward = float(reward) - penalty
         self._prev_action = action_val

@@ -2,7 +2,7 @@
 """Sync DSH skills from canonical Claude skills and agents.
 
 Sources (canonical):
-  .claude/skills/<name>/skill.md  -> .dsh/skills/<name>/SKILL.md
+  .claude/skills/<name>/skill.md  -> .dsh/skills/<name>/SKILL.md  (either case)
   .claude/agents/<name>.md        -> .dsh/skills/<name>/SKILL.md (inlined, self-contained)
 
 Frontmatter is normalized to what DSH requires (name + description); Claude-only
@@ -63,7 +63,13 @@ def collect() -> dict[str, tuple[str, str]]:
     """Map destination skill name -> (rendered content, provenance)."""
     skills: dict[str, tuple[str, str]] = {}
 
-    for path in sorted(SOURCE_SKILLS.glob("*/skill.md")):
+    # Skill files are spelled both skill.md and SKILL.md. A literal glob only
+    # matches both on a case-insensitive filesystem (default macOS), so on
+    # Linux the SKILL.md ones were dropped and then rmtree'd from DEST.
+    skill_files = [
+        p for p in SOURCE_SKILLS.glob("*/*.md") if p.name.lower() == "skill.md"
+    ]
+    for path in sorted(skill_files):
         frontmatter, body = parse_skill(path)
         name = frontmatter.get("name") or path.parent.name
         if not NAME_RE.fullmatch(name):
@@ -97,11 +103,11 @@ def sync(check_only: bool) -> int:
     skills = collect()
 
     stale: list[str] = []
-    missing = (
-        set(skills) - {p.name for p in DEST.iterdir() if p.is_dir()}
-        if DEST.exists()
-        else set(skills)
-    )
+    present = {p.name for p in DEST.iterdir() if p.is_dir()} if DEST.exists() else set()
+    missing = set(skills) - present
+    # A write rmtree's DEST, so dirs with no source would vanish; --check must
+    # agree with the write about what "in sync" means.
+    orphaned = present - set(skills)
 
     for name, (content, _) in skills.items():
         target = DEST / name / "SKILL.md"
@@ -110,10 +116,17 @@ def sync(check_only: bool) -> int:
 
     if check_only:
         problems = stale + sorted(missing)
-        if problems:
-            print(
-                "stale skills (run scripts/sync_dsh_skills.py): " + ", ".join(problems)
-            )
+        if problems or orphaned:
+            if problems:
+                print(
+                    "stale skills (run scripts/sync_dsh_skills.py): "
+                    + ", ".join(problems)
+                )
+            if orphaned:
+                print(
+                    "orphaned skills with no source (a sync would delete them): "
+                    + ", ".join(sorted(orphaned))
+                )
             return 1
         print(f"ok: {len(skills)} skills up to date")
         return 0

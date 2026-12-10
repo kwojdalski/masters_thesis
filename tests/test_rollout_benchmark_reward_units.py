@@ -52,3 +52,22 @@ def test_dsr_benchmarks_use_configured_eta_and_scale() -> None:
     assert not np.allclose(
         _bench(other_eta, "Buy-and-Hold"), _bench(base, "Buy-and-Hold")
     )
+
+
+def test_benchmark_dsr_terms_are_clipped_like_the_training_reward() -> None:
+    import numpy as np
+    import pandas as pd
+
+    from trading_rl.evaluation.benchmarks import (
+        calculate_benchmark_dsr,
+        calculate_twap_dsr,
+    )
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"close": 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 3000)))})
+    clipped, _ = calculate_benchmark_dsr(df, "buy_and_hold", clip_reward=10.0)
+    raw, _ = calculate_benchmark_dsr(df, "buy_and_hold", clip_reward=None)
+    assert np.abs(np.diff(clipped, prepend=0.0)).max() <= 10.0 + 1e-9
+    assert np.abs(np.diff(raw, prepend=0.0)).max() > 10.0
+    twap, _ = calculate_twap_dsr(df, clip_reward=1e-3)
+    assert np.abs(np.diff(twap, prepend=0.0)).max() <= 1e-3 + 1e-12

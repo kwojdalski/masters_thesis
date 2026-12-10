@@ -21,3 +21,24 @@ def test_warns_when_trends_cannot_cover_samples(tmp_path):
 def test_no_warning_when_cap_is_coverable(tmp_path):
     logger = _run(tmp_path, n_samples=400, n_trends=4)
     assert not logger.warning.called
+
+
+def test_too_few_samples_for_min_trend_lengths_raises_clear_error(tmp_path):
+    """Issue #1135."""
+    import pytest
+
+    with pytest.raises(ValueError, match="min_trend_length"):
+        _run(tmp_path, n_samples=100)
+
+
+def test_trending_prices_do_not_pin_to_a_floor(tmp_path):
+    """Issue #1134: absolute drift drove long downtrends into a flat floor."""
+    import numpy as np
+    import pandas as pd
+
+    bad = 0
+    for seed in range(20):
+        generate_trending_pattern(tmp_path, "t.parquet", MagicMock(), seed=seed)
+        close = pd.read_parquet(tmp_path / "t.parquet")["close"].to_numpy()
+        bad += int(np.isclose(close, 5000.0).sum() > 5)
+    assert bad == 0

@@ -97,6 +97,7 @@ features:
     feature_type: "amihud_illiquidity"
     params:
       window: 1  # Price impact per unit volume
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 
   # ---------------------------------------------------------------------------
   # 5. TECHNICAL INDICATORS (3 features)
@@ -107,6 +108,7 @@ features:
     name: "rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14  # Overbought/oversold
 
   - <<: *norm_true

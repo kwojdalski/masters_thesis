@@ -18,6 +18,12 @@ import talib
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
 
+
+def _col(df: pd.DataFrame, name: str) -> np.ndarray:
+    """Column as float64: TA-Lib rejects other dtypes (e.g. int64 volume)."""
+    return df[name].to_numpy(dtype=np.float64)
+
+
 # =============================================================================
 # TREND INDICATORS
 # =============================================================================
@@ -36,9 +42,9 @@ class SMAFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
-        sma = talib.SMA(df["close"].values, timeperiod=period)
+        sma = talib.SMA(_col(df, "close"), timeperiod=period)
         # Return as ratio to close for stationarity
-        return pd.Series(sma / df["close"].values - 1, index=df.index).fillna(0)
+        return pd.Series(sma / _col(df, "close") - 1, index=df.index).fillna(0)
 
 
 @register_feature("ema")
@@ -54,9 +60,9 @@ class EMAFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
-        ema = talib.EMA(df["close"].values, timeperiod=period)
+        ema = talib.EMA(_col(df, "close"), timeperiod=period)
         # Return as ratio to close for stationarity
-        return pd.Series(ema / df["close"].values - 1, index=df.index).fillna(0)
+        return pd.Series(ema / _col(df, "close") - 1, index=df.index).fillna(0)
 
 
 @register_feature("wma")
@@ -72,8 +78,8 @@ class WMAFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
-        wma = talib.WMA(df["close"].values, timeperiod=period)
-        return pd.Series(wma / df["close"].values - 1, index=df.index).fillna(0)
+        wma = talib.WMA(_col(df, "close"), timeperiod=period)
+        return pd.Series(wma / _col(df, "close") - 1, index=df.index).fillna(0)
 
 
 @register_feature("dema")
@@ -89,8 +95,8 @@ class DEMAFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
-        dema = talib.DEMA(df["close"].values, timeperiod=period)
-        return pd.Series(dema / df["close"].values - 1, index=df.index).fillna(0)
+        dema = talib.DEMA(_col(df, "close"), timeperiod=period)
+        return pd.Series(dema / _col(df, "close") - 1, index=df.index).fillna(0)
 
 
 @register_feature("tema")
@@ -106,8 +112,8 @@ class TEMAFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
-        tema = talib.TEMA(df["close"].values, timeperiod=period)
-        return pd.Series(tema / df["close"].values - 1, index=df.index).fillna(0)
+        tema = talib.TEMA(_col(df, "close"), timeperiod=period)
+        return pd.Series(tema / _col(df, "close") - 1, index=df.index).fillna(0)
 
 
 # =============================================================================
@@ -121,14 +127,26 @@ class TALibRSIFeature(Feature):
 
     Parameters:
         period: Lookback period (default: 14)
+        legacy_formula: a price that never moved reads 0 (RSI 50 is the neutral
+            value; TA-Lib itself returns RSI 0 there, i.e. -1 after scaling)
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["close"]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
-        rsi = talib.RSI(df["close"].values, timeperiod=period)
+        close = _col(df, "close")
+        rsi = talib.RSI(close, timeperiod=period)
+        if not self.config.params.get("legacy_formula", False):
+            # TA-Lib emits 0.0 only while smoothed gain and loss are both zero,
+            # i.e. no price change since the start of the series.
+            never_moved = np.concatenate(
+                ([True], np.cumsum(np.abs(np.diff(close))) == 0)
+            )
+            rsi = np.where(never_moved, 50.0, rsi)
         # Normalize to [-1, 1] range
         return pd.Series((rsi - 50) / 50, index=df.index).fillna(0)
 
@@ -154,13 +172,13 @@ class MACDFeature(Feature):
         signalperiod = self.config.params.get("signalperiod", 9)
 
         macd, _signal, _hist = talib.MACD(
-            df["close"].values,
+            _col(df, "close"),
             fastperiod=fastperiod,
             slowperiod=slowperiod,
             signalperiod=signalperiod,
         )
         # Return MACD line normalized by close price
-        return pd.Series(macd / df["close"].values, index=df.index).fillna(0)
+        return pd.Series(macd / _col(df, "close"), index=df.index).fillna(0)
 
 
 @register_feature("mom")
@@ -176,9 +194,9 @@ class MOMFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 10)
-        mom = talib.MOM(df["close"].values, timeperiod=period)
+        mom = talib.MOM(_col(df, "close"), timeperiod=period)
         # Normalize by close price
-        return pd.Series(mom / df["close"].values, index=df.index).fillna(0)
+        return pd.Series(mom / _col(df, "close"), index=df.index).fillna(0)
 
 
 @register_feature("roc")
@@ -194,7 +212,7 @@ class ROCFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 10)
-        roc = talib.ROC(df["close"].values, timeperiod=period)
+        roc = talib.ROC(_col(df, "close"), timeperiod=period)
         # ROC already returns percentage, just convert to ratio
         return pd.Series(roc / 100, index=df.index).fillna(0)
 
@@ -212,7 +230,7 @@ class CMOFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
-        cmo = talib.CMO(df["close"].values, timeperiod=period)
+        cmo = talib.CMO(_col(df, "close"), timeperiod=period)
         # CMO ranges from -100 to +100, normalize to [-1, 1]
         return pd.Series(cmo / 100, index=df.index).fillna(0)
 
@@ -223,11 +241,12 @@ class WILLRFeature(Feature):
 
     Parameters:
         period: Lookback period (default: 14)
-        legacy_formula: fill warm-up rows with 0 (the overbought extreme)
-            instead of the neutral -0.5
+        legacy_formula: fill warm-up rows and flat windows (highest high ==
+            lowest low, which TA-Lib reports as 0) with 0, the overbought
+            extreme, instead of the neutral -0.5
     """
 
-    FORMULA_VERSION = 2
+    FORMULA_VERSION = 3
 
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
@@ -235,12 +254,16 @@ class WILLRFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         willr = talib.WILLR(
-            df["high"].values, df["low"].values, df["close"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), _col(df, "close"), timeperiod=period
         )
         # WILLR ranges from -100 to 0, normalize to [-1, 0]; 0 is an extreme,
         # so warm-up rows take the neutral midpoint.
-        fill = 0.0 if self.config.params.get("legacy_formula", False) else -0.5
-        return pd.Series(willr / 100, index=df.index).fillna(fill)
+        legacy = self.config.params.get("legacy_formula", False)
+        result = pd.Series(willr / 100, index=df.index).fillna(0.0 if legacy else -0.5)
+        if not legacy:
+            flat = df["high"].rolling(period).max() == df["low"].rolling(period).min()
+            result = result.mask(flat, -0.5)
+        return result
 
 
 @register_feature("cci")
@@ -257,7 +280,7 @@ class CCIFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         cci = talib.CCI(
-            df["high"].values, df["low"].values, df["close"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), _col(df, "close"), timeperiod=period
         )
         # CCI typically ranges -200 to +200, clip and normalize
         return pd.Series(np.clip(cci, -200, 200) / 200, index=df.index).fillna(0)
@@ -282,10 +305,10 @@ class ATRFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         atr = talib.ATR(
-            df["high"].values, df["low"].values, df["close"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), _col(df, "close"), timeperiod=period
         )
         # Normalize by close price
-        return pd.Series(atr / df["close"].values, index=df.index).fillna(0)
+        return pd.Series(atr / _col(df, "close"), index=df.index).fillna(0)
 
 
 @register_feature("natr")
@@ -302,7 +325,7 @@ class NATRFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         natr = talib.NATR(
-            df["high"].values, df["low"].values, df["close"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), _col(df, "close"), timeperiod=period
         )
         # NATR already normalized as percentage
         return pd.Series(natr / 100, index=df.index).fillna(0)
@@ -331,7 +354,7 @@ class BBANDSFeature(Feature):
         nbdevdn = self.config.params.get("nbdevdn", 2)
 
         upper, _middle, lower = talib.BBANDS(
-            df["close"].values,
+            _col(df, "close"),
             timeperiod=period,
             nbdevup=nbdevup,
             nbdevdn=nbdevdn,
@@ -339,14 +362,14 @@ class BBANDSFeature(Feature):
 
         # Return %B: position within bands (0 = lower, 1 = upper)
         if self.config.params.get("legacy_formula", False):
-            percent_b = (df["close"].values - lower) / (upper - lower + 1e-8)
+            percent_b = (_col(df, "close") - lower) / (upper - lower + 1e-8)
         else:
             # Flat window: bands collapse onto the close, which is mid-band
             # (0.5), not the lower band.
             width = upper - lower
             with np.errstate(divide="ignore", invalid="ignore"):
                 percent_b = np.where(
-                    width > 0, (df["close"].values - lower) / width, 0.5
+                    width > 0, (_col(df, "close") - lower) / width, 0.5
                 )
             # Keep the TA-Lib warm-up NaN so fillna(0) below treats it as before.
             percent_b = np.where(np.isnan(width), np.nan, percent_b)
@@ -371,7 +394,7 @@ class OBVFeature(Feature):
         return ["close", "volume"]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        obv = talib.OBV(df["close"].values, df["volume"].values)
+        obv = talib.OBV(_col(df, "close"), _col(df, "volume"))
         obv_series = pd.Series(obv, index=df.index)
         # OBV is cumulative and signed (crosses zero), so pct_change() is not
         # a valid stationary transform: it flips sign whenever the prior
@@ -397,10 +420,10 @@ class ADFeature(Feature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         ad = talib.AD(
-            df["high"].values,
-            df["low"].values,
-            df["close"].values,
-            df["volume"].values,
+            _col(df, "high"),
+            _col(df, "low"),
+            _col(df, "close"),
+            _col(df, "volume"),
         )
         ad_series = pd.Series(ad, index=df.index)
         # AD is cumulative and signed (crosses zero); see OBVFeature.compute
@@ -431,16 +454,16 @@ class ADOSCFeature(Feature):
         slowperiod = self.config.params.get("slowperiod", 10)
 
         adosc = talib.ADOSC(
-            df["high"].values,
-            df["low"].values,
-            df["close"].values,
-            df["volume"].values,
+            _col(df, "high"),
+            _col(df, "low"),
+            _col(df, "close"),
+            _col(df, "volume"),
             fastperiod=fastperiod,
             slowperiod=slowperiod,
         )
         if self.config.params.get("legacy_formula", False):
             return pd.Series(
-                adosc / (df["volume"].values + 1e-8), index=df.index
+                adosc / (_col(df, "volume") + 1e-8), index=df.index
             ).fillna(0)
         # ADOSC is on a multi-bar volume scale; one bar's volume (possibly 0)
         # as divisor makes it jump, so use the rolling sum like OBV/AD.
@@ -467,7 +490,7 @@ class ADXFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         adx = talib.ADX(
-            df["high"].values, df["low"].values, df["close"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), _col(df, "close"), timeperiod=period
         )
         # ADX ranges 0-100, normalize to [0, 1]
         return pd.Series(adx / 100, index=df.index).fillna(0)
@@ -487,7 +510,7 @@ class AROONFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         aroon_down, aroon_up = talib.AROON(
-            df["high"].values, df["low"].values, timeperiod=period
+            _col(df, "high"), _col(df, "low"), timeperiod=period
         )
         # Return oscillator: difference normalized to [-1, 1]
         oscillator = (aroon_up - aroon_down) / 100

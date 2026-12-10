@@ -32,7 +32,16 @@ class LoggingConfig:
 
     def __post_init__(self):
         """Validate configuration after initialization."""
-        valid_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+        # TRACE and SUCCESS are loguru levels the CLI and setup_logging accept.
+        valid_levels = [
+            "TRACE",
+            "DEBUG",
+            "INFO",
+            "SUCCESS",
+            "WARNING",
+            "ERROR",
+            "CRITICAL",
+        ]
         if self.level.upper() not in valid_levels:
             raise ValueError(
                 f"Invalid log level: {self.level}. Must be one of {valid_levels}"

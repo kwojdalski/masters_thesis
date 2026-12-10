@@ -35,6 +35,18 @@ class TrainingParams:
     # Cleared once the config is loaded, so its feature_cache_dir is known.
     clear_cache: bool = False
 
+    def __post_init__(self) -> None:
+        # additional_steps is only read on the resume path, so without a
+        # checkpoint it was silently ignored and a fresh full-length run
+        # started. Checked here so the CLI and the MCP tool both reject it.
+        if self.additional_steps and not (
+            self.checkpoint_path or self.from_checkpoint or self.from_last_checkpoint
+        ):
+            raise ValueError(
+                "additional_steps needs a checkpoint "
+                "(from_checkpoint, from_last_checkpoint or checkpoint_path)."
+            )
+
 
 class TrainingCommand(BaseCommand):
     """Command for training a single trading agent."""

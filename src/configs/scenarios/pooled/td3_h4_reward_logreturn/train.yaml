@@ -46,6 +46,7 @@ env:
   obs_clip: 5.0
   reward_type: log_return
   reward_scale: 10000.0
+  legacy_bankruptcy_reward: true
   execution_price: mid
   # Deliberate signal-ceiling arm of Hypothesis 1: frictionless execution
   # measures how large the learnable microstructure signal is, not deployable

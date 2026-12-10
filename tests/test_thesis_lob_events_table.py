@@ -52,3 +52,15 @@ def test_short_sample_does_not_raise(tt):
     thesis_tables, shown = tt
     thesis_tables.lob_events_table(_book(8, active_from=0))
     assert shown[0].count("<tr>") == 1 + 8
+
+
+def test_window_start_off_the_stride_is_found(tt):
+    # #1155: starts were scored in steps of 5, so activity from row 7 on was
+    # credited to the window at row 5 or 10, never the one at row 7.
+    thesis_tables, shown = tt
+    book = _book(30, active_from=30)
+    # Bid moves on rows 8-18 only, so only the window starting at 7 sees all 11.
+    book["bid_px_00"] = [100.0 + 0.01 * min(max(i, 7), 18) for i in range(30)]
+    thesis_tables.lob_events_table(book)
+    assert "14:30:00.007" in shown[0]
+    assert "14:30:00.006" not in shown[0]

@@ -32,7 +32,22 @@ def generate_trending_pattern(
     ``max_trend_length`` when ``n_trends * max_trend_length < n_samples - 1``
     (this includes the defaults). A warning is logged in that case; honouring
     the cap would need more than ``n_trends`` trends and change seeded data.
+    Raises ``ValueError`` when ``n_trends * min_trend_length`` does not fit in
+    ``n_samples - 1``.
     """
+    if n_trends < 1 or min_trend_length < 1:
+        raise ValueError("n_trends and min_trend_length must be >= 1")
+    if min_trend_length > max_trend_length:
+        raise ValueError(
+            f"min_trend_length={min_trend_length} exceeds "
+            f"max_trend_length={max_trend_length}"
+        )
+    if n_trends * min_trend_length > n_samples - 1:
+        raise ValueError(
+            f"n_trends={n_trends} x min_trend_length={min_trend_length} exceeds "
+            f"n_samples - 1 = {n_samples - 1}; lower n_trends/min_trend_length "
+            "or raise n_samples"
+        )
     logger.info(
         "Generating trending pattern -> samples={}, base_price={}, n_trends={}",
         n_samples,
@@ -92,22 +107,19 @@ def generate_trending_pattern(
                     + rng.normal(0, 0.1 * volatility * base_level)
                 )
         else:
-            trend_per_step = seg["strength"] * base_price / 100
+            # Geometric drift keeps the price positive and the trend
+            # proportional to the level; the old absolute drift sent long
+            # downtrends through zero into a flat floor.
+            log_drift = seg["strength"] / 100
             for j in range(seg_len):
                 if current_idx + j >= n_samples:
                     break
-                current_price = prices[current_idx + j - 1]
-                noise = rng.normal(
-                    0, volatility * max(abs(current_price), base_price * 0.1)
-                )
-                prices[current_idx + j] = max(
-                    current_price + trend_per_step + noise, base_price * 0.05
+                prices[current_idx + j] = prices[current_idx + j - 1] * np.exp(
+                    log_drift + rng.normal(0, volatility)
                 )
         current_idx = end_idx
         if current_idx >= n_samples:
             break
-
-    prices = np.maximum(prices, base_price * 0.1)
 
     price_changes = np.abs(np.diff(prices, prepend=prices[0]))
     highs = (

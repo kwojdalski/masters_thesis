@@ -223,6 +223,19 @@ def download_symbols_parallel(
     return results
 
 
+def _exit_if_any_failed(results: list[dict]) -> None:
+    """Exit nonzero when any symbol failed.
+
+    download_single_symbol turns every exception into a "failed" dict, so
+    without this callers such as download_thesis_stock_data.py (which runs
+    us with check=True) would carry on with stale files from an earlier run.
+    """
+    failed = [r["symbol"] for r in results if r["status"] == "failed"]
+    if failed:
+        logger.error(f"{len(failed)} download(s) failed: {', '.join(failed)}")
+        raise typer.Exit(code=1)
+
+
 @app.command(cls=renamed({"--output-dir": "--output"}))
 def download_stocks(
     symbols: Annotated[
@@ -476,6 +489,8 @@ def download_stocks(
         logger.error(f"Failed to download: {e}")
         raise typer.Exit(code=1) from e
 
+    _exit_if_any_failed(results)
+
 
 @app.command()
 def batch(
@@ -612,6 +627,8 @@ def batch(
     logger.info(f"Skipped: {total_skipped}")
     logger.info(f"Failed: {total_failed}")
     logger.info(f"Total rows: {total_rows}")
+
+    _exit_if_any_failed(all_results)
 
 
 @app.command()

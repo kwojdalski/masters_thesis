@@ -23,6 +23,7 @@ from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
+    _sanitise_non_finite,
     build_bench_out,
     save_benchmark_table_artifact,
 )
@@ -162,7 +163,7 @@ class EvaluateCommand(BaseCommand):
                 out_json, all_results, checkpoint_path, meta.get("total_count")
             )
             with out_json.open("w", encoding="utf-8") as f:
-                json.dump(all_results, f, indent=2, default=_json_default)
+                _dump_json(all_results, f)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
             record_evaluated_checkpoint(
                 params.output_dir, checkpoint_path, meta.get("total_count")
@@ -505,7 +506,16 @@ class EvaluateCommand(BaseCommand):
                         log_statistical_tests,
                     )
 
-                    log_statistical_tests(stat_results, split_prefix=split)
+                    log_statistical_tests(
+                        stat_results,
+                        split_prefix=split,
+                        log_to_research_artifacts=(
+                            config.statistical_testing.log_to_research_artifacts
+                        ),
+                        research_artifact_subdir=(
+                            config.statistical_testing.research_artifact_subdir
+                        ),
+                    )
 
         if params.save_rollout:
             self._save_rollout_data(result, split, split_df, split_out_dir)
@@ -613,10 +623,13 @@ class EvaluateCommand(BaseCommand):
             return pd.read_parquet(cache_path)
 
         # --- Compute from scratch ---
+        eval_fit = False
+        from trading_rl.data.preparation import _drop_incomplete_rows
+
         df = load_trading_data(str(data_path))
         if max_rows_per_file is not None:
             df = df.iloc[:max_rows_per_file]
-        df = df.dropna()
+        df = _drop_incomplete_rows(df, str(data_path), self.logger)
         self.console.print(
             f"[dim]  Loaded {len(df):,} rows from {data_path.name}[/dim]"
         )
@@ -660,6 +673,7 @@ class EvaluateCommand(BaseCommand):
                     "sanity checks; production eval should use prepared splits from training time."
                 )
                 pipeline.fit(df)
+                eval_fit = True
 
             features = pipeline.transform(df)
             df = pd.concat([df, features], axis=1)
@@ -672,7 +686,9 @@ class EvaluateCommand(BaseCommand):
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             df = _deduplicate_hft_index_single(df, stem, self.logger)
 
-        if cache_path is not None:
+        # Frames normalised with their own statistics must never be served to a
+        # caller that forbids fitting (the cache key does not tell them apart).
+        if cache_path is not None and not eval_fit:
             Path(feature_cache_dir).mkdir(parents=True, exist_ok=True)
             df.to_parquet(cache_path)
             self.console.print(f"[dim]  Cached → {cache_path.name}[/dim]")
@@ -843,7 +859,7 @@ class EvaluateCommand(BaseCommand):
                 with tempfile.NamedTemporaryFile(
                     mode="w", suffix=".json", delete=False
                 ) as f:
-                    json.dump(entry, f, indent=2, default=_json_default)
+                    _dump_json(entry, f)
                     f.flush()
                     mlflow.log_artifact(f.name, f"benchmarks/{split}/{bench_name}")
                     os.unlink(f.name)
@@ -1095,6 +1111,17 @@ def _merge_earlier_splits(
     if not isinstance(earlier, dict):
         return new_results
     return {**earlier, **new_results}
+
+
+def _dump_json(obj: Any, fp: Any) -> None:
+    """Write strict JSON: NaN/inf become null, as in the training results.json.
+
+    ``json.dump`` emits bare ``NaN`` tokens that other parsers reject, and it
+    never offers floats to ``default``. Round-trip first so objects converted
+    by ``_json_default`` (MetricReport, numpy scalars) are sanitised as well.
+    """
+    plain = json.loads(json.dumps(obj, default=_json_default))
+    json.dump(_sanitise_non_finite(plain), fp, indent=2, allow_nan=False)
 
 
 def _json_default(obj: Any) -> Any:

@@ -124,6 +124,30 @@ training:
     assert hp["exploration_noise_std"] == 0.3
 
 
+def test_ddpg_hyperparams_read_exploration_noise_from_td3_block(
+    tmp_path: Path,
+) -> None:
+    # #1098: the DDPG trainer reads training.td3.exploration_noise_std; there is
+    # no training.ddpg block, so the export used to record null.
+    _write_scenario_yaml(
+        tmp_path,
+        "pooled/ddpg_example",
+        """
+training:
+  algorithm: DDPG
+  td3:
+    exploration_noise_std: 0.3
+""",
+    )
+
+    hp = export_eval_to_thesis._load_scenario_hyperparams(
+        "pooled/ddpg_example", tmp_path
+    )
+
+    assert hp["exploration_noise_std"] == 0.3
+    assert hp["policy_delay"] is None
+
+
 def test_load_hyperparams_falls_back_to_flat_layout(tmp_path: Path) -> None:
     _write_scenario_yaml(
         tmp_path,

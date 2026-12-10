@@ -565,20 +565,13 @@ def log_evaluation_plots(
             from plotnine import aes, facet_wrap, geom_line, ggplot, labs
 
             from trading_rl.evaluation.thesis_theme import thesis_theme
+            from trading_rl.plotting import loss_frame
 
-            loss_data = []
-            if logs.get("loss_value"):
-                loss_data.extend(
-                    {"step": i, "loss": loss, "type": "Value Loss"}
-                    for i, loss in enumerate(logs["loss_value"])
-                )
-            if logs.get("loss_actor"):
-                loss_data.extend(
-                    {"step": i, "loss": loss, "type": "Actor Loss"}
-                    for i, loss in enumerate(logs["loss_actor"])
-                )
-            if loss_data:
-                loss_df = pd.DataFrame(loss_data)
+            loss_data = loss_frame(logs).rename(
+                columns={"Loss": "loss", "Loss Type": "type"}
+            )
+            if not loss_data.empty:
+                loss_df = loss_data
                 loss_plot = (
                     ggplot(loss_df, aes(x="step", y="loss", color="type"))
                     + geom_line(size=0.72)

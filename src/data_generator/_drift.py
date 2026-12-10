@@ -22,8 +22,13 @@ def generate_upward_drift_pattern(
     pullback_floor: float = 0.995,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     seed: int | None = None,
+    legacy_ohlc: bool = False,
 ) -> pd.DataFrame:
-    """Generate synthetic OHLCV data with strong upward drift and minimal volatility."""
+    """Generate synthetic OHLCV data with strong upward drift and minimal volatility.
+
+    ``legacy_ohlc`` restores bars built around the close only, where the open
+    (previous close) is clipped to the low whenever drift exceeds the spread.
+    """
     logger.info(
         "Generating upward drift pattern -> samples={}, base_price={}, "
         "drift_rate={}, volatility={}",
@@ -34,7 +39,7 @@ def generate_upward_drift_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.to_datetime(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
     steps = np.arange(n_samples)
     drift_curve = base_price * np.exp(drift_rate * steps)
 
@@ -55,16 +60,31 @@ def generate_upward_drift_pattern(
     close_prices[0] = base_price
 
     spread_scale = max(volatility * 10, 0.001)
-    highs = close_prices * (
-        1 + spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples))
-    )
-    lows = close_prices * (1 - spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples)))
+    if legacy_ohlc:
+        highs = close_prices * (
+            1 + spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples))
+        )
+        lows = close_prices * (
+            1 - spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples))
+        )
 
-    opens = np.roll(close_prices, 1)
-    opens[0] = close_prices[0]
-    opens = opens + rng.normal(0, volatility * np.mean(close_prices) * 0.1, n_samples)
-    opens = np.clip(opens, lows, highs)
-    close_prices = np.clip(close_prices, lows, highs)
+        opens = np.roll(close_prices, 1)
+        opens[0] = close_prices[0]
+        opens = opens + rng.normal(
+            0, volatility * np.mean(close_prices) * 0.1, n_samples
+        )
+        opens = np.clip(opens, lows, highs)
+        close_prices = np.clip(close_prices, lows, highs)
+    else:
+        # Open first, then wrap high/low around both open and close so the
+        # open stays the previous close instead of being clipped to the low.
+        opens = np.roll(close_prices, 1)
+        opens[0] = close_prices[0]
+        opens = opens + rng.normal(0, volatility * opens * 0.1)
+        top = np.maximum(opens, close_prices)
+        bottom = np.minimum(opens, close_prices)
+        highs = top * (1 + spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples)))
+        lows = bottom * (1 - spread_scale * (1 + 0.1 * rng.uniform(-1, 1, n_samples)))
 
     base_volume = 1_000_000
     volumes = (
@@ -123,7 +143,7 @@ def generate_random_walk_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.to_datetime(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
     log_returns = rng.normal(0, volatility, n_samples)
     log_returns[0] = 0.0
     close_prices = base_price * np.exp(np.cumsum(log_returns))

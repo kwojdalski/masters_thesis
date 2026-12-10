@@ -19,6 +19,27 @@ from trading_rl.evaluation.thesis_theme import thesis_theme
 logger = get_logger(__name__)
 
 
+def loss_frame(logs: dict) -> pd.DataFrame:
+    """Long frame (step, Loss, Loss Type) with each loss at its own step.
+
+    Trainers log ``loss_*_step`` next to each loss list. Delayed actor updates
+    are shorter than the critic series, so indexing both by list position drew
+    the k-th actor loss at step k instead of k * policy_delay. Logs without the
+    step lists (PPO, older runs) fall back to the list position.
+    """
+    rows = []
+    for key, label in (("loss_value", "Value Loss"), ("loss_actor", "Actor Loss")):
+        values = list(logs.get(key, []) or [])
+        steps = list(logs.get(f"{key}_step", []) or [])
+        if len(steps) != len(values):
+            steps = list(range(len(values)))
+        rows.extend(
+            {"step": st, "Loss": v, "Loss Type": label}
+            for st, v in zip(steps, values, strict=True)
+        )
+    return pd.DataFrame(rows, columns=["step", "Loss", "Loss Type"])
+
+
 def visualize_training(logs: dict, save_path: str | None = None):
     """Visualize training progress.
 
@@ -26,42 +47,17 @@ def visualize_training(logs: dict, save_path: str | None = None):
         logs: Dictionary of training logs
         save_path: Optional path to save plot
     """
-    # Create loss dataframe with safety checks for empty logs
-    value_loss = logs.get("loss_value", [])
-    actor_loss = logs.get("loss_actor", [])
-
-    # Use the longer of the two for step range, or empty if both are empty
-    max_steps = max(len(value_loss), len(actor_loss))
-    if max_steps == 0:
+    loss_df = loss_frame(logs)
+    if loss_df.empty:
         # Return empty plot if no training occurred
         logger.warning(
             "No training loss data available for plotting - all optimization steps may have been skipped due to tensor shape issues"
         )
         return None
 
-    # Pad shorter lists with None values and warn about mismatched lengths
-    if len(value_loss) < max_steps:
-        logger.warning(
-            f"Value loss data incomplete ({len(value_loss)} vs {max_steps} steps) - some optimization steps may have been skipped"
-        )
-        value_loss = value_loss + [None] * (max_steps - len(value_loss))
-    if len(actor_loss) < max_steps:
-        logger.warning(
-            f"Actor loss data incomplete ({len(actor_loss)} vs {max_steps} steps) - some optimization steps may have been skipped"
-        )
-        actor_loss = actor_loss + [None] * (max_steps - len(actor_loss))
-
-    loss_df = pd.DataFrame(
-        {
-            "step": range(max_steps),
-            "Value Loss": value_loss,
-            "Actor Loss": actor_loss,
-        }
-    )
-
     # Create plot
     plot = (
-        ggplot(loss_df.melt(id_vars=["step"], var_name="Loss Type", value_name="Loss"))
+        ggplot(loss_df)
         + geom_line(aes(x="step", y="Loss", color="Loss Type"), size=0.3)
         + facet_wrap("Loss Type", ncol=1, scales="free")
         + thesis_theme()

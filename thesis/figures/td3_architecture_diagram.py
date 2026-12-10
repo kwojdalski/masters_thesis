@@ -131,11 +131,12 @@ def draw_mlp(
                 )
 
     r = min(w, h) * 0.042
-    for col in ys:
+    # Layers of equal width have equal y-lists, so look x up by position.
+    for xi, col in zip(xs, ys, strict=True):
         for yy in col:
             ax.add_patch(
                 Circle(
-                    (xs[ys.index(col)], yy),
+                    (xi, yy),
                     r,
                     facecolor="#f7f7f7",
                     edgecolor="black",

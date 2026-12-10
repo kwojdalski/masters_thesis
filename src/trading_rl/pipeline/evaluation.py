@@ -22,13 +22,15 @@ from trading_rl.constants import (
 )
 from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
 from trading_rl.data.loading import build_feature_pipeline_with_state
-from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.preparation import (
+    _drop_incomplete_rows,
+    resolve_feature_pipeline,
+)
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.evaluation import (
     EvaluationContext,
     MetricReport,
     build_evaluation_report_for_trainer,
-    compute_random_baseline_returns,
     compute_random_returns_from_prices,
     periods_per_year_from_timeframe,
     run_all_statistical_tests,
@@ -70,6 +72,9 @@ class PipelineSplitResult:
     interrupted: bool = False
     # Rollout length actually used for this split (split_ctx.max_steps).
     eval_steps: int | None = None
+    # First and last bar the rollout actually covered; the split frame runs far
+    # past it whenever eval_steps/eval_fraction cap the horizon.
+    eval_window: tuple[Any, Any] | None = None
 
 
 def build_evaluation_context_for_split(
@@ -223,6 +228,32 @@ def _evaluation_rollout(result: Any | None) -> Any | None:
     return getattr(result, "rollout", None)
 
 
+def _eval_window(split_ctx: EvaluationContext) -> tuple[Any, Any] | None:
+    """Timestamps of the first and last bar the rollout scored."""
+    df = split_ctx.df
+    if df is None or len(df) == 0:
+        return None
+    last = min(int(split_ctx.max_steps), len(df) - 1)
+    return df.index[0], df.index[last]
+
+
+def _random_baseline_trials(
+    split_ctx: EvaluationContext, config: ExperimentConfig, price_column: str
+) -> list[np.ndarray]:
+    """One random-policy baseline definition for tables and significance tests.
+
+    Same function the evaluate CLI uses, so the benchmark table's random row, the
+    training-time tests and `evaluate` agree for the same split.
+    """
+    return compute_random_returns_from_prices(
+        split_ctx.df[price_column],
+        split_ctx.max_steps,
+        n_trials=config.benchmarks.n_random_trials,
+        seed=config.benchmarks.random_seed,
+        trading_fees=config.env.trading_fees,
+    )
+
+
 def run_statistical_tests_for_split(
     *,
     trainer: Any,
@@ -253,13 +284,7 @@ def run_statistical_tests_for_split(
             logger.info(
                 "compute random baseline n_trials={}", config.benchmarks.n_random_trials
             )
-            random_trials = compute_random_baseline_returns(
-                split_ctx.env,
-                split_ctx.max_steps,
-                n_trials=config.benchmarks.n_random_trials,
-                seed=config.benchmarks.random_seed,
-                reward_type=config.env.reward_type,
-            )
+            random_trials = _random_baseline_trials(split_ctx, config, price_column)
 
         periods_per_year = _periods_per_year_from_index(
             split_ctx.df
@@ -319,14 +344,7 @@ def _save_benchmark_table_for_split(
                 config.benchmarks.n_random_trials,
                 split,
             )
-            prices = split_ctx.df[price_column]
-            random_trials = compute_random_returns_from_prices(
-                prices,
-                split_ctx.max_steps,
-                n_trials=config.benchmarks.n_random_trials,
-                seed=config.benchmarks.random_seed,
-                trading_fees=config.env.trading_fees,
-            )
+            random_trials = _random_baseline_trials(split_ctx, config, price_column)
         except Exception as _rand_err:
             logger.warning(
                 "benchmark table: random baseline failed split={} err={}",
@@ -374,7 +392,7 @@ def _save_benchmark_table_for_split(
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
-        split_df=split_ctx.df,
+        split_df=split_ctx.df.iloc[: split_ctx.max_steps + 1],
         bench_out=bench_out,
         strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
@@ -538,6 +556,7 @@ def evaluate_split(
                 split=split,
                 df=split_ctx.df,
                 max_steps=split_ctx.max_steps,
+                enabled=enabled_metric_names(config),
             )
             with tempfile.TemporaryDirectory() as _td:
                 _tbl_path = os.path.join(_td, "metrics_table.png")
@@ -594,6 +613,7 @@ def evaluate_split(
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
             eval_steps=split_ctx.max_steps,
+            eval_window=_eval_window(split_ctx),
         )
     finally:
         try:
@@ -648,7 +668,7 @@ def evaluate_per_symbol(
             df = pd.read_parquet(data_path)
             if max_rows_per_file is not None:
                 df = df.iloc[:max_rows_per_file]
-            df = df.dropna()
+            df = _drop_incomplete_rows(df, str(data_path), logger)
 
             if filter_lob_levels is not None:
                 from trading_rl.data.lob_filters import filter_unchanged_lob
@@ -700,6 +720,7 @@ def evaluate_per_symbol(
                     "last_positions": result.last_positions,
                     "evaluation_report": result.evaluation_report,
                     "eval_steps": result.eval_steps,
+                    "eval_window": result.eval_window,
                 }
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
@@ -736,15 +757,20 @@ def evaluate_all_splits(
     split_results: dict[str, dict[str, Any]] = {}
 
     for split, split_df in split_frames.items():
-        result = evaluate_split(
-            split=split,
-            split_df=split_df,
-            trainer=trainer,
-            config=config,
-            algorithm=algorithm,
-            logs=logs,
-            logger=logger,
-        )
+        try:
+            result = evaluate_split(
+                split=split,
+                split_df=split_df,
+                trainer=trainer,
+                config=config,
+                algorithm=algorithm,
+                logs=logs,
+                logger=logger,
+            )
+        except KeyboardInterrupt:
+            # A Ctrl-C in this split's rollout must not discard the splits
+            # already evaluated; the runner saves whatever is carried.
+            raise EvaluationInterrupted(split_results) from None
         if result is None:
             continue
         split_results[split] = {
@@ -752,6 +778,7 @@ def evaluate_all_splits(
             "last_positions": result.last_positions,
             "evaluation_report": result.evaluation_report,
             "eval_steps": result.eval_steps,
+            "eval_window": result.eval_window,
         }
         if result.interrupted:
             raise EvaluationInterrupted(split_results)
@@ -917,7 +944,8 @@ def build_final_metrics(
         SplitName.TEST: test_df,
     }
     split_symbols = {
-        SplitName.TRAIN: unique_symbols,
+        # Streaming (memmap) runs evaluate one day of the eval symbol on train.
+        SplitName.TRAIN: val_test_symbols if memmap_dir_cfg else unique_symbols,
         SplitName.VAL: val_test_symbols,
         SplitName.TEST: val_test_symbols,
     }
@@ -925,7 +953,11 @@ def build_final_metrics(
     for split, result in split_results.items():
         df = split_frames.get(split)
         entry = dict(result)
-        if df is not None and not df.empty:
+        window = entry.pop("eval_window", None)
+        if window is not None:
+            entry["date_start"] = _fmt_ts(window[0])
+            entry["date_end"] = _fmt_ts(window[1])
+        elif df is not None and not df.empty:
             entry["date_start"] = _fmt_ts(df.index[0])
             entry["date_end"] = _fmt_ts(df.index[-1])
         if split in split_symbols:
@@ -938,6 +970,11 @@ def build_final_metrics(
         enriched_split_results[split] = entry
 
     _end_frame = split_frames.get(primary_split) if primary_split else None
+    _primary_window = (
+        split_results.get(primary_split, {}).get("eval_window")
+        if primary_split
+        else None
+    )
 
     return {
         "final_reward": final_reward,
@@ -970,7 +1007,9 @@ def build_final_metrics(
         # into test_df unconditionally materialised it even when it was never
         # scored (#519); train_df is already resident, so it is a free fallback.
         "data_end_date": (
-            str(_end_frame.index[-1])
+            str(_primary_window[1])
+            if _primary_window is not None
+            else str(_end_frame.index[-1])
             if _end_frame is not None and not _end_frame.empty
             else (str(train_df.index[-1]) if not train_df.empty else "unknown")
         ),

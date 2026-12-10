@@ -287,6 +287,24 @@ def test_resumed_run_draws_a_different_random_stream():
     assert _resume_seed(42, 1_000_000) == _resume_seed(42, 1_000_000)
 
 
+def test_resume_reseeds_env_private_rng_through_wrappers():
+    """#1144: the streaming env's own Generator must leave the original stream."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume, _resume_seed
+
+    inner = SimpleNamespace(_symbol_rng=np.random.default_rng(42), _symbol_queue=[1, 2])
+    wrapper = SimpleNamespace(base_env=SimpleNamespace(_env=inner))
+    fresh = np.random.default_rng(42).integers(0, 10**9)
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    _reseed_for_resume(SimpleNamespace(seed=42), 500, log, env=wrapper)
+    expected = np.random.default_rng(_resume_seed(42, 500)).integers(0, 10**9)
+    assert inner._symbol_rng.integers(0, 10**9) == expected != fresh
+    assert inner._symbol_queue == []
+
+
 def test_clear_configured_caches_targets_scenario_cache_dir(tmp_path) -> None:
     # --clear-cache used to clear only the default dir and leave a scenario's
     # own feature_cache_dir for the next run to reuse (#1017).

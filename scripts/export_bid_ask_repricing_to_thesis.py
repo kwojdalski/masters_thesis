@@ -18,10 +18,14 @@ from it and exports the small derived summary to
 ``export_tick_breakeven_to_thesis.py`` uses for the raw DataBento files it
 reads from ``data/raw/``.
 
-Methodology (matches the prose in 07-02-limitations-and-future-research.qmd,
-restated in #755/#832): the spread-crossing cost is the realised turnover of
-the action path (sum of |change in position| across the test window) times
-the instrument's mean relative half-spread from Table 13. The breakeven
+Methodology (#755/#832, corrected in #1111): the spread-crossing cost is
+sum_t |a_t - a_{t-1}| * hs_t over the test window, where hs_t is the relative
+half-spread (ask - bid) / 2 / mid of the event at which the position changes,
+read from the test split's prepared parquet. Table 13 (tick_breakeven.json)
+averages the half-spread over the whole session, including the wide-spread
+open that falls in the validation window, so multiplying test turnover by it
+overstated the cost by about a third. ``half_spread_bp_mean`` here is the mean
+over the test window only. The breakeven
 proportional fee is the per-step gross return divided by the per-step
 turnover. Both are computed directly from the raw per-step action and
 simple_return columns, not from any pre-aggregated metric, so they are
@@ -78,23 +82,32 @@ def _rollout_dir() -> Path:
     )
 
 
-_TICK_BREAKEVEN_PATH = _EXPERIMENT_DIR / "peek" / "tick_breakeven.json"
+# data.prepared_data_dir of the scenario the rollouts were evaluated on.
+_PREPARED_DIR = _REPO_ROOT / "data/prepared/pooled_daily_6sym_selected"
 _EXPORT_PATH = _EXPERIMENT_DIR / "peek" / "bid_ask_repricing.json"
 
 
-def main() -> None:
-    if not _TICK_BREAKEVEN_PATH.exists():
-        raise FileNotFoundError(
-            f"{_TICK_BREAKEVEN_PATH} not found -- run "
-            "scripts/export_tick_breakeven_to_thesis.py first."
+def _half_spread_fraction(prepared_path: Path, index: pd.Index) -> np.ndarray:
+    """Relative half-spread of each rollout row, aligned 1:1 by position.
+
+    The prepared split has one row more than the rollout (the final event has
+    no next return), so the rollout covers its first ``len(index)`` rows.
+    """
+    quotes = pd.read_parquet(prepared_path, columns=["bid_px_00", "ask_px_00"])
+    quotes = quotes.iloc[: len(index)]
+    if len(quotes) != len(index) or not quotes.index.equals(index):
+        raise ValueError(
+            f"{prepared_path} does not line up with the rollout index; "
+            "the rollout was evaluated on different data"
         )
-    half_spread_bp = {
-        r["symbol"]: r["half_spread_bp_mean"]
-        for r in json.loads(_TICK_BREAKEVEN_PATH.read_text())
-    }
+    bid = quotes["bid_px_00"].to_numpy(dtype=float)
+    ask = quotes["ask_px_00"].to_numpy(dtype=float)
+    valid = (bid > 0) & (ask > 0)
+    mid = (bid + ask) / 2
+    return np.where(valid, (ask - bid) / 2 / np.where(valid, mid, 1.0), np.nan)
 
-    rollout_dir = _rollout_dir()
 
+def compute_rows(rollout_dir: Path, prepared_dir: Path) -> list[dict]:
     rows = []
     for symbol in _SYMBOLS:
         rollout_path = rollout_dir / symbol / f"test_{symbol}_rollout.parquet"
@@ -108,15 +121,21 @@ def main() -> None:
             )
         df = pd.read_parquet(rollout_path, columns=["action", "simple_return"])
         n_steps = len(df)
+        hs_fraction = _half_spread_fraction(
+            prepared_dir / f"test_{symbol}_prepared.parquet", df.index
+        )
         action_diff = np.abs(np.diff(df["action"].to_numpy()))
+        # A position change at row t crosses the spread quoted at row t.
+        crossing_hs = hs_fraction[1:]
+        if np.isnan(crossing_hs[action_diff > 0]).any():
+            raise ValueError(f"{symbol}: non-positive quote at a position change")
         turnover_sum = float(action_diff.sum())
         turnover_per_step = float(action_diff.mean())
         gross_pnl = float(df["simple_return"].sum())
         per_step_gross_return = float(df["simple_return"].mean())
 
-        hs_bp = half_spread_bp[symbol]
-        hs_fraction = hs_bp / 10_000.0
-        spread_cost = turnover_sum * hs_fraction
+        hs_bp = float(np.nanmean(hs_fraction)) * 10_000.0
+        spread_cost = float(np.nansum(action_diff * crossing_hs))
         net_pnl = gross_pnl - spread_cost
         cost_to_profit_ratio = (
             spread_cost / gross_pnl if gross_pnl != 0 else float("nan")
@@ -144,7 +163,11 @@ def main() -> None:
         )
 
     rows.sort(key=lambda r: r["cost_to_profit_ratio"])
+    return rows
 
+
+def main() -> None:
+    rows = compute_rows(_rollout_dir(), _PREPARED_DIR)
     _EXPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     _EXPORT_PATH.write_text(json.dumps(rows, indent=2) + "\n")
     print(f"exported {len(rows)} rows to {_EXPORT_PATH}")

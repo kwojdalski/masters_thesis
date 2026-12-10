@@ -13,7 +13,11 @@ from logger import get_logger
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
-from trading_rl.envs.builder import _neutral_position
+from trading_rl.envs.builder import (
+    EnvBuildParams,
+    _neutral_position,
+    _reject_unsupported_execution_params,
+)
 from trading_rl.rewards import _INVALID_VALUATION_PENALTY, reward_function
 
 logger = get_logger(__name__)
@@ -187,6 +191,16 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 f"reward_type={reward_type!r} is not supported for gym_trading_env "
                 f"backends (only {RewardType.LOG_RETURN!r} is). Use the tradingenv "
                 "backend for differential_sharpe support."
+            )
+        # The public create_environment path used to skip the builder's guards and
+        # silently drop settings these backends cannot honour (#982 sibling).
+        _reject_unsupported_execution_params(
+            EnvBuildParams.from_config(config), "gym_trading"
+        )
+        if float(getattr(config.env, "reward_scale", 1.0)) != 1.0:
+            raise ValueError(
+                "env.reward_scale is not supported for gym_trading_env backends. "
+                "Use the tradingenv backend to scale rewards."
             )
         base_env = gym.make(
             "TradingEnv",

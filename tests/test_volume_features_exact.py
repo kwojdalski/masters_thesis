@@ -272,3 +272,19 @@ class TestRelativeVolumeFeature:
         df = _vol_df([100.0, 200.0, 50.0, 300.0, 150.0])
         result = RelativeVolumeFeature(_cfg("relative_volume", window=3)).compute(df)
         assert result.isna().sum() == 0
+
+
+def test_amihud_zero_volume_bar_is_not_an_outlier():
+    """Issue #1121."""
+    df = _vol_df([10.0, 5.0, 0.0, 8.0], close=[100.0, 100.1, 100.2, 100.1])
+    result = AmihudIlliquidityFeature(_cfg("amihud_illiquidity")).compute(df)
+    assert result.iloc[2] == 0.0
+    assert result.max() < 1e-3
+    legacy = AmihudIlliquidityFeature(
+        _cfg("amihud_illiquidity", legacy_formula=True)
+    ).compute(df)
+    assert legacy.iloc[2] > 1e4
+    smoothed = AmihudIlliquidityFeature(_cfg("amihud_illiquidity", window=2)).compute(
+        df
+    )
+    assert smoothed.iloc[3] == pytest.approx(result.iloc[3])

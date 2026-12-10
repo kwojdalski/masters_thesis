@@ -100,3 +100,24 @@ def test_episode_length_is_streaming_length_with_memmap() -> None:
     config.data.memmap_dir = "data/memmap"
     config.env.streaming_episode_length = 500
     assert _final_metrics(config)["episode_length"] == 500
+
+
+def test_split_dates_cover_the_evaluated_window_not_the_whole_split() -> None:
+    # #1147: eval_steps caps the rollout far before the last bar of the split.
+    config = ExperimentConfig()
+    val = _frame(10)
+    result = {"eval_steps": 3, "eval_window": (val.index[0], val.index[3])}
+    out = _final_metrics(config, {"val": result}, primary_split="val")
+    assert out["split_results"]["val"]["date_end"].startswith("2024-01-01 00:03")
+    assert "eval_window" not in out["split_results"]["val"]
+    assert out["data_end_date"].startswith("2024-01-01 00:03")
+
+
+def test_train_split_in_streaming_mode_lists_only_the_eval_symbol() -> None:
+    # #1148: with memmap_dir the train frame is one symbol's day file.
+    config = ExperimentConfig()
+    config.data.data_paths = [f"d/{s}/x.parquet" for s in ("A", "B", "C")]
+    config.data.val_data_paths = [f"d/{s}/v.parquet" for s in ("A", "B", "C")]
+    config.data.memmap_dir = "data/memmap"
+    out = _final_metrics(config, {"train": {"eval_steps": 2}})
+    assert len(out["split_results"]["train"]["symbols"]) == 1

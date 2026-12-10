@@ -83,30 +83,47 @@ def log_config_artifact(config) -> None:
             )
 
 
+def _log_param_once(key: str, value) -> None:
+    """log_param that tolerates a key already holding a different value.
+
+    A resumed run re-logs every parameter into the run it continues; MLflow
+    rejects a changed value (e.g. an extended training_max_steps), and one such
+    rejection used to abort every parameter after it.
+    """
+    try:
+        mlflow.log_param(key, value)
+    except mlflow.exceptions.MlflowException as exc:
+        if "already logged" not in str(exc):
+            raise
+        get_project_logger(__name__).debug(
+            "param {} already logged with another value, kept", key
+        )
+
+
 def log_training_parameters(config) -> None:
     """Log core training parameters to MLflow."""
     from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 
     try:
-        mlflow.log_param("experiment_name", str(config.experiment_name))
-        mlflow.log_param("seed", int(config.seed))
+        _log_param_once("experiment_name", str(config.experiment_name))
+        _log_param_once("seed", int(config.seed))
 
         train_size = config.data.train_size
-        mlflow.log_param(
+        _log_param_once(
             "data_train_size", "all" if train_size is None else int(train_size)
         )
-        mlflow.log_param("data_timeframe", str(config.data.timeframe))
-        mlflow.log_param("data_exchange_names", json.dumps(config.data.exchange_names))
-        mlflow.log_param("data_symbols", json.dumps(config.data.symbols))
-        mlflow.log_param("data_download_data", bool(config.data.download_data))
+        _log_param_once("data_timeframe", str(config.data.timeframe))
+        _log_param_once("data_exchange_names", json.dumps(config.data.exchange_names))
+        _log_param_once("data_symbols", json.dumps(config.data.symbols))
+        _log_param_once("data_download_data", bool(config.data.download_data))
 
-        mlflow.log_param("env_name", str(config.env.name))
-        mlflow.log_param("env_positions", json.dumps(config.env.positions))
-        mlflow.log_param("env_trading_fees", float(config.env.trading_fees))
-        mlflow.log_param(
+        _log_param_once("env_name", str(config.env.name))
+        _log_param_once("env_positions", json.dumps(config.env.positions))
+        _log_param_once("env_trading_fees", float(config.env.trading_fees))
+        _log_param_once(
             "env_borrow_interest_rate", float(config.env.borrow_interest_rate)
         )
-        mlflow.log_param(
+        _log_param_once(
             "env_initial_portfolio_value",
             float(
                 getattr(
@@ -117,45 +134,45 @@ def log_training_parameters(config) -> None:
             ),
         )
 
-        mlflow.log_param(
+        _log_param_once(
             "network_actor_hidden_dims", json.dumps(config.network.actor_hidden_dims)
         )
-        mlflow.log_param(
+        _log_param_once(
             "network_value_hidden_dims", json.dumps(config.network.value_hidden_dims)
         )
 
-        mlflow.log_param("training_algorithm", str(config.training.algorithm))
-        mlflow.log_param("training_actor_lr", float(config.training.actor_lr))
-        mlflow.log_param("training_value_lr", float(config.training.value_lr))
-        mlflow.log_param(
+        _log_param_once("training_algorithm", str(config.training.algorithm))
+        _log_param_once("training_actor_lr", float(config.training.actor_lr))
+        _log_param_once("training_value_lr", float(config.training.value_lr))
+        _log_param_once(
             "training_value_weight_decay", float(config.training.value_weight_decay)
         )
-        mlflow.log_param("training_max_steps", int(config.training.max_steps))
-        mlflow.log_param(
+        _log_param_once("training_max_steps", int(config.training.max_steps))
+        _log_param_once(
             "training_init_rand_steps", int(config.training.init_rand_steps)
         )
-        mlflow.log_param(
+        _log_param_once(
             "training_frames_per_batch", int(config.training.frames_per_batch)
         )
-        mlflow.log_param(
+        _log_param_once(
             "training_optim_steps_per_batch", int(config.training.optim_steps_per_batch)
         )
-        mlflow.log_param("training_sample_size", int(config.training.sample_size))
-        mlflow.log_param("training_buffer_size", int(config.training.buffer_size))
-        mlflow.log_param(
+        _log_param_once("training_sample_size", int(config.training.sample_size))
+        _log_param_once("training_buffer_size", int(config.training.buffer_size))
+        _log_param_once(
             "training_checkpoint_interval",
             int(getattr(config.training, "checkpoint_interval", 0)),
         )
-        mlflow.log_param("training_loss_function", str(config.training.loss_function))
-        mlflow.log_param("eval_steps", int(config.evaluation.eval_steps))
+        _log_param_once("training_loss_function", str(config.training.loss_function))
+        _log_param_once("eval_steps", int(config.evaluation.eval_steps))
         if config.evaluation.eval_fraction is not None:
-            mlflow.log_param("eval_fraction", float(config.evaluation.eval_fraction))
-        mlflow.log_param("training_eval_interval", int(config.training.eval_interval))
-        mlflow.log_param("training_log_interval", int(config.training.log_interval))
+            _log_param_once("eval_fraction", float(config.evaluation.eval_fraction))
+        _log_param_once("training_eval_interval", int(config.training.eval_interval))
+        _log_param_once("training_log_interval", int(config.training.log_interval))
 
         for attr in ("tau", "gamma"):
             if hasattr(config.training, attr):
-                mlflow.log_param(
+                _log_param_once(
                     f"training_{attr}", float(getattr(config.training, attr))
                 )
         # Algorithm settings live in nested configs (training.ppo.entropy_bonus,
@@ -168,10 +185,10 @@ def log_training_parameters(config) -> None:
                 continue
             for key, value in dataclasses.asdict(sub).items():
                 if isinstance(value, bool | int | float | str) or value is None:
-                    mlflow.log_param(f"training_{name}_{key}", value)
+                    _log_param_once(f"training_{name}_{key}", value)
 
-        mlflow.log_param("logging_log_dir", str(config.logging.log_dir))
-        mlflow.log_param("logging_log_level", str(config.logging.log_level))
+        _log_param_once("logging_log_dir", str(config.logging.log_dir))
+        _log_param_once("logging_log_level", str(config.logging.log_level))
 
     except Exception as e:  # pragma: no cover - defensive
         get_project_logger(__name__).warning(

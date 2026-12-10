@@ -63,3 +63,22 @@ def test_empty_yaml_sections_use_defaults(tmp_path):
     assert config.experiment_name == "x"
     assert config.benchmarks.enabled == ExperimentConfig().benchmarks.enabled
     assert ExperimentConfig.from_dict({"env": None}).env == ExperimentConfig().env
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"training": {"td3": None}},
+        {"training": {"ppo": None}},
+        {"benchmarks": {"enabled": None}},
+        {"metrics": {"enabled": None}},
+    ],
+)
+def test_empty_nested_yaml_sections_keep_defaults(section):
+    """#1127: `td3:` with no children must not replace the dataclass with None."""
+    cfg = ExperimentConfig.from_dict(section)
+    default = ExperimentConfig()
+    assert cfg.training.td3 == default.training.td3
+    assert cfg.training.ppo == default.training.ppo
+    assert cfg.benchmarks.enabled == default.benchmarks.enabled
+    assert cfg.metrics.enabled == default.metrics.enabled

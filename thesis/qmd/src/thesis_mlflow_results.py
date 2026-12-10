@@ -600,7 +600,11 @@ def _runs_overview_table_from_mlflow(experiment_name: str) -> pd.DataFrame:
                 "start_time": run["start_time"],
                 "end_time": run["end_time"],
                 "final_reward": latest.get("final_reward"),
-                "training_steps": latest.get("training_steps"),
+                # Logged as optimizer_steps since b6f1dacb; older runs logged
+                # the same count as training_steps (#1133).
+                "training_steps": latest.get(
+                    "optimizer_steps", latest.get("training_steps")
+                ),
                 "episode_reward": latest.get("episode_reward"),
                 "value_loss": latest.get("value_loss"),
             }
@@ -1609,7 +1613,11 @@ def build_experiment_specification_rows(experiment_name: str) -> list[tuple[str,
         ),
         (
             "Validation/test data",
-            "March 2, 2026 symbol-day files, split 50/50 at the session midpoint; no row cap",
+            # Each file is halved by event count, not clock time; the busy open
+            # puts every boundary near 16:51-17:19 UTC (#1154).
+            "March 2, 2026 symbol-day files, each split 50/50 by event count "
+            "(boundary 16:51-17:19 UTC, so test is the later and longer part "
+            "of the session); no row cap",
         ),
         (
             "Feature set",

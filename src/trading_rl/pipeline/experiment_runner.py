@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -232,8 +233,12 @@ def _configure_periodic_hooks(
                 continue
             # Slice df to temp_eval_max_steps rows so the env is small and fast to
             # build; the full split is reserved for final evaluation.
+            # +1 row so the env can take the final step; head_rows avoids
+            # materialising a lazy split just to slice it.
             temp_df = (
-                df.iloc[:temp_eval_max_steps] if len(df) > temp_eval_max_steps else df
+                df.head_rows(temp_eval_max_steps + 1)
+                if hasattr(df, "head_rows")
+                else df.iloc[: temp_eval_max_steps + 1]
             )
             ctx = build_evaluation_context_for_split(
                 split=split_name, df=temp_df, config=config
@@ -242,7 +247,9 @@ def _configure_periodic_hooks(
                 SplitEvalContext(
                     split=split_name,
                     df=ctx.df,
-                    max_steps=min(ctx.max_steps, temp_eval_max_steps),
+                    # Not ctx.max_steps: that applies eval_fraction, which sizes
+                    # only the final evaluation, to the already truncated frame.
+                    max_steps=min(len(ctx.df) - 1, temp_eval_max_steps),
                     eval_env=ctx.env,
                 )
             )
@@ -302,6 +309,7 @@ def _run_training_phase(
     logger.info("start training")
     _tag_interrupted(False)
     interrupted = False
+    t0 = time.time()
     try:
         logs = trainer.train(callback=mlflow_callback)
     except KeyboardInterrupt:
@@ -312,6 +320,13 @@ def _run_training_phase(
             "Running final evaluation on current model state..."
         )
         logs = dict(trainer.logs)
+        # train() appends the duration only on a normal return, and a resumed
+        # run restores the earlier segment's entry, which would be reported as
+        # this segment's. Copy the list so the trainer's own logs stay as saved.
+        logs["training_duration_s"] = [
+            *logs.get("training_duration_s", []),
+            time.time() - t0,
+        ]
     except Exception:
         # The post-training teardown is never reached when training raises;
         # release the IPC socket and hook eval envs for in-process callers.

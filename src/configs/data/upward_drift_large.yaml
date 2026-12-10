@@ -10,5 +10,8 @@ data_generator:
   drift_rate: 0.0015  # 0.15% per step
   volatility: 0.000  # Minimal noise
   start_date: "2024-01-01"
+  # Pin: data sets already generated (and models trained on them) used bars
+  # built around the close only, with open clipped to low (#1136).
+  legacy_ohlc: true
 
   # Note: pullback_floor commented out for smoother trend

@@ -453,6 +453,7 @@ class TestCreateStreamingEnv:
                 "seed": 123,
                 "action_penalty_lambda": 0.0,
                 "action_penalty_type": "quadratic",
+                "legacy_bankruptcy_reward": False,
                 "execution_price": "mid",
                 "bid_column": "bid_px_00",
                 "ask_column": "ask_px_00",

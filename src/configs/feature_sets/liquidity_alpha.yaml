@@ -7,10 +7,12 @@ pipeline:
     name: "feature_illiquidity_1h" # 1-step (instantaneous)
     params:
       window: 1
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
   - feature_type: "amihud_illiquidity"
     name: "feature_illiquidity_20h" # 20-step smoothed (regime)
     params:
       window: 20
+      legacy_formula: true  # keep inputs of existing checkpoints (#1121)
   - feature_type: "relative_volume"
     name: "feature_rvol_20h" # Breaking volume indicator
     params:

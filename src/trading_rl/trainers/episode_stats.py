@@ -21,6 +21,11 @@ from trading_rl.continuous_action_wrapper import executed_positions
 
 logger = get_logger(__name__)
 
+_ANYTRADING_BACKENDS = (
+    EnvBackend.GYM_ANYTRADING_FOREX,
+    EnvBackend.GYM_ANYTRADING_STOCKS,
+)
+
 
 class NullEpisodeStatsCallback:
     """Per-run stand-in so episode accounting runs without a logging callback.
@@ -99,6 +104,7 @@ class EpisodeStatsTracker:
         # when the trainer cannot (recurrent policies, failures).
         self._policy_actions = policy_actions
         self._pending_policy_actions: list[Any] = []
+        self._warned_policy_fallback = False
         self._pending_rewards: list[float] = []
         self._pending_actions: list[Any] = []
 
@@ -154,14 +160,30 @@ class EpisodeStatsTracker:
             obs = data.get("observation")
             if obs is None:
                 return none_batch
-            out = self._policy_actions(obs.reshape(-1, obs.shape[-1]))
+            out = self._policy_actions(obs.reshape(-1, *self._obs_shape(obs)))
             if out is None:
                 return none_batch
             logged = self.extract_logged_actions(out, callback)
             return logged if len(logged) == n else none_batch
         except Exception as exc:
-            logger.debug("deterministic policy actions unavailable: {}", exc)
+            if not self._warned_policy_fallback:
+                self._warned_policy_fallback = True
+                logger.warning(
+                    "deterministic policy actions unavailable, stale-policy "
+                    "monitor falls back to noisy collected actions: {}",
+                    exc,
+                )
             return none_batch
+
+    def _obs_shape(self, obs: torch.Tensor) -> tuple[int, ...]:
+        """Per-observation shape, so window observations stay [window, features]."""
+        try:
+            shape = tuple(self._env.observation_spec["observation"].shape)
+        except Exception:
+            shape = ()
+        if shape and tuple(obs.shape[-len(shape) :]) == shape:
+            return shape
+        return (obs.shape[-1],)
 
     def _is_discrete_action_spec(self) -> bool:
         return not isinstance(getattr(self._env, "action_spec", None), Bounded)
@@ -184,6 +206,12 @@ class EpisodeStatsTracker:
         is_discrete = self._is_discrete_action_spec()
         if is_discrete and actions_tensor.ndim > 1 and actions_tensor.shape[-1] > 1:
             indices = actions_tensor.argmax(dim=-1).reshape(-1).tolist()
+            backend = getattr(callback, "action_backend", None)
+            if backend in _ANYTRADING_BACKENDS:
+                # gym_anytrading fixes Short=0, Long=1 irrespective of
+                # env.positions; running the index through that list would
+                # turn Long into 0 and executed_actions would relabel it short.
+                return [1 if i == 1 else -1 for i in indices]
             positions = getattr(callback, "action_positions", None)
             if positions is None and actions_tensor.shape[-1] == len(TradePosition):
                 positions = list(TradePosition)
@@ -216,10 +244,7 @@ class EpisodeStatsTracker:
                 getattr(callback, "action_positions", None) or list(TradePosition),
                 getattr(callback, "action_thresholds", None) or [-0.33, 0.33],
             ).tolist()
-        if backend in (
-            EnvBackend.GYM_ANYTRADING_FOREX,
-            EnvBackend.GYM_ANYTRADING_STOCKS,
-        ):
+        if backend in _ANYTRADING_BACKENDS:
             return [-1 if a == 0 else a for a in actions]
         return actions
 
@@ -351,7 +376,14 @@ class EpisodeStatsTracker:
         )
 
         if self._health_monitor is not None:
-            extra = {} if policy_actions is None else {"policy_actions": policy_actions}
+            # Staleness is about the position held, so the policy's raw output
+            # must pass through the same mapping as the logged actions (a
+            # continuous output wiggling inside the dead zone is still flat).
+            extra = (
+                {}
+                if policy_actions is None
+                else {"policy_actions": self.executed_actions(policy_actions, callback)}
+            )
             self._health_monitor.record_episode(
                 actions, pct_extreme=pct_extreme, **extra
             )

@@ -1,0 +1,91 @@
+"""EvaluateCommand._prepare_arbitrary_df cache and NaN handling."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cli.commands.evaluate_command import EvaluateCommand
+from trading_rl.data import loading
+
+
+class _Pipeline:
+    def fit(self, df):
+        self.fitted = True
+
+    def transform(self, df):
+        return pd.DataFrame({"feat": df["close"] * 2}, index=df.index)
+
+
+def _command() -> EvaluateCommand:
+    cmd = object.__new__(EvaluateCommand)
+    cmd.console = SimpleNamespace(print=lambda *a, **k: None)
+    cmd.logger = SimpleNamespace(
+        warning=lambda *a, **k: cmd.warnings.append(a), info=lambda *a, **k: None
+    )
+    cmd.warnings = []
+    return cmd
+
+
+def _config(tmp_path, feature_file):
+    return SimpleNamespace(
+        data=SimpleNamespace(
+            filter_lob_levels=None,
+            filter_lob_keep_trades=False,
+            max_rows_per_file=None,
+            feature_groups=None,
+            feature_config=str(feature_file),
+            feature_cache_dir=str(tmp_path / "cache"),
+        ),
+        env=SimpleNamespace(mode="mft", backend="gym_trading_env"),
+    )
+
+
+def _setup(monkeypatch, tmp_path, restored):
+    data = tmp_path / "AAPL_2024-01-02.parquet"
+    pd.DataFrame({"close": [1.0, 2.0, np.nan, 4.0]}).to_parquet(data)
+    feature_file = tmp_path / "f.yaml"
+    feature_file.write_text("x: 1")
+    monkeypatch.setattr(
+        "cli.commands.evaluate_command.resolve_feature_pipeline",
+        lambda config, logger: _Pipeline(),
+    )
+    monkeypatch.setattr(
+        loading,
+        "build_feature_pipeline_with_state",
+        lambda pipeline, **kw: SimpleNamespace(
+            pipeline=pipeline, restored=restored, source="ckpt", state_size=1
+        ),
+    )
+    monkeypatch.setattr(loading, "load_trading_data", pd.read_parquet)
+    return data, _config(tmp_path, feature_file)
+
+
+def test_eval_fit_frame_is_not_cached_for_callers_that_forbid_fitting(
+    monkeypatch, tmp_path
+) -> None:
+    """#1120: eval-normalised features must not be served to allow_fit=False."""
+    data, config = _setup(monkeypatch, tmp_path, restored=False)
+    cmd = _command()
+    cmd._prepare_arbitrary_df(data, config, allow_fit=True)
+    with pytest.raises(RuntimeError, match="refusing to fit"):
+        cmd._prepare_arbitrary_df(data, config, allow_fit=False)
+
+
+def test_restored_frames_are_still_cached(monkeypatch, tmp_path) -> None:
+    data, config = _setup(monkeypatch, tmp_path, restored=True)
+    _command()._prepare_arbitrary_df(data, config, allow_fit=False)
+    assert list((tmp_path / "cache").glob("eval_*.parquet"))
+
+
+def test_dropped_nan_rows_are_logged(monkeypatch, tmp_path) -> None:
+    """#1130: the evaluate path reports rows lost to dropna."""
+    data, config = _setup(monkeypatch, tmp_path, restored=True)
+    config.data.feature_config = None
+    cmd = _command()
+    out = cmd._prepare_arbitrary_df(data, config)
+    assert len(out) == 3
+    assert any("drop rows with NaN" in str(w[0]) for w in cmd.warnings)

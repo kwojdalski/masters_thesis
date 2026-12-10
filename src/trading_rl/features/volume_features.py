@@ -73,7 +73,12 @@ class AmihudIlliquidityFeature(Feature):
 
     Parameters:
         window: Rolling window for smoothing (default: 1, i.e., instantaneous)
+        legacy_formula: divide by ``volume + 1e-8``, which turns a zero-volume
+            bar with any price move into a ~1e8 * |r| outlier; the default
+            leaves zero-volume bars out (0.0, or skipped by the rolling mean)
     """
+
+    FORMULA_VERSION = 2
 
     def required_columns(self) -> list[str]:
         return ["close", "volume"]
@@ -86,13 +91,18 @@ class AmihudIlliquidityFeature(Feature):
         abs_log_return = np.abs(np.log(df["close"] / df["close"].shift(1))).fillna(0.0)
 
         # Basic illiquidity: |r| / Vol
-        # We use a small epsilon to avoid division by zero
-        illiquidity = abs_log_return / (df["volume"] + 1e-8)
+        if self.config.params.get("legacy_formula", False):
+            illiquidity = abs_log_return / (df["volume"] + 1e-8)
+            if window > 1:
+                return illiquidity.rolling(window=window, min_periods=1).mean()
+            return illiquidity
 
+        # Undefined without volume; NaN lets the rolling mean skip the bar and
+        # fillna keeps the row (the pipeline drops NaN rows).
+        illiquidity = abs_log_return / df["volume"].where(df["volume"] > 0)
         if window > 1:
-            return illiquidity.rolling(window=window, min_periods=1).mean()
-
-        return illiquidity
+            illiquidity = illiquidity.rolling(window=window, min_periods=1).mean()
+        return illiquidity.fillna(0.0)
 
 
 @register_feature("relative_volume")

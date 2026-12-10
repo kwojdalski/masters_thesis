@@ -8,11 +8,17 @@
 # variant points to a log_dir produced by `cli.py train <scenario>`.
 # The 0 bp arm is the H1 agent; each fee arm differs from it by env.trading_fees alone.
 #
-# Run order to reproduce:
-#   uv run python src/cli.py train pooled/td3_h2_fees_0_dsr  # 0 bp = the H1 agent
-#   uv run python src/cli.py train pooled/td3_h2_fees_1e6_dsr
-#   uv run python src/cli.py train pooled/td3_h2_fees_1e5_dsr
-#   uv run python src/cli.py train pooled/td3_h2_fees_1e4_dsr
+# Run training + evaluation with:
+#   uv run thesis-experiments h2
+#
+# The log_dirs below are where thesis-experiments writes. A bare
+# `cli.py train pooled/td3_h2_fees_0_dsr` writes to output/experiments/pooled_td3_h2_fees_0_dsr
+# instead (the scenario path prefix becomes part of the name), so a manual run
+# needs the directory pinned for train and evaluate alike, e.g.:
+#   uv run python src/cli.py train pooled/td3_h2_fees_0_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h2_fees_0_dsr
+#   uv run python src/cli.py evaluate pooled/td3_h2_fees_0_dsr --output output/experiments/td3_h2_fees_0_dsr \
+#     --config-override logging.log_dir=output/experiments/td3_h2_fees_0_dsr
 
 axes:
   - name: transaction_costs

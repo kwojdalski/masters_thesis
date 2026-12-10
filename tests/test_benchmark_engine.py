@@ -186,13 +186,13 @@ class TestBenchmarkEngineBuild:
         assert len(specs) == 1
         assert specs[0].name == BenchmarkName.BUY_AND_HOLD
 
-    def test_missing_price_column_returns_empty(self):
+    def test_missing_price_column_raises(self):
         df = pd.DataFrame({"volume": [1000.0] * 5})
         cfg = SimpleNamespace(
             buy_and_hold=True, short_and_hold=False, twap=False, vwap=False
         )
-        specs, _ = BenchmarkEngine.build(df, cfg, price_column="close")
-        assert specs == []
+        with pytest.raises(ValueError, match="close"):
+            BenchmarkEngine.build(df, cfg, price_column="close")
 
     def test_all_flags_returns_at_least_two_specs(self):
         cfg = SimpleNamespace(
@@ -218,3 +218,14 @@ class TestBenchmarkEngineBuild:
         bh_returns = by_name[BenchmarkName.BUY_AND_HOLD].compute_returns(5)
         sh_returns = by_name[BenchmarkName.SHORT_AND_HOLD].compute_returns(5)
         np.testing.assert_allclose(sh_returns, -bh_returns)
+
+
+def test_build_raises_on_missing_price_column() -> None:
+    import pandas as pd
+    import pytest
+
+    from trading_rl.evaluation.benchmarks import BenchmarkEngine
+
+    df = pd.DataFrame({"close": [1.0, 2.0, 3.0]})
+    with pytest.raises(ValueError, match="mid"):
+        BenchmarkEngine.build(df, object(), price_column="mid")

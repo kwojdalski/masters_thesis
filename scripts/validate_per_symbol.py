@@ -75,8 +75,16 @@ def analyze_column_by_symbol(
     return result
 
 
+def _unit(column: str) -> tuple[str, str]:
+    """Return (currency prefix, range label); only prices are in dollars."""
+    if column == "price":
+        return "$", "Price range"
+    return "", "Range"
+
+
 def format_per_symbol_analysis(result: dict) -> str:
     """Format per-symbol analysis for display."""
+    cur, range_label = _unit(result["column"])
     lines = []
     lines.append(f"\n{'=' * 70}")
     lines.append(f"📊 COLUMN: {result['column']}")
@@ -95,12 +103,12 @@ def format_per_symbol_analysis(result: dict) -> str:
 
         if "mean" in symbol_data:
             lines.append(
-                f"   Price range: ${symbol_data['min']:.2f} - ${symbol_data['max']:.2f}"
+                f"   {range_label}: {cur}{symbol_data['min']:.2f} - {cur}{symbol_data['max']:.2f}"
             )
             lines.append(
-                f"   Mean: ${symbol_data['mean']:.2f}, Median: ${symbol_data['median']:.2f}"
+                f"   Mean: {cur}{symbol_data['mean']:.2f}, Median: {cur}{symbol_data['median']:.2f}"
             )
-            lines.append(f"   Std: ${symbol_data['std']:.2f}")
+            lines.append(f"   Std: {cur}{symbol_data['std']:.2f}")
 
             outliers = symbol_data.get("outliers", {})
             if outliers:
@@ -108,7 +116,7 @@ def format_per_symbol_analysis(result: dict) -> str:
                     f"   🚨 Outliers: {outliers['count']:,} ({outliers['percentage']:.2f}%)"
                 )
                 lines.append(
-                    f"      Bounds: [${outliers['lower_bound']:.2f}, ${outliers['upper_bound']:.2f}]"
+                    f"      Bounds: [{cur}{outliers['lower_bound']:.2f}, {cur}{outliers['upper_bound']:.2f}]"
                 )
 
                 # Flag high outlier percentages
@@ -124,9 +132,10 @@ def format_per_symbol_analysis(result: dict) -> str:
 
 def compare_symbol_ranges(result: dict) -> str:
     """Generate comparison summary showing why cross-symbol outliers are expected."""
+    cur, _ = _unit(result["column"])
     lines = []
     lines.append(f"\n{'=' * 70}")
-    lines.append("📈 SYMBOL PRICE RANGE COMPARISON")
+    lines.append(f"📈 SYMBOL {result['column'].upper()} RANGE COMPARISON")
     lines.append(f"{'=' * 70}")
 
     symbols_with_data = [
@@ -144,7 +153,7 @@ def compare_symbol_ranges(result: dict) -> str:
     lines.append("\n📊 Symbol Trading Ranges:")
     for symbol, data in symbols_with_data:
         lines.append(
-            f"  {symbol}: ${data['min']:.2f} - ${data['max']:.2f} (mean: ${data['mean']:.2f})"
+            f"  {symbol}: {cur}{data['min']:.2f} - {cur}{data['max']:.2f} (mean: {cur}{data['mean']:.2f})"
         )
 
     # Calculate range spans
@@ -154,16 +163,16 @@ def compare_symbol_ranges(result: dict) -> str:
     mean_range = np.mean(ranges)
 
     lines.append("\n📊 Range Analysis:")
-    lines.append(f"  Min range: ${min_range:.2f}")
-    lines.append(f"  Max range: ${max_range:.2f}")
-    lines.append(f"  Mean range: ${mean_range:.2f}")
+    lines.append(f"  Min range: {cur}{min_range:.2f}")
+    lines.append(f"  Max range: {cur}{max_range:.2f}")
+    lines.append(f"  Mean range: {cur}{mean_range:.2f}")
 
     # Explain why cross-symbol analysis shows high outliers
     if min_range > 0 and max_range / min_range > 5.0:
         ratio = max_range / min_range
         lines.append("\n⚠️  CROSS-SYMBOL OUTLIER EXPLANATION:")
-        lines.append(f"  The highest-priced symbol (max ${max(ranges):.2f}) trades")
-        lines.append(f"  {ratio:.1f}× higher range than the lowest-priced symbol.")
+        lines.append(f"  The widest-range symbol (max {cur}{max(ranges):.2f}) has a")
+        lines.append(f"  {ratio:.1f}× wider range than the narrowest-range symbol.")
         lines.append("  This explains why 'combined' analysis shows 16-17% outliers -")
         lines.append(
             "  it's comparing different stock price levels, not data quality issues."

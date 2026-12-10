@@ -114,9 +114,14 @@ def main() -> int:
     name_parts = [args.split]
     if args.symbol:
         name_parts.append(args.symbol)
-    name_parts.append(f"observations_head_{len(trimmed)}")
-    dest_path = dest_dir / (("_".join(name_parts)) + ".parquet")
+    prefix = "_".join([*name_parts, "observations_head"])
+    dest_path = dest_dir / f"{prefix}_{len(trimmed)}.parquet"
 
+    # The row count is in the name and the thesis reads the largest match, so
+    # an earlier, longer snapshot would keep being rendered (#1117).
+    for stale in dest_dir.glob(f"{prefix}_*.parquet"):
+        if stale != dest_path:
+            stale.unlink()
     trimmed.to_parquet(dest_path)
     logger.info(
         "wrote {} rows ({} -> {}) to {}",
