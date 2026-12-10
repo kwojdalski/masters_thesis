@@ -42,7 +42,7 @@ reward shares the mid-price assumption, re-scoring the existing checkpoints is
 not sufficient.
 
 The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
-(@sec-appendix-bid-ask-repricing) extends it to the other five instruments,
+(Appendix [-@sec-appendix-bid-ask-repricing]) extends it to the other five instruments,
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
 the half-spread quoted at each of its position changes.
 The spread cost exceeds the gross profit on every instrument, from roughly 11

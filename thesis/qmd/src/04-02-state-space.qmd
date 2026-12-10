@@ -250,7 +250,7 @@ after each feature is selected, its linear signal is regressed out of remaining
 candidates, and ICIR is recomputed on the residuals.
 A candidate is included only if it retains incremental predictive content beyond
 what the already-selected features collectively capture. The pipeline that
-operationalizes this procedure offline is described in @sec-appendix-feature-selection.
+operationalizes this procedure offline is described in Appendix [-@sec-appendix-feature-selection].
 
 The result is a state space whose composition is jointly justified: every feature
 is grounded in theory (Stage 1) and empirically non-redundant within the
