@@ -183,3 +183,15 @@ def test_learns_a_task_that_needs_memory() -> None:
         optimizer.step()
 
     assert loss < 0.05  # without memory the best possible loss is 0.64
+
+
+def test_stale_policy_monitor_skips_recurrent_actor():
+    """#1248: the GRU actor lists only "observation" in in_keys, so the monitor
+    must detect it another way rather than score it from a zero state."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.base import BaseTrainer
+
+    actor = create_recurrent_ppo_actor(4, 1, [8], Bounded(-1.0, 1.0, shape=(1,)))
+    trainer = SimpleNamespace(actor=actor)
+    assert BaseTrainer._deterministic_policy_actions(trainer, torch.randn(5, 4)) is None

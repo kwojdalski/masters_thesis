@@ -1053,6 +1053,9 @@ class BaseTrainer(ABC):
         in_keys = list(getattr(actor, "in_keys", []) or [])
         if actor is None or any(k != "observation" for k in in_keys):
             return None
+        modules = actor.modules() if isinstance(actor, torch.nn.Module) else []
+        if any(getattr(m, "requires_recurrent_state", False) for m in modules):
+            return None
         from tensordict import TensorDict
 
         td = TensorDict(

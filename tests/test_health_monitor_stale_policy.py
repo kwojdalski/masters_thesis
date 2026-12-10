@@ -32,3 +32,28 @@ class TestStalePolicyToleranceRatio:
         monitor.record_episode(actions)
 
         assert monitor._change_ratios[-1] > 0.9
+
+
+class TestStalePolicyToleranceUsesActionBound:
+    """#1249: the change tolerance must not scale with the episode's own range."""
+
+    def test_pinned_policy_with_jitter_fires(self):
+        rng = np.random.default_rng(0)
+        monitor = TrainingHealthMonitor(
+            stale_policy_min_ratio=0.05, stale_policy_window=3
+        )
+        for _ in range(3):
+            monitor.record_episode((0.5 + 1e-5 * rng.standard_normal(1000)).tolist())
+
+        assert max(monitor._change_ratios) < 0.05
+        assert monitor.check() is not None
+
+    def test_tolerance_scales_with_action_bound(self):
+        actions = [0.0, 0.5] * 25
+        monitor = TrainingHealthMonitor(
+            stale_policy_min_ratio=0.1, stale_policy_window=1
+        )
+        monitor.record_episode(actions, action_bound=1.0)
+        assert monitor._change_ratios[-1] > 0.9
+        monitor.record_episode(actions, action_bound=100.0)
+        assert monitor._change_ratios[-1] == 0.0

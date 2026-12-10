@@ -130,7 +130,7 @@ def evaluate_start(
     only: list[str] | None = None,
     output_dir: str = "./eval_results",
     config_overrides: list[str] | None = None,
-    tracking_uri: str = "sqlite:///mlflow.db",
+    tracking_uri: str | None = None,
     no_mlflow: bool = False,
     data_path: str | None = None,
     save_rollout: bool = False,
