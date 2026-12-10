@@ -517,3 +517,60 @@ def test_run_json_records_the_mlflow_run_behind_the_hyperparams(
         (results_root / "test_experiment" / "latest_finished" / "run.json").read_text()
     )
     assert run_json["run_id"] == "abc123"
+
+
+def test_hyperparams_follow_the_evaluated_checkpoints_mlflow_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The checkpoint's mlflow_run_id picks the config, not the newest file (#1173)."""
+    import yaml
+
+    eval_dir = tmp_path / "output" / "exp"
+    eval_dir.mkdir(parents=True)
+    ckpt = tmp_path / "logs" / "final.pt"
+    ckpt.parent.mkdir()
+    ckpt.write_bytes(b"x")
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(ckpt), "trained_steps": 3000})
+    )
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_read_checkpoint",
+        lambda path: {"mlflow_run_id": "run_old"},
+    )
+
+    def _logged(run_id: str, weight_decay: float) -> None:
+        path = tmp_path / "mlruns" / "1" / run_id / "artifacts" / "config"
+        path.mkdir(parents=True)
+        config = {
+            "experiment_name": "pooled_exp",
+            "training": {"max_steps": 3000, "actor_weight_decay": weight_decay},
+        }
+        (path / "effective_config_abc.yaml").write_text(yaml.safe_dump(config))
+
+    _logged("run_old", 1e-6)
+    _logged("run_new", 9e-6)  # newer, same budget: the old heuristic picked this
+
+    hyperparams = export_eval_to_thesis._load_run_hyperparams(
+        None, tmp_path, eval_dir, "pooled_exp", trained_steps=3000
+    )
+    assert hyperparams["hyperparams_source"] == "mlflow_effective_config:run_old"
+
+
+def test_effective_config_newer_than_checkpoint_is_refused(tmp_path: Path) -> None:
+    eval_dir = tmp_path / "output" / "exp"
+    eval_dir.mkdir(parents=True)
+    ckpt = tmp_path / "logs" / "final.pt"
+    ckpt.parent.mkdir()
+    ckpt.write_bytes(b"x")
+    cfg = ckpt.parent / "effective_config.yaml"
+    cfg.write_text("training: {}\n")
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(ckpt), "trained_steps": 1})
+    )
+    os.utime(ckpt, (1000, 1000))
+    os.utime(cfg, (2000, 2000))
+
+    assert export_eval_to_thesis._effective_config_path(eval_dir) == (
+        eval_dir / "effective_config.yaml"
+    )

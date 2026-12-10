@@ -39,7 +39,7 @@ from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import load_asset_meta
-from trading_rl.trainers.checkpointing import evaluated_steps
+from trading_rl.trainers.checkpointing import _read_checkpoint, evaluated_steps
 
 _RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
 
@@ -376,18 +376,53 @@ def _read_yaml(path: Path) -> dict | None:
     return raw if isinstance(raw, dict) else None
 
 
-def _effective_config_path(eval_dir: Path) -> Path:
-    """Effective config of the evaluated run: beside its checkpoint if recorded."""
+def _evaluated_checkpoint(eval_dir: Path) -> Path | None:
     record = eval_dir / "evaluated_checkpoint.json"
     try:
         checkpoint = json.loads(record.read_text()).get("checkpoint")
     except (OSError, json.JSONDecodeError, AttributeError):
-        checkpoint = None
-    if checkpoint:
-        candidate = Path(checkpoint).parent / _EFFECTIVE_CONFIG_FILE
+        return None
+    return Path(checkpoint) if checkpoint else None
+
+
+def _effective_config_path(eval_dir: Path) -> Path:
+    """Effective config of the evaluated run: beside its checkpoint if recorded.
+
+    The file is rewritten at the start of every run in that log dir, so one
+    newer than the evaluated checkpoint belongs to a later run and is refused.
+    """
+    checkpoint = _evaluated_checkpoint(eval_dir)
+    if checkpoint is not None:
+        candidate = checkpoint.parent / _EFFECTIVE_CONFIG_FILE
         if candidate.exists():
-            return candidate
+            if checkpoint.exists() and (
+                candidate.stat().st_mtime > checkpoint.stat().st_mtime
+            ):
+                logger.warning(
+                    "{} is newer than the evaluated checkpoint {}; ignoring it",
+                    candidate,
+                    checkpoint,
+                )
+            else:
+                return candidate
     return eval_dir / _EFFECTIVE_CONFIG_FILE
+
+
+def _mlflow_config_for_run(run_id: str, repo_root: Path) -> Path | None:
+    """The effective config MLflow logged for exactly this run, if present."""
+    paths = sorted(
+        repo_root.glob(f"mlruns/*/{run_id}/artifacts/config/effective_config_*.yaml"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    return paths[-1] if paths else None
+
+
+def _evaluated_run_id(eval_dir: Path) -> str | None:
+    """MLflow run id stored inside the evaluated checkpoint."""
+    checkpoint = _evaluated_checkpoint(eval_dir)
+    if checkpoint is None or not checkpoint.exists():
+        return None
+    return _read_checkpoint(checkpoint).get("mlflow_run_id")
 
 
 def _find_mlflow_effective_config(
@@ -435,11 +470,20 @@ def _load_run_hyperparams(
 ) -> dict | None:
     """Hyperparameters the evaluated run was trained with.
 
-    In order: the effective config training saved beside its checkpoints; the
+    In order: the config MLflow logged for the evaluated checkpoint's own run id;
+    the effective config training saved beside its checkpoints; the
     effective config MLflow logged for the experiment (the only record for runs
     trained before the first existed); the scenario train.yaml as it is now,
     which can differ from what ran. ``hyperparams_source`` records which.
     """
+    run_id = _evaluated_run_id(eval_dir)
+    if run_id:
+        logged = _mlflow_config_for_run(run_id, repo_root)
+        raw = _read_yaml(logged) if logged else None
+        if raw is not None:
+            hyperparams = _hyperparams_from_config(raw)
+            hyperparams["hyperparams_source"] = f"mlflow_effective_config:{run_id}"
+            return hyperparams
     effective = _effective_config_path(eval_dir)
     raw = _read_yaml(effective)
     if raw is not None:
