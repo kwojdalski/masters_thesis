@@ -303,10 +303,17 @@ def artifacts(
     delete_all: bool = False,
     force: bool = False,
     dry_run: bool = False,
-    max_runs: int = 50,
+    max_runs: int | None = None,
 ) -> dict[str, Any]:
-    """List or delete MLflow run artifacts (deletion requires force=True)."""
+    """List or delete MLflow run artifacts (deletion requires force=True).
+
+    max_runs caps how many runs are looked at; unset, listing shows the newest 50
+    and deletion covers every run.
+    """
     require_force_for_delete(delete, delete_all, force, dry_run)
+    # Deleting from only the newest runs would silently leave older artifacts.
+    if max_runs is None and not (delete or delete_all):
+        max_runs = 50
     params = ArtifactsParams(
         tracking_uri=tracking_uri,
         experiment=experiment,

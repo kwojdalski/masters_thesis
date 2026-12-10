@@ -1,0 +1,78 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import typer
+
+import trading_rl.data.cache as cache
+from cli.commands.validate_data_command import per_symbol_eval_frames
+
+
+def test_each_symbols_val_and_test_files_are_loaded(tmp_path: Path, monkeypatch):
+    """The bare val/test parquet is AAPL only; every symbol must be checked (#1176)."""
+    idx = pd.date_range("2024-01-01", periods=6, freq="s")
+    for sym in ("AAPL", "MSFT"):
+        for split in ("val", "test"):
+            pd.DataFrame({"close": range(6)}, index=idx).to_parquet(
+                tmp_path / f"{split}_{sym}_prepared.parquet"
+            )
+    monkeypatch.setattr(cache, "prepared_splits_match_config", lambda *_: True)
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            val_data_paths=["a/AAPL_2026.parquet", "a/MSFT_2026.parquet"],
+            prepared_data_dir=str(tmp_path),
+            validation_size=4,
+            test_size=3,
+        )
+    )
+
+    frames = per_symbol_eval_frames(config)
+
+    assert [f[0] for f in frames] == ["AAPL", "MSFT"]
+    assert len(frames[0][1]) == 4 and len(frames[0][2]) == 3
+
+
+def test_no_val_paths_means_no_per_symbol_frames():
+    config = SimpleNamespace(data=SimpleNamespace(val_data_paths=None))
+    assert per_symbol_eval_frames(config) == []
+
+
+def test_execute_labels_results_per_symbol(tmp_path: Path, monkeypatch):
+    from rich.console import Console
+
+    import cli.commands.validate_data_command as mod
+    import trading_rl.data as data_pkg
+
+    idx = pd.date_range("2024-01-01", periods=6, freq="s")
+    df = pd.DataFrame(
+        {"close": range(1, 7), "feature_a": [1.0, 2, 3, 4, 5, 7]}, index=idx
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(validation_size=None, test_size=None),
+        env=SimpleNamespace(feature_columns=["feature_a"]),
+    )
+    dataset = SimpleNamespace(train_df=df, val_df=df, test_df=df)
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(
+        mod,
+        "per_symbol_eval_frames",
+        lambda _c: [("AAPL", df, df), ("MSFT", df, df)],
+    )
+    cmd = mod.ValidateDataCommand(Console(record=True, width=200))
+    monkeypatch.setattr(cmd, "_load_experiment_config", lambda *a, **k: config)
+
+    try:
+        cmd.execute(
+            mod.ValidateDataParams(
+                scenario="x",
+                check_lob_deltas=False,
+                check_overlap=False,
+                check_temporal_order=False,
+                check_duplicates=False,
+                check_sizes=False,
+            )
+        )
+    except typer.Exit:  # a failing check is irrelevant here
+        pass
+    out = cmd.console.export_text()
+    assert "[AAPL]" in out and "[MSFT]" in out

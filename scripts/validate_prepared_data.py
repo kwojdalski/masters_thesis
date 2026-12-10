@@ -295,6 +295,34 @@ def validate_split(df: pd.DataFrame, split_name: str, max_columns: int = 20) -> 
     return results
 
 
+def split_files(data_dir: Path) -> dict[str, Path]:
+    """Prepared files by label: the bare split files plus per-symbol ones.
+
+    In pooled directories ``val_prepared.parquet``/``test_prepared.parquet`` hold
+    one symbol only, so the ``<split>_<SYM>_prepared.parquet`` files are listed
+    too (as ``val[SYM]``) or the other symbols would never be validated.
+    """
+    files: dict[str, Path] = {}
+    for split_name in ["train", "val", "test"]:
+        bare = data_dir / f"{split_name}_prepared.parquet"
+        if bare.exists():
+            files[split_name] = bare
+        else:
+            print(f"Warning: {split_name} split not found: {bare}")
+        for path in sorted(data_dir.glob(f"{split_name}_*_prepared.parquet")):
+            symbol = path.name[len(split_name) + 1 : -len("_prepared.parquet")]
+            files[f"{split_name}[{symbol}]"] = path
+    return files
+
+
+def load_splits(data_dir: Path) -> dict[str, pd.DataFrame]:
+    splits = {}
+    for label, file_path in split_files(data_dir).items():
+        print(f"Loading {label} split from: {file_path}")
+        splits[label] = pd.read_parquet(file_path)
+    return splits
+
+
 def main():
     """Main function."""
     if len(sys.argv) < 2:
@@ -313,15 +341,7 @@ def main():
     elif len(sys.argv) >= 3 and sys.argv[2].isdigit():
         max_columns = int(sys.argv[2])
 
-    # Load splits
-    splits = {}
-    for split_name in ["train", "val", "test"]:
-        file_path = data_dir / f"{split_name}_prepared.parquet"
-        if file_path.exists():
-            print(f"Loading {split_name} split from: {file_path}")
-            splits[split_name] = pd.read_parquet(file_path)
-        else:
-            print(f"⚠️  {split_name} split not found: {file_path}")
+    splits = load_splits(data_dir)
 
     if not splits:
         print("Error: No prepared split files found!")

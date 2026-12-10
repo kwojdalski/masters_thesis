@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import typer
 from rich.table import Table
@@ -26,6 +27,37 @@ _CHECK_DESCRIPTIONS: dict[str, str] = {
     "index overlap": "No timestamp may appear in more than one split — shared indices are direct data leakage between train/val/test.",
     "split sizes": "Val and test row counts must match config validation_size / test_size. A mismatch means a stale prepared-data cache is being used.",
 }
+
+
+def per_symbol_eval_frames(config) -> list[tuple[str, object, object]]:
+    """(symbol, val_df, test_df) from the per-symbol prepared files, if any.
+
+    Empty unless the scenario sets ``data.val_data_paths`` and the prepared
+    directory holds files built with the current settings. Each frame is cut to
+    the configured split size, as training and evaluation do.
+    """
+    import pandas as pd
+
+    from trading_rl.data.cache import prepared_splits_match_config
+
+    data = getattr(config, "data", None)
+    val_paths = getattr(data, "val_data_paths", None)
+    prepared = getattr(data, "prepared_data_dir", None)
+    if not val_paths or not prepared or not Path(prepared).exists():
+        return []
+    if not prepared_splits_match_config(config, Path(prepared)):
+        return []
+    sizes = (getattr(data, "validation_size", None), getattr(data, "test_size", None))
+    out = []
+    for symbol in dict.fromkeys(Path(str(p)).stem.split("_")[0] for p in val_paths):
+        files = [
+            Path(prepared) / f"{s}_{symbol}_prepared.parquet" for s in ("val", "test")
+        ]
+        if not all(f.exists() for f in files):
+            continue
+        val_df, test_df = (pd.read_parquet(f) for f in files)
+        out.append((symbol, val_df.iloc[: sizes[0]], test_df.iloc[: sizes[1]]))
+    return out
 
 
 @dataclass
@@ -85,6 +117,39 @@ class ValidateDataCommand(BaseCommand):
         self._print_checks_table(params)
         self.console.print("[cyan]Running checks…[/cyan]")
 
+        results: list[tuple[str, str, str, str]] = []
+        failures: list[tuple[str, str]] = []
+        views = self._split_views(dataset, config)
+        for suffix, view in views:
+            self._run_checks(validator, params, config, view, suffix, results, failures)
+
+        tbl = Table(
+            title="Data Validation Results", show_header=True, header_style="bold"
+        )
+        tbl.add_column("Check")
+        tbl.add_column("Result", justify="center")
+        tbl.add_column("Detail")
+        if params.verbose:
+            tbl.add_column("Description", style="dim")
+        for label, status, detail, description in results:
+            row = [label, status, detail]
+            if params.verbose:
+                row.append(description)
+            tbl.add_row(*row)
+        self.console.print(tbl)
+
+        if failures:
+            self.console.print(
+                f"\n[red bold]{len(failures)} check(s) failed.[/red bold]"
+            )
+            raise typer.Exit(1)
+        else:
+            self.console.print("\n[green bold]All checks passed.[/green bold]")
+
+    def _run_checks(
+        self, validator, params, config, dataset, suffix, results, failures
+    ) -> None:
+        """Run the enabled checks on one dataset view, appending to the lists."""
         lob_label = f"LOB deltas (L{params.lob_levels})"
         checks: list[tuple[str, str, object]] = [
             (
@@ -199,14 +264,12 @@ class ValidateDataCommand(BaseCommand):
                 )
             )
 
-        results: list[tuple[str, str, str, str]] = []
-        failures: list[tuple[str, str]] = []
         for label, desc_key, fn in checks:
             try:
                 fn()
                 results.append(
                     (
-                        label,
+                        label + suffix,
                         "[green]PASS[/green]",
                         "",
                         _CHECK_DESCRIPTIONS.get(desc_key, ""),
@@ -215,36 +278,34 @@ class ValidateDataCommand(BaseCommand):
             except ValueError as exc:
                 results.append(
                     (
-                        label,
+                        label + suffix,
                         "[red]FAIL[/red]",
                         str(exc),
                         _CHECK_DESCRIPTIONS.get(desc_key, ""),
                     )
                 )
-                failures.append((label, str(exc)))
+                failures.append((label + suffix, str(exc)))
 
-        tbl = Table(
-            title="Data Validation Results", show_header=True, header_style="bold"
-        )
-        tbl.add_column("Check")
-        tbl.add_column("Result", justify="center")
-        tbl.add_column("Detail")
-        if params.verbose:
-            tbl.add_column("Description", style="dim")
-        for label, status, detail, description in results:
-            row = [label, status, detail]
-            if params.verbose:
-                row.append(description)
-            tbl.add_row(*row)
-        self.console.print(tbl)
+    def _split_views(self, dataset, config) -> list[tuple[str, object]]:
+        """Datasets to check: one per evaluation symbol for per-day scenarios.
 
-        if failures:
-            self.console.print(
-                f"\n[red bold]{len(failures)} check(s) failed.[/red bold]"
+        The bare val/test parquet holds the first symbol only, so validating
+        ``dataset`` alone would pass or fail on one symbol while reading as
+        coverage of the scenario.
+        """
+        frames = per_symbol_eval_frames(config)
+        if len(frames) < 2:
+            return [("", dataset)]
+        views = []
+        for symbol, val_df, test_df in frames:
+            view = SimpleNamespace(
+                train_df=dataset.train_df, val_df=val_df, test_df=test_df
             )
-            raise typer.Exit(1)
-        else:
-            self.console.print("\n[green bold]All checks passed.[/green bold]")
+            views.append((f" [{symbol}]", view))
+        self.console.print(
+            f"[cyan]Checking val/test of {len(frames)} symbols separately.[/cyan]"
+        )
+        return views
 
     def _print_data_glimpse(
         self, dataset, n_rows: int = 5, transpose: bool = False

@@ -34,6 +34,23 @@ def _parse_checkpoint_step(filename: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _final_checkpoint_meta(path: Path) -> tuple[str | None, int | None]:
+    """(experiment name, trained steps) stored inside a final checkpoint.
+
+    Final files are named after the MLflow run, so the name says nothing about
+    the experiment. torch is imported here only, so listing periodic checkpoints
+    stays light; an unreadable file just stays ungrouped.
+    """
+    try:
+        import torch
+
+        data = torch.load(path, weights_only=True, map_location="cpu")
+        total = data.get("total_count")
+        return data.get("mlflow_experiment_name"), int(total) if total else None
+    except Exception:
+        return None, None
+
+
 def _buffer_dir(path: Path) -> Path:
     # Mirrors CheckpointManager.buffer_dir; importing it would load torch, which
     # this command deliberately avoids.
@@ -66,6 +83,9 @@ class CheckpointsCommand(BaseCommand):
                     .strftime("%Y-%m-%d %H:%M:%S")
                 )
                 step = _parse_checkpoint_step(name)
+                if step is None:
+                    recorded, step = _final_checkpoint_meta(path)
+                    experiment = recorded or experiment
                 checkpoints.setdefault(experiment, []).append(
                     {
                         "path": str(path),

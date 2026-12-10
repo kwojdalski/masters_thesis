@@ -176,14 +176,17 @@ class ExperimentsCommand(BaseCommand):
             con.close()
             raise typer.Exit(0)
 
-        _RUN_CHILD_TABLES = (
-            "params",
-            "metrics",
-            "latest_metrics",
-            "tags",
-            "inputs",
-            "input_tags",
-        )
+        existing = {
+            r[0]
+            for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+
+        def _delete(table: str, where: str, args: tuple) -> None:
+            # Tables differ between MLflow schema versions; a missing one is
+            # skipped, but any other error must surface rather than leave orphans.
+            if table in existing:
+                con.execute(f"DELETE FROM {table} WHERE {where}", args)  # noqa: S608
+
         n_purged = 0
         for exp_id, _name in targets:
             run_ids = [
@@ -193,16 +196,28 @@ class ExperimentsCommand(BaseCommand):
                 ).fetchall()
             ]
             for run_uuid in run_ids:
-                for tbl in _RUN_CHILD_TABLES:
-                    try:
-                        con.execute(
-                            f"DELETE FROM {tbl} WHERE run_uuid = ?",  # noqa: S608
-                            (run_uuid,),
-                        )
-                    except sqlite3.OperationalError:
-                        pass  # table may not exist in all schema versions
-                con.execute("DELETE FROM runs WHERE run_uuid = ?", (run_uuid,))
-            con.execute("DELETE FROM experiments WHERE experiment_id = ?", (exp_id,))
+                for tbl in ("params", "metrics", "latest_metrics", "tags"):
+                    _delete(tbl, "run_uuid = ?", (run_uuid,))
+                # inputs link a run (destination) to a dataset; they have no
+                # run_uuid column, and input_tags hang off input_uuid.
+                if "inputs" in existing:
+                    _delete(
+                        "input_tags",
+                        "input_uuid IN (SELECT input_uuid FROM inputs "
+                        "WHERE destination_type = 'RUN' AND destination_id = ?)",
+                        (run_uuid,),
+                    )
+                    _delete(
+                        "inputs",
+                        "destination_type = 'RUN' AND destination_id = ?",
+                        (run_uuid,),
+                    )
+                _delete("runs", "run_uuid = ?", (run_uuid,))
+            # Experiment ids are reused by SQLite, so a new experiment would
+            # inherit leftover tags and datasets.
+            _delete("experiment_tags", "experiment_id = ?", (exp_id,))
+            _delete("datasets", "experiment_id = ?", (exp_id,))
+            _delete("experiments", "experiment_id = ?", (exp_id,))
             n_purged += 1
 
         con.commit()

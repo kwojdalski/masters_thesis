@@ -100,6 +100,30 @@ def _latest_checkpoint(
     return best, step, mtime
 
 
+def _eval_boundary(config, symbol: str, raw_index: pd.Index) -> int:
+    """Raw row where the test split of *symbol* begins.
+
+    Evaluation halves the prepared frame (after LOB-level filtering and dropping
+    incomplete rows), so the raw midpoint lands a few thousand events away from
+    the real boundary. Locate it from the first timestamp of the prepared test
+    file; fall back to the raw midpoint when that file is not available.
+    """
+    midpoint = len(raw_index) // 2
+    prepared = getattr(getattr(config, "data", None), "prepared_data_dir", None)
+    if not prepared or not isinstance(raw_index, pd.DatetimeIndex):
+        return midpoint
+    path = Path(prepared) / f"test_{symbol}_prepared.parquet"
+    try:
+        test_index = pd.read_parquet(path, columns=[]).index
+        if not isinstance(test_index, pd.DatetimeIndex) or not len(test_index):
+            return midpoint
+        first = test_index.as_unit("ns").asi8[0]
+        return int(raw_index.as_unit("ns").asi8.searchsorted(first, side="left"))
+    except Exception as exc:  # diagnostic tool: never fatal
+        logger.debug("no prepared test boundary for {}: {}", symbol, exc)
+        return midpoint
+
+
 class PeekCommand(BaseCommand):
     """Show a prepared dataset summary: splits, feature stats, memmap inventory."""
 
@@ -837,7 +861,7 @@ class PeekCommand(BaseCommand):
                     total_rows += len(df)
                     total_trades += int((df["action"] == "T").sum())
                     if len(df) >= 2:
-                        d = np.diff(df.index.view(np.int64)) / 1e9
+                        d = np.diff(df.index.as_unit("ns").asi8) / 1e9
                         all_deltas.append(d)
                 except Exception as exc:
                     logger.debug("failed to read raw file {}: {}", p, exc)
@@ -854,7 +878,7 @@ class PeekCommand(BaseCommand):
                 }
             )
 
-        # Val + test: each val file split 50/50 at midpoint
+        # Val + test: each val file is cut where evaluation cuts it
         for p in sorted(val_paths, key=_symbol_of):
             sym = _symbol_of(p)
             try:
@@ -862,13 +886,13 @@ class PeekCommand(BaseCommand):
             except Exception as exc:
                 logger.debug("failed to read raw file {}: {}", p, exc)
                 continue
-            mid = len(df) // 2
+            mid = _eval_boundary(config, sym, df.index)
             for split_name, split_df in [
                 ("val", df.iloc[:mid]),
                 ("test", df.iloc[mid:]),
             ]:
                 if len(split_df) >= 2:
-                    d = np.diff(split_df.index.view(np.int64)) / 1e9
+                    d = np.diff(split_df.index.as_unit("ns").asi8) / 1e9
                     mean_s, median_s = _delta_stats(d)
                 else:
                     mean_s, median_s = None, None
