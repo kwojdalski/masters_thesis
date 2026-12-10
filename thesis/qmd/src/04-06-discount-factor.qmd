@@ -13,7 +13,7 @@ can make critic targets unstable.
 Because each step is one order-book event, this horizon is in event time and
 should be read against the other event-count horizons in the design. The
 Differential Sharpe reward's moment estimates have an effective memory of
-$1/\eta = 100$ events (@eq-dsr), the rolling
+$1/\eta = 100$ events (@eq-dsr-moments), the rolling
 order-flow features look back 50 events, and feature selection scored
 forward-return proxies at 10, 50 and 200 events over 1,000-event IC windows
 (@eq-proxy-target). The discount horizon of 10 events is the shortest of
