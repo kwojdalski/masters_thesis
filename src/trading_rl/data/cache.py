@@ -44,6 +44,9 @@ def _normalization_signature(feature_config: Any) -> dict[str, Any]:
             entry["normalization_min_periods"] = fc.normalization_min_periods
         if fc.use_time_weights and not fc.legacy_time_weights:
             entry["time_weights"] = 2
+    elif fc.normalize and fc.normalization_method == "rolling":
+        if fc.normalization_min_periods != 1:
+            entry["normalization_min_periods"] = fc.normalization_min_periods
     return entry
 
 

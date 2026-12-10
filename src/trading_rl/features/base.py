@@ -548,9 +548,9 @@ class FeatureConfig:
             (about 1e-4) come out near zero instead of with unit scale. Use a value
             well below the feature's variance, e.g. 1e-12, for those. Changing it
             changes the observations, so existing checkpoints need retraining.
-        normalization_min_periods: Session-aware running normalisation outputs 0
-            until this many prior observations exist in the session (1 = old
-            behaviour, where tick two is scaled by 1/sqrt(epsilon)).
+        normalization_min_periods: Session-aware running and rolling normalisation
+            output 0 until this many prior observations exist in the session (1 =
+            old behaviour, where tick two or three is scaled by 1/sqrt(epsilon)).
         legacy_time_weights: Use the old time weights (gap before each value).
         output_name: Optional custom output column name
         domain: Feature domain tag used for experiment-mode validation.
@@ -636,7 +636,9 @@ class Feature(ABC):
             and config.normalization_method == NormalizationMethod.ROLLING
         ):
             self.scaler = RollingWindowScaler(
-                window=config.rolling_window, epsilon=config.normalization_epsilon
+                window=config.rolling_window,
+                min_periods=config.normalization_min_periods,
+                epsilon=config.normalization_epsilon,
             )
         elif (
             config.normalize
