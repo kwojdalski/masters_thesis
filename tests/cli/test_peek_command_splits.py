@@ -173,3 +173,19 @@ def test_explicit_skip_zero_disables_warmup_skipping() -> None:
     assert resolve_effective_skip(None, 30) == 30
     assert resolve_effective_skip(0, 30) == 0
     assert resolve_effective_skip(5, 30) == 5
+
+
+def test_raw_inventory_cuts_at_the_prepared_test_start(tmp_path: Path) -> None:
+    """Raw midpoint is not the evaluated val/test boundary (#1179)."""
+    from cli.commands.peek_command import _eval_boundary
+
+    raw = pd.date_range("2026-03-02 14:30", periods=100, freq="s")
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    pd.DataFrame({"close": [1.0] * 10}, index=raw[60:70]).to_parquet(
+        prepared / "test_AAPL_prepared.parquet"
+    )
+    config = SimpleNamespace(data=SimpleNamespace(prepared_data_dir=str(prepared)))
+
+    assert _eval_boundary(config, "AAPL", raw) == 60
+    assert _eval_boundary(config, "MSFT", raw) == 50  # no prepared file: midpoint
