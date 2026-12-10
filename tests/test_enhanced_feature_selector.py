@@ -695,3 +695,14 @@ class TestRollingICFormula:
         )
 
         assert rolling_ic.loc[idx[-1]] == pytest.approx(-1.0, abs=1e-9)
+
+
+def test_weighted_ensemble_only_returns_features_a_split_selected():
+    """Issue #1161: unselected features were ranked by mean |ICIR| and returned."""
+    from trading_rl.features.selector import EnsembleMethod, _ensemble_select_features
+
+    scores = pd.DataFrame({"feature": ["a", "b", "c"], "icir": [0.5, 0.001, 0.0005]})
+    result = _ensemble_select_features(
+        [["a"], ["a"], ["a"]], EnsembleMethod.WEIGHTED, [scores] * 3
+    )
+    assert result == ["a"]

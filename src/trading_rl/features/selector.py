@@ -772,22 +772,24 @@ def _ensemble_select_features(
                 "scores_per_split must be provided for weighted ensemble method"
             )
 
-        # Weight features by their ICIR scores across splits
+        # Only features a split actually selected may enter the ensemble; scoring
+        # every candidate would return features rejected by the ICIR threshold or
+        # the redundancy filter in every split. Splits that did not select a
+        # feature contribute zero, so inconsistent picks rank lower.
         feature_weights: dict[str, float] = {}
-        feature_counts: dict[str, int] = {}
+        for selected, split_scores in zip(
+            split_selections, scores_per_split, strict=True
+        ):
+            icir = dict(
+                zip(split_scores["feature"], split_scores["icir"].abs(), strict=True)
+            )
+            for feat in selected:
+                feature_weights[feat] = feature_weights.get(feat, 0.0) + float(
+                    icir.get(feat, 0.0)
+                )
 
-        for split_scores in scores_per_split:
-            for _, row in split_scores.iterrows():
-                feat = row["feature"]
-                weight = abs(row["icir"])
-
-                feature_weights[feat] = feature_weights.get(feat, 0.0) + weight
-                feature_counts[feat] = feature_counts.get(feat, 0) + 1
-
-        # Normalize by number of splits the feature appears in
         feature_avg_weights = {
-            feat: weight / feature_counts[feat]
-            for feat, weight in feature_weights.items()
+            feat: weight / n_splits for feat, weight in feature_weights.items()
         }
 
         ensemble_selected = sorted(
