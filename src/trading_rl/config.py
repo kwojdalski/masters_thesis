@@ -350,6 +350,16 @@ class SACConfig:
 
 
 @dataclass
+class LinearConfig:
+    """Hyperparameters of the non-RL ridge-regression baseline (LINEAR)."""
+
+    # L2 penalty of the closed-form ridge fit on standardised features.
+    ridge_alpha: float = 1.0
+    # Forward target: log return of the instrument over this many steps.
+    horizon: int = 1
+
+
+@dataclass
 class TempEvalConfig:
     """Mid-training periodic evaluation configuration."""
 
@@ -411,6 +421,7 @@ class TrainingConfig:
     td3: TD3Config = field(default_factory=TD3Config)
     ppo: PPOConfig = field(default_factory=PPOConfig)
     sac: SACConfig = field(default_factory=SACConfig)
+    linear: LinearConfig = field(default_factory=LinearConfig)
 
     # Pre-flight guardrail checks
     skip_guardrails: bool = False
@@ -659,7 +670,12 @@ def _validate_experiment_config(
     if (
         check_run_length
         and cfg.training.algorithm.upper()
-        not in (Algorithm.RANDOM, Algorithm.PPO, Algorithm.RECURRENT_PPO)
+        not in (
+            Algorithm.RANDOM,
+            Algorithm.LINEAR,
+            Algorithm.PPO,
+            Algorithm.RECURRENT_PPO,
+        )
         and cfg.training.max_steps <= cfg.training.init_rand_steps
     ):
         errors.append(
@@ -722,6 +738,17 @@ def _validate_experiment_config(
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
+
+    if cfg.training.algorithm.upper() == Algorithm.LINEAR:
+        if cfg.training.linear.ridge_alpha < 0:
+            errors.append(
+                "training.linear.ridge_alpha must be >= 0, got "
+                f"{cfg.training.linear.ridge_alpha}"
+            )
+        if int(cfg.training.linear.horizon) < 1:
+            errors.append(
+                f"training.linear.horizon must be >= 1, got {cfg.training.linear.horizon}"
+            )
 
     # Data
     # None means "use the whole file" in per-day scenarios.
