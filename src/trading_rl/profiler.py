@@ -17,6 +17,7 @@ class _Record:
     calls: int = 0
     total_s: float = 0.0
     level: int = 1
+    top_level: bool = False
 
 
 class PipelineProfiler:
@@ -47,6 +48,7 @@ class PipelineProfiler:
             return
 
         full_name = f"{self._stack[-1]}.{name}" if self._stack else name
+        is_top = not self._stack
         self._stack.append(full_name)
         t0 = time.monotonic()
         try:
@@ -58,6 +60,10 @@ class PipelineProfiler:
             rec.calls += 1
             rec.total_s += elapsed
             rec.level = level
+            rec.top_level = rec.top_level or is_top
+
+    def top_level_seconds(self) -> float:
+        return sum(r.total_s for r in self._records.values() if r.top_level)
 
     def print_table(self, console: Console | None = None) -> None:
         if not self.enabled or not self._records:
@@ -65,7 +71,9 @@ class PipelineProfiler:
 
         console = console or Console()
         wall_total = time.monotonic() - self._wall_start
-        total_accounted = sum(r.total_s for r in self._records.values() if r.level == 1)
+        # Nested stages run inside their parent's wall time; summing them too
+        # would double count and hide the unaccounted row.
+        total_accounted = self.top_level_seconds()
 
         table = Table(
             title="Pipeline Timing", show_header=True, header_style="bold green"
