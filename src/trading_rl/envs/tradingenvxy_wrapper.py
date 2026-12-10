@@ -162,8 +162,24 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
     A held short drifts away from its target as the price moves; re-sending the
     original target on every held step rebalanced it back and paid the fee each
     tick although the throttle promises to hold the position (#1054).
+
+    The broker values a position at its liquidation price (bid for a long, ask
+    for a short), but tradingenv turns a weight back into contracts at the
+    acquisition price (ask for a positive weight, bid for a negative one). With
+    a spread the plain holdings weight therefore traded a spread/price slice on
+    every held step, so the weight is rescaled to the acquisition price (#1246).
+    Under mid execution the two prices coincide and the weight is unchanged.
     """
-    weights = trading_env.broker.holdings_weights()
+    broker = trading_env.broker
+    weights = dict(broker.holdings_weights())
+    for contract, quantity in broker.holdings_quantity.items():
+        if quantity == 0 or contract not in weights:
+            continue
+        book = broker.exchange[contract]
+        liq_price = book.bid_price if quantity >= 0 else book.ask_price
+        acq_price = book.acq_price(quantity)
+        if acq_price != liq_price:
+            weights[contract] *= acq_price / liq_price
     contracts = trading_env.action_space.contracts
     like = np.asarray(like)
     return np.array([weights.get(c, 0.0) for c in contracts], dtype=like.dtype).reshape(

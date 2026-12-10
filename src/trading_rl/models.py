@@ -548,6 +548,10 @@ class _GRUActorBackbone(TensorDictModuleBase):
     by the explainability tools, are scored independently from a zero state.
     """
 
+    # in_keys lists only the observation (the state keys are optional inputs), so
+    # callers that must not score this module statelessly check this marker.
+    requires_recurrent_state = True
+
     def __init__(self, n_obs: int, n_act: int, state_shape: tuple[int, int]) -> None:
         super().__init__()
         self.in_keys = ["observation"]

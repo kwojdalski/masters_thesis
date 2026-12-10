@@ -235,3 +235,34 @@ def test_extract_action_array_maps_one_hot_actions_to_positions() -> None:
     )
 
     np.testing.assert_array_equal(single_action, np.array([1.0]))
+
+
+def test_report_benchmarks_on_latency_fill_rows() -> None:
+    """With exec latency k the benchmark covers the moves the agent was filled on (#1244)."""
+    n, k = 40, 3
+    rng = np.random.default_rng(0)
+    close = 100.0 * np.cumprod(1.0 + rng.normal(0.0, 0.01, n))
+    prices = pd.DataFrame(
+        {"close": close}, index=pd.date_range("2024-01-02", periods=n, freq="D")
+    )
+    max_steps = n - k - 1
+    # Always-long agent on the fill rows, with no broker lag (gym backend).
+    agent = pd.Series(close[k:]).pct_change().iloc[1:].to_numpy()
+    rollout = _FakeRollout(rewards=[0.0] * max_steps, actions=[1.0] * max_steps)
+    env = _FakeEnv(rollout)
+    config = _config(
+        reward_type=RewardType.LOG_RETURN, backend="gym_trading_env.continuous"
+    )
+    config.env.exec_latency_ticks = k
+
+    report = build_evaluation_report_for_trainer(
+        trainer=_trainer(env),
+        df_prices=prices,
+        max_steps=max_steps,
+        config=config,
+        eval_env=env,
+        rollout=rollout,
+        strategy_simple_returns=agent,
+    )
+
+    assert report["beta"] == pytest.approx(1.0)

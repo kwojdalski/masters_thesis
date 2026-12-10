@@ -67,6 +67,22 @@ class EvaluatorEnvConfig:
     price_column: str = "close"  # Price column for environment
     continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
     action_every_n_steps: int = 1
+    # Read by latency_price_frame: without them every latency scenario was
+    # benchmarked against unshifted rows while the agent is filled k rows later.
+    obs_latency_ticks: int = 0
+    exec_latency_ticks: int = 0
+    obs_latency_us: float = 0.0
+    exec_latency_us: float = 0.0
+
+
+def latency_fields_from_env(env: Any) -> dict[str, Any]:
+    """Latency settings of an ``EnvConfig`` as ``EvaluatorEnvConfig`` kwargs."""
+    return {
+        "obs_latency_ticks": int(getattr(env, "obs_latency_ticks", 0) or 0),
+        "exec_latency_ticks": int(getattr(env, "exec_latency_ticks", 0) or 0),
+        "obs_latency_us": float(getattr(env, "obs_latency_us", 0.0) or 0.0),
+        "exec_latency_us": float(getattr(env, "exec_latency_us", 0.0) or 0.0),
+    }
 
 
 @dataclass(frozen=True)
@@ -147,6 +163,7 @@ class StrategyEvaluatorConfig:
                 getattr(env, "continuous_action_thresholds", (-0.33, 0.33))
             ),
             action_every_n_steps=getattr(env, "action_every_n_steps", 1),
+            **latency_fields_from_env(env),
         )
 
         return cls(

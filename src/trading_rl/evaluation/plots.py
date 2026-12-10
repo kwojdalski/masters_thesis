@@ -1002,8 +1002,12 @@ def create_equity_curve_plot(
     max_plot_points: int | None = None,
     reward_type: str | None = None,
     value_source: str | None = None,
+    broker_returns: bool = False,
 ):
-    """Create a plot showing actual portfolio returns, not training rewards."""
+    """Create a plot showing actual portfolio returns, not training rewards.
+
+    ``broker_returns`` is forwarded to ``build_equity_plot_data``; see there.
+    """
     data = build_equity_plot_data(
         rollouts,
         n_obs,
@@ -1021,6 +1025,7 @@ def create_equity_curve_plot(
         max_plot_points=max_plot_points,
         reward_type=reward_type,
         value_source=value_source,
+        broker_returns=broker_returns,
     )
     return plot_equity_curve(
         data["returns"],

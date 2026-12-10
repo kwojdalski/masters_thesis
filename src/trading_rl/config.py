@@ -1050,12 +1050,22 @@ class ExperimentConfig:
             path: Path to a YAML file **or** a scenario directory.
             command: Command-specific overlay to load from the directory
                 (e.g. ``"evaluate"`` merges ``evaluate.yaml`` on top of
-                ``train.yaml``). Ignored when *path* is a file.
+                ``train.yaml``). A ``train.yaml``/``evaluate.yaml`` path inside
+                a scenario directory loads that directory; ``evaluate.yaml``
+                implies ``command="evaluate"``. Ignored for other files.
             overrides: Optional OmegaConf dotlist overrides applied last.
         """
         path = Path(path)
         if path.is_dir():
             return cls.from_scenario(path, command=command, overrides=overrides)
+        # A command file inside a scenario directory loads like the directory.
+        # Read alone it lost observation.yaml (and train.yaml, for evaluate.yaml)
+        # while keeping the same derived experiment name and log_dir.
+        if path.stem in _COMMAND_STEMS and (path.parent / "train.yaml").is_file():
+            file_command = (command or "train") if path.stem == "train" else path.stem
+            return cls.from_scenario(
+                path.parent, command=file_command, overrides=overrides
+            )
         return cls.from_yaml(path, overrides=overrides)
 
     @classmethod
@@ -1382,6 +1392,10 @@ class EvaluationRunParams:
     initial_portfolio_value: float
     continuous_action_thresholds: tuple[float, ...] = (-0.33, 0.33)
     action_every_n_steps: int = 1
+    obs_latency_ticks: int = 0
+    exec_latency_ticks: int = 0
+    obs_latency_us: float = 0.0
+    exec_latency_us: float = 0.0
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "EvaluationRunParams":
@@ -1413,4 +1427,8 @@ class EvaluationRunParams:
                 getattr(config.env, "continuous_action_thresholds", (-0.33, 0.33))
             ),
             action_every_n_steps=getattr(config.env, "action_every_n_steps", 1),
+            obs_latency_ticks=int(getattr(config.env, "obs_latency_ticks", 0) or 0),
+            exec_latency_ticks=int(getattr(config.env, "exec_latency_ticks", 0) or 0),
+            obs_latency_us=float(getattr(config.env, "obs_latency_us", 0.0) or 0.0),
+            exec_latency_us=float(getattr(config.env, "exec_latency_us", 0.0) or 0.0),
         )

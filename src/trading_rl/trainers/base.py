@@ -239,10 +239,12 @@ def _run_evaluation(
          equity_curve_plot, merged_plot)
     """
     from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, EvaluationRunParams
+    from trading_rl.envs.latency import latency_price_frame
     from trading_rl.evaluation.evaluator import (
         StrategyEvaluator,
         StrategyEvaluatorConfig,
     )
+    from trading_rl.evaluation.returns import is_broker_backend
     from trading_rl.utils import create_equity_curve_plot, create_merged_comparison_plot
 
     env_to_use = eval_env or trainer.env
@@ -250,7 +252,10 @@ def _run_evaluation(
     eval_config_kwargs: dict[str, Any] = {}
 
     if params:
-        from trading_rl.evaluation.evaluator import EvaluatorEnvConfig
+        from trading_rl.evaluation.evaluator import (
+            EvaluatorEnvConfig,
+            latency_fields_from_env,
+        )
 
         eval_config_kwargs = {
             "reward_type": params.reward_type,
@@ -278,6 +283,7 @@ def _run_evaluation(
                 price_column=params.price_column,
                 continuous_action_thresholds=params.continuous_action_thresholds,
                 action_every_n_steps=params.action_every_n_steps,
+                **latency_fields_from_env(params),
             ),
         }
 
@@ -310,7 +316,10 @@ def _run_evaluation(
             equity_curve_plot = create_equity_curve_plot(
                 None,
                 max_steps,
-                df_prices=df,
+                # Benchmarks on the agent's fill rows, lagged like broker NLV,
+                # so the curves compare the same price moves as the metrics.
+                df_prices=latency_price_frame(df, params) if params else df,
+                broker_returns=bool(params) and is_broker_backend(params.backend),
                 env=env_to_use,
                 actual_returns_list=[plot_series],
                 initial_portfolio_value=(
@@ -499,6 +508,10 @@ class BaseTrainer(ABC):
         # Counters used by off-policy trainers; harmless for on-policy ones.
         self.successful_batches = 0
         self.skipped_batches = 0
+        # Completed critic updates. TD3's policy_delay phase is keyed to this,
+        # not to the global optimisation step, which also counts the batches
+        # collected during random warm-up and the skipped (non-finite) ones.
+        self._critic_updates = 0
         self._consecutive_skips = 0
 
     @property
@@ -548,6 +561,9 @@ class BaseTrainer(ABC):
 
     def _should_update_actor(self, current_step: int) -> bool:
         """Whether to run the actor/target update this step.
+
+        ``current_step`` is the 0-based index of the critic update just made
+        (not the global optimisation step).
 
         Default: every step (DDPG, SAC). TD3 overrides for ``policy_delay``.
         """
@@ -640,9 +656,12 @@ class BaseTrainer(ABC):
             # step each loss was computed at.
             self.logs["loss_value_step"].append(current_step)
 
+            critic_update_idx = getattr(self, "_critic_updates", 0)
+            self._critic_updates = critic_update_idx + 1
+
             actor_updated = False
             actor_loss = None
-            if self._should_update_actor(current_step):
+            if self._should_update_actor(critic_update_idx):
                 actor_loss, extra_metrics = self._update_actor_and_targets(sample)
                 self.logs["loss_actor"].append(actor_loss)
                 self.logs["loss_actor_step"].append(current_step)
@@ -1033,6 +1052,9 @@ class BaseTrainer(ABC):
         actor = getattr(self, "actor", None)
         in_keys = list(getattr(actor, "in_keys", []) or [])
         if actor is None or any(k != "observation" for k in in_keys):
+            return None
+        modules = actor.modules() if isinstance(actor, torch.nn.Module) else []
+        if any(getattr(m, "requires_recurrent_state", False) for m in modules):
             return None
         from tensordict import TensorDict
 

@@ -648,10 +648,11 @@ def evaluate(
         help="Directory to write results.json and plot PNGs",
     ),
     config_override: OverrideOption = None,
-    tracking_uri: str = typer.Option(
-        "sqlite:///mlflow.db",
+    tracking_uri: str | None = typer.Option(
+        None,
         "--tracking-uri",
-        help="MLflow tracking URI for logging results",
+        help="MLflow tracking URI for logging results "
+        "(default: the config's tracking.tracking_uri)",
     ),
     no_mlflow: bool = typer.Option(
         False,

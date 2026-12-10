@@ -156,8 +156,10 @@ class TD3Trainer(BaseTrainer):
     def _should_update_actor(self, current_step: int) -> bool:
         """Return True after policy_delay critic updates have completed.
 
-        ``current_step`` is 0-based and the critics have already been updated
-        at it, so ``current_step + 1`` critic updates are done. With delay d
+        ``current_step`` is the 0-based index of the critic update just made
+        (the base loop counts completed critic updates, so warm-up batches and
+        skipped batches do not shift the phase), so ``current_step + 1``
+        critic updates are done. With delay d
         the actor first updates after d critic updates (step d - 1), as in
         Fujimoto et al. (2018), not after d + 1.
         """

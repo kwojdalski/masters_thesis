@@ -86,6 +86,13 @@ class CheckpointsCommand(BaseCommand):
                 if step is None:
                     recorded, step = _final_checkpoint_meta(path)
                     experiment = recorded or experiment
+                elif experiment != path.parent.name:
+                    # A resumed run's final file is "{run_name}_checkpoint_step_N",
+                    # the same shape as a periodic one, so only the recorded
+                    # experiment tells them apart. Periodic files in the default
+                    # log_dir (named after the experiment) skip the torch load.
+                    recorded, _ = _final_checkpoint_meta(path)
+                    experiment = recorded or experiment
                 checkpoints.setdefault(experiment, []).append(
                     {
                         "path": str(path),

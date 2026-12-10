@@ -1,0 +1,51 @@
+"""Held (throttled) steps make no trade under bid/ask execution (#1246)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from tradingenv.contracts import Cash
+
+from trading_rl.envs.tradingenvxy_wrapper import TradingEnvXYFactory
+
+
+def _flat_frame(n: int = 40) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-02 14:30", periods=n, freq="1s")
+    mid = np.full(n, 100.0)
+    return pd.DataFrame(
+        {
+            "close": mid,
+            "bid_px_00": mid - 0.05,
+            "ask_px_00": mid + 0.05,
+            "feature_a": np.zeros(n),
+        },
+        index=idx,
+    )
+
+
+@pytest.mark.parametrize("execution_price", ["mid", "bid_ask"])
+@pytest.mark.parametrize("weight", [1.0, -1.0])
+def test_held_steps_keep_position_and_value(execution_price: str, weight: float):
+    env = TradingEnvXYFactory().make(
+        _flat_frame(),
+        feature_columns=["feature_a"],
+        price_column="close",
+        fee=0.0005,
+        execution_price=execution_price,
+        action_every_n_steps=10,
+        obs_clip=None,
+    )
+    gym = env.base_env._env
+    inner = gym._env
+    gym.reset()
+    gym.step(np.array([weight], dtype=np.float32))
+    qty0 = dict(inner.broker.holdings_quantity)
+    nlv0 = inner.broker.net_liquidation_value()
+    for _ in range(9):
+        gym.step(np.array([weight], dtype=np.float32))
+    for contract, q in inner.broker.holdings_quantity.items():
+        if isinstance(contract, Cash):
+            continue
+        assert q == pytest.approx(qty0[contract], rel=1e-6)
+    assert inner.broker.net_liquidation_value() == pytest.approx(nlv0, rel=1e-8)

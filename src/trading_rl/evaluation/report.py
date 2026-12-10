@@ -18,7 +18,7 @@ from trading_rl.constants import (
     TradePosition,
 )
 from trading_rl.continuous_action_wrapper import executed_positions
-from trading_rl.envs.latency import held_actions
+from trading_rl.envs.latency import held_actions, latency_price_frame
 from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
@@ -163,6 +163,10 @@ def build_evaluation_report_for_trainer(
     )
     price_column_explicit = bool(_configured_price_column)
     benchmark_price_column = _configured_price_column or "close"
+
+    # The agent is filled k rows after it observes, so the benchmark and the
+    # NLV cross-check must use the same fill rows as the agent's returns.
+    df_prices = latency_price_frame(df_prices, getattr(config, "env", None))
 
     # Resolve benchmark_series early so it is available inside the cross_validate
     # block below, which executes before this assignment would otherwise appear.

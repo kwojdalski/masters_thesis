@@ -270,7 +270,7 @@ class _RecordingMonitor:
     def __init__(self) -> None:
         self.calls: list[tuple[list, float | None]] = []
 
-    def record_episode(self, actions, pct_extreme=None) -> None:
+    def record_episode(self, actions, pct_extreme=None, **_kwargs) -> None:
         self.calls.append((list(actions), pct_extreme))
 
 

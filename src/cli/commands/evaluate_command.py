@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -54,7 +54,8 @@ class EvaluateParams:
     only: list[str] | None = None
     output_dir: Path = field(default_factory=lambda: Path("./eval_results"))
     config_overrides: list[str] | None = None
-    tracking_uri: str = "sqlite:///mlflow.db"
+    # None means the config's tracking.tracking_uri, the store training used.
+    tracking_uri: str | None = None
     no_mlflow: bool = False
     data_path: Path | None = None
     save_rollout: bool = False
@@ -94,6 +95,14 @@ class EvaluateCommand(BaseCommand):
 
         config = self._load_config(params)
         self.console.print(f"[blue]Experiment: {config.experiment_name}[/blue]")
+        if params.tracking_uri is None:
+            params = replace(
+                params,
+                tracking_uri=getattr(
+                    getattr(config, "tracking", None), "tracking_uri", None
+                )
+                or "sqlite:///mlflow.db",
+            )
 
         algorithm = getattr(config.training, "algorithm", "").upper()
         is_random = algorithm == "RANDOM"
@@ -303,7 +312,10 @@ class EvaluateCommand(BaseCommand):
             BenchmarkEngine,
             benchmarks_from_config,
         )
-        from trading_rl.evaluation.evaluator import EvaluatorEnvConfig
+        from trading_rl.evaluation.evaluator import (
+            EvaluatorEnvConfig,
+            latency_fields_from_env,
+        )
         from trading_rl.evaluation.report import _periods_per_year_from_index
         from trading_rl.pipeline.evaluation import build_evaluation_context_for_split
 
@@ -318,9 +330,10 @@ class EvaluateCommand(BaseCommand):
         )
 
         # Per-symbol mode: route artifacts to per_symbol/{SYMBOL}/
+        per_symbol_sym: str | None = None
         if params.per_symbol and isinstance(split, str) and "_" in split:
-            sym = split.split("_", 1)[1]
-            split_out_dir = params.output_dir / "per_symbol" / sym
+            per_symbol_sym = split.split("_", 1)[1]
+            split_out_dir = params.output_dir / "per_symbol" / per_symbol_sym
         else:
             split_out_dir = params.output_dir
         split_out_dir.mkdir(parents=True, exist_ok=True)
@@ -381,6 +394,7 @@ class EvaluateCommand(BaseCommand):
                     config.env.continuous_action_thresholds
                 ),
                 action_every_n_steps=config.env.action_every_n_steps,
+                **latency_fields_from_env(config.env),
             ),
         )
 
@@ -415,9 +429,12 @@ class EvaluateCommand(BaseCommand):
         if "metrics" in components and result.metrics:
             self.console.print("[dim]  Computing metrics...[/dim]")
             split_output["metrics"] = result.metrics
-            split_symbols = (
-                train_symbols if str(split).startswith("train") else val_symbols
-            )
+            if per_symbol_sym is not None:
+                split_symbols = [per_symbol_sym]
+            elif str(split).startswith("train"):
+                split_symbols = train_symbols
+            else:
+                split_symbols = val_symbols
             self._print_metrics_table(
                 split, result.metrics, split_df=split_df, symbols=split_symbols
             )
