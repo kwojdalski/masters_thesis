@@ -132,7 +132,15 @@ where:
 - $x_{i,t}$ — raw value of feature $i$ at step $t$
 - $\mu_{i,t-1}$ — running mean of feature $i$ over observations $1,\dots,t-1$
 - $\sigma_{i,t-1}^2$ — running variance of feature $i$ over observations $1,\dots,t-1$
-- $\varepsilon > 0$ — small constant for numerical stability
+- $\varepsilon > 0$ — small constant for numerical stability ($\varepsilon = 10^{-4}$ in the reported runs)
+
+Because $\varepsilon$ is added to the variance rather than to the standard
+deviation, it acts as a variance floor. For features whose raw variance is far
+below $10^{-4}$, the output standard deviation is approximately
+$\sigma_i/\sqrt{\varepsilon}$ rather than one. In the reported run this applies
+to the two book-slope features (`hft_bid_slope`, `hft_ask_slope`), which enter
+the policy at roughly one-hundredth of unit scale (standard deviations of about
+$0.01$ to $0.03$, @tbl-feature-stats).
 
 The mean $\mu_{i,t-1}$ and variance $\sigma_{i,t-1}^2$ are updated online
 from observations available up to timestep $t-1$ within the current chronological

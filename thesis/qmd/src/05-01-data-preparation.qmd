@@ -380,7 +380,12 @@ else:
 ### Feature Statistics {#sec-feature-statistics}
 
 For most engineered features, means near zero and standard deviations near one
-confirm that causal running normalization operates as intended. The order-flow
+confirm that causal running normalization operates as intended. The exceptions
+are features with raw variance far below the normalization epsilon of $10^{-4}$
+(@eq-z-score): the selected bid and ask slope features have standard deviations
+of about $0.01$ to $0.03$ after normalization, so they enter the policy at roughly
+one-hundredth of unit scale, and `hft_microprice_divergence` is compressed to
+about $0.6$. The order-flow
 and book-shape features are markedly heavy-tailed: rare aggressive orders drive
 pre-clipping z-scores beyond $\pm 500$ and push excess kurtosis into the
 thousands for the OFI family, but the environment bounds the values received by
