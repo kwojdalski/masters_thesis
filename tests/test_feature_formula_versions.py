@@ -186,3 +186,33 @@ def test_ofi_autocorrelation_waits_for_enough_pairs():
     legacy = _feature("ofi_autocorrelation", window=20, legacy_formula=True).compute(df)
     assert (new.iloc[:9] == 0).all()
     assert legacy.iloc[:9].abs().gt(0.99).any()
+
+
+def _depth_frame() -> pd.DataFrame:
+    index = pd.date_range("2024-01-02 09:30:00", periods=3, freq="1s")
+    frame = {}
+    for i in range(2):
+        frame[f"bid_px_{i:02d}"] = [100.0 - i] * 3
+        frame[f"ask_px_{i:02d}"] = [101.0 + i] * 3
+        frame[f"bid_sz_{i:02d}"] = [10.0, 10.0, 0.0]
+        frame[f"ask_sz_{i:02d}"] = [10.0, 0.0, 0.0]
+    return pd.DataFrame(frame, index=index)
+
+
+def test_price_vamp_and_vwmp_skew_do_not_return_a_zero_price_for_empty_depth():
+    """Issue #1163."""
+    df = _depth_frame()
+    params = {"levels": 2, "notional": 250}
+    vamp = _feature("price_vamp", **params).compute(df)
+    # row 1: only the bid side has depth; row 2: no depth at all (mid)
+    assert vamp.iloc[0] == pytest.approx(100.5)
+    assert vamp.iloc[1] == pytest.approx(100.0)
+    assert vamp.iloc[2] == pytest.approx(100.5)
+    legacy = _feature("price_vamp", legacy_formula=True, **params).compute(df)
+    assert legacy.iloc[2] == pytest.approx(0.0)
+
+    skew = _feature("vwmp_skew", levels=2).compute(df)
+    assert skew.iloc[2] == pytest.approx(0.0)
+    assert _feature("vwmp_skew", levels=2, legacy_formula=True).compute(df).iloc[
+        2
+    ] == pytest.approx(-100.5)

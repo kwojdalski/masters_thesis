@@ -144,6 +144,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 3
 
   # Volume Adjusted Mid Price — volume-weighted fair value (SSRN: 4351947)
@@ -152,6 +153,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 5
       notional: 1000
 
@@ -160,6 +162,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 5
       notional: 5000
 
