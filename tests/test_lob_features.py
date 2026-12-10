@@ -140,12 +140,41 @@ class TestMicropriceDivergence:
         result = _compute("microprice_divergence", df)
         assert result.iloc[0] == pytest.approx(0.0, abs=1e-10)
 
+    def test_positive_when_ask_side_thin(self):
+        # microprice = (ask_sz*bid_px + bid_sz*ask_px) / (bid_sz + ask_sz)
+        #            = (50*100 + 200*100.2) / 250 = 100.16; mid = 100.1.
+        df = pd.DataFrame(
+            {
+                "bid_px_00": [100.0],
+                "ask_px_00": [100.2],
+                "bid_sz_00": [200.0],
+                "ask_sz_00": [50.0],
+            }
+        )
+        result = _compute("microprice_divergence", df)
+        assert result.iloc[0] == pytest.approx(0.06)
+
 
 class TestOrderBookImbalance:
     def test_range(self, lob_df):
         result = _compute("order_book_imbalance", lob_df, levels=3)
         assert result.notna().all()
         assert (result >= -1).all() and (result <= 1).all()
+
+    def test_bid_heavy_book_is_positive(self):
+        # (bid - ask) / (bid + ask) = (300 - 100) / 400 = 0.5
+        df = pd.DataFrame(
+            {
+                "bid_sz_00": [300.0],
+                "bid_sz_01": [0.0],
+                "bid_sz_02": [0.0],
+                "ask_sz_00": [100.0],
+                "ask_sz_01": [0.0],
+                "ask_sz_02": [0.0],
+            }
+        )
+        result = _compute("order_book_imbalance", df, levels=3)
+        assert result.iloc[0] == pytest.approx(0.5)
 
 
 class TestDepthRatio:
@@ -334,6 +363,12 @@ class TestOrderCountImbalance:
     def test_range(self, lob_df):
         result = _compute("order_count_imbalance", lob_df, level=0)
         assert (result >= -1).all() and (result <= 1).all()
+
+    def test_more_bid_orders_is_positive(self):
+        # (bid_ct - ask_ct) / (bid_ct + ask_ct) = (3 - 1) / 4 = 0.5
+        df = pd.DataFrame({"bid_ct_00": [3], "ask_ct_00": [1]})
+        result = _compute("order_count_imbalance", df, level=0)
+        assert result.iloc[0] == pytest.approx(0.5)
 
 
 class TestSignedTradeFlow:
