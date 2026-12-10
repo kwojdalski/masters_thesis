@@ -428,8 +428,9 @@ $1.151$ basis points against a break-even range of $0.077$ to $0.240$.
 
 The distinction decides how the fee sweep should be read. That sweep
 (@sec-h2-transaction-cost-sensitivity) puts the point at which the policy stops
-trading between $0.01$ and $0.1$ basis points. That is below every
-instrument's break-even fee, and roughly an order of magnitude below the mean
+trading between $0.01$ and $0.1$ basis points. That is below five of the six
+instruments' break-even fees (for META, at $0.077$ basis points, the bracket
+straddles it), and roughly an order of magnitude below the mean
 half-spread, so the learned margin is too small to survive either measure of
 cost.
 
