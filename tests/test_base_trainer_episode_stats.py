@@ -143,7 +143,7 @@ class _SpyHealthMonitor:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def record_episode(self, actions, pct_extreme=None) -> None:
+    def record_episode(self, actions, pct_extreme=None, **_kwargs) -> None:
         self.calls.append({"actions": actions, "pct_extreme": pct_extreme})
 
 
@@ -337,7 +337,9 @@ class _PolicyHealthSpy:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def record_episode(self, actions, pct_extreme=None, policy_actions=None) -> None:
+    def record_episode(
+        self, actions, pct_extreme=None, policy_actions=None, **_kwargs
+    ) -> None:
         self.calls.append({"actions": actions, "policy_actions": policy_actions})
 
 

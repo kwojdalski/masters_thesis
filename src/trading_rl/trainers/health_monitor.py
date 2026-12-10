@@ -11,6 +11,9 @@ from trading_rl.config_guardrails import Finding, Severity
 
 logger = get_logger(__name__)
 
+# Fraction of the action bound a step must move to count as a position change.
+STALE_CHANGE_FRACTION = 0.01
+
 
 class TrainingHealthMonitor:
     """Monitor per-episode behavioral signals and signal early stopping.
@@ -52,6 +55,7 @@ class TrainingHealthMonitor:
         actions: list,
         pct_extreme: float | None = None,
         policy_actions: list | None = None,
+        action_bound: float = 1.0,
     ) -> None:
         """Compute and store per-episode behavioral signals.
 
@@ -65,6 +69,9 @@ class TrainingHealthMonitor:
                 actions carry exploration noise (TD3/DDPG Gaussian, SAC/PPO
                 sampling, random warm-up), which differs step to step even for a
                 frozen actor and kept the change ratio near 1.
+            action_bound: Largest absolute action the env allows. A step counts
+                as a position change when it moves by more than
+                ``STALE_CHANGE_FRACTION`` of this bound.
         """
         if not actions:
             return
@@ -77,8 +84,11 @@ class TrainingHealthMonitor:
 
         if self._stale_ratio > 0.0:
             if len(stale_arr) > 1:
-                action_range = float(np.ptp(stale_arr))
-                eps = max(1e-6, 1e-3 * action_range)
+                # Relative to the action bound, not the episode's own spread:
+                # a policy pinned at one position with numerical jitter has a
+                # tiny spread, and a spread-relative tolerance counted every
+                # jitter as a change, so the guardrail could never fire.
+                eps = max(1e-6, STALE_CHANGE_FRACTION * abs(float(action_bound)))
                 diffs = np.diff(stale_arr, axis=0)
                 changed_steps = (
                     np.any(np.abs(diffs) > eps, axis=tuple(range(1, diffs.ndim)))

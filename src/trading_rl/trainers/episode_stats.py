@@ -38,14 +38,8 @@ class NullEpisodeStatsCallback:
         return None
 
 
-def _extreme_action_threshold(action_spec: Any) -> float:
-    """Magnitude threshold counted as "extreme" (pinned near the action bound).
-
-    Continuous action values essentially never land on an exact bound, let
-    alone exact zero, so "extreme" must be a fraction of the actual bound,
-    not a bit-exact comparison. Falls back to a nominal unit-range default
-    when the spec doesn't expose bounds.
-    """
+def _action_bound(action_spec: Any) -> float:
+    """Largest absolute action allowed by ``action_spec``; 1.0 without bounds."""
     space = getattr(action_spec, "space", None)
     low = (
         getattr(space, "low", None)
@@ -58,11 +52,21 @@ def _extreme_action_threshold(action_spec: Any) -> float:
         else getattr(action_spec, "high", None)
     )
     if low is None or high is None:
-        return EXTREME_ACTION_FRACTION
+        return 1.0
     low_arr = np.asarray(low, dtype=float)
     high_arr = np.asarray(high, dtype=float)
-    bound = float(max(np.max(np.abs(low_arr)), np.max(np.abs(high_arr))))
-    return EXTREME_ACTION_FRACTION * bound
+    return float(max(np.max(np.abs(low_arr)), np.max(np.abs(high_arr))))
+
+
+def _extreme_action_threshold(action_spec: Any) -> float:
+    """Magnitude threshold counted as "extreme" (pinned near the action bound).
+
+    Continuous action values essentially never land on an exact bound, let
+    alone exact zero, so "extreme" must be a fraction of the actual bound,
+    not a bit-exact comparison. Falls back to a nominal unit-range default
+    when the spec doesn't expose bounds.
+    """
+    return EXTREME_ACTION_FRACTION * _action_bound(action_spec)
 
 
 class EpisodeStatsTracker:
@@ -385,7 +389,10 @@ class EpisodeStatsTracker:
                 else {"policy_actions": self.executed_actions(policy_actions, callback)}
             )
             self._health_monitor.record_episode(
-                actions, pct_extreme=pct_extreme, **extra
+                actions,
+                pct_extreme=pct_extreme,
+                action_bound=_action_bound(getattr(self._env, "action_spec", None)),
+                **extra,
             )
 
     def log_sample_transitions(self, data: Any, n: int = 3) -> None:
