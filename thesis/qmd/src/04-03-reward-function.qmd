@@ -164,7 +164,9 @@ where:
 - $A_t$ — running mean of returns
 - $B_t$ — running mean of squared returns
 
-At $t=0$, $A_0 = B_0 = 0$.
+At the first step of a symbol's first episode, $A_0 = B_0 = 0$. In the streaming
+scenario each symbol keeps its own $(A_t, B_t)$, which are carried across that
+symbol's later episodes and not reset.
 
 The smoothing parameter $\eta$ controls the effective memory of the estimator:
 larger $\eta$ makes the estimate more reactive to recent returns, smaller
@@ -219,8 +221,9 @@ running moments $A_t, B_t$ are not part of the observation, the reward at
 time $t$ depends on a hidden trajectory of past returns. TD3 samples replayed
 transitions out of order, so the same state-action pair can yield different
 rewards depending on when it was collected, violating the stationarity its
-Bellman backup assumes. This effect is strongest early in each episode, before
-the EMA moments stabilize after $\approx 1/\eta$ steps. Augmenting the
+Bellman backup assumes. Because the moments are carried across episodes
+per symbol, the reward at the start of an episode depends on moments inherited
+from an unrelated earlier window of that symbol, not on a cold start. Augmenting the
 observation with $(A_t, B_t)$ would restore the Markov property and is left
 for future work.
 
