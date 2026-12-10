@@ -1,6 +1,6 @@
-# H2 Feature Specification Configuration
+# H3 Feature Specification Configuration
 #
-# H2: Extending the state representation from basic snapshot features to a
+# H3: Extending the state representation from basic snapshot features to a
 # broader microstructure-aware feature set leads to improved out-of-sample
 # performance under identical training and evaluation conditions.
 #
