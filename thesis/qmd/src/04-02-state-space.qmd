@@ -112,7 +112,7 @@ VPIN proved collinear with rolling OFI after conditional screening. Cancel-to-tr
 ratio and trade arrival rate carried insufficient incremental ICIR beyond order
 count imbalance. OFI autocorrelation's predictive content was subsumed by the
 rolling OFI window. Large trade ratio was redundant with the odd-lot decomposition.
-Depth ratio and price vamp did not survive the theory-constrained Stage 1 screen.
+Depth ratio and price vamp did not survive the IC/ICIR or conditional screen.
 Exact formulas, citations, parameter values, and model-inclusion status for
 both selected and excluded features are cataloged in Appendix A.
 
