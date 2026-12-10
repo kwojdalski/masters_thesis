@@ -323,8 +323,13 @@ def cross_validate_nlv(
     """Compare broker NLV against NLV recomputed from rollout actions and prices.
 
     Uses the formula:
-      NLV[0] = broker_nlv[0]    (initial cash)
-      NLV[t+1] = NLV[t] * (1 + actions[t] * (prices[t+1] / prices[t] - 1))  for t in [0, n)
+      NLV[0] = NLV[1] = broker_nlv[0]    (initial cash; the entry step has no price move)
+      NLV[t+2] = NLV[t+1] * (1 + actions[t] * (prices[t+1] / prices[t] - 1))  for t in [0, n-1)
+
+    The broker NLV path is [pre_0, post_0, post_1, ...] and the broker marks
+    the move following action t only at the next rebalance (post_{t+1}), one
+    entry later than a naive recomputation (see
+    ``align_benchmark_to_broker_returns``).
 
     Requires prices to have at least n + 1 elements (the caller provides
     benchmark_series.iloc[:max_steps + 1]).
@@ -345,9 +350,11 @@ def cross_validate_nlv(
 
     recomputed = np.empty(n + 1, dtype=float)
     recomputed[0] = initial_cash
-    for t in range(0, n):
+    if n:
+        recomputed[1] = initial_cash
+    for t in range(0, n - 1):
         price_return = prices[t + 1] / prices[t] - 1.0
-        recomputed[t + 1] = recomputed[t] * (1.0 + float(actions[t]) * price_return)
+        recomputed[t + 2] = recomputed[t + 1] * (1.0 + float(actions[t]) * price_return)
 
     actual = np.asarray(broker_nlv[: n + 1], dtype=float)
     max_err = float(np.max(np.abs(actual - recomputed)))
@@ -434,5 +441,6 @@ def extract_trade_log(env: Any) -> pd.DataFrame | None:
 
     df = pd.DataFrame(rows)
     if "time" in df.columns:
-        df["time"] = pd.to_datetime(df["time"], errors="coerce")
+        # Broker times keep their own timezone; forcing UTC would shift them.
+        df["time"] = pd.to_datetime(df["time"], errors="coerce")  # timezone kept
     return df
