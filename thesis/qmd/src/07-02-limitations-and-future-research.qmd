@@ -57,7 +57,8 @@ Two further assumptions in @sec-simulation-assumptions bear on the same
 question and have not been quantified here. The first is zero latency: the
 agent acts on an observation with no transport, decision, or matching-engine
 delay. The median inter-event gap is roughly 33 microseconds on the processed
-AAPL test split (@tbl-dataset-splits, whose $969{,}219$ test rows are AAPL's)
+AAPL test split (the timing columns of @tbl-dataset-splits; its event counts are
+pooled across the six instruments)
 and ranges from about 39 microseconds (AAPL) to 305 microseconds (META) in the
 six instruments' raw test files (@tbl-raw-file-inventory). On the more active
 instruments a few-hundred-microsecond round trip therefore spans several
