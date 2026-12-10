@@ -170,6 +170,23 @@ class TestBidAskSlope:
     def test_ask_slope_positive(self, lob_df):
         result = _compute("bid_ask_slope", lob_df, side="ask", levels=5)
         assert result.notna().all()
+        # Ask prices rise down the book, so the ask slope must be positive.
+        assert (result > 0).all()
+
+    def test_ask_slope_exact_value(self):
+        # (ask_px_04 - ask_px_00) / total ask size = (100.5 - 100.1) / 500
+        df = pd.DataFrame(
+            {
+                "ask_px_00": [100.1],
+                "ask_px_01": [100.2],
+                "ask_px_02": [100.3],
+                "ask_px_03": [100.4],
+                "ask_px_04": [100.5],
+                **{f"ask_sz_{i:02d}": [100.0] for i in range(5)},
+            }
+        )
+        result = _compute("bid_ask_slope", df, side="ask", levels=5)
+        assert result.iloc[0] == pytest.approx(0.4 / 500.0)
 
 
 # ---------------------------------------------------------------------------
