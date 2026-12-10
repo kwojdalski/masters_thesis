@@ -50,97 +50,97 @@
   {
     "symbol": "AAPL",
     "split": "val",
-    "rows": 1207098,
-    "trades": 66269,
-    "mean_delta_s": 0.007513736536116814,
-    "median_delta_s": 2.8116e-05
+    "rows": 1201761,
+    "trades": 65939,
+    "mean_delta_s": 0.007492467764687376,
+    "median_delta_s": 2.8081e-05
   },
   {
     "symbol": "AAPL",
     "split": "test",
-    "rows": 1207098,
-    "trades": 92876,
-    "mean_delta_s": 0.013069926830737993,
-    "median_delta_s": 3.8808e-05
+    "rows": 1212435,
+    "trades": 93206,
+    "mean_delta_s": 0.01306658889429172,
+    "median_delta_s": 3.8809e-05
   },
   {
     "symbol": "AMZN",
     "split": "val",
-    "rows": 1354730,
-    "trades": 53610,
-    "mean_delta_s": 0.006441633994829706,
-    "median_delta_s": 6.0091e-05
+    "rows": 1362407,
+    "trades": 53907,
+    "mean_delta_s": 0.006444550107805964,
+    "median_delta_s": 6.0085e-05
   },
   {
     "symbol": "AMZN",
     "split": "test",
-    "rows": 1354730,
-    "trades": 69455,
-    "mean_delta_s": 0.011526542523846675,
-    "median_delta_s": 8.2526e-05
+    "rows": 1347053,
+    "trades": 69158,
+    "mean_delta_s": 0.011552827754494583,
+    "median_delta_s": 8.2724e-05
   },
   {
     "symbol": "AVGO",
     "split": "val",
-    "rows": 296905,
-    "trades": 37745,
-    "mean_delta_s": 0.03462452266627612,
-    "median_delta_s": 0.0001360585
+    "rows": 295937,
+    "trades": 37591,
+    "mean_delta_s": 0.03467576800036706,
+    "median_delta_s": 0.0001366785
   },
   {
     "symbol": "AVGO",
     "split": "test",
-    "rows": 296906,
-    "trades": 45813,
-    "mean_delta_s": 0.05320736246978057,
-    "median_delta_s": 0.000148673
+    "rows": 297874,
+    "trades": 45967,
+    "mean_delta_s": 0.05309514080887084,
+    "median_delta_s": 0.000147922
   },
   {
     "symbol": "META",
     "split": "val",
-    "rows": 188074,
-    "trades": 24474,
-    "mean_delta_s": 0.058988325667511395,
-    "median_delta_s": 0.000318186
+    "rows": 188613,
+    "trades": 24543,
+    "mean_delta_s": 0.05930330380234198,
+    "median_delta_s": 0.000318964
   },
   {
     "symbol": "META",
     "split": "test",
-    "rows": 188075,
-    "trades": 26375,
-    "mean_delta_s": 0.07894918753168781,
-    "median_delta_s": 0.00030455300000000005
+    "rows": 187536,
+    "trades": 26306,
+    "mean_delta_s": 0.07868869299254715,
+    "median_delta_s": 0.000303812
   },
   {
     "symbol": "MSFT",
     "split": "val",
-    "rows": 490610,
-    "trades": 70938,
-    "mean_delta_s": 0.021871406471867257,
-    "median_delta_s": 5.5356e-05
+    "rows": 503063,
+    "trades": 72316,
+    "mean_delta_s": 0.02206660032311502,
+    "median_delta_s": 5.5346e-05
   },
   {
     "symbol": "MSFT",
     "split": "test",
-    "rows": 490610,
-    "trades": 65798,
-    "mean_delta_s": 0.03103988200119102,
-    "median_delta_s": 6.537350000000001e-05
+    "rows": 478157,
+    "trades": 64420,
+    "mean_delta_s": 0.0310802148044165,
+    "median_delta_s": 6.567650000000001e-05
   },
   {
     "symbol": "TSLA",
     "split": "val",
-    "rows": 999867,
-    "trades": 117916,
-    "mean_delta_s": 0.009682793931824883,
-    "median_delta_s": 3.1538e-05
+    "rows": 1004771,
+    "trades": 118499,
+    "mean_delta_s": 0.009706939386101949,
+    "median_delta_s": 3.16e-05
   },
   {
     "symbol": "TSLA",
     "split": "test",
-    "rows": 999868,
-    "trades": 115563,
-    "mean_delta_s": 0.016097282734076835,
-    "median_delta_s": 4.2166e-05
+    "rows": 994964,
+    "trades": 114980,
+    "mean_delta_s": 0.01610442818693215,
+    "median_delta_s": 4.2153e-05
   }
 ]
