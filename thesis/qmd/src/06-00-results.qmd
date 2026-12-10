@@ -241,7 +241,7 @@ only a mid-ranking $+120\%$ cumulative return.
 
 What separates them is the number of decisions the evaluation window afforded.
 AMZN records 1,128,425 environment steps against META's 136,676, an
-eight-fold difference in opportunity over the same wall-clock session, because
+eight-fold difference in opportunity over comparable windows (the second half of the same session), because
 message-level event counts differ across instruments. Compounding a similar
 per-step edge over eight times as many steps produces most of the gap in the
 cumulative column. Holding META's per-step edge fixed and applying AMZN's step
