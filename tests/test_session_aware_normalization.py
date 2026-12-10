@@ -68,6 +68,7 @@ def test_rolling_normalization_honors_session_reset(
             normalize=True,
             normalization_method="rolling",
             rolling_window=1000,
+            normalization_min_periods=1,  # warm-up is not under test here
             reset_on_session_break=reset_on_session_break,
             session_break_threshold_hours=1.0,
         )
@@ -198,3 +199,28 @@ def test_online_time_weighted_update_is_one_step_late():
     legacy = _running([0.0, 10.0, 5.0], idx, legacy_time_weights=True, **kwargs)
     # Row 2: new stats hold {0 (10 s), 10 (1 s)}; legacy {0 (median), 10 (10 s)}.
     assert new[2] != pytest.approx(legacy[2])
+
+
+def test_rolling_session_zscore_waits_for_min_periods():
+    """Issue #1160: the third tick of a flat-then-jump session read 500."""
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    index = pd.date_range("2024-01-02 09:30:00", periods=6, freq="1s")
+    df = pd.DataFrame({"x": [0.0, 0.0, 5.0, -3.0, 0.0, 0.0]}, index=index)
+
+    def run(min_periods):
+        feature = FeatureRegistry.create(
+            FeatureConfig(
+                name="f",
+                feature_type="column_value",
+                params={"column": "x"},
+                normalization_method="rolling",
+                rolling_window=20,
+                normalization_min_periods=min_periods,
+            )
+        )
+        return feature.fit(df).transform(df)
+
+    assert run(3).iloc[:3].abs().max() == 0.0
+    assert run(1).iloc[2] == pytest.approx(500.0)

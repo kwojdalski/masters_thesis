@@ -114,6 +114,7 @@ features:
     normalize: true
     domain: "hft"
     params:
+      legacy_formula: true
       levels: 5
 
   # =============================================================================
