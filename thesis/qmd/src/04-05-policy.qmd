@@ -147,7 +147,7 @@ the controlled comparison.
 | Policy type | Stochastic | Deterministic | Deterministic |
 | Actor output | TanhNormal$(\mu, \sigma)$ | $\mu_\phi(s) \in [-1,1]$ | $\mu_\phi(s) \in [-1,1]$ |
 | Hidden dims | [128, 64] | [128, 64] | [128, 64] |
-| Hidden activation | Tanh | ReLU | ReLU |
+| Hidden activation | Tanh (actor, critic) | ReLU (actor), Tanh (critic) | ReLU (actor), Tanh (critic) |
 | Output activation | — (distribution) | Tanh | Tanh |
 | Exploration | Entropy bonus $c_1=0.01$ | Additive Gaussian noise | Additive noise $\sigma=0.3$ |
 | Target smoothing | None | None | $\sigma=0.2$, clip $\pm0.3$ |
