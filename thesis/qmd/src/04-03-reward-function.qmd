@@ -98,7 +98,9 @@ conditions in @sec-h4-reward-design.^[The clip is the `tradingenv` default and
 binds rarely: on 400,000 AAPL events (25 February 2026) at full exposure,
 $|\kappa \log(\mathrm{NLV}_t/\mathrm{NLV}_{t-1})|$ exceeds $c_{\mathrm{lr}}$ on
 139 ticks, or $0.035\%$. Where it binds it truncates the largest moves in the
-sample, the most extreme by a factor of $3.6$.]
+sample, the most extreme by a factor of $3.6$. The committed log-return results
+were produced under this clip; the current code applies no clip, so the
+reward is unclipped when the scenario is re-run.]
 
 For intuition, let $x_t=P_t/P_{t-1}-1$ be the asset's simple return. With zero
 transaction costs and portfolio exposure $a_{t-1}$, the portfolio log-return is
