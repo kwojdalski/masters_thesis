@@ -157,8 +157,9 @@ class LossFunction(StrEnum):
 
     L1 = "l1"
     L2 = "l2"
+    # No separate "huber" member: smooth_l1 is TorchRL's Huber loss, and
+    # distance_loss raises on unknown names only at the first optimisation step.
     SMOOTH_L1 = "smooth_l1"
-    HUBER = "huber"
 
 
 class EvalSymbolSelection(StrEnum):
