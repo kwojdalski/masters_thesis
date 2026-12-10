@@ -239,10 +239,12 @@ def _run_evaluation(
          equity_curve_plot, merged_plot)
     """
     from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, EvaluationRunParams
+    from trading_rl.envs.latency import latency_price_frame
     from trading_rl.evaluation.evaluator import (
         StrategyEvaluator,
         StrategyEvaluatorConfig,
     )
+    from trading_rl.evaluation.returns import is_broker_backend
     from trading_rl.utils import create_equity_curve_plot, create_merged_comparison_plot
 
     env_to_use = eval_env or trainer.env
@@ -314,7 +316,10 @@ def _run_evaluation(
             equity_curve_plot = create_equity_curve_plot(
                 None,
                 max_steps,
-                df_prices=df,
+                # Benchmarks on the agent's fill rows, lagged like broker NLV,
+                # so the curves compare the same price moves as the metrics.
+                df_prices=latency_price_frame(df, params) if params else df,
+                broker_returns=bool(params) and is_broker_backend(params.backend),
                 env=env_to_use,
                 actual_returns_list=[plot_series],
                 initial_portfolio_value=(

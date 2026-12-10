@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 from tensordict import TensorDict
@@ -153,7 +154,7 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
         total_count=11,
         total_episodes=3,
     )
-    df = SimpleNamespace(name="prices")
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0, 104.0]})
 
     result = _run_evaluation(
         trainer,

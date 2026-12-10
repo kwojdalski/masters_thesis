@@ -58,3 +58,78 @@ def test_equity_benchmark_lags_one_step_for_broker_series() -> None:
         plain[0] / (1 + df["close"].pct_change().iloc[1])
     )
     np.testing.assert_allclose(aligned[1:], plain[:-1])
+
+
+def test_create_equity_curve_plot_forwards_broker_returns(monkeypatch) -> None:
+    """The plot wrapper must pass the broker lag flag through (#1245)."""
+    import trading_rl.evaluation.plots as plots
+
+    seen: dict[str, object] = {}
+    real = plots.build_equity_plot_data
+
+    def spy(*args, **kwargs):
+        seen["broker_returns"] = kwargs.get("broker_returns")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(plots, "build_equity_plot_data", spy)
+    agent = ReturnSeries(np.zeros(10), ReturnKind.SIMPLE)
+    plots.create_equity_curve_plot(
+        None, 10, df_prices=_prices(), actual_returns_list=[agent], broker_returns=True
+    )
+    assert seen["broker_returns"] is True
+
+
+def test_run_evaluation_equity_plot_uses_fill_rows_and_broker_lag(monkeypatch) -> None:
+    """Training-time equity plots shift benchmarks like the metrics (#1245)."""
+    import trading_rl.evaluation.evaluator as evaluator_module
+    import trading_rl.utils as utils_module
+    from trading_rl.trainers.base import _run_evaluation
+
+    seen: dict[str, object] = {}
+
+    class FakeEvaluator:
+        def __init__(self, env_factory, policy, config):
+            pass
+
+        def evaluate_split(self, split, df, env):
+            return SimpleNamespace(
+                plots={},
+                final_reward=0.0,
+                last_positions=[],
+                simple_returns=np.zeros(5),
+                return_series=ReturnSeries(np.zeros(5), ReturnKind.SIMPLE),
+            )
+
+    def fake_plot(*args, **kwargs):
+        seen.update(kwargs)
+        return "equity"
+
+    monkeypatch.setattr(evaluator_module, "StrategyEvaluator", FakeEvaluator)
+    monkeypatch.setattr(utils_module, "create_equity_curve_plot", fake_plot)
+    config = SimpleNamespace(
+        env=SimpleNamespace(
+            reward_type="log_return",
+            backend="tradingenv",
+            price_column="close",
+            name="e",
+            positions=[-1, 0, 1],
+            mode="mft",
+            trading_fees=0.0,
+            borrow_interest_rate=0.0,
+            initial_portfolio_value=1000.0,
+            exec_latency_ticks=3,
+        ),
+        training=SimpleNamespace(
+            max_plot_points=None, show_allocation_ma=False, allocation_ma_window=4
+        ),
+        evaluation=SimpleNamespace(eval_plots=("portfolio_value",)),
+        benchmarks=None,
+        data=SimpleNamespace(data_paths=None),
+    )
+    df = _prices()
+    trainer = SimpleNamespace(actor="a", env="env", total_count=1, total_episodes=1)
+
+    _run_evaluation(trainer, df, max_steps=5, config=config, eval_env="env")
+
+    assert seen["broker_returns"] is True
+    assert seen["df_prices"]["close"].iloc[0] == df["close"].iloc[3]
