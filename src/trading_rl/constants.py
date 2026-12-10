@@ -70,6 +70,7 @@ class Algorithm(StrEnum):
     SAC = "SAC"
     RECURRENT_PPO = "RECURRENT_PPO"
     RANDOM = "RANDOM"
+    LINEAR = "LINEAR"
 
 
 class RewardType(StrEnum):

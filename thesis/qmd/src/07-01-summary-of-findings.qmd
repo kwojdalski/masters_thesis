@@ -16,7 +16,11 @@ benchmark-dominating or deployable performance. Its turnover, about $0.45$ per
 step, is below the random control's $0.67$ but high in absolute terms. TD3, DDPG,
 and PPO also separate cleanly from a random policy while remaining
 within the same order of magnitude of one another, none dominating on return,
-Sharpe ratio, and drawdown at once (Section 6.1). These results support a
+Sharpe ratio, and drawdown at once (Section 6.1). A non-RL linear baseline,
+trading the sign of a ridge forecast of the next mid-price move on the same
+features, comes within a few percent of TD3 on return and Sharpe ratio, so most
+of the edge is linear one-step predictability rather than something only
+sequential optimization finds. These results support a
 learnable relationship under the specified simulator. They do not establish
 deployable performance. In the transaction-cost sweep, the learned policies
 collapse at the higher fee levels (Section 6.2). Re-pricing the Hypothesis 1 action path at

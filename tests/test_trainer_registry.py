@@ -45,6 +45,7 @@ def test_catalog_is_immutable() -> None:
 def test_catalog_lists_every_builtin_algorithm() -> None:
     assert TrainerRegistry.list_algorithms() == [
         "DDPG",
+        "LINEAR",
         "PPO",
         "RANDOM",
         "RECURRENT_PPO",

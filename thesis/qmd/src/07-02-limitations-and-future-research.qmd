@@ -289,7 +289,6 @@ made here:
 - **Alternative architectures.** Transformer-based sequence encoders [@Vaswani2017] and
   hybrid gradient-boosted-tree approaches such as GBRL [@Fuhrer2025] are
   promising directions given the tabular, engineered nature of the feature
-  set. However, a linear-policy baseline should be evaluated first: if a linear
-  actor matches the MLP's out-of-sample performance, that is stronger
-  evidence about the problem's structure than any higher-capacity model
-  result would be.
+  set. The linear baseline in @tbl-h1-algo-comparison already comes within a
+  few percent of TD3, so the burden on any higher-capacity model is to beat
+  that linear forecast, not the random policy.

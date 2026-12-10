@@ -790,6 +790,10 @@ def _check_no_checkpoints_long_run(config: ExperimentConfig) -> Finding | None:
     """WARN: no checkpointing on a long run → a crash loses all progress."""
     if config.training.checkpoint_interval != 0:
         return None
+    # LINEAR's train() is a rollout plus a closed-form fit and writes only the
+    # final checkpoint; periodic checkpoints do not apply to it.
+    if config.training.algorithm.upper() == "LINEAR":
+        return None
     threshold = 100_000
     if config.training.max_steps > threshold:
         hours_estimate = config.training.max_steps / 10_000

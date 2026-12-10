@@ -1,0 +1,88 @@
+{
+  "run_id": null,
+  "run_name": "pooled_linear_hft_lob_state_space_pooled_streaming_selected_dsr",
+  "status": "EXPORTED",
+  "start_time": null,
+  "end_time": "2026-12-10T19:44:26.110155+00:00",
+  "artifact_uri": null,
+  "experiment_name": "pooled_linear_hft_lob_state_space_pooled_streaming_selected_dsr",
+  "experiment_id": null,
+  "source": {
+    "type": "evaluate_cli",
+    "results_generator": "cli/commands/evaluate_command.py",
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/output/experiments/linear_hft_lob_state_space_pooled_streaming_selected_dsr",
+    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/output/experiments/linear_hft_lob_state_space_pooled_streaming_selected_dsr/results.json",
+    "results_file_mtime_utc": "2026-12-10T19:44:26.110155+00:00",
+    "exported_at_utc": "2026-12-10T19:45:54.455673+00:00"
+  },
+  "files": {
+    "params": "params.json",
+    "latest_metrics": "latest_metrics.json",
+    "evaluation_report": "evaluation_report.json",
+    "statistical_tests": "statistical_tests.json",
+    "hyperparams": "hyperparams.json"
+  },
+  "evaluation_plots": {},
+  "per_symbol_results": {
+    "val_AAPL": {
+      "split": "val_AAPL",
+      "final_reward": -601.857666015625,
+      "n_steps": 969218
+    },
+    "test_AAPL": {
+      "split": "test_AAPL",
+      "final_reward": -118.40923309326172,
+      "n_steps": 969218
+    },
+    "val_AMZN": {
+      "split": "val_AMZN",
+      "final_reward": -671.9183349609375,
+      "n_steps": 1128425
+    },
+    "test_AMZN": {
+      "split": "test_AMZN",
+      "final_reward": 423.017333984375,
+      "n_steps": 1128425
+    },
+    "val_AVGO": {
+      "split": "val_AVGO",
+      "final_reward": -101.9446792602539,
+      "n_steps": 219690
+    },
+    "test_AVGO": {
+      "split": "test_AVGO",
+      "final_reward": -267.6434020996094,
+      "n_steps": 219691
+    },
+    "val_META": {
+      "split": "val_META",
+      "final_reward": -49.406715393066406,
+      "n_steps": 136675
+    },
+    "test_META": {
+      "split": "test_META",
+      "final_reward": -369.9747619628906,
+      "n_steps": 136676
+    },
+    "val_MSFT": {
+      "split": "val_MSFT",
+      "final_reward": -877.0831298828125,
+      "n_steps": 380316
+    },
+    "test_MSFT": {
+      "split": "test_MSFT",
+      "final_reward": -974.81005859375,
+      "n_steps": 380317
+    },
+    "val_TSLA": {
+      "split": "val_TSLA",
+      "final_reward": -3028.178466796875,
+      "n_steps": 839106
+    },
+    "test_TSLA": {
+      "split": "test_TSLA",
+      "final_reward": -3324.578369140625,
+      "n_steps": 839106
+    }
+  }
+}

@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import ClassVar
 
 from trading_rl.trainers.ddpg import DDPGTrainer
+from trading_rl.trainers.linear_trainer import LinearTrainer
 from trading_rl.trainers.ppo import PPOTrainer, PPOTrainerContinuous
 from trading_rl.trainers.random_trainer import RandomTrainer
 from trading_rl.trainers.recurrent_ppo import RecurrentPPOTrainer
@@ -24,6 +25,7 @@ class TrainerRegistry:
 
     _discrete: ClassVar[MappingProxyType[str, type]] = MappingProxyType(
         {
+            "LINEAR": LinearTrainer,
             "PPO": PPOTrainer,
             "RANDOM": RandomTrainer,
         }

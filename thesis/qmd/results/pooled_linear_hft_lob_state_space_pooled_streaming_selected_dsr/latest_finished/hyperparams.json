@@ -1,0 +1,36 @@
+{
+  "algorithm": "LINEAR",
+  "actor_hidden_dims": [
+    128,
+    64
+  ],
+  "value_hidden_dims": [
+    128,
+    64
+  ],
+  "actor_lr": 0.0001,
+  "value_lr": 0.001,
+  "actor_weight_decay": 0.0001,
+  "value_weight_decay": 0.01,
+  "loss_function": "l2",
+  "gamma": 0.99,
+  "tau": 0.001,
+  "policy_delay": null,
+  "policy_noise": null,
+  "noise_clip": null,
+  "exploration_noise_std": null,
+  "max_steps": 2000000,
+  "init_rand_steps": 5000,
+  "frames_per_batch": 200,
+  "optim_steps_per_batch": 50,
+  "sample_size": 50,
+  "buffer_size": 1000,
+  "reward_type": "differential_sharpe",
+  "reward_eta": 0.01,
+  "trading_fees": 0.0,
+  "streaming_episode_length": 10000,
+  "train_size": null,
+  "hyperparams_source": "output/experiments/linear_hft_lob_state_space_pooled_streaming_selected_dsr/effective_config.yaml",
+  "max_steps_configured": 2000000,
+  "trained_steps": 2000000
+}
