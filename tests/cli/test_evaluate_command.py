@@ -178,3 +178,25 @@ def test_random_benchmark_seed_falls_back_to_config_seed():
     assert resolve_random_benchmark_seed(cfg) == 3
     cfg = SimpleNamespace(benchmarks=SimpleNamespace(random_seed=None), seed=None)
     assert resolve_random_benchmark_seed(cfg) == 42
+
+
+def test_pipeline_random_baseline_is_seeded(monkeypatch):
+    """Training-time random baseline must use the same seed resolution as evaluate (#1208)."""
+    from types import SimpleNamespace
+
+    from trading_rl.pipeline import evaluation as ev
+
+    seen = {}
+    monkeypatch.setattr(
+        ev,
+        "compute_random_returns_from_prices",
+        lambda *a, **k: seen.update(k) or [],
+    )
+    cfg = SimpleNamespace(
+        seed=5,
+        benchmarks=SimpleNamespace(random_seed=None, n_random_trials=2),
+        env=SimpleNamespace(trading_fees=0.0),
+    )
+    ctx = SimpleNamespace(df=pd.DataFrame({"close": [1.0, 2.0]}), max_steps=1)
+    ev._random_baseline_trials(ctx, cfg, "close")
+    assert seen["seed"] == 5

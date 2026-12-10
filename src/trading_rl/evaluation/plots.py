@@ -33,6 +33,7 @@ from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
+    align_benchmark_to_broker_returns,
     discrete_indices_to_positions,
     extract_tradingenv_return_series,
 )
@@ -684,6 +685,7 @@ def build_equity_plot_data(
     max_plot_points: int | None = None,
     reward_type: str | None = None,
     value_source: str | None = None,
+    broker_returns: bool = False,
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -698,6 +700,10 @@ def build_equity_plot_data(
     ``value_source`` names where the plotted values come from (caption text);
     when omitted it is "broker NLV", or "compounded log-return rewards" if the
     rollout-reward fallback produced the series.
+
+    ``broker_returns`` marks the agent series as broker NLV, which books each
+    price move one step later; benchmark curves are then shifted the same way
+    (``align_benchmark_to_broker_returns``), as the metrics already do.
     """
     from trading_rl.constants import BenchmarkName
 
@@ -814,6 +820,8 @@ def build_equity_plot_data(
     if df_prices is not None:
         price_window = price_series.iloc[: n_obs + 1]
         benchmark_returns = price_window.pct_change().iloc[1:].to_numpy(dtype=float)
+        if broker_returns:
+            benchmark_returns = align_benchmark_to_broker_returns(benchmark_returns)
         n_bad = int(np.sum(~np.isfinite(benchmark_returns)))
         if n_bad > 0:
             logger.warning(
@@ -843,6 +851,8 @@ def build_equity_plot_data(
 
                 if show_twap:
                     twap_simple = compute_twap_returns(price_series, n_obs)
+                    if broker_returns:
+                        twap_simple = align_benchmark_to_broker_returns(twap_simple)
                     twap_values = initial_portfolio_value * np.cumprod(
                         1.0 + twap_simple
                     )
@@ -855,6 +865,8 @@ def build_equity_plot_data(
                         show_vwap = False
                     else:
                         vwap_simple = compute_vwap_returns(price_series, volumes, n_obs)
+                        if broker_returns:
+                            vwap_simple = align_benchmark_to_broker_returns(vwap_simple)
                         vwap_values = initial_portfolio_value * np.cumprod(
                             1.0 + vwap_simple
                         )

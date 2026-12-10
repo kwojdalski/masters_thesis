@@ -97,12 +97,15 @@ def run_all_statistical_tests(
     for i, spec in enumerate(benchmarks, 1):
         try:
             _status(f"  [{i}/{n_baselines}] {spec.name} ...")
-            baseline_returns = spec.compute_returns(max_steps)
+            own_returns = spec.compute_returns(max_steps)
+            # The comparison table reports the benchmark's own performance, so it
+            # keeps the unshifted series (as build_bench_out does).
+            benchmark_returns_map[spec.name] = own_returns
+            baseline_returns = own_returns
             if broker_returns:
                 # Paired tests are only meaningful when both series hold the same
                 # price move at the same index.
-                baseline_returns = align_benchmark_to_broker_returns(baseline_returns)
-            benchmark_returns_map[spec.name] = baseline_returns
+                baseline_returns = align_benchmark_to_broker_returns(own_returns)
 
             # Align and clean before testing: scipy tests propagate NaN p-values
             # (never raising), so a single NaN strategy return would silently

@@ -470,6 +470,23 @@ def test_resolve_total_latency_ticks_adds_microseconds_before_flooring() -> None
     assert resolve_total_latency_ticks(cfg, _frame(100).index) == 1
 
 
+def test_streaming_models_resolve_same_total_as_evaluation() -> None:
+    """The streaming env sums its two models; that must equal the evaluation k (#1209)."""
+    from trading_rl.envs.latency import make_combined_latency_models
+
+    idx = _frame(100).index
+    obs, exe = make_combined_latency_models(0, 20.0, 0, 20.0)
+    rng = np.random.default_rng(0)
+    k = sum(m.resolve(rng, idx) for m in (obs, exe) if m is not None)
+    cfg = _EnvCfg(
+        obs_latency_ticks=0,
+        exec_latency_ticks=0,
+        obs_latency_us=20.0,
+        exec_latency_us=20.0,
+    )
+    assert k == resolve_total_latency_ticks(cfg, idx) == 1
+
+
 # ---------------------------------------------------------------------------
 # ActionThrottle
 # ---------------------------------------------------------------------------
