@@ -137,7 +137,7 @@ Feature & Group & Formula & Param & In model & Citation \\
 \texttt{hft\_vpin} & Order flow & $|V^B_W-V^S_W|\,/\,(V^B_W+V^S_W)$ over the last $W$ trades; a proxy, without volume buckets & \mbox{$W\in\{100,500\}$} & & Easley et al.\ (2012) \\
 \texttt{hft\_cancel\_to\_trade} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{C}]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{200,1000\}$} & & Foucault et al.\ (2005) \\
 \texttt{hft\_trade\_arrival\_rate} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{action}_\tau=\mathrm{T}]$ & \mbox{$W\in\{100,500\}$} & & Engle (2000) \\
-\texttt{hft\_large\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau\geq Q]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=200$ & & --- \\
+\texttt{hft\_large\_trade\_ratio} & Order flow & $\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau\wedge\mathrm{size}_\tau\geq Q]\,/\,\sum_{\tau\in\mathcal{W}_t}\mathbf{1}[\mathrm{trade}_\tau]$ & $W=100$ & & --- \\
 \texttt{hft\_ofi\_autocorr} & Order flow & $\hat{\rho}(\mathrm{OFI}_{t-W:t},\,\mathrm{lag}=1)$ & \mbox{$W\in\{50,200\}$} & & Cont et al.\ (2014) \\
 \texttt{hft\_inter\_event\_time} & Regime/temp. & $\log(1+\Delta t_{\mathrm{ns}})$ & --- & & Engle (2000) \\
 \texttt{hft\_mid\_price\_acceleration} & Regime/temp. & $M_t-2M_{t-1}+M_{t-2}$ & --- & & Abergel et al.\ (2016) \\
