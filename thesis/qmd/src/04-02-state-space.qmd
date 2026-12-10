@@ -206,7 +206,7 @@ group, multiple implementations of the same theoretical concept exist: OFI at
 different rolling horizons, spread ratios at different windows, imbalance at
 different depth levels. Theory cannot resolve which implementations are
 informative or which combinations are redundant; this is an empirical question.
-Each candidate is scored by its Information Coefficient Information Ratio (ICIR),
+Each candidate is scored by its Information Coefficient Information Ratio (ICIR) [@Grinold2000; @Tulchinsky2019],
 defined as follows.
 
 **Proxy target.** The configured feature-research procedure uses a

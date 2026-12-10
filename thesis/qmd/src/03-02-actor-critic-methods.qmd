@@ -8,7 +8,7 @@ formulated in @sec-ch-design.
 ### Value-Based Methods and Their Limitations in Continuous Control
 
 The foundational algorithms of the field (Q-learning [@Watkins1992] and its
-on-policy variant SARSA [@Sutton2018]) operate over tabular representations
+on-policy variant SARSA [@Rummery1994; @Sutton2018]) operate over tabular representations
 of state-action value functions. Both methods converge to the optimal policy
 under mild conditions, but only when the state-action space is small enough to
 enumerate explicitly. In a trading context with continuous price-derived
@@ -148,8 +148,8 @@ The clipping mechanism prevents excessively large policy updates that would
 collapse performance, without the second-order machinery of Trust Region Policy
 Optimization (TRPO) [@Schulman2015], which pursues the same goal through an
 explicit trust-region constraint. PPO is correspondingly simpler to implement
-and empirically more sample-efficient than TRPO, while remaining more stable
-than an unconstrained policy gradient [@Sutton2000]. Unlike TD3 and
+and reported to match or exceed its performance on standard benchmarks, while
+remaining more stable than an unconstrained policy gradient [@Schulman2017]. Unlike TD3 and
 DDPG, PPO is on-policy: it optimizes against the most recent policy and does
 not use a replay buffer. This trades sample efficiency for stability, which can
 be advantageous in environments where the value function is difficult to

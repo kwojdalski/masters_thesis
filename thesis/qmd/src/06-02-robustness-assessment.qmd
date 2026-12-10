@@ -27,7 +27,8 @@ instruments (an average of $61{,}223$ per instrument) against $3{,}673{,}433$ fo
 @sec-h1-algorithm-comparison, so cumulative returns in the sweep tables
 compound over one tenth as many decisions. That fraction was set when the
 sweeps were run and is not recorded in the shipped scenario configurations,
-which now specify the full test window. The three sweeps share a control point:
+which now specify the full test window; the experiment-set file records the
+override that reproduces it. The three sweeps share a control point:
 the zero-fee, selected ten-feature, Differential Sharpe configuration is the
 0 bp row of Hypothesis 2, the Selected row of Hypothesis 3 and the DSR row of
 Hypothesis 4. These three runs use the same configuration and seed, so they

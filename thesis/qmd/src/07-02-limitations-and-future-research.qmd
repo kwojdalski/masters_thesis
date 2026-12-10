@@ -284,9 +284,9 @@ made here:
   contribution from parameterization. Activation functions with different
   saturation properties, such as GELU or ELU in place of ReLU, may interact
   differently with the bounded, skewed distribution of order-book features.
-  Layer normalization inside the critic (untested here) could stabilize
+  Layer normalization [@Ba2016LayerNorm] inside the critic (untested here) could stabilize
   Q-value scale across reward magnitudes.
-- **Alternative architectures.** Transformer-based sequence encoders and
+- **Alternative architectures.** Transformer-based sequence encoders [@Vaswani2017] and
   hybrid gradient-boosted-tree approaches such as GBRL [@Fuhrer2025] are
   promising directions given the tabular, engineered nature of the feature
   set. However, a linear-policy baseline should be evaluated first: if a linear

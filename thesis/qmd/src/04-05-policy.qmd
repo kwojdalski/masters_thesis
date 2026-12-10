@@ -55,7 +55,7 @@ $[-\valNoiseClip,\valNoiseClip]$, preventing the critics from fitting sharp valu
 not apply this regularizer.
 
 **Target actor.** Both algorithms maintain a slowly updated copy of the actor,
-$\mu_{\phi'}$, used only when computing Bellman targets:
+$\mu_{\phi'}$, used only when computing Bellman targets [@Lillicrap2015; @Fujimoto2018]:
 
 $$\phi' \leftarrow \tau\,\phi + (1 - \tau)\,\phi', \qquad \tau = \valTau$$ {#eq-target-actor-update}
 
@@ -94,7 +94,7 @@ where:
 
 The actor network shares the same hidden-layer structure as the deterministic actors
 (two layers of width [128, 64]) but its output head differs. The final linear
-layer produces $2n_{\text{act}} = 2$ values. `NormalParamExtractor` interprets the
+layer produces $2n_{\text{act}} = 2$ values. `NormalParamExtractor`, a TorchRL [@Bou2023TorchRL] module built on PyTorch [@Paszke2019PyTorch], interprets the
 first as the distribution location $\mu$. It transforms the second using a biased
 softplus and clamps it below at $10^{-4}$, producing the positive scale $\sigma$.
 These parameters define the TanhNormal distribution:

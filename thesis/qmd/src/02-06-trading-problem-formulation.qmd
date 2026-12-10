@@ -88,7 +88,7 @@ information, or broader market context. Likewise, actions may represent a
 discrete buy/sell/hold decision or a continuous exposure level. Reward
 definitions also differ: some studies optimize raw return, others net return
 after transaction costs, and others risk-adjusted criteria such as
-Sharpe-oriented objectives [@Moody1998]. These modeling choices are
+objectives based on the Sharpe ratio [@Sharpe1966; @Sharpe1994; @Moody1998]. These modeling choices are
 not cosmetic. They change the economic meaning of the task the algorithm is
 solving, and any reward transformation must preserve the original task's
 optimal policy to remain valid [@Ng1999].
@@ -113,7 +113,8 @@ frequently in trading research where live experimentation is expensive or
 constrained. At the same time, the literature makes clear that training on
 historical market data does not eliminate instability, because financial
 environments remain noisy, non-stationary, and only approximately Markov
-[@Tsitsiklis1997; @Deng2016]. Algorithm choice therefore cannot be separated
+[@Deng2016]. Temporal-difference methods with function approximation carry
+convergence guarantees only under restrictive conditions [@Tsitsiklis1997]. Algorithm choice therefore cannot be separated
 from the validation protocol under which performance is assessed.
 
 The fourth dimension is reward design. Financial RL studies differ not only in

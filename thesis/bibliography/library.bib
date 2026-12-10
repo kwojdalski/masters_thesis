@@ -349,6 +349,7 @@ author = {Jiang, Zhengyao and Xu, Dixing and Liang, Jinjun},
 eprint = {1706.10059},
 file = {:Users/krzysztofwojdalski/Dropbox/projekty{\_}r/masters{\_}thesis/working{\_}papers/1706.10059.pdf:pdf},
 keywords = {algorithmic trading,bitcoin,convolutional neural networks,cryptocur-,deep learning,long short-term memory,machine learning,portfolio management,quantitative finance,recurrent neural net-,reinforcement learning,rency,works},
+journal = {arXiv preprint arXiv:1706.10059},
 pages = {1--31},
 title = {{A Deep Reinforcement Learning Framework for the Financial Portfolio Management Problem}},
 url = {http://arxiv.org/abs/1706.10059},
@@ -538,10 +539,11 @@ year = {1959}
   doi = {10.1109/9.580874}
 }
 
-@article{Ng1999,
+@inproceedings{Ng1999,
   author = {Ng, Andrew Y. and Harada, Daishi and Russell, Stuart},
   title = {Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping},
-  journal = {ICML},
+  booktitle = {Proceedings of the Sixteenth International Conference on Machine Learning (ICML 1999)},
+  publisher = {Morgan Kaufmann},
   pages = {278--287},
   year = {1999}
 }
@@ -617,10 +619,13 @@ year = {1959}
   note = {arXiv:1509.02971}
 }
 
-@article{Schulman2015,
+@inproceedings{Schulman2015,
   author = {Schulman, John and Levine, Sergey and Moritz, Philipp and Jordan, Michael I. and Abbeel, Pieter},
   title = {Trust Region Policy Optimization},
-  journal = {ICML},
+  booktitle = {Proceedings of the 32nd International Conference on Machine Learning},
+  series = {Proceedings of Machine Learning Research},
+  volume = {37},
+  publisher = {PMLR},
   pages = {1889--1897},
   year = {2015}
 }
@@ -649,18 +654,24 @@ year = {1959}
   year = {2017}
 }
 
-@article{Fujimoto2018,
-  author = {Fujimoto, Scott and van Hoof, Herke and Meger, David},
+@inproceedings{Fujimoto2018,
+  author = {Fujimoto, Scott and {van Hoof}, Herke and Meger, David},
   title = {Addressing Function Approximation Error in Actor-Critic Methods},
-  journal = {ICML},
+  booktitle = {Proceedings of the 35th International Conference on Machine Learning},
+  series = {Proceedings of Machine Learning Research},
+  volume = {80},
+  publisher = {PMLR},
   pages = {1587--1596},
   year = {2018}
 }
 
-@article{Haarnoja2018,
+@inproceedings{Haarnoja2018,
   author = {Haarnoja, Tuomas and Zhou, Aurick and Abbeel, Pieter and Levine, Sergey},
   title = {Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor},
-  journal = {ICML},
+  booktitle = {Proceedings of the 35th International Conference on Machine Learning},
+  series = {Proceedings of Machine Learning Research},
+  volume = {80},
+  publisher = {PMLR},
   pages = {1861--1870},
   year = {2018}
 }
@@ -1896,4 +1907,56 @@ year = {1959}
   number  = {4},
   pages   = {39--45},
   year    = {2018}
+}
+
+@article{Sharpe1994,
+  author  = {Sharpe, William F.},
+  title   = {The Sharpe Ratio},
+  journal = {The Journal of Portfolio Management},
+  volume  = {21},
+  number  = {1},
+  pages   = {49--58},
+  year    = {1994},
+  doi     = {10.3905/jpm.1994.409501}
+}
+
+@article{Sortino1994,
+  author  = {Sortino, Frank A. and Price, Lee N.},
+  title   = {Performance Measurement in a Downside Risk Framework},
+  journal = {The Journal of Investing},
+  volume  = {3},
+  number  = {3},
+  pages   = {59--64},
+  year    = {1994},
+  doi     = {10.3905/joi.3.3.59}
+}
+
+@book{Grinold2000,
+  author    = {Grinold, Richard C. and Kahn, Ronald N.},
+  title     = {Active Portfolio Management: A Quantitative Approach for Producing Superior Returns and Controlling Risk},
+  publisher = {McGraw-Hill},
+  year      = {2000},
+  edition   = {2nd}
+}
+
+@article{Ba2016LayerNorm,
+  author  = {Ba, Jimmy Lei and Kiros, Jamie Ryan and Hinton, Geoffrey E.},
+  title   = {Layer Normalization},
+  journal = {arXiv preprint arXiv:1607.06450},
+  year    = {2016}
+}
+
+@article{Bou2023TorchRL,
+  author  = {Bou, Albert and Bettini, Matteo and Dittert, Sebastian and Kumar, Vikash and Sodhani, Shagun and Yang, Xiaomeng and De Fabritiis, Gianni and Moens, Vincent},
+  title   = {{TorchRL}: A Data-Driven Decision-Making Library for {PyTorch}},
+  journal = {arXiv preprint arXiv:2306.00577},
+  year    = {2023}
+}
+
+@inproceedings{Paszke2019PyTorch,
+  author    = {Paszke, Adam and Gross, Sam and Massa, Francisco and Lerer, Adam and Bradbury, James and Chanan, Gregory and Killeen, Trevor and Lin, Zeming and Gimelshein, Natalia and Antiga, Luca and others},
+  title     = {{PyTorch}: An Imperative Style, High-Performance Deep Learning Library},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {32},
+  year      = {2019}
 }

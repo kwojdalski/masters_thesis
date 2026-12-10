@@ -117,8 +117,9 @@ unchanged and are removed, which shortens episodes and the computational cost of
 each pass. The filter compares book snapshots, not event types, so it removes
 more than deep-book updates. A trade print at the best level is also dropped
 whenever the feed reports the resulting size change on a later row, which leaves
-the print's own levels-0–4 snapshot identical to the previous one. This removes a
-substantial share of the trade tape, and the
+the print's own levels-0–4 snapshot identical to the previous one. On the 2 March
+evaluation day this removes between $65\%$ (AAPL) and $79\%$ (META) of the
+trade prints, about $70\%$ pooled across the six instruments, and the
 signed trade-flow feature, which is built from trade prints, is therefore
 computed from the prints that survive the filter rather than from the complete
 tape. The filter is applied immediately after chronological validation and

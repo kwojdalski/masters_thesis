@@ -200,11 +200,10 @@ evidence of a strong Sharpe ratio on the test set would be incorrect.
 The DSR approach has four limitations. First, it assumes the first and second
 moments of returns are approximately stationary over the effective memory
 window ($\approx 1/\eta$ steps). Intraday trading is well documented to
-violate this through market opening effects, scheduled announcements, and
-regime shifts [@Engle2000; @Cont2014], and exponential weighting only
+violate this through market opening effects and intraday seasonality [@Wood1985; @Engle2000], and exponential weighting only
 partially compensates. Second, like other variance-based measures, it
 penalizes upside and downside volatility symmetrically, whereas traders
-typically care more about downside risk. The Sortino ratio, the Calmar ratio,
+typically care more about downside risk. The Sortino ratio [@Sortino1994], the Calmar ratio,
 or utility-based rewards would align better with that preference, but are
 non-recursive or computationally intractable at tick frequency. Third, it can
 become unstable when the denominator of @eq-dsr
