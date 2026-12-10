@@ -64,10 +64,13 @@ def aggregate_to_reporting_frequency(
 ) -> tuple[np.ndarray, int]:
     """Compound sub-daily returns to the coarsest bar size giving ≥ 50 observations.
 
-    At tick/second frequency the return series is ~90% zeros (no trade between
-    consecutive LOB events). This collapses σ faster than μ, inflating the
-    annualised Sharpe ratio by √N. Compounding to a coarser bar eliminates the
-    zero-inflation and restores the GBM scaling assumption.
+    At tick/second frequency the return series is ~90% zeros (no mid-price move
+    between consecutive LOB events). Zeros scale the per-tick mean by the
+    non-zero share p and the standard deviation by about √p, so they deflate,
+    not inflate, the per-tick μ/σ. Summing N ticks into a bar raises μ/σ by
+    about √N, so the reported per-bar ratio depends on the bar size chosen
+    here. Coarser bars are used so the ratio is computed on a less sparse,
+    closer-to-Gaussian series, not to undo an inflation.
 
     Returns the aggregated return array and the corresponding periods_per_year.
     If the raw series already has a daily-or-lower frequency, it is returned
