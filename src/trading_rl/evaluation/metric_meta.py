@@ -316,7 +316,7 @@ METRIC_META: list[MetricMeta] = [
         "Turnover",
         ".3f",
         "Trading",
-        "Mean absolute position change per bar. High turnover incurs more trading costs and "
+        "Mean absolute position change per raw step. High turnover incurs more trading costs and "
         "indicates an active strategy; low turnover indicates buy-and-hold-like behaviour.",
     ),
     MetricMeta(
@@ -339,7 +339,7 @@ METRIC_META: list[MetricMeta] = [
         "% Long",
         ".2%",
         "Trading",
-        "Fraction of bars where the agent held a long position.",
+        "Fraction of raw steps where the agent held a long position.",
         is_pct=True,
     ),
     MetricMeta(
@@ -347,7 +347,7 @@ METRIC_META: list[MetricMeta] = [
         "% Short",
         ".2%",
         "Trading",
-        "Fraction of bars where the agent held a short position.",
+        "Fraction of raw steps where the agent held a short position.",
         is_pct=True,
     ),
     MetricMeta(
@@ -355,7 +355,7 @@ METRIC_META: list[MetricMeta] = [
         "% Neutral",
         ".2%",
         "Trading",
-        "Fraction of bars where the agent held a zero (flat) position.",
+        "Fraction of raw steps where the agent held a zero (flat) position.",
         is_pct=True,
     ),
     # ── Benchmark ─────────────────────────────────────────────────────────────

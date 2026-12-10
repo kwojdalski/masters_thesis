@@ -48,7 +48,7 @@ class TrainerCallback(Protocol):
     def log_training_step(
         self,
         step: int,
-        actor_loss: float,
+        actor_loss: float | None,
         value_loss: float,
         *,
         extra_metrics: dict | None = None,
@@ -647,12 +647,16 @@ class BaseTrainer(ABC):
                 self.logs["loss_actor"].append(actor_loss)
                 self.logs["loss_actor_step"].append(current_step)
                 actor_updated = True
-                self.callback.log_training_step(
-                    current_step,
-                    actor_loss,
-                    value_loss,
-                    extra_metrics=extra_metrics,
-                )
+            else:
+                extra_metrics = None
+            # Critic loss exists on every successful step; only the actor loss
+            # is conditional on the delayed update.
+            self.callback.log_training_step(
+                current_step,
+                actor_loss,
+                value_loss,
+                extra_metrics=extra_metrics,
+            )
 
             if self._should_log_step(current_step):
                 self._log_progress(
