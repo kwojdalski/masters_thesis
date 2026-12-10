@@ -152,3 +152,16 @@ def test_every_finding_parameter_names_a_real_config_key() -> None:
                     break
                 obj = getattr(obj, part)
     assert not unresolved, sorted(set(unresolved))
+
+
+def test_per_day_mode_skips_streaming_episode_vs_train_size_checks() -> None:
+    """With val_data_paths every day file is streamed in full, so train_size
+    (which only truncates the train-eval sample) must not gate episode length."""
+    config = ExperimentConfig()
+    config.data.memmap_dir = "data/memmap/x"
+    config.data.train_size = 5000
+    config.env.streaming_episode_length = 20000
+    param = "env.streaming_episode_length / data.train_size"
+    assert any(f.severity == Severity.FATAL for f in _findings_for(config, param))
+    config.data.val_data_paths = ["data/raw/AAA/val.parquet"]
+    assert _findings_for(config, param) == []
