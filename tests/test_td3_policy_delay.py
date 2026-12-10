@@ -71,6 +71,14 @@ class _FakeTd3Loss:
         }
 
 
+class _Recorder:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def log_training_step(self, step, actor_loss, value_loss, *, extra_metrics=None):
+        self.calls.append((step, actor_loss, value_loss))
+
+
 def _td3_sample() -> TensorDict:
     return TensorDict(
         {
@@ -129,7 +137,7 @@ def test_td3_optimization_step_normalizes_shapes_and_delays_actor_update() -> No
     trainer.optimizer_actor = _FakeOptimizer()
     trainer.updater = _FakeUpdater()
     trainer.logs = defaultdict(list)
-    trainer.callback = None
+    trainer.callback = _Recorder()
     trainer.actor = object()
     trainer.value_net = object()
     trainer.successful_batches = 0
@@ -171,3 +179,8 @@ def test_td3_optimization_step_normalizes_shapes_and_delays_actor_update() -> No
     assert trainer.logs["loss_value"] == pytest.approx([0.30, 0.30, 0.30])
     # actor loss only logged on the one delayed-update step, not on critic-only steps
     assert trainer.logs["loss_actor"] == pytest.approx([0.40])
+    # critic loss is logged on every step; actor loss only on the delayed one
+    calls = trainer.callback.calls
+    assert len(calls) == 3
+    assert [c[2] for c in calls] == pytest.approx([0.30, 0.30, 0.30])
+    assert sum(c[1] is not None for c in calls) == 1
