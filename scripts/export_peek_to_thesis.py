@@ -86,7 +86,7 @@ def _parse_args() -> argparse.Namespace:
         "--files",
         nargs="+",
         choices=_ALL_FILES,
-        help="Copy only these files. Default: all of them.",
+        help="Copy only these files. Default: splits.json and raw_file_inventory.json.",
     )
     return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
