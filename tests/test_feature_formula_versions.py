@@ -166,3 +166,23 @@ def test_trend_restarts_at_each_split_on_contiguous_data(tmp_path):
     )
     legacy_val = _prepare_trend(tmp_path, legacy_formula=True)[1]
     assert legacy_val["feature_trend"].iloc[0] > 2.0
+
+
+def test_ofi_autocorrelation_waits_for_enough_pairs():
+    """Issue #1162: two pairs gave exactly +-1 on the third tick."""
+    n = 40
+    index = pd.date_range("2024-01-02 09:30:00", periods=n, freq="1s")
+    sizes = [10 + (i * 7) % 13 for i in range(n)]
+    df = pd.DataFrame(
+        {
+            "bid_px_00": 100.0,
+            "ask_px_00": 100.01,
+            "bid_sz_00": sizes,
+            "ask_sz_00": sizes[::-1],
+        },
+        index=index,
+    )
+    new = _feature("ofi_autocorrelation", window=20).compute(df)
+    legacy = _feature("ofi_autocorrelation", window=20, legacy_formula=True).compute(df)
+    assert (new.iloc[:9] == 0).all()
+    assert legacy.iloc[:9].abs().gt(0.99).any()
