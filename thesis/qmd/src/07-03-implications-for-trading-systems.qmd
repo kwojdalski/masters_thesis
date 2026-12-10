@@ -55,8 +55,9 @@ is maintained throughout the evaluation reported in @sec-ch-results.
 
 **Transaction-cost sensitivity bounds what the result can support.** The
 execution model used here values trades at the mid-price and is optimistic relative to
-executable bid and ask prices. Spread-crossing costs are of similar magnitude
-to the price moves the agent targets. The higher-fee retraining runs collapse
+executable bid and ask prices. Spread-crossing costs exceed the per-step edge
+by roughly an order of magnitude, from about 11 times on AAPL to about 28 times
+on META (@sec-execution-realism). The higher-fee retraining runs collapse
 to static positions (Section 6.2). The sweep establishes sensitivity, but not a
 precise break-even fee for a functioning policy. Re-pricing the Hypothesis 1 action
 path at the bid/ask, without retraining, reverses its sign on each of the six

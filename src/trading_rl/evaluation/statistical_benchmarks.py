@@ -320,6 +320,18 @@ def build_benchmark_comparison_table(
     return rows
 
 
+def resolve_random_benchmark_seed(config: Any) -> int:
+    """Seed for the random-actions benchmark; never None.
+
+    An unseeded generator makes the random_actions row change on every
+    evaluate, so fall back to the experiment seed (then 42).
+    """
+    seed = getattr(getattr(config, "benchmarks", None), "random_seed", None)
+    if seed is None:
+        seed = getattr(config, "seed", None)
+    return 42 if seed is None else int(seed)
+
+
 def compute_random_returns_from_prices(
     prices: pd.Series,
     max_steps: int,

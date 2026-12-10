@@ -11,7 +11,7 @@ feature definitions, split feasibility, and column compatibility before any
 computation begins, preventing wasted runs from invalid experimental
 specifications. A condensed summary of the main specification is provided in
 Appendix B. A high-level overview of the full pipeline is provided
-in Appendix K, spanning data acquisition and offline feature research through
+in Appendix [-@sec-appendix-pipeline], spanning data acquisition and offline feature research through
 preparation, pre-training configuration checks, training, and post-training
 evaluation. The complete machine-readable diagram is maintained alongside
 the source code in `docs/workflow.d2`.
@@ -79,30 +79,43 @@ entropy bonuses rather than explicit noise injection.
 \REQUIRE Processed environments from @alg-setup; TD3 hyperparameters
 \ENSURE Trained policy $\mu_\phi$, evaluation metrics
 \STATE Initialize actor $\mu_\phi$, twin critics $Q_{\theta_1}$, $Q_{\theta_2}$, target networks $\mu_{\phi'}$, $Q_{\theta_1'}$, $Q_{\theta_2'}$, replay buffer $\mathcal{D}$
-\FOR{each step $t = 1, \ldots, \texttt{max\_steps}$}
-  \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
-  \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
-  \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{D}$
+\STATE Set $k \leftarrow 0$ (optimization-update counter)
+\WHILE{collected environment steps $< \texttt{max\_steps}$}
+  \FOR{$\texttt{frames\_per\_batch}$ environment steps}
+    \IF{collected steps $< \texttt{init\_rand\_steps}$}
+      \STATE Draw $a_t$ uniformly from $[-1, 1]$
+    \ELSE
+      \STATE $a_t \leftarrow \operatorname{clip}\!\left(\mu_\phi(s_t) + \epsilon,\; -1,\; 1\right), \quad \epsilon \sim \mathcal{N}(0,\, \sigma_{\text{explore}}^2)$
+    \ENDIF
+    \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
+  \ENDFOR
+  \FOR{$\texttt{optim\_steps\_per\_batch}$ updates}
+  \STATE $k \leftarrow k + 1$; sample mini-batch $\mathcal{B} \sim \mathcal{D}$
   \STATE Compute smoothed target action: $\tilde{a}_{t+1} \leftarrow \mu_{\phi'}(s_{t+1}) + \operatorname{clip}\!\left(\mathcal{N}(0,\sigma_{\text{smooth}}^2),\, -c_{\text{smooth}},\, c_{\text{smooth}}\right)$, where $c_{\text{smooth}} = 0.3$
   \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot \min_{i=1,2} Q_{\theta_i'}(s_{t+1},\, \tilde{a}_{t+1})$
   \STATE Update both critics by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_{\theta_i}(s_t, a_t)\right)$
-  \IF{$t \bmod \texttt{policy\_delay} = 0$}
+  \IF{$k \bmod \texttt{policy\_delay} = 0$}
     \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_{\theta_1}(s_t,\, \mu_\phi(s_t))$
     \STATE Soft-update targets: $\theta_i' \leftarrow \tau\theta_i + (1-\tau)\theta_i'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
   \ENDIF
+  \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
-\ENDFOR
+\ENDWHILE
 \STATE Evaluate deterministic policy $\mu_\phi$ on test split
 \STATE Compute financial performance metrics from realized return series
 \end{algorithmic}
 \end{algorithm}
 ```
 
-DDPG (@alg-ddpg, Appendix @sec-appendix-baseline-algorithms) follows the
+In the main configuration, `init_rand_steps` is 5,000, `frames_per_batch` is 200,
+`optim_steps_per_batch` is 5 and `policy_delay` is 2, so each 200-step collection
+batch is followed by five critic updates, of which every second also updates the actor.
+
+DDPG (@alg-ddpg, Appendix [-@sec-appendix-baseline-algorithms]) follows the
 same loop as @alg-td3 with three simplifications. It uses a single critic in
 place of the twin critics, so the Bellman target uses
 $Q_{\theta'}(s_{t+1}, \mu_{\phi'}(s_{t+1}))$ directly, without the minimum. The actor is
-updated every step rather than every `policy_delay` critic steps, and there is
+updated at every update rather than every `policy_delay` critic updates, and there is
 no target-action smoothing noise. PPO (@alg-ppo, same appendix section)
 instead follows the on-policy paradigm summarized above: batches are
 collected with the current stochastic policy, and GAE advantage estimates
@@ -120,7 +133,7 @@ The notation follows the conventions established in @sec-ch-reinforcement-learni
 - $\gamma$ is the discount factor; $\alpha$ is the learning rate
 
 Concrete values are listed in Appendix B; DDPG's and PPO's own symbols are
-defined alongside their algorithms in Appendix @sec-appendix-baseline-algorithms.
+defined alongside their algorithms in Appendix [-@sec-appendix-baseline-algorithms].
 
 ### Sanity Checks
 

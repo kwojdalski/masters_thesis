@@ -4,7 +4,7 @@
 The thesis-facing experiment evaluates a TD3 agent trained on high-frequency
 order-book features from six Nasdaq equities (AAPL, MSFT, TSLA, META, AMZN, and
 AVGO) using the state-space design defined in Chapters [-@sec-ch-design] and [-@sec-ch-implementation]. The evidence
-covers repeated-run variability, robustness to nearby design changes, and final
+covers single-run comparisons, robustness to nearby design changes, and final
 held-out performance.
 
 ## Hypothesis 1: Algorithm Comparison {#sec-h1-algorithm-comparison}
@@ -241,7 +241,7 @@ only a mid-ranking $+120\%$ cumulative return.
 
 What separates them is the number of decisions the evaluation window afforded.
 AMZN records 1,128,425 environment steps against META's 136,676, an
-eight-fold difference in opportunity over the same wall-clock session, because
+eight-fold difference in opportunity over comparable windows (the second half of the same session), because
 message-level event counts differ across instruments. Compounding a similar
 per-step edge over eight times as many steps produces most of the gap in the
 cumulative column. Holding META's per-step edge fixed and applying AMZN's step

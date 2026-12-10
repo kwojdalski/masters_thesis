@@ -348,7 +348,8 @@ def feature_stats_table(raw_df: pd.DataFrame, *, obs_clip: float = 5.0) -> None:
         "million events -- with the first 500 events of each session skipped so "
         "the rolling-window features reach steady state. Values are the "
         "normalized features as fed to the policy (causal running z-score, reset "
-        "at session boundaries), before the environment's observation clip. "
+        "at session boundaries, except hour_sin and hour_cos, which are passed "
+        "unnormalized), before the environment's observation clip. "
         "Skew and Kurt are the bias-corrected Fisher skewness and excess "
         "kurtosis. Median is the 50th percentile."
     )

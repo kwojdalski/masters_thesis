@@ -42,7 +42,7 @@ reward shares the mid-price assumption, re-scoring the existing checkpoints is
 not sufficient.
 
 The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
-(@sec-appendix-bid-ask-repricing) extends it to the other five instruments,
+(Appendix [-@sec-appendix-bid-ask-repricing]) extends it to the other five instruments,
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
 the half-spread quoted at each of its position changes.
 The spread cost exceeds the gross profit on every instrument, from roughly 11
@@ -56,8 +56,8 @@ spread-aware policy would learn.
 Two further assumptions in @sec-simulation-assumptions bear on the same
 question and have not been quantified here. The first is zero latency: the
 agent acts on an observation with no transport, decision, or matching-engine
-delay. The median inter-event gap is roughly 33 microseconds on the processed
-AAPL test split (@tbl-dataset-splits, whose $969{,}219$ test rows are AAPL's)
+delay. The median inter-event gap is roughly 50 microseconds on the processed
+pooled test split (@tbl-dataset-splits, six instruments pooled)
 and ranges from about 39 microseconds (AAPL) to 304 microseconds (META) in the
 six instruments' raw test files (@tbl-raw-file-inventory). On the more active
 instruments a few-hundred-microsecond round trip therefore spans several
@@ -119,7 +119,9 @@ trained and evaluated on the same six instruments, and has never encountered a
 different week, market condition, or instrument outside that set.
 No sub-period, regime-conditional or walk-forward test was possible: every
 out-of-sample figure in @sec-ch-results is conditional on the afternoon half
-of one session, 16:53 to 21:00 UTC on 2 March 2026 (@tbl-dataset-splits).
+of one session: the second half of each instrument's events on 2 March 2026 by
+count, starting between about 16:52 and 17:19 UTC depending on the instrument and
+ending at 21:00 UTC (@tbl-dataset-splits).
 This is a necessary but not sufficient condition for practical utility: the
 results establish that the learning problem is tractable in this window, not
 that the policy generalizes beyond it. The comparisons are also based on a
@@ -176,10 +178,11 @@ optimization that lands arbitrarily rather than of a systematic response to the
 factor under test. The four non-zero-latency arms of the latency sweep, described
 with the zero-latency assumption above, saturate the same way, all fully long.
 
-The two higher-fee runs of Hypothesis 2 also hold a constant position, but they
-are a different case and are excluded from this count. There the fee exceeds
-the per-step edge, so ceasing to trade is the profit-maximizing response rather
-than a failure to learn one; Section 6.2 reads the collapse that way. The runs
+The two higher-fee runs of Hypothesis 2 also hold a constant position at a
+bound (one fully short, one fully long) and are left out of this count only
+because they carry a fee. Section 6.2 cannot tell fee-driven inactivity from the
+same optimization failure, so they should not be read as a separate,
+profit-maximizing case. The runs
 counted here saturate with no transaction cost at all, so nothing in the
 environment rewards standing still.
 

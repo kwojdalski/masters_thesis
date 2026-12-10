@@ -112,7 +112,7 @@ VPIN proved collinear with rolling OFI after conditional screening. Cancel-to-tr
 ratio and trade arrival rate carried insufficient incremental ICIR beyond order
 count imbalance. OFI autocorrelation's predictive content was subsumed by the
 rolling OFI window. Large trade ratio was redundant with the odd-lot decomposition.
-Depth ratio and price vamp did not survive the theory-constrained Stage 1 screen.
+Depth ratio and price vamp did not survive the IC/ICIR or conditional screen.
 Exact formulas, citations, parameter values, and model-inclusion status for
 both selected and excluded features are cataloged in Appendix A.
 
@@ -132,7 +132,15 @@ where:
 - $x_{i,t}$ — raw value of feature $i$ at step $t$
 - $\mu_{i,t-1}$ — running mean of feature $i$ over observations $1,\dots,t-1$
 - $\sigma_{i,t-1}^2$ — running variance of feature $i$ over observations $1,\dots,t-1$
-- $\varepsilon > 0$ — small constant for numerical stability
+- $\varepsilon > 0$ — small constant for numerical stability ($\varepsilon = 10^{-4}$ in the reported runs)
+
+Because $\varepsilon$ is added to the variance rather than to the standard
+deviation, it acts as a variance floor. For features whose raw variance is far
+below $10^{-4}$, the output standard deviation is approximately
+$\sigma_i/\sqrt{\varepsilon}$ rather than one. In the reported run this applies
+to the two book-slope features (`hft_bid_slope`, `hft_ask_slope`), which enter
+the policy at roughly one-hundredth of unit scale (standard deviations of about
+$0.01$ to $0.03$, @tbl-feature-stats).
 
 The mean $\mu_{i,t-1}$ and variance $\sigma_{i,t-1}^2$ are updated online
 from observations available up to timestep $t-1$ within the current chronological
@@ -250,7 +258,7 @@ after each feature is selected, its linear signal is regressed out of remaining
 candidates, and ICIR is recomputed on the residuals.
 A candidate is included only if it retains incremental predictive content beyond
 what the already-selected features collectively capture. The pipeline that
-operationalizes this procedure offline is described in @sec-appendix-feature-selection.
+operationalizes this procedure offline is described in Appendix [-@sec-appendix-feature-selection].
 
 The result is a state space whose composition is jointly justified: every feature
 is grounded in theory (Stage 1) and empirically non-redundant within the

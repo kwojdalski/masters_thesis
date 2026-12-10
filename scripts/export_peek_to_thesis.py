@@ -43,12 +43,16 @@ _RENAMED = {"--scenario": POSITIONAL}
 
 logger = get_logger(__name__)
 
+# Only the files `data preview --export` is the authoritative source for. Its
+# correlations.csv and feature_stats.csv come from the AAPL staging frame; the
+# thesis tables use the streamed versions from the feature-correlations and
+# feature-stats export scripts, which a default run must not overwrite.
 _SNAPSHOT_FILES = (
     "raw_file_inventory.json",
-    "correlations.csv",
     "splits.json",
-    "feature_stats.csv",
 )
+# Still copyable on explicit request (--files), e.g. for a quick look.
+_ALL_FILES = (*_SNAPSHOT_FILES, "correlations.csv", "feature_stats.csv")
 
 
 def _repo_root() -> Path:
@@ -81,8 +85,8 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument(
         "--files",
         nargs="+",
-        choices=_SNAPSHOT_FILES,
-        help="Copy only these files. Default: all of them.",
+        choices=_ALL_FILES,
+        help="Copy only these files. Default: splits.json and raw_file_inventory.json.",
     )
     return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 

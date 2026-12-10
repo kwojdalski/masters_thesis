@@ -96,13 +96,14 @@ def test_td3_actor_update_waits_for_policy_delay_steps() -> None:
     trainer = TD3Trainer.__new__(TD3Trainer)
     trainer.policy_delay = 2
 
+    # Two critic updates (steps 0 and 1) complete before the first actor update.
     assert [trainer._should_update_actor(step) for step in range(6)] == [
         False,
-        False,
         True,
         False,
         True,
         False,
+        True,
     ]
 
 
@@ -113,11 +114,11 @@ def test_td3_actor_update_respects_custom_policy_delay() -> None:
     assert [trainer._should_update_actor(step) for step in range(7)] == [
         False,
         False,
-        False,
         True,
         False,
         False,
         True,
+        False,
     ]
 
 

@@ -21,6 +21,7 @@ from trading_rl.callbacks.artifacts import (
 )
 from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
     _sanitise_non_finite,
@@ -28,6 +29,9 @@ from trading_rl.evaluation.benchmark_table import (
     save_benchmark_table_artifact,
 )
 from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backend
+from trading_rl.evaluation.statistical_benchmarks import (
+    resolve_random_benchmark_seed,
+)
 from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
 
 from .base_command import BaseCommand
@@ -38,18 +42,6 @@ if TYPE_CHECKING:
 _ALL_COMPONENTS = frozenset({"metrics", "benchmarks", "plots", "stats"})
 
 _PERF_ROWS = PERF_ROWS
-
-
-def resolve_random_benchmark_seed(config: Any) -> int:
-    """Seed for the random-actions benchmark; never None.
-
-    An unseeded generator makes the random_actions row change on every
-    evaluate, so fall back to the experiment seed (then 42).
-    """
-    seed = getattr(getattr(config, "benchmarks", None), "random_seed", None)
-    if seed is None:
-        seed = getattr(config, "seed", None)
-    return 42 if seed is None else int(seed)
 
 
 @dataclass
@@ -436,8 +428,11 @@ class EvaluateCommand(BaseCommand):
 
         if "benchmarks" in components or "stats" in components:
             self.console.print("[dim]  Building benchmarks...[/dim]")
+            # Filled-at rows: benchmarks and paired tests must match the agent's
+            # latency-shifted price path.
+            bench_df = latency_price_frame(split_df, config.env)
             benchmarks, _ = BenchmarkEngine.build(
-                split_df, config.benchmarks, price_column
+                bench_df, config.benchmarks, price_column
             )
 
             random_trials: list[Any] | None = None
@@ -450,7 +445,7 @@ class EvaluateCommand(BaseCommand):
                     self.console.print("[dim]  Computing random baseline...[/dim]")
                     _price_col = getattr(config.env, "price_column", None) or "close"
                     random_trials = compute_random_returns_from_prices(
-                        split_df[_price_col],
+                        bench_df[_price_col],
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=resolve_random_benchmark_seed(config),

@@ -225,8 +225,8 @@ else:
 
 ::: {.table-note}
 **Source:** Author's own calculations.\
-**Feature sets:** *Minimal* (3 features): best-level spread in basis points, best-level book pressure, and the queue-weighted midpoint. *Selected* (10 features): book pressure, three-level order-book imbalance, order-count imbalance, the queue-weighted midpoint and its divergence, bid and ask depth slopes, instantaneous and 50-event rolling OFI, and 50-event signed trade flow. *Full* (33 features): the selected set plus deeper book-pressure levels, volume-weighted mid-price skew and VAMP, spread ratio, bid/ask convexity, depth ratio, multi-level and autocorrelation OFI, bid/ask queue depletion, trade-arrival rate, cancel-to-trade ratio, VPIN, large-trade and odd-lot ratios, inter-event time, mid-price acceleration, and cyclical hour encodings. All three also append the agent's runtime position.\
-**Legend:** Return: cumulative simple return. Ann. Vol: annualized volatility. Max DD: maximum drawdown. Sharpe: mean excess return / standard deviation (not annualized). Win Rate / Lose Rate: fraction of steps with positive / negative return. PF: profit factor (gross wins / gross losses). Turnover: mean absolute position change per step. % Long / % Short: fraction of steps with positive / negative position.
+**Feature sets:** *Minimal* (3 features): best-level spread in basis points, best-level book pressure, and the queue-weighted midpoint. *Selected* (10 features): book pressure, three-level order-book imbalance, order-count imbalance, the queue-weighted midpoint and its divergence, bid and ask depth slopes, instantaneous and 50-event rolling OFI, and 50-event signed trade flow. *Full* (33 features): the selected set plus deeper book-pressure levels, volume-weighted mid-price skew and VAMP, best-level spread in basis points, spread ratio, bid/ask convexity, depth ratio, multi-level and autocorrelation OFI, bid/ask queue depletion, trade-arrival rate, cancel-to-trade ratio, VPIN, large-trade and odd-lot ratios, inter-event time, mid-price acceleration, and cyclical hour encodings. All three also append the agent's runtime position.\
+**Legend:** The second row under each feature set is the difference from the Selected baseline (percentage points for percent columns); the Selected row shows "(baseline)" instead. Return: cumulative simple return. Ann. Vol: annualized volatility. Max DD: maximum drawdown. Sharpe: mean excess return / standard deviation (not annualized). Win Rate / Lose Rate: fraction of steps with positive / negative return. PF: profit factor (gross wins / gross losses). Turnover: mean absolute position change per step. % Long / % Short: fraction of steps with positive / negative position.
 :::
 
 ::: {.content-visible when-format="pdf"}
@@ -382,12 +382,8 @@ neither isolates the effect of the factor it varies. The results are
 not yet strong evidence of robustness across market regimes, longer samples,
 alternative chronological splits, or repeated random seeds.
 
-Seed-level robustness was informally spot-checked outside the formal hypotheses:
-a small number of independent short-budget TD3 trials with different random
-seeds, using the baseline configuration, suggested that the reported
-performance reflects systematic learning rather than a single favorable
-initialization, though these trials were not exported as reproducible
-artifacts. A full multi-seed study at the training budget used in the main
+Seed-level robustness was not tested. Every scenario uses the same seed, so
+seed dependence cannot be separated from the effect of the factor varied. A full multi-seed study at the training budget used in the main
 experiments was
 not carried out, so single-run variance remains a limitation (Section 6.1;
 @sec-limitations-and-future-research).

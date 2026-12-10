@@ -2,8 +2,10 @@
 <!-- [PLACEHOLDER] -->
 
 The central question of this thesis was: can a LOB-informed deep RL agent achieve meaningful out-of-sample trading performance in a high-frequency setting? The answer, under the specified experimental
-conditions, is affirmative but bounded. Under frictionless mid-price execution,
-the TD3 agent trained on microstructure-aware limit order book features learned a
+conditions, is only a partial yes: the agent learns a frictionless mid-price signal out
+of sample, but that is not meaningful net performance once spread-crossing costs
+are charged. Under frictionless mid-price execution,
+the TD3 agent trained on the curated limit order book features learned a
 directionally coherent, risk-controlled policy that recorded returns the
 passive benchmarks did not on this held-out window, under a comparison that
 zero-cost execution biases in its favor (@sec-h1-algorithm-comparison). That

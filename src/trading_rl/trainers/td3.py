@@ -154,8 +154,14 @@ class TD3Trainer(BaseTrainer):
         )
 
     def _should_update_actor(self, current_step: int) -> bool:
-        """Return True after policy_delay critic updates have completed."""
-        return current_step > 0 and current_step % self.policy_delay == 0
+        """Return True after policy_delay critic updates have completed.
+
+        ``current_step`` is 0-based and the critics have already been updated
+        at it, so ``current_step + 1`` critic updates are done. With delay d
+        the actor first updates after d critic updates (step d - 1), as in
+        Fujimoto et al. (2018), not after d + 1.
+        """
+        return (current_step + 1) % self.policy_delay == 0
 
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):

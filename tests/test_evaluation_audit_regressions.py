@@ -209,3 +209,28 @@ def test_progression_total_return_is_simple_not_log() -> None:
     r = ReturnSeries(np.array([0.05, 0.1 / 1.05 - 0.05 / 1.05]), ReturnKind.SIMPLE)
     plot = create_train_val_progression_plot([(1, r), (2, r)], [], 1.0)
     np.testing.assert_allclose(plot.data["Value"], [0.1, 0.1], atol=1e-9)
+
+
+def test_stat_test_table_keeps_benchmark_own_series_unshifted() -> None:
+    """Broker alignment is for pairing only; the table row is the benchmark itself (#1210)."""
+    from trading_rl.evaluation.statistical_tests import run_all_statistical_tests
+
+    rng = np.random.default_rng(3)
+    prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 60))))
+    spec = BenchmarkEngine.buy_and_hold(prices)
+    n = 50
+    own = spec.compute_returns(n)
+    out = run_all_statistical_tests(
+        rng.normal(0, 0.01, n),
+        [spec],
+        n,
+        StatisticalTestingConfig(
+            enabled=True,
+            tests=["t_test"],
+            n_bootstrap_samples=50,
+            n_permutations=50,
+        ),
+        broker_returns=True,
+    )
+    row = next(r for r in out["benchmark_comparison_table"] if r["strategy"] != "agent")
+    assert row["total_return"] == pytest.approx(float(np.prod(1 + own[:n]) - 1))

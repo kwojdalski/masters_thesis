@@ -29,12 +29,14 @@ The TD3 agent is evaluated against four benchmark strategies spanning passive ex
 
 **Return aggregation for ratio metrics.**
 Roughly 80–90\% of consecutive LOB returns are zero. The mid-price does not
-move between most order-book events. This causes $\hat{\sigma}$ to collapse
-faster than $\bar{r}$, inflating the naive per-tick Sharpe by $\sqrt{N}$
-without any real edge. The pipeline therefore compounds per-tick returns into
-the coarsest bar size with at least 50 observations before computing the
-Sharpe ratio, which is reported as $\mu/\sigma$ on the aggregated series with
-no annualization. Total return, max drawdown, win rate, profit factor, and
+move between most order-book events, so per-tick returns are far from Gaussian
+and a per-tick ratio is not a meaningful summary. The pipeline therefore
+compounds per-tick returns into the coarsest bar size with at least 50
+observations before computing the Sharpe ratio, which is reported as
+$\mu/\sigma$ on the aggregated series with no annualization. The reported
+ratio therefore depends on the bar size: if a bar aggregates $N$ ticks, its
+$\mu/\sigma$ is roughly $\sqrt{N}$ times the per-tick ratio, so Sharpe ratios
+are comparable only across series aggregated to the same bar length. Total return, max drawdown, win rate, profit factor, and
 turnover are computed on the raw per-step series.
 
 The Sortino ratio is not reported. Aggregation leaves roughly 237 bars per
@@ -107,7 +109,7 @@ def _prov_note() -> str:
             f"{', '.join(runs)} on {syms}, each from its own "
             f"{step:,}-step checkpoint, evaluated over the same "
             f"{_plot_prov['n_obs']:,} test-split steps. Random has no trained "
-            "weights. Tables 4 and 5 aggregate six instruments; this is one."
+            "weights. @tbl-h1-algo-comparison aggregates six instruments; this is one."
         )
     else:
         # Claim "same checkpoint" and "test split" only when provenance
@@ -289,11 +291,12 @@ _ma_note = (
     f"Each line is a policy's held position, in the interval $[-1, 1]$ where "
     f"$-1$ is fully short, $0$ flat and $+1$ fully long, smoothed by a "
     f"trailing {_ma_w}-step rolling mean. The unsmoothed series is not drawn: "
-    f"the trained policies sit at one bound or the other at almost every step "
-    f"and change sign at roughly half of them, so at this horizontal scale "
-    f"each would render as a solid block spanning the full range and hide the "
-    f"others. That behavior is reported instead as turnover and as % long / "
-    f"% short in Tables 4 and 5."
+    f"the TD3 policy sits at one bound or the other on about 97% of steps and "
+    f"changes sign on about a fifth of them, and the other trained policies "
+    f"also change position often, so at this horizontal scale each would "
+    f"render as a dense block spanning the full range and hide the others. "
+    f"That behavior is reported instead as turnover and as % long / % short "
+    f"in @tbl-h1-algo-comparison."
     if _ma_w
     else ""
 )
@@ -342,7 +345,9 @@ any single directional move can inflict.
 These figures are measured under frictionless mid-price execution and inherit
 the Hypothesis 1 caveat in full: the comparison establishes that the policy
 extracts a real signal the passive benchmarks do not, not that the resulting
-edge survives the cost of trading on it. Section 6.2 shows it does not.
+edge survives the cost of trading on it. The fixed-path repricing in
+@sec-execution-realism shows it does not; the fee sweep of Section 6.2 shows
+only how sensitive the learned policy is to cost.
 
 One interpretation of why this particular feature family carries signal is
 worth stating, with the caveat that the present evidence cannot test it. The
@@ -388,7 +393,7 @@ comparison is, however, run under mid-price execution with zero fees. That is no
 proportional to turnover, so a comparison whose only asymmetry is the spread the
 active strategy does not pay favors the higher-turnover reinforcement learning policy
 over the near-static passive benchmarks. Any spread-crossing cost both erases the
-agent's own frictionless return (Section 6.2) and narrows its measured advantage
+agent's own frictionless return (@sec-execution-realism) and narrows its measured advantage
 over buy-and-hold. The benchmark comparison thus supports the existence half of
 Hypothesis 1 (a coherent, risk-controlled policy) but not a claim of
 benchmark-dominating or deployable performance. The economic magnitude is

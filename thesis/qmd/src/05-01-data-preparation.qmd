@@ -80,7 +80,7 @@ two-sided quote, is used only for reward and portfolio valuation.
 Unless stated otherwise, all timestamps in this thesis are reported in UTC and
 all monetary values in US dollars.
 
-@tbl-raw-sample shows four consecutive events from the AAPL feed at market open on 25 February 2026. The four events span roughly 9 milliseconds, illustrating the sub-millisecond cadence typical of the feed. Each row advances the state of the order book. The first event is a resting limit-order addition on the bid side at a non-top-of-book level. The second is a trade print that consumes displayed size at the best ask. The third and fourth are additions that refresh the ask side after the trade.
+@tbl-raw-sample shows four consecutive events from the AAPL feed at market open on 25 February 2026. The four events span roughly 9 milliseconds, illustrating the sub-millisecond cadence typical of the feed. Each row advances the state of the order book. The first event is a resting limit-order addition on the bid side at a non-top-of-book level. The second is a trade print at 271.65, inside the spread, that leaves the displayed best quotes and sizes unchanged. The third and fourth are additions that refresh the ask side after the trade.
 
 | Timestamp | Action | Side | Price | Size | Best Bid | Best Ask | Bid Sz | Ask Sz |
 |:---|:---:|:---:|---:|---:|---:|---:|---:|---:|
@@ -99,7 +99,7 @@ all monetary values in US dollars.
 **Legend:** Action: A = limit-order addition, T = trade print. Side: B = bid, A = ask, N = no aggressor side (trade report). Best Bid/Ask and Bid Sz/Ask Sz reflect the level-0 (top-of-book) snapshot after each event is applied.
 :::
 
-### Preprocessing and Splitting
+### Preprocessing and Splitting {#sec-preprocessing-splitting}
 
 Raw data is validated for chronological order, required column presence,
 non-negative prices, and non-crossed best quotes before any feature
@@ -183,11 +183,13 @@ Normalization of microstructure features presents a methodological challenge for
 
 To preserve causality, this study employs a **cumulative running normalization**
 scheme. For each feature, the mean and variance used to standardize the
-observation at step $t$ are updated incrementally from the mean and variance
-at step $t-1$, following Welford's online algorithm [@Welford1962]. This
-requires no buffer of past observations and no pass over future data, updates
-in $O(1)$ per step, and remains numerically stable even for the near-empty
-denominators of early-session observations.
+observation at step $t$ are computed from running sums and sums of squares of the observations
+before step $t$ within the current session, with the variance taken as the mean
+of squares minus the squared mean (the incremental scheme of Welford
+[@Welford1962] is the numerically more stable alternative and is not what the
+session-aware path uses). This requires no pass over future data and updates in
+$O(1)$ per step. Until ten prior observations exist in a session
+(`normalization_min_periods`), the normalized value is set to exactly zero.
 
 The resulting normalized value is the single-feature case of @eq-z-score
 (@sec-ch-design), with the feature index $i$ suppressed and the running mean and
@@ -206,7 +208,7 @@ chosen, this transformation never uses future information.
 
 The continuous-time nature of equity markets introduces regime discontinuities at session boundaries. Overnight and weekend price gaps, changes in order-flow patterns between the opening auction and continuous trading, and differences in liquidity across intraday periods all represent shifts in the underlying data-generating process. A naive cumulative normalization that spans these boundaries would allow statistics from the previous session to contaminate the current session's representation. For example, a $5\%$ overnight price decline would make the opening trade appear as an extreme outlier when normalized against statistics that include the previous day's stable prices, even though such gaps are expected in continuous-time markets.
 
-To address this, running statistics are **reset at session boundaries**. A session break is defined as a time gap exceeding one hour, which distinguishes short intraday interruptions (e.g., lunch recess) from genuine overnight or weekend closures. At each boundary, $\bar{x}$ and $\sigma^2$ are reinitialized to their default values ($\bar{x}=0, \sigma^2=1$), and the accumulation process begins anew for the next session. This prevents the overnight gap from distorting the morning's normalization statistics and ensures that each trading session's features are scaled relative to that session's own empirical distribution.
+To address this, running statistics are **reset at session boundaries**. A session break is defined as a time gap exceeding one hour, which distinguishes short intraday interruptions (e.g., lunch recess) from genuine overnight or weekend closures. At each boundary, the accumulated sums are discarded and the accumulation process begins anew for the next session. This prevents the overnight gap from distorting the morning's normalization statistics and ensures that each trading session's features are scaled relative to that session's own empirical distribution.
 
 #### Event-Time vs. Continuous-Time Weighting
 
@@ -361,8 +363,8 @@ if _splits_path.exists():
         legend=(
             "Events: order-book events passing the level-0–4 filter. First / "
             "Last timestamp: split endpoints, trimmed to whole seconds. Δt: "
-            "inter-event time, computed from positive within-session deltas "
-            "only, so the overnight gaps between the three training sessions "
+            "inter-event time, pooled across the six instruments and computed "
+            "from positive within-session deltas only, so the overnight gaps between the three training sessions "
             "are excluded."
         ),
     )
@@ -380,7 +382,12 @@ else:
 ### Feature Statistics {#sec-feature-statistics}
 
 For most engineered features, means near zero and standard deviations near one
-confirm that causal running normalization operates as intended. The order-flow
+confirm that causal running normalization operates as intended. The exceptions
+are features with raw variance far below the normalization epsilon of $10^{-4}$
+(@eq-z-score): the selected bid and ask slope features have standard deviations
+of about $0.01$ to $0.03$ after normalization, so they enter the policy at roughly
+one-hundredth of unit scale, and `hft_microprice_divergence` is compressed to
+about $0.6$. The order-flow
 and book-shape features are markedly heavy-tailed: rare aggressive orders drive
 pre-clipping z-scores beyond $\pm 500$ and push excess kurtosis into the
 thousands for the OFI family, but the environment bounds the values received by
