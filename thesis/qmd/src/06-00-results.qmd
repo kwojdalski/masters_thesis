@@ -50,6 +50,15 @@ Failure to consistently outperform a random policy would indicate that the
 agent has not learned a meaningful relationship between observations and
 actions.
 
+**Linear** is a non-reinforcement-learning reference model on the same
+features. A ridge regression (penalty $\alpha = 1$, with intercept, on
+standardized features) is fitted to the next-step mid-price log return over
+two million training-split steps, and the policy holds $\operatorname{sign}(w^\top z + b)$,
+fully long or fully short. The runtime position feature is excluded. The model
+sees the same observations, data splits, and evaluation pipeline as the agents
+but performs no sequential optimization. It isolates how much of the result a
+linear forecast of the next move already delivers.
+
 ### Comparison Methodology
 
 The exported thesis snapshots report one completed evaluation run per
@@ -91,7 +100,7 @@ _audit = audit_plots_enabled()
 #| label: tbl-h1-algo-comparison
 #| echo: false
 #| warning: false
-#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO and Random, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
+#| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO, Random and the Linear baseline, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
 
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
@@ -102,6 +111,7 @@ _H1_AGENTS = [
     ("pooled_ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",   "DDPG"),
     ("pooled_ppo_hft_lob_state_space_pooled_streaming_selected_dsr",    "PPO"),
     ("pooled_random_hft_lob_state_space_pooled_streaming_selected_dsr", "Random"),
+    ("pooled_linear_hft_lob_state_space_pooled_streaming_selected_dsr", "Linear"),
 ]
 
 # Shared across the H1/H2/H3/H4 results tables so they compare row-for-row.
@@ -293,6 +303,20 @@ clears the random policy by about three orders of magnitude on cumulative
 return and by a factor of three to five on profit factor, while trading less.
 That gap, rather than any difference among TD3, DDPG, and PPO, is what the
 algorithm comparison establishes.
+
+The **linear baseline** shows how little of that gap requires reinforcement
+learning. Trading the sign of a ridge forecast of the next mid-price move, it
+returns $296.65\%$ against TD3's $304.94\%$, with a per-bar Sharpe ratio of
+$4.90$ against $5.04$, a profit factor of $3.31$ against $3.41$, and a nearly
+identical turnover ($0.43$ against $0.45$) and long share ($50.7\%$ against
+$49.8\%$). TD3 is ahead on cumulative return on four of the six instruments
+and on Sharpe ratio on five, so the learned policy adds something, but the
+margin is a few percent of the total. Most of the frictionless edge is
+therefore a linear, one-step-ahead predictability of the mid-price in the
+order-book features, which the agents recover rather than create. This
+supports the reading in @sec-h1-per-instrument that the measured edge is a
+per-step microstructure effect, and it means that the H1 result should not be
+read as evidence that sequential decision-making is required to find it.
 
 The comparison does not rank the three learning algorithms cleanly. DDPG's
 cumulative return exceeds TD3's on every one of the six instruments, but by
