@@ -29,12 +29,14 @@ The TD3 agent is evaluated against four benchmark strategies spanning passive ex
 
 **Return aggregation for ratio metrics.**
 Roughly 80–90\% of consecutive LOB returns are zero. The mid-price does not
-move between most order-book events. This causes $\hat{\sigma}$ to collapse
-faster than $\bar{r}$, inflating the naive per-tick Sharpe by $\sqrt{N}$
-without any real edge. The pipeline therefore compounds per-tick returns into
-the coarsest bar size with at least 50 observations before computing the
-Sharpe ratio, which is reported as $\mu/\sigma$ on the aggregated series with
-no annualization. Total return, max drawdown, win rate, profit factor, and
+move between most order-book events, so per-tick returns are far from Gaussian
+and a per-tick ratio is not a meaningful summary. The pipeline therefore
+compounds per-tick returns into the coarsest bar size with at least 50
+observations before computing the Sharpe ratio, which is reported as
+$\mu/\sigma$ on the aggregated series with no annualization. The reported
+ratio therefore depends on the bar size: if a bar aggregates $N$ ticks, its
+$\mu/\sigma$ is roughly $\sqrt{N}$ times the per-tick ratio, so Sharpe ratios
+are comparable only across series aggregated to the same bar length. Total return, max drawdown, win rate, profit factor, and
 turnover are computed on the raw per-step series.
 
 The Sortino ratio is not reported. Aggregation leaves roughly 237 bars per
