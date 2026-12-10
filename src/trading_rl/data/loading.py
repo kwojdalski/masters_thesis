@@ -126,12 +126,26 @@ def build_feature_pipeline_with_state(
     each need to know how feature scaler state is stored on disk.
     """
     from trading_rl.features import FeaturePipeline
+    from trading_rl.features.base import RollingWindowScaler
 
     pipeline = (
         feature_config
         if isinstance(feature_config, FeaturePipeline)
         else FeaturePipeline.from_yaml(str(feature_config))
     )
+
+    # Features without a scaler, or with a rolling one, carry no train-time
+    # statistics, so there is nothing to restore and nothing that could leak:
+    # the pipeline is ready as is.
+    if not any(
+        getattr(feature, "scaler", None) is not None
+        and not isinstance(feature.scaler, RollingWindowScaler)
+        for feature in pipeline.features
+    ):
+        pipeline.load_state({})
+        return FeaturePipelineRestoreResult(
+            pipeline=pipeline, restored=True, state_size=0, source="stateless"
+        )
 
     state_source = "provided"
     state = feature_pipeline_state
