@@ -257,12 +257,14 @@ reproducibility.
   \STATE Collect trajectory $\mathcal{T}_k$ of $\texttt{frames\_per\_batch}$ steps using $\pi_\theta$
   \STATE Compute advantage estimates $\hat{A}_t$ via GAE using $V_\psi$ on $\mathcal{T}_k$
   \FOR{each PPO epoch $j = 1, \ldots, K$}
-    \STATE Sample mini-batch $\mathcal{B} \sim \mathcal{T}_k$
+    \STATE Partition $\mathcal{T}_k$ into $\lceil \texttt{frames\_per\_batch} / \texttt{sample\_size} \rceil$ mini-batches without replacement
+    \FOR{each mini-batch $\mathcal{B}$}
     \STATE Compute probability ratio: $\rho_t(\theta) \leftarrow \pi_\theta(a_t \mid s_t) / \pi_{\theta_{\text{old}}}(a_t \mid s_t)$
     \STATE Compute clipped objective: $\mathcal{L}^{\text{CLIP}} \leftarrow \mathbb{E}\!\left[\min\!\left(\rho_t(\theta) \hat{A}_t,\; \operatorname{clip}\!\left(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\right)\hat{A}_t\right)\right]$
     \STATE Compute value loss: $\mathcal{L}^{V} \leftarrow \mathcal{L}_{\text{L2}}\!\left(V_\psi(s) - V^{\text{target}}\right)$
     \STATE Compute entropy bonus: $\mathcal{L}^{H} \leftarrow c_1 \mathcal{H}(\pi_\theta(\cdot \mid s))$
     \STATE Update $\theta$, $\psi$ jointly: minimize $-\mathcal{L}^{\text{CLIP}} + c_2 \mathcal{L}^{V} - \mathcal{L}^{H}$
+    \ENDFOR
   \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDFOR

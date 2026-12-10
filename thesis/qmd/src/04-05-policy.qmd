@@ -154,7 +154,7 @@ the controlled comparison.
 | Evaluation action | $\tanh(\mu_\theta(s_t))$ | $\mu_\phi(s_t)$ | $\mu_\phi(s_t)$ |
 | Critic input | $s$ only | $(s, a)$ | $(s, a)$ |
 | Number of critics | 1 | 1 | 2 (twin) |
-| Actor update freq. | Every epoch | Every step | Every 2 critic steps |
+| Actor update freq. | Every mini-batch | Every step | Every 2 critic steps |
 
 : Policy design choices for each algorithm in the controlled comparison. {#tbl-policy-comparison}
 
