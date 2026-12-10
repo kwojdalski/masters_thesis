@@ -382,12 +382,8 @@ neither isolates the effect of the factor it varies. The results are
 not yet strong evidence of robustness across market regimes, longer samples,
 alternative chronological splits, or repeated random seeds.
 
-Seed-level robustness was informally spot-checked outside the formal hypotheses:
-a small number of independent short-budget TD3 trials with different random
-seeds, using the baseline configuration, suggested that the reported
-performance reflects systematic learning rather than a single favorable
-initialization, though these trials were not exported as reproducible
-artifacts. A full multi-seed study at the training budget used in the main
+Seed-level robustness was not tested. Every scenario uses the same seed, so
+seed dependence cannot be separated from the effect of the factor varied. A full multi-seed study at the training budget used in the main
 experiments was
 not carried out, so single-run variance remains a limitation (Section 6.1;
 @sec-limitations-and-future-research).
