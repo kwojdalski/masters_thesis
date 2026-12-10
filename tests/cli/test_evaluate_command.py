@@ -236,3 +236,72 @@ def test_evaluate_defaults_to_config_tracking_uri(monkeypatch) -> None:
 def test_evaluate_explicit_tracking_uri_wins(monkeypatch) -> None:
     params = EvaluateParams(tracking_uri="sqlite:///cli.db")
     assert _tracking_uri_seen(monkeypatch, params) == "sqlite:///cli.db"
+
+
+def test_per_symbol_metrics_table_lists_only_that_symbol(monkeypatch, tmp_path) -> None:
+    """#1255: 'Metrics (test_AAPL)' listed every val symbol."""
+    import cli.commands.evaluate_command as mod
+    import trading_rl.evaluation as evaluation_pkg
+    import trading_rl.pipeline.evaluation as pipeline_eval
+
+    split_df = _df(100.0)
+    monkeypatch.setattr(
+        pipeline_eval,
+        "build_evaluation_context_for_split",
+        lambda split, df, config: SimpleNamespace(df=df, max_steps=5, env=None),
+    )
+    monkeypatch.setattr(
+        mod, "save_observation_sample_artifact", lambda **kw: tmp_path / "s.parquet"
+    )
+
+    class _Evaluator:
+        def __init__(self, **kwargs):
+            pass
+
+        def evaluate_split(self, split, df, env=None):
+            return SimpleNamespace(
+                simple_returns=[0.0] * 5, final_reward=0.0, metrics={"m": 1.0}
+            )
+
+    monkeypatch.setattr(evaluation_pkg, "StrategyEvaluator", _Evaluator)
+    command = _command()
+    printed: list[list[str]] = []
+    monkeypatch.setattr(
+        command,
+        "_print_metrics_table",
+        lambda split, metrics, split_df=None, symbols=None: printed.append(symbols),
+    )
+    env = SimpleNamespace(
+        name="",
+        positions=[-1, 0, 1],
+        trading_fees=0.0,
+        borrow_interest_rate=0.0,
+        initial_portfolio_value=10_000.0,
+        continuous_action_thresholds=[-0.33, 0.33],
+        action_every_n_steps=1,
+    )
+    config = SimpleNamespace(
+        env=env,
+        evaluation=SimpleNamespace(),
+        benchmarks=None,
+    )
+
+    command._evaluate_one_split(
+        "test_AAPL",
+        split_df,
+        config=config,
+        params=EvaluateParams(output_dir=tmp_path, per_symbol=True),
+        components=frozenset({"metrics"}),
+        policy=None,
+        is_random=False,
+        meta={},
+        price_column="close",
+        backend="tradingenv",
+        reward_type="log_return",
+        timeframe_ppy=252.0,
+        train_symbols=["AAPL", "MSFT"],
+        val_symbols=["AAPL", "MSFT"],
+        mlflow_run_id=None,
+    )
+
+    assert printed == [["AAPL"]]

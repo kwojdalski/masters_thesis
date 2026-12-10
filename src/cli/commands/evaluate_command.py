@@ -327,9 +327,10 @@ class EvaluateCommand(BaseCommand):
         )
 
         # Per-symbol mode: route artifacts to per_symbol/{SYMBOL}/
+        per_symbol_sym: str | None = None
         if params.per_symbol and isinstance(split, str) and "_" in split:
-            sym = split.split("_", 1)[1]
-            split_out_dir = params.output_dir / "per_symbol" / sym
+            per_symbol_sym = split.split("_", 1)[1]
+            split_out_dir = params.output_dir / "per_symbol" / per_symbol_sym
         else:
             split_out_dir = params.output_dir
         split_out_dir.mkdir(parents=True, exist_ok=True)
@@ -424,9 +425,12 @@ class EvaluateCommand(BaseCommand):
         if "metrics" in components and result.metrics:
             self.console.print("[dim]  Computing metrics...[/dim]")
             split_output["metrics"] = result.metrics
-            split_symbols = (
-                train_symbols if str(split).startswith("train") else val_symbols
-            )
+            if per_symbol_sym is not None:
+                split_symbols = [per_symbol_sym]
+            elif str(split).startswith("train"):
+                split_symbols = train_symbols
+            else:
+                split_symbols = val_symbols
             self._print_metrics_table(
                 split, result.metrics, split_df=split_df, symbols=split_symbols
             )
