@@ -68,10 +68,18 @@ _EVALUATED_FILE = "evaluated_checkpoint.json"
 
 
 def record_evaluated_checkpoint(
-    output_dir: Path, checkpoint: Path | None, trained_steps: int | None
+    output_dir: Path,
+    checkpoint: Path | None,
+    trained_steps: int | None,
+    identity: dict | None = None,
 ) -> None:
-    """Note which policy the results.json in *output_dir* describes."""
+    """Note which policy the results.json in *output_dir* describes.
+
+    ``identity`` carries what tells checkpoint-less policies (RANDOM) apart,
+    e.g. experiment name and seed.
+    """
     payload = {
+        **(identity or {}),
         "checkpoint": str(checkpoint) if checkpoint else None,
         "trained_steps": trained_steps,
     }

@@ -112,6 +112,26 @@ def test_evaluate_keeps_earlier_splits_of_the_same_checkpoint(tmp_path):
     assert set(_merge_earlier_splits(out, new, Path("/d.pt"), 10)) == {"val"}
 
 
+def test_evaluate_does_not_merge_different_random_scenarios(tmp_path):
+    """Issue #1293: RANDOM has no checkpoint, so identity must decide."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"test_AAPL": {"sharpe": 1.0}}))
+    a = {"experiment_name": "random_a", "seed": 42, "config_overrides": []}
+    record_evaluated_checkpoint(tmp_path, None, None, identity=a)
+    new = {"val_AAPL": {"sharpe": 2.0}}
+    b = {**a, "experiment_name": "random_b", "seed": 7}
+    assert set(_merge_earlier_splits(out, new, None, None, identity=b)) == {"val_AAPL"}
+    assert set(_merge_earlier_splits(out, new, None, None, identity=a)) == {
+        "test_AAPL",
+        "val_AAPL",
+    }
+
+
 @pytest.mark.parametrize(
     "scenario",
     [

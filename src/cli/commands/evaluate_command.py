@@ -172,14 +172,28 @@ class EvaluateCommand(BaseCommand):
             # for the same checkpoint: `--split test` then `--split val` used to
             # leave only val.
             out_json = params.output_dir / "results.json"
+            # Checkpoint and steps are both None for RANDOM, so they alone let
+            # any two RANDOM scenarios/seeds merge (#1293).
+            policy_identity = {
+                "experiment_name": config.experiment_name,
+                "seed": config.seed,
+                "config_overrides": sorted(params.config_overrides or []),
+            }
             all_results = _merge_earlier_splits(
-                out_json, all_results, checkpoint_path, meta.get("total_count")
+                out_json,
+                all_results,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             with out_json.open("w", encoding="utf-8") as f:
                 _dump_json(all_results, f)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
             record_evaluated_checkpoint(
-                params.output_dir, checkpoint_path, meta.get("total_count")
+                params.output_dir,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             self.console.print(f"[green]Results written to {out_json}[/green]")
 
@@ -1115,8 +1129,13 @@ def _merge_earlier_splits(
     new_results: dict[str, Any],
     checkpoint_path: Path | None,
     trained_steps: int | None,
+    identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Add splits from an earlier results.json of the same checkpoint."""
+    """Add splits from an earlier results.json of the same checkpoint.
+
+    ``identity`` (experiment name, seed, overrides) must match the recorded
+    one too; a record written without it never matches a non-empty identity.
+    """
     record = out_json.parent / "evaluated_checkpoint.json"
     if not (out_json.exists() and record.exists()):
         return new_results
@@ -1126,6 +1145,7 @@ def _merge_earlier_splits(
             earlier_ckpt.get("checkpoint")
             == (str(checkpoint_path) if checkpoint_path else None)
             and earlier_ckpt.get("trained_steps") == trained_steps
+            and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )
         if not same:
             return new_results
