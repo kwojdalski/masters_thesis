@@ -89,16 +89,18 @@ entropy bonuses rather than explicit noise injection.
     \ENDIF
     \STATE Execute $a_t$; observe $r_t$, $s_{t+1}$; store $(s_t, a_t, r_t, s_{t+1})$ in $\mathcal{D}$
   \ENDFOR
-  \FOR{$\texttt{optim\_steps\_per\_batch}$ updates}
-  \STATE $k \leftarrow k + 1$; sample mini-batch $\mathcal{B} \sim \mathcal{D}$
-  \STATE Compute smoothed target action: $\tilde{a}_{t+1} \leftarrow \mu_{\phi'}(s_{t+1}) + \operatorname{clip}\!\left(\mathcal{N}(0,\sigma_{\text{smooth}}^2),\, -c_{\text{smooth}},\, c_{\text{smooth}}\right)$, where $c_{\text{smooth}} = 0.3$
-  \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot \min_{i=1,2} Q_{\theta_i'}(s_{t+1},\, \tilde{a}_{t+1})$
-  \STATE Update both critics by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_{\theta_i}(s_t, a_t)\right)$
-  \IF{$k \bmod \texttt{policy\_delay} = 0$}
-    \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_{\theta_1}(s_t,\, \mu_\phi(s_t))$
-    \STATE Soft-update targets: $\theta_i' \leftarrow \tau\theta_i + (1-\tau)\theta_i'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
+  \IF{collected steps $> \texttt{init\_rand\_steps}$}
+    \FOR{$\texttt{optim\_steps\_per\_batch}$ updates}
+    \STATE $k \leftarrow k + 1$; sample mini-batch $\mathcal{B} \sim \mathcal{D}$
+    \STATE Compute smoothed target action: $\tilde{a}_{t+1} \leftarrow \mu_{\phi'}(s_{t+1}) + \operatorname{clip}\!\left(\mathcal{N}(0,\sigma_{\text{smooth}}^2),\, -c_{\text{smooth}},\, c_{\text{smooth}}\right)$, where $c_{\text{smooth}} = 0.3$
+    \STATE Compute Bellman target: $y_t \leftarrow r_t + \gamma \cdot \min_{i=1,2} Q_{\theta_i'}(s_{t+1},\, \tilde{a}_{t+1})$
+    \STATE Update both critics by minimizing $\mathcal{L}_{\text{Smooth-L1}}\!\left(y_t - Q_{\theta_i}(s_t, a_t)\right)$
+    \IF{$k \bmod \texttt{policy\_delay} = 0$}
+      \STATE Update actor: $\phi \leftarrow \phi + \alpha \nabla_\phi Q_{\theta_1}(s_t,\, \mu_\phi(s_t))$
+      \STATE Soft-update targets: $\theta_i' \leftarrow \tau\theta_i + (1-\tau)\theta_i'; \; \phi' \leftarrow \tau\phi + (1-\tau)\phi'$
+    \ENDIF
+    \ENDFOR
   \ENDIF
-  \ENDFOR
   \STATE Checkpoint and log metrics at configured intervals
 \ENDWHILE
 \STATE Evaluate deterministic policy $\mu_\phi$ on test split
@@ -108,8 +110,11 @@ entropy bonuses rather than explicit noise injection.
 ```
 
 In the main configuration, `init_rand_steps` is 5,000, `frames_per_batch` is 200,
-`optim_steps_per_batch` is 5 and `policy_delay` is 2, so each 200-step collection
-batch is followed by five critic updates, of which every second also updates the actor.
+`optim_steps_per_batch` is 5 and `policy_delay` is 2. No gradient update is made
+during the 5,000-step random warm-up: the update block first runs once the
+collected step count exceeds `init_rand_steps`, that is, after the 26th batch.
+From then on, each 200-step collection batch is followed by five critic updates,
+of which every second also updates the actor.
 
 DDPG (@alg-ddpg, Appendix [-@sec-appendix-baseline-algorithms]) follows the
 same loop as @alg-td3 with three simplifications. It uses a single critic in

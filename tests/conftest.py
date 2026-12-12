@@ -46,3 +46,34 @@ def _close_mlflow_runs():
     mlflow = sys.modules.get("mlflow")
     while mlflow is not None and mlflow.active_run() is not None:
         mlflow.end_run()
+
+
+@pytest.fixture(scope="session")
+def _hermetic_mlflow_dir(tmp_path_factory) -> Path:
+    """One tmp MLflow store per session: creating it runs the migrations."""
+    return tmp_path_factory.mktemp("mlflow")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_training_outputs(monkeypatch, tmp_path_factory, _hermetic_mlflow_dir):
+    """Keep training runs out of the repo's mlflow.db, mlruns/ and output/ (#1317).
+
+    Scenario configs set neither ``tracking.tracking_uri`` nor ``logging.log_dir``,
+    so both fall back to these module-level defaults, read at config load.
+    Tests that pass an explicit URI or log_dir are unaffected.
+    """
+    import trading_rl.config as config
+
+    uri = f"sqlite:///{_hermetic_mlflow_dir / 'mlflow.db'}"
+    monkeypatch.setattr(config, "DEFAULT_TRACKING_URI", uri)
+    monkeypatch.setattr(
+        config, "EXPERIMENT_OUTPUT_DIR", tmp_path_factory.mktemp("experiments")
+    )
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    # A sqlite store otherwise puts new experiments' artifacts in ./mlruns/<id>,
+    # where the ids collide with the real store's. MLflow has no public knob
+    # for a client-side default artifact root; this env var is what
+    # _get_sqlalchemy_store reads before falling back to ./mlruns.
+    monkeypatch.setenv(
+        "_MLFLOW_SERVER_ARTIFACT_ROOT", str(_hermetic_mlflow_dir / "artifacts")
+    )
