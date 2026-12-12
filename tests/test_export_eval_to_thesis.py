@@ -629,3 +629,28 @@ def test_results_without_metrics_do_not_overwrite_the_snapshot(
 
     assert export_eval_to_thesis.main() == 1
     assert json.loads(report.read_text()) == {"sharpe_ratio": 1.23}
+
+
+def test_reexport_rewrites_params_and_latest_metrics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1414: files kept from an older MLflow export mixed two runs' provenance."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps({"test": {"metrics": {"total_return": 0.1}}})
+    )
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    (snapshot / "params.json").write_text(json.dumps({"training_max_steps": 3}))
+    (snapshot / "latest_metrics.json").write_text(json.dumps({"total_env_steps": 1}))
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    assert json.loads((snapshot / "params.json").read_text()) == {}
+    assert json.loads((snapshot / "latest_metrics.json").read_text()) == {}

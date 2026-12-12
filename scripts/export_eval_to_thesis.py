@@ -988,10 +988,11 @@ def main() -> int:
 
     _write_json(snapshot_dir / "evaluation_report.json", metrics)
 
-    if not (snapshot_dir / "params.json").exists():
-        _write_json(snapshot_dir / "params.json", {})
-    if not (snapshot_dir / "latest_metrics.json").exists():
-        _write_json(snapshot_dir / "latest_metrics.json", {})
+    # Written fresh every time: run.json lists both as this run's files, and a
+    # copy kept from an older MLflow export would mix two runs' provenance.
+    # The evaluate CLI has nothing to put in them, hence {}.
+    _write_json(snapshot_dir / "params.json", {})
+    _write_json(snapshot_dir / "latest_metrics.json", {})
 
     # The directory may also hold a longer run than the evaluated one.
     trained_steps = evaluated_steps(eval_dir)
