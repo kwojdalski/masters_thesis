@@ -166,6 +166,8 @@ class EvaluateCommand(BaseCommand):
                     mlflow_run_id=mlflow_run_id,
                 )
                 if split_output is not None:
+                    if params.data_path is not None:
+                        split_output["source_file"] = str(params.data_path)
                     all_results[split] = split_output
 
             # Write and upload results.json, keeping splits evaluated earlier
@@ -248,7 +250,11 @@ class EvaluateCommand(BaseCommand):
             arbitrary_df = self._prepare_arbitrary_df(
                 params.data_path, config, checkpoint_path
             )
-            split_name = params.data_path.stem
+            # Downstream parsers (result collect, the per-symbol router) read
+            # '<split>_<SYMBOL>'; the raw stem 'AAPL_2026-03-10_...' made them
+            # take the date as the symbol (#1404). LOB files start with the
+            # symbol; the full path is kept in the entry's source_file.
+            split_name = f"input_{_input_symbol(params.data_path)}"
             return [split_name], {split_name: arbitrary_df}, train_symbols, val_symbols
 
         val_data_paths = getattr(config.data, "val_data_paths", None)
@@ -1122,6 +1128,11 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 # JSON serialization helper
 # ------------------------------------------------------------------
+
+
+def _input_symbol(data_path: Path) -> str:
+    """Symbol of an ``--input`` file: its stem up to the first underscore."""
+    return data_path.stem.split("_", 1)[0] or data_path.stem
 
 
 def _merge_earlier_splits(

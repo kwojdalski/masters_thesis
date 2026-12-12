@@ -132,6 +132,17 @@ def test_evaluate_does_not_merge_different_random_scenarios(tmp_path):
     }
 
 
+def test_evaluate_input_split_key_names_the_symbol():
+    """Issue #1404: the raw stem made collect take the date as the symbol."""
+    from cli.commands.collect_results_command import _symbol_from_split_key
+    from cli.commands.evaluate_command import _input_symbol
+
+    path = Path("data/raw/AAPL/AAPL_2026-03-10_raw_mbp-10_us_hours.parquet")
+    key = f"input_{_input_symbol(path)}"
+    assert key == "input_AAPL"
+    assert _symbol_from_split_key(key) == "AAPL"
+
+
 def test_evaluate_only_rerun_keeps_other_components_of_the_split(tmp_path):
     """Issue #1294: `--only stats` on an evaluated split erased its metrics."""
     import json
