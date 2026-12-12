@@ -235,7 +235,18 @@ class PeekCommand(BaseCommand):
 
             # Explicit client: do not flip mlflow's process-global URI, which
             # would redirect a concurrently running MCP training job (#1348).
-            tracking_uri = mlflow_uri._STARTUP_ENV_URI or "sqlite:///mlflow.db"
+            # The config's store is what train/evaluate log to (#1367).
+            tracking_uri = (
+                getattr(getattr(config, "tracking", None), "tracking_uri", None)
+                or mlflow_uri._STARTUP_ENV_URI
+                or "sqlite:///mlflow.db"
+            )
+            if (
+                tracking_uri.startswith("sqlite:///")
+                and not Path(tracking_uri[len("sqlite:///") :]).exists()
+            ):
+                # Opening a missing sqlite store would create an empty one.
+                raise FileNotFoundError(tracking_uri)
             client = MlflowClient(tracking_uri=tracking_uri)
             exp = client.get_experiment_by_name(experiment_name)
             if exp:
