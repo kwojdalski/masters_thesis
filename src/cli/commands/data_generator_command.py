@@ -338,13 +338,15 @@ class DataGeneratorCommand(BaseCommand):
 
     def _list_files(self, generator) -> None:
         """List available source files."""
-        self.logger.info("available source files")
+        # Console, not logger: the MCP tool returns the console buffer, and
+        # `data list` must print regardless of LOG_LEVEL.
         source_files = generator.list_source_files()
         if not source_files:
-            self.logger.warning("  No parquet files found in source directory")
+            self.console.print("No parquet files found in source directory")
         else:
+            self.console.print("Available source files:")
             for f in source_files:
-                self.logger.info("  - {}", f)
+                self.console.print(f"  - {f}", markup=False, highlight=False)
 
     def _generate_sine_wave(
         self,
@@ -523,8 +525,9 @@ class DataGeneratorCommand(BaseCommand):
     ) -> None:
         """Generate synthetic data sample."""
         if not params.source_file:
-            self.logger.error(
-                "Give --input FILE (see `data list`), a SCENARIO or --kind"
+            self.console.print(
+                "[bold red]Give --input FILE (see `data list`), a SCENARIO or --kind"
+                "[/bold red]"
             )
             raise typer.Exit(1)
 
