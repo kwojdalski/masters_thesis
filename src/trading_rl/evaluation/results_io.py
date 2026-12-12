@@ -17,6 +17,11 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from trading_rl.evaluation.asset_meta import load_asset_meta
+
+# "generator" of the .meta.json sidecar of a results.json written by training.
+_TRAINING_RESULTS_GENERATOR = "pipeline/experiment_runner.py"
+
 # Written by run_multiple_experiments into the sweep's base log dir. Seed dirs
 # from earlier sweeps are never deleted (they hold checkpoints), so without this
 # list a 3-seed rerun would be averaged together with an older 5-seed sweep.
@@ -44,7 +49,9 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
 class SplitEntry(NamedTuple):
     """One split's results entry plus the provenance it was derived from.
 
-    ``kind`` is "pooled", "per_symbol", or "" when nothing was found.
+    ``kind`` is "pooled", "per_symbol", "training" (the bare entry of a
+    training-written results.json, which covers only the first evaluated file,
+    not a pooled series, #1373), or "" when nothing was found.
     ``symbols`` lists the instruments averaged for a per-symbol entry.
     ``n_seeds`` counts the runs averaged by :func:`load_run_entry`.
     """
@@ -64,6 +71,8 @@ class SplitEntry(NamedTuple):
     def _basis_label(self) -> str:
         if self.kind == "pooled":
             return "pooled"
+        if self.kind == "training":
+            return "train-eval (first file)"
         if self.kind == "per_symbol":
             if len(self.symbols) == 1:
                 return self.symbols[0]
@@ -127,7 +136,9 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
 
     pooled = data.get(split)
     if pooled:
-        return SplitEntry(pooled, "pooled", [])
+        generator = (load_asset_meta(results_json) or {}).get("generator")
+        kind = "training" if generator == _TRAINING_RESULTS_GENERATOR else "pooled"
+        return SplitEntry(pooled, kind, [])
 
     prefix = f"{split}_"
     per_symbol = [

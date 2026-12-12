@@ -47,3 +47,18 @@ def test_training_double_underscore_key_names_the_symbol(tmp_path):
     assert entry.symbols == ["AAPL", "MSFT"]
     assert _symbol_from_split_key("val__AAPL") == "AAPL"
     assert _symbol_from_split_key("test_AAPL") == "AAPL"
+
+
+def test_training_written_results_are_not_labelled_pooled(tmp_path):
+    """#1373: a training-written bare entry covers the first file only."""
+    from trading_rl.evaluation.results_io import load_split_entry
+
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps({"test": {"total_return": 0.1}}))
+    assert load_split_entry(results, "test").label == "pooled"
+    (tmp_path / "results.json.meta.json").write_text(
+        json.dumps({"generator": "pipeline/experiment_runner.py"})
+    )
+    entry = load_split_entry(results, "test")
+    assert entry.kind == "training"
+    assert "first file" in entry.label
