@@ -207,3 +207,23 @@ def test_split_parquet_writes_under_given_dirs(tmp_path: Path):
         "AAPL_2026-02-26_raw_mbp-10_us_hours.parquet",
     ]
     assert all(p.parent == tmp_path / "daily" / "AAPL" for p in written)
+
+
+def test_split_parquet_splits_every_source_window(tmp_path: Path):
+    """Issue #1353: an earlier window is split even if a later one exists."""
+    import pandas as pd
+
+    from scripts import split_parquet_by_day
+
+    for name, day in [
+        ("AAPL_2026-02-25_2026-03-03", "2026-03-02 15:00"),
+        ("AAPL_2026-01-05_2026-01-09", "2026-01-06 15:00"),
+    ]:
+        idx = pd.to_datetime([day], utc=True)
+        pd.DataFrame({"x": [1]}, index=idx).to_parquet(
+            tmp_path / f"{name}_raw_mbp-10_us_hours.parquet"
+        )
+    written = split_parquet_by_day.split_symbol(
+        "AAPL", source_dir=tmp_path, out_dir=tmp_path / "daily"
+    )
+    assert sorted(p.name[5:15] for p in written) == ["2026-01-06", "2026-03-02"]
