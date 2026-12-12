@@ -456,3 +456,14 @@ def test_checkpoint_delete_removes_the_meta_sidecar(tmp_path: Path) -> None:
 
     assert not ckpt.exists()
     assert not meta_path(ckpt).exists()
+
+
+def test_resume_without_scenario_is_rejected() -> None:
+    from cli.services.training_config_service import (
+        TrainingConfigRequest,
+        TrainingConfigService,
+    )
+
+    request = TrainingConfigRequest(from_checkpoint=Path("x.pt"))
+    with pytest.raises(ValueError, match="SCENARIO"):
+        TrainingConfigService._load(request, lambda *a, **k: None)
