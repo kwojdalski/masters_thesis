@@ -316,22 +316,27 @@ def find_violations() -> list[Violation]:
                             f"(A..{chr(ord('A') + n_appendix_letters - 1)})",
                         )
                     )
+            # Every literal chapter number is a violation, in range or not:
+            # the check is a backstop against typing one instead of an
+            # @sec-ch-... crossref, which a range test cannot catch (#1357).
             for m in _CHAPTER_REF_RE.finditer(line):
                 for numeral in (g for g in m.groups() if g is not None):
                     n = _roman_to_int(numeral)
-                    if not (1 <= n <= hmap.max_chapter):
-                        violations.append(
-                            Violation(
-                                fname,
-                                lineno,
-                                "hardcoded-chapter",
-                                numeral,
-                                f"only {hmap.max_chapter} chapter(s) exist "
-                                f"(I..{_int_to_roman(hmap.max_chapter)}) -- "
-                                "prefer @sec-ch-... instead of a literal chapter "
-                                "number",
-                            )
+                    status = (
+                        "exists today but will drift"
+                        if 1 <= n <= hmap.max_chapter
+                        else f"does not exist (only I..{_int_to_roman(hmap.max_chapter)})"
+                    )
+                    violations.append(
+                        Violation(
+                            fname,
+                            lineno,
+                            "hardcoded-chapter",
+                            numeral,
+                            f"literal chapter number ({status}) -- use an "
+                            "@sec-ch-... crossref instead",
                         )
+                    )
     return violations
 
 
