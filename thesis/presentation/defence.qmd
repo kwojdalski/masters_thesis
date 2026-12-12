@@ -312,7 +312,7 @@ bar_chart(
     [r["symbol"] for r in spread], ratios,
     colours=[BURGUNDY] * len(spread),
     axis="Estimated spread cost / gross profit · times",
-    limit=44, breaks=[0, 10, 20, 30, 40], digits=1, suffix="×",
+    limit=33, breaks=[0, 10, 20, 30], digits=1, suffix="×",
 )
 ```
 :::
@@ -326,7 +326,7 @@ spread cost relative<br>to gross profit
 **`{python} negative_count` of `{python} len(spread)` instruments turn negative.**
 
 ::: {.small}
-Estimated cost = total absolute position change × mean relative half-spread.
+Estimated cost = sum over trades of absolute position change × relative half-spread quoted at that trade's event.
 
 Fixed policy; no retraining.
 :::
@@ -334,7 +334,7 @@ Fixed policy; no retraining.
 ::::
 
 ::: {.source}
-Source: thesis §7.2.1 and appendix bid/ask repricing export. Mean-spread approximation, not a fill-by-fill execution simulation. Dashed line: cost = profit.
+Source: thesis §7.2.1 and appendix bid/ask repricing export. Per-trade half-spread approximation, not a fill-by-fill execution simulation. Dashed line: cost = profit.
 :::
 
 ::: {.folio}
@@ -347,11 +347,10 @@ Source: thesis §7.2.1 and appendix bid/ask repricing export. Mean-spread approx
 The economic test is what happens when we charge for the trading that this
 policy requires. A trade at the midpoint avoids paying the spread between the
 best buy and sell prices. The thesis estimates the missing cost by multiplying
-the policy's total absolute position changes by each instrument's mean relative
-half-spread. The chart divides that cost by gross profit. The dashed line at one
+each trade's absolute position change by the relative half-spread quoted at that event, and summing. The chart divides that cost by gross profit. The dashed line at one
 is where cost would exactly absorb the profit. Every instrument lies far beyond
-it: costs are roughly fifteen to thirty-eight times the gross profit, and all
-six results turn negative. This is an approximation using the mean spread,
+it: costs are roughly eleven to twenty-eight times the gross profit, and all
+six results turn negative. This is an approximation using the half-spread quoted at each trade,
 not a simulation of individual fills. Crucially, it keeps the action path fixed.
 It therefore challenges this frictionlessly trained policy, without showing
 what a policy trained with realistic costs could achieve. That distinction
@@ -548,7 +547,7 @@ display(Markdown("\n".join(rows)))
 ::: {.small}
 **Break-even fee:** summed gross simple-return contributions / total absolute position changes.
 
-Fixed-path estimate using a mean spread; separate from H2 retraining.<br>
+Fixed-path estimate using the half-spread quoted at each trade; separate from H2 retraining.<br>
 Individual fills, queue position, fees, latency and impact are not modelled.
 :::
 
