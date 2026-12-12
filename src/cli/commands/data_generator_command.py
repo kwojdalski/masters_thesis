@@ -336,9 +336,6 @@ class DataGeneratorCommand(BaseCommand):
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
             "seed": pattern_defaults.get("seed"),
-            # Pins the bars models were trained on; dropping it silently wrote
-            # the corrected OHLC (#1271).
-            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
         }
 
     def _generate_upward_drift(
@@ -399,6 +396,9 @@ class DataGeneratorCommand(BaseCommand):
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
             "seed": pattern_defaults.get("seed"),
+            # Pins the bars models were trained on; dropping it silently wrote
+            # the corrected OHLC (#1271).
+            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
         }
 
     def _generate_random_walk(
