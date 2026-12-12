@@ -46,6 +46,20 @@ class TrainingHealthMonitor:
         self._change_ratios: deque[float] = deque(maxlen=self._stale_window)
         self._saturation_rates: deque[float] = deque(maxlen=self._saturation_window)
 
+    def state_dict(self) -> dict[str, list[float]]:
+        """Rolling windows as plain lists, for checkpointing."""
+        return {
+            "change_ratios": [float(v) for v in self._change_ratios],
+            "saturation_rates": [float(v) for v in self._saturation_rates],
+        }
+
+    def load_state_dict(self, state: dict | None) -> None:
+        """Refill the windows (truncated to the current window sizes)."""
+        if not state:
+            return
+        self._change_ratios.extend(state.get("change_ratios", []))
+        self._saturation_rates.extend(state.get("saturation_rates", []))
+
     @property
     def enabled(self) -> bool:
         return self._stale_ratio > 0.0 or self._saturation_max > 0.0

@@ -131,6 +131,8 @@ class TrainingCheckpoint:
     last_optimization_step: int | None = None
     # Completed critic updates; keys TD3's delayed-actor phase across a resume.
     critic_updates: int = 0
+    # Rolling windows of the runtime guardrails, so a resume keeps their history.
+    health_monitor_state: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for
