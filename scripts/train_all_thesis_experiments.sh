@@ -83,11 +83,16 @@ for ALGO in td3 ddpg ppo; do
 
     # Each algo gets its own SQLite file to avoid concurrent write conflicts.
     DB_OVERRIDE="tracking.tracking_uri=sqlite:///mlflow_${ALGO}.db"
-    FULL_OVERRIDE="${DB_OVERRIDE}${EXTRA_ARGS:+ $EXTRA_ARGS}"
+    # One --config-override per key=value: a single combined value would be
+    # parsed as part of the tracking URI and the extra overrides ignored.
+    OVERRIDES=(--config-override "$DB_OVERRIDE")
+    for kv in ${EXTRA_ARGS:-}; do
+        OVERRIDES+=(--config-override "$kv")
+    done
 
     uv run python "$REPO_ROOT/src/cli.py" train \
         "$SCENARIO" \
-        --config-override "$FULL_OVERRIDE" \
+        "${OVERRIDES[@]}" \
         > "$LOG_FILE" 2>&1 &
 
     PIDS+=($!)
