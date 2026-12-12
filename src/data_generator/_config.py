@@ -54,6 +54,7 @@ def dispatch_from_config(
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             freq=cfg.get("freq", "h"),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.MEAN_REVERSION:
         return generator.generate_mean_reversion_pattern(
@@ -67,6 +68,7 @@ def dispatch_from_config(
             shock_magnitude=cfg.get("shock_magnitude", 0.15),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.TRENDING:
         return generator.generate_trending_pattern(
@@ -81,6 +83,7 @@ def dispatch_from_config(
             consolidation_prob=cfg.get("consolidation_prob", 0.2),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.RANDOM_WALK:
         return generator.generate_random_walk_pattern(

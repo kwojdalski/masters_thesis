@@ -57,3 +57,25 @@ def test_trace_and_numeric_levels_map_to_loguru_names():
     assert _log_level_name(5) == "TRACE"
     assert _log_level_name("success") == "SUCCESS"
     assert _log_level_name(20) == "INFO"
+
+
+def test_other_patterns_keep_the_open_inside_the_bar(tmp_path):
+    """Issue #1309: mean-reversion, trending and sine clipped the open."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    frames = [
+        gen.generate_mean_reversion_pattern("a.parquet", seed=0),
+        gen.generate_trending_pattern("b.parquet", seed=0),
+        gen.generate_sine_wave_pattern(
+            "c.parquet", amplitude=8000.0, volatility=0.0002, seed=0
+        ),
+    ]
+    for df in frames:
+        assert (df["high"] >= df[["open", "close"]].max(axis=1)).all()
+        assert (df["low"] <= df[["open", "close"]].min(axis=1)).all()
+        pinned = np.isclose(df["open"], df["low"]) | np.isclose(df["open"], df["high"])
+        assert pinned.mean() < 0.3
+    legacy = gen.generate_mean_reversion_pattern("d.parquet", seed=0, legacy_ohlc=True)
+    legacy_pinned = np.isclose(legacy["open"], legacy["low"]) | np.isclose(
+        legacy["open"], legacy["high"]
+    )
+    assert legacy_pinned.mean() > 0.5
