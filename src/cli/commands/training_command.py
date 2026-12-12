@@ -9,7 +9,7 @@ from rich.columns import Columns
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from cli.services import TrainingConfigRequest, TrainingConfigService, ValidationReport
+from cli.services import TrainingConfigRequest, TrainingConfigService
 from trading_rl import run_single_experiment
 from trading_rl.constants import SplitName
 from trading_rl.evaluation.metric_meta import METRIC_LEGEND, METRIC_META_BY_KEY
@@ -160,27 +160,6 @@ class TrainingCommand(BaseCommand):
         elif params.scenario:
             self.console.print(
                 f"[blue]Loaded config from scenario: {params.scenario}[/blue]"
-            )
-
-    def _display_validation(self, report: ValidationReport) -> None:
-        """Run validation before training starts and fail fast on errors."""
-        if report.has_warnings:
-            self.console.print(
-                f"[yellow]Validation warnings: {report.warning_count}[/yellow]"
-            )
-            for issue in report.issues:
-                if issue.severity == "warning":
-                    self.console.print(
-                        f"[yellow]- {issue.check} ({issue.code}): {issue.message}[/yellow]"
-                    )
-        if report.has_errors:
-            error_lines = [
-                f"- {issue.check} ({issue.code}): {issue.message}"
-                for issue in report.issues
-                if issue.severity == "error"
-            ]
-            raise ValueError(
-                "Validation failed before training:\n" + "\n".join(error_lines)
             )
 
     def _display_config(self, config: Any, params: TrainingParams) -> None:

@@ -8,6 +8,7 @@ import typer
 import yaml
 from rich.console import Console
 
+from cli.services import ValidationReport
 from logger import get_logger
 
 
@@ -124,3 +125,24 @@ class BaseCommand(ABC):
     def execute(self, **kwargs) -> Any:
         """Execute the command."""
         pass
+
+    def _display_validation(self, report: ValidationReport) -> None:
+        """Run validation before training starts and fail fast on errors."""
+        if report.has_warnings:
+            self.console.print(
+                f"[yellow]Validation warnings: {report.warning_count}[/yellow]"
+            )
+            for issue in report.issues:
+                if issue.severity == "warning":
+                    self.console.print(
+                        f"[yellow]- {issue.check} ({issue.code}): {issue.message}[/yellow]"
+                    )
+        if report.has_errors:
+            error_lines = [
+                f"- {issue.check} ({issue.code}): {issue.message}"
+                for issue in report.issues
+                if issue.severity == "error"
+            ]
+            raise ValueError(
+                "Validation failed before training:\n" + "\n".join(error_lines)
+            )

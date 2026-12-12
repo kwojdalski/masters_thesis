@@ -8,6 +8,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from trading_rl.config import ExperimentConfig
 
+from ..services import validate_experiment_config
 from .base_command import BaseCommand
 
 
@@ -36,6 +37,9 @@ class ExperimentCommand(BaseCommand):
             if params.clear_cache:
                 self._clear_caches(config)
             base_seed = self.resolve_seed(config.seed)
+
+            # Same fail-fast validation as a single `train` run (#1392).
+            self._display_validation(validate_experiment_config(config))
 
             # Display experiment info
             self._display_experiment_info(config, params, base_seed)
