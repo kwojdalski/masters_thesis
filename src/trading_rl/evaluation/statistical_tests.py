@@ -9,6 +9,7 @@ import numpy as np
 from logger import get_logger
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
+from trading_rl.evaluation.metrics import _RETURN_EPS
 from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
@@ -130,6 +131,9 @@ def run_all_statistical_tests(
                     spec.name,
                     int((~pair_mask).sum()),
                 )
+            # Broker returns carry ~1e-16 round-off; differences below
+            # _RETURN_EPS are ties, not real return differences (#855, #1264).
+            s_pair = np.where(np.abs(s_pair - b_pair) < _RETURN_EPS, b_pair, s_pair)
             # Same time steps as the strategy, so the tests are paired.
             baseline_results = run_statistical_tests(
                 s_pair[pair_mask], b_pair[pair_mask], spec.name, config, paired=True

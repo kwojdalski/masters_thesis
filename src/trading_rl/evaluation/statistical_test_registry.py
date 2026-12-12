@@ -346,6 +346,11 @@ class TTest(StatisticalTest):
         )
         if paired:
             t_stat, p_value = stats.ttest_rel(strategy_returns, baseline_returns)
+            if np.isnan(p_value) and np.all(
+                np.asarray(strategy_returns) == np.asarray(baseline_returns)
+            ):
+                # Identical series: zero differences, no evidence of a gap.
+                t_stat, p_value = 0.0, 1.0
         else:
             t_stat, p_value = stats.ttest_ind(
                 strategy_returns, baseline_returns, equal_var=False

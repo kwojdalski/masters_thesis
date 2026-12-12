@@ -185,3 +185,23 @@ def test_parametric_tests_report_python_bool_significant():
     )
     for name in ("t_test", "mann_whitney"):
         assert type(out["baselines"][0][name]["significant"]) is bool
+
+
+def test_paired_round_off_differences_count_as_ties():
+    """Issue #1264: 1e-16 round-off between strategy and benchmark is not a
+    return difference; identical P&L must not be significant."""
+    from trading_rl.evaluation.benchmarks import BenchmarkSpec
+
+    rng = np.random.default_rng(0)
+    b = rng.normal(0.0, 0.01, 300)
+    strategy = b + rng.normal(0.0, 1e-16, 300)
+    spec = BenchmarkSpec(name="buy_and_hold", compute_returns=lambda n: b[:n])
+    out = run_all_statistical_tests(
+        strategy_returns=strategy,
+        benchmarks=[spec],
+        max_steps=len(b),
+        config=_config(["t_test"]),
+    )
+    t = out["baselines"][0]["t_test"]
+    assert t["p_value"] == 1.0
+    assert not t["significant"]
