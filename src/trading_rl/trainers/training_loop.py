@@ -52,6 +52,14 @@ class TrainingLoop:
                 len(trainer.logs.get("loss_actor", [])),
                 len(trainer.logs.get("loss_value", [])),
             )
+            fpb = int(getattr(trainer.config, "frames_per_batch", 0) or 0)
+            if trainer._log_step_offset == 0 and trainer.total_count > 0 and fpb > 0:
+                # Checkpointed during warm-up: a fresh run numbers steps by
+                # collector batch, so the warm-up batches already consumed
+                # indices and the resumed batch counter restarts at 0 (#1398).
+                trainer._log_step_offset = (trainer.total_count // fpb) * int(
+                    trainer.config.optim_steps_per_batch
+                )
 
         # A run resumed without its replay buffer restores total_count but not
         # the transitions; gating on total_count alone trained at once on the
