@@ -722,6 +722,7 @@ def build_equity_plot_data(
     if benchmarks is None:
         benchmarks = frozenset({BenchmarkName.BUY_AND_HOLD})
     show_buy_and_hold = BenchmarkName.BUY_AND_HOLD in benchmarks
+    show_short_and_hold = BenchmarkName.SHORT_AND_HOLD in benchmarks
     show_max_profit = BenchmarkName.MAX_PROFIT in benchmarks
     show_twap = BenchmarkName.TWAP in benchmarks
     show_vwap = BenchmarkName.VWAP in benchmarks
@@ -848,6 +849,11 @@ def build_equity_plot_data(
                 buy_and_hold_values = initial_portfolio_value * np.exp(
                     np.asarray(np.log1p(benchmark_returns).cumsum(), dtype=float)
                 )
+            short_and_hold_values = None
+            if show_short_and_hold:
+                short_and_hold_values = initial_portfolio_value * np.cumprod(
+                    1.0 - benchmark_returns
+                )
             if show_max_profit:
                 max_profit_values = initial_portfolio_value * np.exp(
                     np.asarray(
@@ -885,6 +891,8 @@ def build_equity_plot_data(
 
             if show_buy_and_hold and buy_and_hold_values is not None:
                 _extend_with_stride("Buy-and-Hold", buy_and_hold_values)
+            if show_short_and_hold and short_and_hold_values is not None:
+                _extend_with_stride("Short-and-Hold", short_and_hold_values)
             if show_max_profit and max_profit_values is not None:
                 _extend_with_stride("Max Profit (Unleveraged)", max_profit_values)
             if show_twap and twap_values is not None:
