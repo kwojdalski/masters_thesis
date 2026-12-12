@@ -564,7 +564,13 @@ def _per_symbol_worker(
         mid = len(val_df_j) // 2
         val_p = tmp_dir / f"{val_index}_val.parquet"
         test_p = tmp_dir / f"{val_index}_test.parquet"
-        val_df_j.iloc[:mid].to_parquet(val_p)
+        # The val file starts a cold session like every training day, so drop
+        # the same unconverged warm-up rows. The cut at mid stays where it is so
+        # the test boundary does not move; the test half continues the session.
+        val_half = _apply_warmup_skip(
+            val_df_j.iloc[:mid], warmup_rows, _logger, label=f"val file {val_path}"
+        )
+        val_half.to_parquet(val_p)
         val_df_j.iloc[mid:].to_parquet(test_p)
         val_entry = {"val": str(val_p), "test": str(test_p)}
         del val_df_j

@@ -708,7 +708,11 @@ def evaluate_per_symbol(
             # Data preparation cuts every val file 50/50 into val (first half)
             # and test (second half); scoring the whole file would leak the
             # held-out test rows into the "val" metrics.
+            # The cold-start warm-up rows are dropped as in data preparation.
             df = df.iloc[: len(df) // 2]
+            warmup_rows = getattr(config.data, "warmup_rows", 0) or 0
+            if warmup_rows:
+                df = df.iloc[warmup_rows:]
             validation_size = getattr(config.data, "validation_size", None)
             if validation_size is not None:
                 df = df.iloc[:validation_size]
