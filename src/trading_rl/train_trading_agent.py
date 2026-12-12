@@ -239,6 +239,13 @@ def run_multiple_experiments(
                 Path(trial_config.logging.log_dir) / f"seed_{trial_config.seed}"
             )
 
+            # Seeds repeat across sweeps (base_seed+i), so a rerun reuses old
+            # seed_<N> dirs. The manifest already names this seed; drop the old
+            # results so a trial that crashes or skips final eval cannot leave
+            # the previous sweep's numbers to be averaged in as current (#1391).
+            for stale in ("results.json", "evaluated_checkpoint.json"):
+                (Path(trial_config.logging.log_dir) / stale).unlink(missing_ok=True)
+
             with mlflow.start_run(run_name=f"trial_{trial_number}"):
                 result = run_single_experiment(
                     custom_config=trial_config,
