@@ -697,6 +697,12 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 f"got {execution_price!r}"
             )
         logger.trace("TradingEnv constructed")
+        if latency_k > 0:
+            # Decision timestamp -> timestamp of the row the order is filled at,
+            # so trade logs can report the real fill time (#1410).
+            env.latency_fill_times = pd.Series(
+                df.index[latency_k:], index=feature_source.index
+            )
 
         obs_clip = None
         if config is not None:
@@ -940,6 +946,11 @@ class StreamingTradingEnvXY(gym.Env):
         }
 
         use_bidask = self._execution_price == "bid_ask"
+        fill_times = (
+            pd.Series(window_df.index[total_latency_ticks:], index=feature_df.index)
+            if total_latency_ticks > 0
+            else None
+        )
         if use_bidask and (
             self._bid_column not in price_df.columns
             or self._ask_column not in price_df.columns
@@ -967,11 +978,15 @@ class StreamingTradingEnvXY(gym.Env):
                     )
                 ]
             )
-            return FastTradingEnv(transmitter=transmitter, **common_kwargs)
+            inner = FastTradingEnv(transmitter=transmitter, **common_kwargs)
+            inner.latency_fill_times = fill_times
+            return inner
 
         prices = price_df[[self._price_column]].copy()
         prices.columns = pd.Index(stocks)
-        return FastTradingEnv(prices=prices, **common_kwargs)
+        inner = FastTradingEnv(prices=prices, **common_kwargs)
+        inner.latency_fill_times = fill_times
+        return inner
 
     # ------------------------------------------------------------------
     # Gymnasium API

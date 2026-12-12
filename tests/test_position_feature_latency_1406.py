@@ -47,3 +47,24 @@ def test_position_feature_uses_observed_price_under_latency():
     p_fill = float(df["close"].iloc[df.index.get_loc(now) + k])
     leaked = qty * p_fill / (cash + qty * p_fill)
     assert abs(expected - leaked) > 1e-4
+
+
+def test_trade_log_reports_fill_time_under_latency_1410():
+    from trading_rl.evaluation.returns import extract_trade_log
+
+    k = 3
+    df = _frame()
+    env = TradingEnvXYFactory().make(
+        df,
+        feature_columns=["feature_a"],
+        price_column="close",
+        latency_ticks=k,
+        obs_clip=None,
+    )
+    gym = env.base_env._env
+    gym.reset()
+    for w in (0.5, -0.5, 0.5, -0.5):
+        gym.step(np.array([w], dtype=np.float32))
+    log = extract_trade_log(env)
+    assert log is not None and len(log) > 0
+    assert (log["fill_time"] - log["time"] == pd.Timedelta(seconds=k)).all()
