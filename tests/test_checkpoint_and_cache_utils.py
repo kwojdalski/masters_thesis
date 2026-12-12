@@ -324,3 +324,27 @@ def test_clear_configured_caches_noop_when_cache_disabled() -> None:
 
     config = SimpleNamespace(data=SimpleNamespace(feature_cache_dir=None))
     assert clear_configured_caches(config) == []
+
+
+def test_clear_configured_caches_invalidates_prepared_cache(tmp_path) -> None:
+    # A lazy_load prepared-splits hit bypasses the feature cache (#1334).
+    from types import SimpleNamespace
+
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    for name in (
+        "_prepared_cache_metadata.json",
+        "train_prepared.parquet",
+        "val_AAPL_prepared.parquet",
+        "pipeline_state.pkl",
+        "notes.txt",
+    ):
+        (prepared / name).write_bytes(b"x")
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            feature_cache_dir=None, lazy_load=True, prepared_data_dir=str(prepared)
+        )
+    )
+
+    assert clear_configured_caches(config) == [str(prepared)]
+    assert [p.name for p in prepared.iterdir()] == ["notes.txt"]
