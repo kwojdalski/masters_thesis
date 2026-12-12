@@ -132,6 +132,26 @@ def test_evaluate_does_not_merge_different_random_scenarios(tmp_path):
     }
 
 
+def test_evaluate_only_rerun_keeps_other_components_of_the_split(tmp_path):
+    """Issue #1294: `--only stats` on an evaluated split erased its metrics."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"test": {"metrics": {"s": 1.0}, "benchmarks": {}}}))
+    (tmp_path / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": "/c.pt", "trained_steps": 10})
+    )
+    new = {"test": {"statistical_tests": {"p": 0.1}}}
+    merged = _merge_earlier_splits(out, new, Path("/c.pt"), 10)
+    assert merged["test"] == {
+        "metrics": {"s": 1.0},
+        "benchmarks": {},
+        "statistical_tests": {"p": 0.1},
+    }
+
+
 @pytest.mark.parametrize(
     "scenario",
     [

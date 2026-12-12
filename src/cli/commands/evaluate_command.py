@@ -1154,7 +1154,16 @@ def _merge_earlier_splits(
         return new_results
     if not isinstance(earlier, dict):
         return new_results
-    return {**earlier, **new_results}
+    # One level deeper than the split: `--only stats` on an evaluated split
+    # must keep the metrics and benchmarks it did not re-run (#1294).
+    merged = dict(earlier)
+    for key, value in new_results.items():
+        old = earlier.get(key)
+        if isinstance(old, dict) and isinstance(value, dict):
+            merged[key] = {**old, **value}
+        else:
+            merged[key] = value
+    return merged
 
 
 def _dump_json(obj: Any, fp: Any) -> None:
