@@ -72,6 +72,12 @@ def aggregate_to_reporting_frequency(
     here. Coarser bars are used so the ratio is computed on a less sparse,
     closer-to-Gaussian series, not to undo an inflation.
 
+    The bars are fixed event-count chunks sized from the mean event rate, not
+    clock-time bins: a "one-minute" bar holds the number of events that average
+    one minute of activity, so its clock span varies (about 0.1 s to 160 s on the
+    H1 test splits, median ~60 s). Statistics on them describe equal-activity
+    bars.
+
     Returns the aggregated return array and the corresponding periods_per_year.
     If the raw series already has a daily-or-lower frequency, it is returned
     unchanged. If no bar size in the ladder yields ≥ 50 bars, the finest ladder
