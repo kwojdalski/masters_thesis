@@ -673,7 +673,7 @@ class PeekCommand(BaseCommand):
     ) -> pd.DataFrame | None:
         import numpy as np
 
-        price_col = getattr(config.env, "price_column", "close")
+        price_col = getattr(config.env, "price_column", None) or "close"
 
         # Prices come from the prepared frame the features are in. Matching the
         # raw file by position is off by every row filtering or warmup removed.
@@ -757,7 +757,7 @@ class PeekCommand(BaseCommand):
         import numpy as np
         from scipy.stats import spearmanr
 
-        price_col = getattr(config.env, "price_column", "close")
+        price_col = getattr(config.env, "price_column", None) or "close"
         feat_cols = list(
             getattr(config.env, "feature_columns", None) or dataset.feature_columns
         )

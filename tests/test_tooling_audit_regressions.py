@@ -178,6 +178,24 @@ def test_peek_correlates_features_with_their_own_rows() -> None:
     assert table.set_index("feature").loc["feature_r", "pearson"] == pytest.approx(1.0)
 
 
+def test_peek_falls_back_to_close_when_price_column_is_unset() -> None:
+    """#1296: EnvConfig.price_column defaults to None, not 'close'."""
+    rng = np.random.default_rng(0)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 200)))
+    dataset = SimpleNamespace(
+        train_df=pd.DataFrame({"close": close, "feature_r": rng.normal(size=200)}),
+        feature_columns=["feature_r"],
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(price_column=None, feature_columns=None),
+        data=SimpleNamespace(data_path="unused"),
+    )
+
+    table = PeekCommand(_console())._print_reward_correlations(dataset, config, 0)
+
+    assert table is not None and "feature_r" in set(table["feature"])
+
+
 def test_exported_plots_belong_to_the_scenario(tmp_path: Path) -> None:
     own = tmp_path / "per_symbol" / "AAPL"
     own.mkdir(parents=True)
