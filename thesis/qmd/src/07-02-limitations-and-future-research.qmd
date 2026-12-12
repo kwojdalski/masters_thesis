@@ -201,10 +201,10 @@ configurations that did train are those pairing the curated ten-feature state
 with the Differential Sharpe reward. Because no single design factor separates
 the runs that trained from those that did not, the remaining candidates are the
 training hyperparameters every comparison holds fixed. One of them is the
-update-to-data ratio: each 200-step collection batch is followed by five
-gradient steps, a ratio of $0.025$. That is roughly 12,500 critic and 6,250
-actor updates over the 500,000-step budget of the sensitivity sweeps, and
-roughly 75,000 critic updates over the three million steps of
+update-to-data ratio: after the 5,000-step random warm-up, each 200-step
+collection batch is followed by five gradient steps, a ratio of $0.025$. That
+is roughly 12,500 critic and 6,250 actor updates over the 500,000-step budget
+of the sensitivity sweeps, and roughly 75,000 critic updates over the three million steps of
 @sec-h1-algorithm-comparison, whereas the original TD3 experiments performed
 one update per environment step [@Fujimoto2018]. Undertraining is therefore a
 candidate explanation for the saturation, though not an established one,
