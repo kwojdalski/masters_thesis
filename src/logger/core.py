@@ -49,7 +49,7 @@ _PLAIN_FMT = (
 # Excludes whitespace and most punctuation used by loguru markup (<>) and
 # Python format strings ({}). Commas between digits are allowed so that
 # comma-formatted numbers like 11,643 are captured as a single token.
-_KV_VALUE_RE = re.compile(r"(?<==)([^\s,\)\]\[|{}<>]+(?:,[0-9]+)*)")
+_KV_VALUE_RE = re.compile(r"(?<==)([^\s,\)\]\[|{}<>\\]+(?:,[0-9]+)*)")
 
 _PATH_EXTENSIONS: frozenset[str] = frozenset(
     {
