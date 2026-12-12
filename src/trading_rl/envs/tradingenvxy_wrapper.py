@@ -170,6 +170,13 @@ class _HoldAwareBoxPortfolio(BoxPortfolio):
         return super().contains(x)
 
 
+def _set_hold_next(action_space: Any, held: bool) -> None:
+    if hasattr(action_space, "set_hold_next"):
+        action_space.set_hold_next(held)
+    else:
+        action_space.hold_next = held
+
+
 def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
     """Target weights equal to the broker's current weights, so nothing is traded.
 
@@ -296,7 +303,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action = self._throttle.filter(action)
         action_value = float(np.asarray(action).flat[0])
         penalty = self._compute_action_penalty(action_value)
-        self._env.action_space.set_hold_next(held)
+        _set_hold_next(self._env.action_space, held)
         try:
             obs, reward, done, info = self._env.step(
                 _no_trade_action(self._env, action) if held else action
@@ -1150,7 +1157,7 @@ class StreamingTradingEnvXY(gym.Env):
         held = self._throttle.next_is_held
         action = self._throttle.filter(action)
         action_val = float(np.asarray(action).flat[0])
-        self._inner_env.action_space.set_hold_next(held)
+        _set_hold_next(self._inner_env.action_space, held)
         try:
             obs, reward, done, info = self._inner_env.step(
                 _no_trade_action(self._inner_env, action) if held else action
