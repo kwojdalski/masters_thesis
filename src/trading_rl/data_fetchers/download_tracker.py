@@ -98,6 +98,7 @@ class DownloadTracker:
         schema: str = "trades",
         timeframe: str | None = None,
         aggregate: bool = True,
+        expected_output_files: list[str] | None = None,
     ) -> tuple[bool, str | None]:
         """Check if data should be downloaded or can be skipped.
 
@@ -110,6 +111,10 @@ class DownloadTracker:
             schema: Data schema
             timeframe: Timeframe for aggregation
             aggregate: Whether to aggregate
+            expected_output_files: Paths this request must produce. The cache
+                key has no output directory, so a record from another
+                ``--output`` would otherwise skip a download that left these
+                files absent.
 
         Returns:
             Tuple of (should_download, reason)
@@ -138,6 +143,9 @@ class DownloadTracker:
             entry["path"]
             for entry in download_info.get("output_files", [])
             if not Path(entry["path"]).exists()
+        ]
+        missing += [
+            str(path) for path in expected_output_files or [] if not Path(path).exists()
         ]
         if missing:
             return True, f"Output file missing: {', '.join(missing)}"

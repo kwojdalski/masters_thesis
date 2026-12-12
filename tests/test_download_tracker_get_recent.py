@@ -40,3 +40,25 @@ class TestGetRecentDownloadsDoesNotMutateCache:
         reloaded = DownloadTracker(cache_dir=str(tmp_path))
         assert "hours_ago" not in reloaded.cache["abc123"]
         assert "param_hash" not in reloaded.cache["abc123"]
+
+
+def test_other_output_directory_is_not_skipped(tmp_path):
+    """#1275: the cache key has no output path; a missing target must download."""
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+    first = tmp_path / "dirA" / "AAPL.parquet"
+    first.parent.mkdir()
+    first.write_bytes(b"x")
+    request = {
+        "symbols": ["AAPL"],
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-02",
+        "source": "s",
+    }
+    tracker.record_download(output_files=[str(first)], **request)
+
+    assert (
+        tracker.should_download(**request, expected_output_files=[str(first)])[0]
+        is False
+    )
+    other = tmp_path / "dirB" / "AAPL.parquet"
+    assert tracker.should_download(**request, expected_output_files=[str(other)])[0]
