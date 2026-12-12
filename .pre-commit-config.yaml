@@ -26,9 +26,9 @@ repos:
     hooks:
       - id: ruff        # Linting with autofix
         args: ['--fix']
-        exclude: '^(fix-images\.py|analyze_current_schema\.py)$'
+        exclude: '^(fix-images\.py|analyze_current_schema\.py|\.dsh/.*)$'
       - id: ruff-format # Formatting (like black)
-        exclude: '^(fix-images\.py|analyze_current_schema\.py)$'
+        exclude: '^(fix-images\.py|analyze_current_schema\.py|\.dsh/.*)$'
 
   # Custom hooks for this market data codebase
   - repo: local
