@@ -10,6 +10,12 @@ FIG_DIR = Path(__file__).resolve().parent
 OUT_PNG = FIG_DIR / "td3_learning_architecture.png"
 OUT_SVG = FIG_DIR / "td3_learning_architecture.svg"
 
+# Schematic layer widths (input, 2 hidden, output). Target networks are copies
+# of the online ones, so all six networks share these lists. The actor ends in
+# a single tanh unit (one asset weight); each critic ends in one Q value.
+ACTOR_LAYERS = [3, 4, 4, 1]
+CRITIC_LAYERS = [4, 4, 4, 1]
+
 
 def draw_arrow(
     ax,
@@ -187,13 +193,13 @@ def build_td3_figure():
 
     # Online networks (left / center)
     actor = draw_mlp(
-        ax, 0.08, 0.39, 0.23, 0.19, [3, 4, 3], r"Actor network $\mu_\phi(s_t)$"
+        ax, 0.08, 0.39, 0.23, 0.19, ACTOR_LAYERS, r"Actor network $\mu_\phi(s_t)$"
     )
     critic1 = draw_mlp(
-        ax, 0.42, 0.49, 0.22, 0.14, [4, 4, 3, 1], r"Critic 1 $Q_{\theta_1}(s_t,a_t)$"
+        ax, 0.42, 0.49, 0.22, 0.14, CRITIC_LAYERS, r"Critic 1 $Q_{\theta_1}(s_t,a_t)$"
     )
     critic2 = draw_mlp(
-        ax, 0.42, 0.23, 0.22, 0.14, [4, 4, 3, 1], r"Critic 2 $Q_{\theta_2}(s_t,a_t)$"
+        ax, 0.42, 0.23, 0.22, 0.14, CRITIC_LAYERS, r"Critic 2 $Q_{\theta_2}(s_t,a_t)$"
     )
 
     # Target networks panel (right)
@@ -223,7 +229,7 @@ def build_td3_figure():
         0.52,
         0.18,
         0.11,
-        [3, 3, 2],
+        ACTOR_LAYERS,
         r"Target actor $\mu_{\phi'}(s_{t+1})$",
         title_y_pad=0.008,
     )
@@ -233,7 +239,7 @@ def build_td3_figure():
         0.36,
         0.18,
         0.09,
-        [4, 3, 1],
+        CRITIC_LAYERS,
         r"Target critic $Q_{\theta_1'}$",
         title_y_pad=0.008,
     )
@@ -243,7 +249,7 @@ def build_td3_figure():
         0.22,
         0.18,
         0.09,
-        [4, 3, 1],
+        CRITIC_LAYERS,
         r"Target critic $Q_{\theta_2'}$",
         title_y_pad=0.008,
     )
