@@ -321,3 +321,27 @@ def test_fetch_stocks_empty_result_is_a_failure_and_not_recorded(tmp_path):
     )
 
     assert result["status"] == "failed" and not recorded
+
+
+def test_validate_all_raw_lob_exits_nonzero_on_unreadable_file(
+    tmp_path: Path, monkeypatch, capsys
+):
+    """Issue #1305: a corrupt file must not print the all-clear."""
+    import sys
+
+    import pandas as pd
+    import pytest
+
+    from scripts import validate_all_raw_lob
+
+    (tmp_path / "AAPL_raw_mbp-10_us_hours.parquet").write_bytes(b"garbage")
+    pd.DataFrame(
+        {"bid_px_00": [1.0], "ask_px_00": [1.1], "bid_sz_00": [1], "ask_sz_00": [1]}
+    ).to_parquet(tmp_path / "META_raw_mbp-10_us_hours.parquet")
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+
+    assert exc.value.code == 1
+    assert "NO SYSTEMATIC ISSUES" not in capsys.readouterr().out
