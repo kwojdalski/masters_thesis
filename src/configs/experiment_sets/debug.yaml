@@ -30,7 +30,8 @@ hypotheses:
 
   h5e:  # execution staleness in order-book events (exec_latency_ticks only)
     # 0-event baseline the h5e report compares every arm with (#923, #953).
-    - pooled/td3_h5_latency_0_dsr
+    # Own output dir, so it cannot replace the h5 0 us baseline run (#1335).
+    - pooled/td3_h5_events_k0_dsr
     - pooled/td3_h5_events_k1_dsr
     - pooled/td3_h5_events_k2_dsr
     - pooled/td3_h5_events_k4_dsr

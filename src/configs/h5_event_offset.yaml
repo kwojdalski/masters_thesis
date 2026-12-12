@@ -28,7 +28,7 @@ axes:
     label: "Fill Offset (order-book events)"
     scenarios:
       - label: "0 events"
-        log_dir: output/experiments/td3_h5_latency_0_dsr
+        log_dir: output/experiments/td3_h5_events_k0_dsr
         exec_latency_ticks: 0
         baseline: true
       - label: "1 event"
