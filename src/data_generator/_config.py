@@ -41,6 +41,7 @@ def dispatch_from_config(
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
             legacy_ohlc=cfg.get("legacy_ohlc", False),
+            legacy_smoothing=cfg.get("legacy_smoothing", False),
         )
     if pattern_type == PatternType.SINE_WAVE:
         # The size is n_periods * samples_per_period; a different n_samples
@@ -64,6 +65,7 @@ def dispatch_from_config(
             freq=cfg.get("freq", "h"),
             seed=cfg.get("seed"),
             legacy_ohlc=cfg.get("legacy_ohlc", False),
+            legacy_smoothing=cfg.get("legacy_smoothing", False),
         )
     if pattern_type == PatternType.MEAN_REVERSION:
         return generator.generate_mean_reversion_pattern(

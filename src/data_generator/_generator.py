@@ -146,6 +146,7 @@ class PriceDataGenerator:
         freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
+        legacy_smoothing: bool = False,
     ) -> pd.DataFrame:
         return generate_sine_wave_pattern(
             self.output_dir,
@@ -161,6 +162,7 @@ class PriceDataGenerator:
             freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
+            legacy_smoothing=legacy_smoothing,
         )
 
     def generate_upward_drift_pattern(
@@ -174,6 +176,7 @@ class PriceDataGenerator:
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         seed: int | None = None,
         legacy_ohlc: bool = False,
+        legacy_smoothing: bool = False,
     ) -> pd.DataFrame:
         return generate_upward_drift_pattern(
             self.output_dir,
@@ -187,6 +190,7 @@ class PriceDataGenerator:
             start_date=start_date,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
+            legacy_smoothing=legacy_smoothing,
         )
 
     def generate_random_walk_pattern(

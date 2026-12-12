@@ -25,11 +25,15 @@ def generate_sine_wave_pattern(
     freq: str = "h",
     seed: int | None = None,
     legacy_ohlc: bool = False,
+    legacy_smoothing: bool = False,
 ) -> pd.DataFrame:
     """Generate synthetic OHLCV data with sine wave pattern and optional upward trend.
 
     ``legacy_ohlc`` restores bars built around the close only, where the open
-    (previous close) is clipped into the bar (#1309).
+    (previous close) is clipped into the bar (#1309). ``legacy_smoothing`` restores
+    the 5-bar moving average over close+noise, which shrinks the realized noise
+    to ~1/sqrt(5) of ``volatility``, adds a lag-5 autocorrelation of -0.5 to the
+    returns and delays the sine by two bars (#1377).
     """
     logger.info(
         "Generating sine wave pattern -> periods={}, samples_per_period={}, "
@@ -60,12 +64,13 @@ def generate_sine_wave_pattern(
         noise = np.zeros_like(base_prices)
     close_prices = base_prices + noise
 
-    close_prices = (
-        pd.Series(close_prices)
-        .rolling(window=5, min_periods=1, center=False)
-        .mean()
-        .to_numpy()
-    )
+    if legacy_smoothing:
+        close_prices = (
+            pd.Series(close_prices)
+            .rolling(window=5, min_periods=1, center=False)
+            .mean()
+            .to_numpy()
+        )
 
     variation_scale = max(amplitude * 0.05, base_price * 0.002)
     high_ext = variation_scale * (0.5 + 0.3 * rng.uniform(-1, 1, total_samples))

@@ -371,6 +371,8 @@ class DataGeneratorCommand(BaseCommand):
             start_date=str(sine_params["start_date"]),
             freq=str(sine_params["freq"]),
             seed=sine_params["seed"],
+            legacy_ohlc=sine_params["legacy_ohlc"],
+            legacy_smoothing=sine_params["legacy_smoothing"],
         )
         self.logger.info("generate sine wave pattern rows={}", len(df))
 
@@ -409,6 +411,9 @@ class DataGeneratorCommand(BaseCommand):
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
             "seed": pattern_defaults.get("seed"),
+            # The config pins keep regenerated data identical (#1309, #1377).
+            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
+            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
         }
 
     def _generate_upward_drift(
@@ -435,6 +440,7 @@ class DataGeneratorCommand(BaseCommand):
             start_date=str(drift_params["start_date"]),
             seed=drift_params["seed"],
             legacy_ohlc=drift_params["legacy_ohlc"],
+            legacy_smoothing=drift_params["legacy_smoothing"],
         )
         self.logger.info("generate upward drift pattern rows={}", len(df))
 
@@ -472,6 +478,7 @@ class DataGeneratorCommand(BaseCommand):
             # Pins the bars models were trained on; dropping it silently wrote
             # the corrected OHLC (#1271).
             "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
+            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
         }
 
     def _generate_random_walk(

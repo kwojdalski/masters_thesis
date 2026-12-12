@@ -99,3 +99,25 @@ def test_sine_config_rejects_a_contradicting_n_samples(tmp_path):
     )
     with pytest.raises(ValueError, match="n_samples"):
         dispatch_from_config(gen, str(bad), "bad.parquet")
+
+
+def test_sine_noise_is_not_smoothed_unless_legacy(tmp_path):
+    """Issue #1377: the 5-bar MA shrank the noise and autocorrelated returns."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    kw = {
+        "n_periods": 50,
+        "samples_per_period": 200,
+        "amplitude": 0.0,
+        "base_price": 1000.0,
+        "volatility": 0.01,
+        "seed": 0,
+    }
+    new = gen.generate_sine_wave_pattern("n.parquet", **kw)
+    old = gen.generate_sine_wave_pattern("o.parquet", legacy_smoothing=True, **kw)
+
+    def lag5(df):
+        r = np.diff(df["close"].to_numpy())
+        return np.corrcoef(r[:-5], r[5:])[0, 1]
+
+    assert abs(lag5(new)) < 0.05 and lag5(old) < -0.3
+    assert 8.0 < new["close"].std() < 12.0  # requested 0.01 * 1000
