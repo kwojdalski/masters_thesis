@@ -98,6 +98,10 @@ class FastTradingEnv(TradingEnv):
         result = super().reset(*args, **kwargs)
         if self.broker is not None:
             self.broker.track_record = FastTrackRecord()
+            # The default epsilon=1e-7 zeroes any position smaller than 1e-7
+            # shares while keeping the short-sale cash, so at very high prices
+            # a short books free money (#1376). Fractional positions are valid.
+            self.broker._epsilon = 0.0
         return result
 
 
@@ -149,11 +153,28 @@ class _HoldAwareBoxPortfolio(BoxPortfolio):
     """
 
     hold_next: bool = False
+    # Largest |weight imbalance| treated as numerical noise on a held step. The
+    # float32 action dtype alone leaves ~1e-7 relative dust, which tradingenv
+    # would otherwise book as a real trade plus fee (#1384).
+    HELD_MARGIN: ClassVar[float] = 1e-6
+
+    def set_hold_next(self, held: bool) -> None:
+        if not hasattr(self, "_policy_margin"):
+            self._policy_margin = self._margin
+        self.hold_next = held
+        self._margin = self.HELD_MARGIN if held else self._policy_margin
 
     def contains(self, x):
         if self.hold_next:
             return np.asarray(x).shape == self.shape
         return super().contains(x)
+
+
+def _set_hold_next(action_space: Any, held: bool) -> None:
+    if hasattr(action_space, "set_hold_next"):
+        action_space.set_hold_next(held)
+    else:
+        action_space.hold_next = held
 
 
 def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
@@ -182,7 +203,9 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
             weights[contract] *= acq_price / liq_price
     contracts = trading_env.action_space.contracts
     like = np.asarray(like)
-    return np.array([weights.get(c, 0.0) for c in contracts], dtype=like.dtype).reshape(
+    # float64, not like.dtype: the float32 action dtype rounds the weight and
+    # turns it back into a dust-sized trade (#1384).
+    return np.array([weights.get(c, 0.0) for c in contracts], dtype=np.float64).reshape(
         like.shape
     )
 
@@ -280,7 +303,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action = self._throttle.filter(action)
         action_value = float(np.asarray(action).flat[0])
         penalty = self._compute_action_penalty(action_value)
-        self._env.action_space.hold_next = held
+        _set_hold_next(self._env.action_space, held)
         try:
             obs, reward, done, info = self._env.step(
                 _no_trade_action(self._env, action) if held else action
@@ -340,6 +363,7 @@ class CustomFeature(Feature):
         data: pd.DataFrame,
         runtime_features: list[str] | None = None,
         traded_contracts: list[Stock] | None = None,
+        observed_prices: pd.Series | None = None,
     ):
         import gymnasium as gym
         import numpy as np
@@ -348,6 +372,10 @@ class CustomFeature(Feature):
         self._data = data
         self.runtime_features = runtime_features or []
         self.traded_contracts = traded_contracts or []
+        # Price at the observed row. Under latency the broker is fed the row
+        # t+k price on the same timestamp, so the runtime position must be
+        # revalued at this price or it leaks the move into the fill row (#1406).
+        self._observed_prices = observed_prices
 
         # Create space for the feature
         n_features = len(columns) + len(self.runtime_features)
@@ -390,7 +418,23 @@ class CustomFeature(Feature):
 
         holdings = self.broker.holdings_weights()
         contract = self.traded_contracts[0]
-        return float(holdings.get(contract, 0.0))
+        weight = float(holdings.get(contract, 0.0))
+        if self._observed_prices is None or weight == 0.0:
+            return weight
+
+        now = self._now()
+        if now is None or now not in self._observed_prices.index:
+            return weight
+        # Revalue the position at the observed price: the broker's notional is
+        # quantity * fill-row price, so swap only that term in value and NLV.
+        notional = self.broker.holdings_values()[contract]
+        nlv = self.broker.net_liquidation_value()
+        quantity = self.broker.holdings_quantity.get(contract, 0.0)
+        observed_notional = quantity * float(self._observed_prices.loc[now])
+        observed_nlv = nlv - notional + observed_notional
+        if observed_nlv <= 0:
+            return weight
+        return float(observed_notional / observed_nlv)
 
 
 class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
@@ -616,6 +660,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 feature_source[static_feature_columns],
                 runtime_features=runtime_feature_columns,
                 traded_contracts=stocks,
+                observed_prices=(
+                    feature_source[price_column] if latency_k > 0 else None
+                ),
             )
         ]
         logger.trace("CustomFeature built")
@@ -673,6 +720,12 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 f"got {execution_price!r}"
             )
         logger.trace("TradingEnv constructed")
+        if latency_k > 0:
+            # Decision timestamp -> timestamp of the row the order is filled at,
+            # so trade logs can report the real fill time (#1410).
+            env.latency_fill_times = pd.Series(
+                df.index[latency_k:], index=feature_source.index
+            )
 
         obs_clip = None
         if config is not None:
@@ -900,6 +953,11 @@ class StreamingTradingEnvXY(gym.Env):
                 feature_df[self._feature_columns],
                 runtime_features=self._runtime_feature_columns,
                 traded_contracts=stocks,
+                observed_prices=(
+                    window_df[self._price_column].iloc[: len(feature_df)]
+                    if total_latency_ticks > 0
+                    else None
+                ),
             )
         ]
         common_kwargs = {
@@ -911,6 +969,11 @@ class StreamingTradingEnvXY(gym.Env):
         }
 
         use_bidask = self._execution_price == "bid_ask"
+        fill_times = (
+            pd.Series(window_df.index[total_latency_ticks:], index=feature_df.index)
+            if total_latency_ticks > 0
+            else None
+        )
         if use_bidask and (
             self._bid_column not in price_df.columns
             or self._ask_column not in price_df.columns
@@ -938,11 +1001,15 @@ class StreamingTradingEnvXY(gym.Env):
                     )
                 ]
             )
-            return FastTradingEnv(transmitter=transmitter, **common_kwargs)
+            inner = FastTradingEnv(transmitter=transmitter, **common_kwargs)
+            inner.latency_fill_times = fill_times
+            return inner
 
         prices = price_df[[self._price_column]].copy()
         prices.columns = pd.Index(stocks)
-        return FastTradingEnv(prices=prices, **common_kwargs)
+        inner = FastTradingEnv(prices=prices, **common_kwargs)
+        inner.latency_fill_times = fill_times
+        return inner
 
     # ------------------------------------------------------------------
     # Gymnasium API
@@ -1090,7 +1157,7 @@ class StreamingTradingEnvXY(gym.Env):
         held = self._throttle.next_is_held
         action = self._throttle.filter(action)
         action_val = float(np.asarray(action).flat[0])
-        self._inner_env.action_space.hold_next = held
+        _set_hold_next(self._inner_env.action_space, held)
         try:
             obs, reward, done, info = self._inner_env.step(
                 _no_trade_action(self._inner_env, action) if held else action

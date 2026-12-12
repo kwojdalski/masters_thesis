@@ -152,8 +152,10 @@ _H5_SCENARIOS = [
 _H5_EVENT_SCENARIOS = [
     # The report compares every arm with this 0-event baseline. Without it the
     # row came from whatever an earlier h5 run left in the output root, trained
-    # under other overrides or step budgets.
-    "pooled/td3_h5_latency_0_dsr",
+    # under other overrides or step budgets. It is a copy of the h5 0 us
+    # scenario with its own name, so h5e and h5 do not share (and overwrite)
+    # one output directory (#1335).
+    "pooled/td3_h5_events_k0_dsr",
     "pooled/td3_h5_events_k1_dsr",
     "pooled/td3_h5_events_k2_dsr",
     "pooled/td3_h5_events_k4_dsr",

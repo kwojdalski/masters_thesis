@@ -96,6 +96,39 @@ def _df() -> pd.DataFrame:
     )
 
 
+@pytest.mark.parametrize(
+    "backend", ["gym_trading_env.discrete", "gym_trading_env.continuous"]
+)
+def test_gym_trading_env_honours_feature_columns_1407(backend: str) -> None:
+    n = 20
+    rng = np.random.default_rng(0)
+    close = 100.0 + np.cumsum(rng.normal(size=n))
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": rng.normal(size=n),
+            "feature_b": rng.normal(size=n),
+            "feature_c": rng.normal(size=n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    params = _params("PPO", backend)
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a"]
+        ),
+    )
+    env = AlgorithmicEnvironmentBuilder().create(df, params, use_memmap=False)
+    obs = env.reset()["observation"]
+    # one configured feature + the two env-dynamic ones
+    assert obs.shape[-1] == 3
+
+
 class TestResolveBackend:
     def test_ppo_defaults_to_discrete(self):
         backend = AlgorithmicEnvironmentBuilder()._resolve_backend(_params("PPO"))

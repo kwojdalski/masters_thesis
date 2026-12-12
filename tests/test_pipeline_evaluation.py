@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 import trading_rl.pipeline.evaluation as evaluation_module
+from logger import get_logger
 from trading_rl.evaluation import EvaluationContext
 
 
@@ -211,3 +212,25 @@ def test_metrics_table_figure_skips_disabled_metrics(monkeypatch) -> None:
     labels_all = {r[1] for r in seen[1]}
     assert len(seen[0]) == 1
     assert len(labels_all) > len(labels_enabled)
+
+
+def test_evaluate_split_skips_split_trimmed_to_no_steps_1345(monkeypatch) -> None:
+    ctx = EvaluationContext(
+        split="val",
+        df=pd.DataFrame({"close": [100.0]}),
+        env=None,
+        max_steps=0,
+    )
+    monkeypatch.setattr(
+        evaluation_module, "build_evaluation_context_for_split", lambda **_: ctx
+    )
+    result = evaluation_module.evaluate_split(
+        split="val",
+        split_df=pd.DataFrame({"close": np.arange(25.0)}),
+        trainer=None,
+        config=SimpleNamespace(),
+        algorithm="PPO",
+        logs={},
+        logger=get_logger("t"),
+    )
+    assert result is None

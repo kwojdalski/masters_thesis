@@ -11,6 +11,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, RewardType
+from trading_rl.rewards import _INVALID_VALUATION_PENALTY
 
 logger = get_logger(__name__)
 
@@ -149,6 +150,15 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
+        ruin = self.values == _INVALID_VALUATION_PENALTY
+        if ruin.any():
+            # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
+            # stream of a gym_trading_env step whose portfolio fell to zero or
+            # below. Read as a log return it is only -63%; a ruined account
+            # lost everything, so count that step as -100% (#1346).
+            simple = np.expm1(self.values)
+            simple[ruin] = -1.0
+            return ReturnSeries(simple, ReturnKind.SIMPLE, self.name)
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
 
 
@@ -251,6 +261,20 @@ def _find_broker(env, max_depth: int = 8):
             broker = obj.broker
             if broker is not None:
                 return broker
+        next_obj = getattr(obj, "_env", None) or getattr(obj, "env", None)
+        if next_obj is None or next_obj is obj:
+            break
+        obj = next_obj
+    return None
+
+
+def _find_env_attr(env, name: str, max_depth: int = 8):
+    """Like ``_find_broker`` but for an arbitrary attribute on the env stack."""
+    obj = env
+    for _ in range(max_depth):
+        value = getattr(obj, name, None)
+        if value is not None:
+            return value
         next_obj = getattr(obj, "_env", None) or getattr(obj, "env", None)
         if next_obj is None or next_obj is obj:
             break
@@ -390,6 +414,10 @@ def extract_trade_log(env: Any) -> pd.DataFrame | None:
         logger.debug("broker has no track_record or it's empty")
         return None
 
+    # Under latency the trade carries the decision timestamp but the row t+k
+    # quotes; expose the real fill timestamp next to it (#1410).
+    fill_times = _find_env_attr(env, "latency_fill_times")
+
     rows = []
     for i in range(len(broker.track_record)):
         rebalancing = broker.track_record[i]
@@ -415,6 +443,11 @@ def extract_trade_log(env: Any) -> pd.DataFrame | None:
                 {
                     "rebalancing_index": i,
                     "time": getattr(trade, "time", None),
+                    "fill_time": (
+                        fill_times.get(getattr(trade, "time", None))
+                        if fill_times is not None
+                        else getattr(trade, "time", None)
+                    ),
                     "contract": str(getattr(trade, "contract", "")),
                     "quantity": float(getattr(trade, "quantity", float("nan"))),
                     "acq_price": float(getattr(trade, "acq_price", float("nan"))),
