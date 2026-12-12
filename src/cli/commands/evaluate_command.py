@@ -428,7 +428,15 @@ class EvaluateCommand(BaseCommand):
 
         if "metrics" in components and result.metrics:
             self.console.print("[dim]  Computing metrics...[/dim]")
-            split_output["metrics"] = result.metrics
+            from trading_rl.pipeline.evaluation import (
+                enabled_metric_names,
+                filter_metric_report,
+            )
+
+            # Same filter as the training-time writers (#1388).
+            enabled_metrics = enabled_metric_names(config)
+            filtered_metrics = filter_metric_report(result.metrics, enabled_metrics)
+            split_output["metrics"] = filtered_metrics
             if per_symbol_sym is not None:
                 split_symbols = [per_symbol_sym]
             elif str(split).startswith("train"):
@@ -441,7 +449,7 @@ class EvaluateCommand(BaseCommand):
             if mlflow_run_id:
                 from trading_rl.callbacks.artifacts import log_evaluation_report
 
-                log_evaluation_report(result.metrics, split_prefix=split)
+                log_evaluation_report(filtered_metrics, split_prefix=split)
 
         if "benchmarks" in components or "stats" in components:
             self.console.print("[dim]  Building benchmarks...[/dim]")
@@ -506,7 +514,13 @@ class EvaluateCommand(BaseCommand):
                 )
                 self._print_benchmark_table(split, bench_out, strategy_dict)
                 json_p, png_p = save_benchmark_table_artifact(
-                    split, split_df, bench_out, strategy_dict, split_out_dir
+                    split,
+                    # Only the rows the rollout scored (#1389), as the
+                    # training-time writer does.
+                    split_df.iloc[: split_ctx.max_steps + 1],
+                    bench_out,
+                    strategy_dict,
+                    split_out_dir,
                 )
                 self.console.print(f"[dim]  Benchmark table JSON → {json_p}[/dim]")
                 self.console.print(f"[dim]  Benchmark table PNG  → {png_p}[/dim]")
