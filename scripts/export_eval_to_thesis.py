@@ -187,7 +187,10 @@ def _load_statistical_tests(results: dict, source_split: str | None) -> dict | N
     if source_split is None:
         return None
     pooled, per_symbol = _split_entries(results, source_split)
-    entries = per_symbol or pooled
+    # Same precedence as _aggregate_split_metrics: the tests describe the entry
+    # the exported metric row comes from (#1413).
+    entries = pooled or per_symbol
+    use_per_symbol = not pooled
     baselines: list[dict] = []
     tests_configured: list[str] = []
     source_keys: list[str] = []
@@ -199,7 +202,7 @@ def _load_statistical_tests(results: dict, source_split: str | None) -> dict | N
         for name in payload.get("tests_configured", []):
             if name not in tests_configured:
                 tests_configured.append(name)
-        symbol = source_key[len(source_split) :].lstrip("_") if per_symbol else None
+        symbol = source_key[len(source_split) :].lstrip("_") if use_per_symbol else None
         for baseline in payload.get("baselines", []):
             if isinstance(baseline, dict):
                 baselines.append({**baseline, **({"symbol": symbol} if symbol else {})})
