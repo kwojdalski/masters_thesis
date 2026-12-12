@@ -15,14 +15,13 @@ from plotnine import aes, facet_wrap, geom_line, ggplot
 from tensordict.nn import InteractionType, TensorDictModule, set_composite_lp_aggregate
 from torch import distributions as d
 from torch.optim import Adam
-from torchrl.collectors import SyncDataCollector
+from torchrl.collectors import Collector
 from torchrl.data import LazyTensorStorage, ReplayBuffer
 from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
 from torchrl.envs.utils import set_exploration_type
 from torchrl.modules import MLP, ProbabilisticActor, ValueOperator
 from torchrl.objectives import DDPGLoss, SoftUpdate
-from utils import compare_rollouts
 
 from logger import (
     LogContext,
@@ -32,14 +31,14 @@ from logger import (
     log_processing_step,
     setup_logging,
 )
+from trading_rl.evaluation.plots import compare_rollouts
 
 # %%
 # Setup logging using custom logger
 setup_logging(
-    log_level="INFO",
-    log_dir="logs/torchrl_trading",
+    level="INFO",
+    log_file="logs/torchrl_trading/training.log",
     console_output=True,
-    file_output=True,
 )
 
 # Disable matplotlib logging
@@ -295,7 +294,7 @@ optim_steps = 50  # Much fewer optimization steps per batch
 sample_size = 50
 
 
-collector = SyncDataCollector(
+collector = Collector(
     create_env_fn=lambda: env,
     policy=actor,
     frames_per_batch=frames_per_batch,
