@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
 # The session is defined in exchange-local wall-clock time. Its UTC offset
@@ -24,11 +25,31 @@ import pandas as pd
 _EXCHANGE_TZ = ZoneInfo("America/New_York")
 _SESSION_OPEN_HOUR, _SESSION_OPEN_MINUTE = 9, 30
 _SESSION_CLOSE_HOUR = 16  # exclusive
+_EARLY_CLOSE_HOUR = 13  # exclusive; NYSE/Nasdaq half days close at 13:00 ET
+# Early-close (half) days. Extend when downloading later years: the day after
+# Thanksgiving, Dec 24 on a weekday, and July 3 when July 4 is a weekday
+# (observed holidays that close the market all day are not listed).
+EARLY_CLOSE_DATES = frozenset(
+    pd.Timestamp(d).date()
+    for d in (
+        "2023-07-03",
+        "2023-11-24",
+        "2024-07-03",
+        "2024-11-29",
+        "2024-12-24",
+        "2025-07-03",
+        "2025-11-28",
+        "2025-12-24",
+        "2026-11-27",
+        "2026-12-24",
+        "2027-11-26",
+    )
+)
 
 
 def filter_us_trading_hours(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Filter DataFrame to the regular US equity session (09:30-16:00 ET).
+    Filter DataFrame to the regular US equity session (09:30-16:00 ET, 09:30-13:00 on early-close days).
 
     The session is converted to America/New_York before masking, so the window
     stays correct across the daylight-saving boundary: 09:30 ET is 14:30 UTC
@@ -57,7 +78,14 @@ def filter_us_trading_hours(df: pd.DataFrame) -> pd.DataFrame:
     after_open = (local.hour > _SESSION_OPEN_HOUR) | (
         (local.hour == _SESSION_OPEN_HOUR) & (local.minute >= _SESSION_OPEN_MINUTE)
     )
-    before_close = local.hour < _SESSION_CLOSE_HOUR
+    # Half days end at 13:00 ET; keeping 13:00-16:00 would label after-hours
+    # events as regular session (#1354).
+    close_hour = np.where(
+        pd.Index(local.date).isin(EARLY_CLOSE_DATES),
+        _EARLY_CLOSE_HOUR,
+        _SESSION_CLOSE_HOUR,
+    )
+    before_close = local.hour < close_hour
 
     return df[after_open & before_close]
 

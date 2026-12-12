@@ -227,3 +227,21 @@ def test_split_parquet_splits_every_source_window(tmp_path: Path):
         "AAPL", source_dir=tmp_path, out_dir=tmp_path / "daily"
     )
     assert sorted(p.name[5:15] for p in written) == ["2026-01-06", "2026-03-02"]
+
+
+def test_filter_us_hours_closes_at_1300_on_early_close_days():
+    """Issue #1354: half-day after-hours rows are not regular session."""
+    import pandas as pd
+
+    from scripts.filter_us_hours import filter_us_trading_hours
+
+    idx = pd.to_datetime(
+        [
+            "2026-11-27 17:59",  # 12:59 ET, half day: kept
+            "2026-11-27 18:30",  # 13:30 ET, half day: dropped
+            "2026-11-30 18:30",  # 13:30 ET, normal day: kept
+        ],
+        utc=True,
+    )
+    out = filter_us_trading_hours(pd.DataFrame({"x": [1, 2, 3]}, index=idx))
+    assert list(out["x"]) == [1, 3]
