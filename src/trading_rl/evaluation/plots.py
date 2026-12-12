@@ -521,9 +521,16 @@ def plot_actions(
     if is_portfolio:
         y_label = "Portfolio Weight"
         title = "Portfolio Allocation Comparison"
-        action_prefix = "Portfolio weight output by the agent at each step.\nRange [-1, 1]: -1 = fully short, 0 = flat, +1 = fully long."
         if df_ma is not None:
-            action_prefix += f"\nDashed line represents the mean position over {allocation_ma_window} steps."
+            # The raw series is not drawn when a moving average exists (see
+            # _draw_raw below), so the caption must describe what is plotted.
+            action_prefix = (
+                f"Moving average over {allocation_ma_window} steps of the portfolio weight; "
+                "per-step weights are not drawn.\n"
+                "Range [-1, 1]: -1 = fully short, 0 = flat, +1 = fully long."
+            )
+        else:
+            action_prefix = "Portfolio weight output by the agent at each step.\nRange [-1, 1]: -1 = fully short, 0 = flat, +1 = fully long."
     elif actions_are_positions:
         y_label = "Position"
         title = "Position Comparison"
