@@ -142,9 +142,12 @@ def _reseed_env_rng(env: Any, seed: int) -> bool:
     for _ in range(10):
         if obj is None:
             break
-        if hasattr(obj, "_symbol_rng"):
+        # Ownership, not hasattr: TorchRL wrappers forward unknown attributes to
+        # the wrapped env, so hasattr() is True on the outermost wrapper and the
+        # assignment would shadow the inner generator instead of replacing it.
+        if "_symbol_rng" in vars(obj):
             obj._symbol_rng = np.random.default_rng(seed)
-            if hasattr(obj, "_symbol_queue"):
+            if "_symbol_queue" in vars(obj):
                 obj._symbol_queue = []
             return True
         obj = (
