@@ -79,6 +79,15 @@ def download_single_symbol(
     Returns:
         Dict with download status and info
     """
+    # Determine output file
+    if aggregate and timeframe:
+        file_suffix = timeframe
+    else:
+        file_suffix = f"raw_{schema}"
+
+    output_file = f"{symbol}_{start_date}_{end_date}_{file_suffix}.parquet"
+    output_path = str(Path(fetcher.output_dir) / output_file)
+
     # Check if should download
     should_download, reason = tracker.should_download(
         symbols=[symbol],
@@ -89,6 +98,7 @@ def download_single_symbol(
         schema=schema,
         timeframe=timeframe,
         aggregate=aggregate,
+        expected_output_files=[output_path],
     )
 
     if not should_download and not force:
@@ -115,14 +125,16 @@ def download_single_symbol(
             save_to_file=True,
         )
 
-        # Determine output file
-        if aggregate and timeframe:
-            file_suffix = timeframe
-        else:
-            file_suffix = f"raw_{schema}"
-
-        output_file = f"{symbol}_{start_date}_{end_date}_{file_suffix}.parquet"
-        output_path = str(Path(fetcher.output_dir) / output_file)
+        # An empty frame is written nowhere (wrong symbol, weekend range), so
+        # it is a failure and must not be recorded as a download (#1303).
+        if df is None or len(df) == 0:
+            logger.error(f"[{symbol}] FAILED: no data returned")
+            return {
+                "symbol": symbol,
+                "status": "failed",
+                "error": "no data returned",
+                "rows": 0,
+            }
 
         # Record download
         tracker.record_download(

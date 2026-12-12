@@ -106,6 +106,22 @@ def main():
     print(f"{'=' * 70}")
 
     valid_files = [r for r in results if "error" not in r]
+    issues = []
+
+    # Unreadable and incomplete files are issues too (#1305).
+    error_files = [r["file"] for r in results if "error" in r]
+    if error_files:
+        issues.append(
+            f"Unreadable files: {len(error_files)} ({', '.join(error_files)})"
+        )
+    incomplete = [r["file"] for r in valid_files if len(r["key_columns"]) < 4]
+    if incomplete:
+        issues.append(
+            f"Missing LOB columns in: {len(incomplete)} files ({', '.join(incomplete)})"
+        )
+
+    print(f"Total files: {len(results)}")
+    print(f"Valid files: {len(valid_files)}")
     if valid_files:
         total_rows = sum(r["rows"] for r in valid_files)
         total_nulls = sum(r["null_count"] for r in valid_files)
@@ -113,14 +129,9 @@ def main():
             r["duplicates"] for r in valid_files if r["duplicates"] is not None
         )
 
-        print(f"Total files: {len(results)}")
-        print(f"Valid files: {len(valid_files)}")
         print(f"Total rows: {total_rows:,}")
         print(f"Total nulls: {total_nulls:,}")
         print(f"Total duplicates: {total_dups:,}")
-
-        # Check for issues
-        issues = []
 
         high_null_files = [r["file"] for r in valid_files if r["null_pct"] > 1.0]
         if high_null_files:
@@ -132,14 +143,16 @@ def main():
         if high_dup_files:
             issues.append(f"High duplicate rates in: {len(high_dup_files)} files")
 
-        if issues:
-            print("\n⚠️  ISSUES:")
-            for issue in issues:
-                print(f"   - {issue}")
-        else:
-            print("\n✅ NO SYSTEMATIC ISSUES - Raw LOB data quality is good")
+    if issues:
+        print("\n⚠️  ISSUES:")
+        for issue in issues:
+            print(f"   - {issue}")
+    else:
+        print("\n✅ NO SYSTEMATIC ISSUES - Raw LOB data quality is good")
 
-        print(f"{'=' * 70}")
+    print(f"{'=' * 70}")
+    if issues:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,11 @@ data_generator:
   trend_slope: 50.0  # Upward trend added to oscillation
   volatility: 0.02
   start_date: "2024-01-01"
+  # Pin: data sets already generated (and models trained on them) used bars
+  # built around the close only, with open clipped into the bar (#1309).
+  legacy_ohlc: true
+  # Pin: the 5-bar moving average over close+noise (#1377).
+  legacy_smoothing: true
 
   # Expected behavior:
   # - Buy at troughs (~42000)

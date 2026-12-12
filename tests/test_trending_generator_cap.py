@@ -42,3 +42,14 @@ def test_trending_prices_do_not_pin_to_a_floor(tmp_path):
         close = pd.read_parquet(tmp_path / "t.parquet")["close"].to_numpy()
         bad += int(np.isclose(close, 5000.0).sum() > 5)
     assert bad == 0
+
+
+def test_long_consolidations_never_cross_zero(tmp_path):
+    """Issue #1372: seed 42 at n_samples=1000 raised 'scale < 0'."""
+    import pandas as pd
+
+    for seed in (16, 37, 42, 69, 137, 164, 221):
+        generate_trending_pattern(
+            tmp_path, "t.parquet", MagicMock(), seed=seed, n_samples=1000
+        )
+        assert (pd.read_parquet(tmp_path / "t.parquet")["close"] > 0).all()

@@ -171,3 +171,16 @@ def test_legacy_cache_without_pipeline_state_rebuilds_instead_of_dropping_state(
 
     assert rebuilt_dataset.feature_pipeline_state is not None
     assert state_path.exists()
+
+
+def test_non_lazy_rebuild_drops_stale_prepared_cache(tmp_path: Path) -> None:
+    """A build that skips the cache write must not leave old metadata (#1268)."""
+    config = _config(tmp_path)
+    build_prepared_dataset(config, LOGGER)
+    prepared = tmp_path / "prepared"
+    assert (prepared / "_prepared_cache_metadata.json").exists()
+
+    config.data.lazy_load = False
+    build_prepared_dataset(config, LOGGER)
+    assert not (prepared / "_prepared_cache_metadata.json").exists()
+    assert not list(prepared.glob("*_prepared.parquet"))

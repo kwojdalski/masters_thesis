@@ -325,8 +325,12 @@ def save_symbol_memmap(
     _replace_array(index_path, index_ns)
 
     (output_dir / f"{prefix}_columns.json").write_text(json.dumps(columns) + "\n")
+    symbol_file = output_dir / f"{prefix}_symbol.txt"
     if symbol:
-        (output_dir / f"{prefix}_symbol.txt").write_text(symbol)
+        symbol_file.write_text(symbol)
+    else:
+        # A symbol-less rewrite must not keep an older build's symbol label.
+        symbol_file.unlink(missing_ok=True)
 
     logger.info(
         "save memmap prefix={} symbol={} dir={} n_rows={}",

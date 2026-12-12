@@ -178,6 +178,24 @@ def test_peek_correlates_features_with_their_own_rows() -> None:
     assert table.set_index("feature").loc["feature_r", "pearson"] == pytest.approx(1.0)
 
 
+def test_peek_falls_back_to_close_when_price_column_is_unset() -> None:
+    """#1296: EnvConfig.price_column defaults to None, not 'close'."""
+    rng = np.random.default_rng(0)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 200)))
+    dataset = SimpleNamespace(
+        train_df=pd.DataFrame({"close": close, "feature_r": rng.normal(size=200)}),
+        feature_columns=["feature_r"],
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(price_column=None, feature_columns=None),
+        data=SimpleNamespace(data_path="unused"),
+    )
+
+    table = PeekCommand(_console())._print_reward_correlations(dataset, config, 0)
+
+    assert table is not None and "feature_r" in set(table["feature"])
+
+
 def test_exported_plots_belong_to_the_scenario(tmp_path: Path) -> None:
     own = tmp_path / "per_symbol" / "AAPL"
     own.mkdir(parents=True)
@@ -198,6 +216,24 @@ def test_installed_commands_exist() -> None:
         assert hasattr(importlib.import_module(module), attribute)
 
 
+def test_peek_warmup_ignores_the_normalizer_window(tmp_path: Path) -> None:
+    """#1332: the running z-score window is not an indicator warm-up."""
+    features = tmp_path / "f.yaml"
+    features.write_text(
+        "features:\n"
+        '  - name: "lag1"\n'
+        '    feature_type: "return_lag"\n'
+        "    normalize: true\n"
+        "    normalization_method: running\n"
+        "    params:\n"
+        '      column: "close"\n'
+        "      lag: 1\n"
+    )
+    config = SimpleNamespace(data=SimpleNamespace(feature_config=str(features)))
+
+    assert PeekCommand(_console())._detect_warmup(config) == 0
+
+
 def test_options_are_spelled_with_hyphens(app) -> None:
     def _commands(command):
         yield command
@@ -207,3 +243,43 @@ def test_options_are_spelled_with_hyphens(app) -> None:
     for command in _commands(typer.main.get_command(app)):
         for parameter in command.params:
             assert "_" not in parameter.opts[0] or parameter.opts[0].isidentifier()
+
+
+def test_data_generate_passes_legacy_ohlc_to_the_drift_generator() -> None:
+    """#1271: the CLI route dropped the legacy_ohlc pin of the drift configs."""
+    from cli.commands.data_generator_command import UpwardDriftParams
+
+    command = DataGeneratorCommand(_console())
+    pinned = command._collect_upward_drift_params(
+        UpwardDriftParams(), {"legacy_ohlc": True}
+    )
+    default = command._collect_upward_drift_params(UpwardDriftParams(), {})
+
+    assert pinned["legacy_ohlc"] is True and default["legacy_ohlc"] is False
+
+
+def test_data_generate_rejects_options_the_pattern_drops() -> None:
+    """#1292: pattern options were silently ignored for most config patterns."""
+    from cli.commands.data_generator_command import SineWaveParams, UpwardDriftParams
+
+    reject = DataGeneratorCommand._reject_unused_pattern_options
+    with pytest.raises(typer.BadParameter, match="--base-price"):
+        reject(SineWaveParams(base_price=100.0), UpwardDriftParams(), "mean_reversion")
+    with pytest.raises(typer.BadParameter, match="--volatility"):
+        reject(
+            SineWaveParams(volatility=0.05),
+            UpwardDriftParams(enabled=True),
+            "upward_drift",
+        )
+    # Options the pattern uses, and no options at all, pass.
+    reject(SineWaveParams(volatility=0.05), UpwardDriftParams(), "random_walk")
+    reject(SineWaveParams(), UpwardDriftParams(), "mean_reversion")
+
+
+def test_data_generate_kind_must_match_the_config_pattern() -> None:
+    """#1378: --kind contradicting any config pattern is an error."""
+    derive = DataGeneratorCommand(_console())._derive_generation_flags
+    for pattern in ("random_walk", "mean_reversion", "trending", "hft_sine_wave_lob"):
+        with pytest.raises(typer.BadParameter, match="--kind"):
+            derive(True, False, pattern)
+    assert derive(False, False, "random_walk") == (False, False)

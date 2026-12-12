@@ -861,8 +861,8 @@ def data_prepare(
 
     console.print(
         f"[green]Done.[/green] "
-        f"train={len(dataset.train_df):,} val={len(dataset.val_df):,} "
-        f"test={len(dataset.test_df):,} rows, "
+        f"train={dataset.train_rows:,} val={len(dataset.val_df):,} "
+        f"test={len(dataset.test_df):,} rows (val/test: eval-symbol frame), "
         f"{len(dataset.feature_columns)} feature columns"
     )
 

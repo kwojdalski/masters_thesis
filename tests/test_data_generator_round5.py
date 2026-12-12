@@ -57,3 +57,67 @@ def test_trace_and_numeric_levels_map_to_loguru_names():
     assert _log_level_name(5) == "TRACE"
     assert _log_level_name("success") == "SUCCESS"
     assert _log_level_name(20) == "INFO"
+
+
+def test_other_patterns_keep_the_open_inside_the_bar(tmp_path):
+    """Issue #1309: mean-reversion, trending and sine clipped the open."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    frames = [
+        gen.generate_mean_reversion_pattern("a.parquet", seed=0),
+        gen.generate_trending_pattern("b.parquet", seed=0),
+        gen.generate_sine_wave_pattern(
+            "c.parquet", amplitude=8000.0, volatility=0.0002, seed=0
+        ),
+    ]
+    for df in frames:
+        assert (df["high"] >= df[["open", "close"]].max(axis=1)).all()
+        assert (df["low"] <= df[["open", "close"]].min(axis=1)).all()
+        pinned = np.isclose(df["open"], df["low"]) | np.isclose(df["open"], df["high"])
+        assert pinned.mean() < 0.3
+    legacy = gen.generate_mean_reversion_pattern("d.parquet", seed=0, legacy_ohlc=True)
+    legacy_pinned = np.isclose(legacy["open"], legacy["low"]) | np.isclose(
+        legacy["open"], legacy["high"]
+    )
+    assert legacy_pinned.mean() > 0.5
+
+
+def test_sine_config_rejects_a_contradicting_n_samples(tmp_path):
+    """Issue #1310: n_samples was ignored by the sine dispatcher."""
+    import pytest
+
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    ok = tmp_path / "ok.yaml"
+    ok.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 5\n"
+        "  samples_per_period: 100\n  n_samples: 500\n"
+    )
+    assert len(dispatch_from_config(gen, str(ok), "ok.parquet")) == 500
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 5\n"
+        "  samples_per_period: 100\n  n_samples: 5000\n"
+    )
+    with pytest.raises(ValueError, match="n_samples"):
+        dispatch_from_config(gen, str(bad), "bad.parquet")
+
+
+def test_sine_noise_is_not_smoothed_unless_legacy(tmp_path):
+    """Issue #1377: the 5-bar MA shrank the noise and autocorrelated returns."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    kw = {
+        "n_periods": 50,
+        "samples_per_period": 200,
+        "amplitude": 0.0,
+        "base_price": 1000.0,
+        "volatility": 0.01,
+        "seed": 0,
+    }
+    new = gen.generate_sine_wave_pattern("n.parquet", **kw)
+    old = gen.generate_sine_wave_pattern("o.parquet", legacy_smoothing=True, **kw)
+
+    def lag5(df):
+        r = np.diff(df["close"].to_numpy())
+        return np.corrcoef(r[:-5], r[5:])[0, 1]
+
+    assert abs(lag5(new)) < 0.05 and lag5(old) < -0.3
+    assert 8.0 < new["close"].std() < 12.0  # requested 0.01 * 1000

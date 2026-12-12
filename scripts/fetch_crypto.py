@@ -24,6 +24,25 @@ logger = get_logger(__name__)
 app = typer.Typer(help="Download cryptocurrency data from exchanges")
 
 
+_EXCHANGE_DESCRIPTIONS = {
+    "bitfinex2": "Bitfinex - High liquidity, good historical data",
+    "binance": "Binance - Largest exchange by volume",
+    "huobi": "Huobi - Large global exchange",
+}
+
+
+def supported_exchanges() -> dict[str, str]:
+    """Exchanges gym_trading_env can download (its EXCHANGE_LIMIT_RATES keys).
+
+    Other ccxt exchanges raise KeyError inside the library before any request.
+    """
+    from gym_trading_env.downloader import EXCHANGE_LIMIT_RATES
+
+    return {
+        name: _EXCHANGE_DESCRIPTIONS.get(name, name) for name in EXCHANGE_LIMIT_RATES
+    }
+
+
 def check_dependencies():
     """Check if required packages are installed."""
     try:
@@ -62,7 +81,7 @@ def download_crypto(
         typer.Option(
             "--exchange",
             "-e",
-            help="Exchange name (bitfinex2, binance, kraken, coinbasepro)",
+            help="Exchange name (bitfinex2, binance, huobi)",
         ),
     ] = "bitfinex2",
     symbols: Annotated[
@@ -99,12 +118,7 @@ def download_crypto(
     logger.info("Cryptocurrency Data Downloader (via gym_trading_env)")
 
     # Available exchanges
-    exchanges_info = {
-        "bitfinex2": "Bitfinex - High liquidity, good historical data",
-        "binance": "Binance - Largest exchange by volume",
-        "kraken": "Kraken - Established US-based exchange",
-        "coinbasepro": "Coinbase Pro - US-regulated exchange",
-    }
+    exchanges_info = supported_exchanges()
 
     # Interactive mode
     if interactive:
@@ -115,18 +129,12 @@ def download_crypto(
 
         # Exchange selection
         typer.echo("\nSelect exchange:")
-        typer.echo("  1. bitfinex2 (default)")
-        typer.echo("  2. binance")
-        typer.echo("  3. kraken")
-        typer.echo("  4. coinbasepro")
-        exchange_choice = typer.prompt("Choose [1-4, default: 1]", default="1")
-
-        exchange_map = {
-            "1": "bitfinex2",
-            "2": "binance",
-            "3": "kraken",
-            "4": "coinbasepro",
-        }
+        exchange_map = {str(i): name for i, name in enumerate(exchanges_info, 1)}
+        for key, name in exchange_map.items():
+            typer.echo(f"  {key}. {name}")
+        exchange_choice = typer.prompt(
+            f"Choose [1-{len(exchange_map)}, default: 1]", default="1"
+        )
         exchange = exchange_map.get(exchange_choice, "bitfinex2")
 
         # Symbols
@@ -155,6 +163,13 @@ def download_crypto(
 
         # Date range
         start_date = typer.prompt("Start date (YYYY-MM-DD)", default="2024-01-01")
+
+    if exchange not in exchanges_info:
+        raise typer.BadParameter(
+            f"Unsupported exchange '{exchange}'. "
+            f"Supported: {', '.join(exchanges_info)}",
+            param_hint="--exchange",
+        )
 
     # Parse symbols
     symbols_list = [s.strip() for s in symbols.split(",")]
@@ -227,12 +242,8 @@ def download_crypto(
 @app.command()
 def list_exchanges():
     """List available exchanges and their characteristics."""
-    exchanges_info = {
-        "bitfinex2": "Bitfinex - High liquidity, good historical data",
-        "binance": "Binance - Largest exchange by volume",
-        "kraken": "Kraken - Established US-based exchange",
-        "coinbasepro": "Coinbase Pro - US-regulated exchange",
-    }
+    check_dependencies()
+    exchanges_info = supported_exchanges()
 
     typer.echo("Available exchanges:\n")
     for exchange, desc in exchanges_info.items():

@@ -41,8 +41,18 @@ def dispatch_from_config(
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
             legacy_ohlc=cfg.get("legacy_ohlc", False),
+            legacy_smoothing=cfg.get("legacy_smoothing", False),
         )
     if pattern_type == PatternType.SINE_WAVE:
+        # The size is n_periods * samples_per_period; a different n_samples
+        # would be silently ignored (#1310).
+        n_samples = cfg.get("n_samples")
+        expected = cfg.get("n_periods", 5) * cfg.get("samples_per_period", 100)
+        if n_samples is not None and n_samples != expected:
+            raise ValueError(
+                f"n_samples={n_samples} contradicts n_periods x samples_per_period"
+                f" = {expected}; sine_wave size comes from the latter"
+            )
         return generator.generate_sine_wave_pattern(
             output_file=output_file,
             n_periods=cfg.get("n_periods", 5),
@@ -54,6 +64,8 @@ def dispatch_from_config(
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             freq=cfg.get("freq", "h"),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
+            legacy_smoothing=cfg.get("legacy_smoothing", False),
         )
     if pattern_type == PatternType.MEAN_REVERSION:
         return generator.generate_mean_reversion_pattern(
@@ -67,6 +79,7 @@ def dispatch_from_config(
             shock_magnitude=cfg.get("shock_magnitude", 0.15),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.TRENDING:
         return generator.generate_trending_pattern(
@@ -81,6 +94,7 @@ def dispatch_from_config(
             consolidation_prob=cfg.get("consolidation_prob", 0.2),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
             seed=cfg.get("seed"),
+            legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.RANDOM_WALK:
         return generator.generate_random_walk_pattern(

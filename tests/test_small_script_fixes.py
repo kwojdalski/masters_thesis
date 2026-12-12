@@ -109,6 +109,25 @@ def test_validate_per_symbol_formats_only_prices_as_dollars():
     assert "Price range: $" in text
 
 
+def test_validate_per_symbol_reads_every_symbol_file(tmp_path: Path):
+    """Issue #1304: pooled dirs keep one file per symbol next to a bare one."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    for sym in ("AAPL", "MSFT"):
+        pd.DataFrame({"price": [1.0, 2.0]}).to_parquet(
+            tmp_path / f"val_{sym}_prepared.parquet"
+        )
+    pd.DataFrame({"price": [9.0]}).to_parquet(tmp_path / "val_prepared.parquet")
+
+    df = vps.load_split(tmp_path, "val")
+
+    assert sorted(df["symbol"].unique()) == ["AAPL", "MSFT"]
+    assert len(df) == 4
+    assert vps.load_split(tmp_path, "test") is None
+
+
 def test_fetch_crypto_reports_the_pickle_gym_trading_env_writes():
     """Issue #1112: the script looked for .parquet; the library writes .pkl."""
     from scripts import fetch_crypto
@@ -207,3 +226,133 @@ def test_split_parquet_writes_under_given_dirs(tmp_path: Path):
         "AAPL_2026-02-26_raw_mbp-10_us_hours.parquet",
     ]
     assert all(p.parent == tmp_path / "daily" / "AAPL" for p in written)
+
+
+def test_split_parquet_splits_every_source_window(tmp_path: Path):
+    """Issue #1353: an earlier window is split even if a later one exists."""
+    import pandas as pd
+
+    from scripts import split_parquet_by_day
+
+    for name, day in [
+        ("AAPL_2026-02-25_2026-03-03", "2026-03-02 15:00"),
+        ("AAPL_2026-01-05_2026-01-09", "2026-01-06 15:00"),
+    ]:
+        idx = pd.to_datetime([day], utc=True)
+        pd.DataFrame({"x": [1]}, index=idx).to_parquet(
+            tmp_path / f"{name}_raw_mbp-10_us_hours.parquet"
+        )
+    written = split_parquet_by_day.split_symbol(
+        "AAPL", source_dir=tmp_path, out_dir=tmp_path / "daily"
+    )
+    assert sorted(p.name[5:15] for p in written) == ["2026-01-06", "2026-03-02"]
+
+
+def test_filter_us_hours_closes_at_1300_on_early_close_days():
+    """Issue #1354: half-day after-hours rows are not regular session."""
+    import pandas as pd
+
+    from scripts.filter_us_hours import filter_us_trading_hours
+
+    idx = pd.to_datetime(
+        [
+            "2026-11-27 17:59",  # 12:59 ET, half day: kept
+            "2026-11-27 18:30",  # 13:30 ET, half day: dropped
+            "2026-11-30 18:30",  # 13:30 ET, normal day: kept
+        ],
+        utc=True,
+    )
+    out = filter_us_trading_hours(pd.DataFrame({"x": [1, 2, 3]}, index=idx))
+    assert list(out["x"]) == [1, 3]
+
+
+def test_failed_drive_download_keeps_the_existing_file(tmp_path: Path, monkeypatch):
+    """Issue #1274: a failed transfer must not truncate a good local copy."""
+    import sys
+    import types
+
+    import pytest
+
+    from scripts import download_stocks_from_gdrive as gd
+
+    class _Failing:
+        def __init__(self, fh, request):
+            fh.write(b"partial")
+
+        def next_chunk(self):
+            raise RuntimeError("HTTP 403")
+
+    http = types.ModuleType("googleapiclient.http")
+    http.MediaIoBaseDownload = _Failing
+    monkeypatch.setitem(sys.modules, "googleapiclient", types.ModuleType("g"))
+    monkeypatch.setitem(sys.modules, "googleapiclient.http", http)
+    service = types.SimpleNamespace(
+        files=lambda: types.SimpleNamespace(get_media=lambda fileId: None)
+    )
+    dest = tmp_path / "AAPL.parquet"
+    dest.write_bytes(b"good")
+
+    with pytest.raises(RuntimeError):
+        gd.download_file_via_api(service, "id", dest)
+
+    assert dest.read_bytes() == b"good"
+    assert list(tmp_path.iterdir()) == [dest]
+
+
+def test_fetch_stocks_empty_result_is_a_failure_and_not_recorded(tmp_path):
+    """Issue #1303: no rows means no file; do not report success."""
+    import types
+
+    import pandas as pd
+
+    from scripts import fetch_stocks
+
+    recorded = []
+    fetcher = types.SimpleNamespace(
+        output_dir=str(tmp_path), fetch_stock_data=lambda **kw: pd.DataFrame()
+    )
+    tracker = types.SimpleNamespace(
+        should_download=lambda **kw: (True, "new"),
+        record_download=lambda **kw: recorded.append(kw),
+    )
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher, tracker, "ZZZZ", "2024-01-01", "2024-01-02", "d", "s", "1h", True, "x"
+    )
+
+    assert result["status"] == "failed" and not recorded
+
+
+def test_validate_all_raw_lob_exits_nonzero_on_unreadable_file(
+    tmp_path: Path, monkeypatch, capsys
+):
+    """Issue #1305: a corrupt file must not print the all-clear."""
+    import sys
+
+    import pandas as pd
+    import pytest
+
+    from scripts import validate_all_raw_lob
+
+    (tmp_path / "AAPL_raw_mbp-10_us_hours.parquet").write_bytes(b"garbage")
+    pd.DataFrame(
+        {"bid_px_00": [1.0], "ask_px_00": [1.1], "bid_sz_00": [1], "ask_sz_00": [1]}
+    ).to_parquet(tmp_path / "META_raw_mbp-10_us_hours.parquet")
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+
+    assert exc.value.code == 1
+    assert "NO SYSTEMATIC ISSUES" not in capsys.readouterr().out
+
+
+def test_fetch_crypto_rejects_exchanges_the_library_lacks():
+    """Issue #1308: kraken/coinbasepro raised KeyError inside gym_trading_env."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_crypto
+
+    assert set(fetch_crypto.supported_exchanges()) == {"bitfinex2", "binance", "huobi"}
+    result = CliRunner().invoke(fetch_crypto.app, ["--exchange", "kraken"])
+    assert result.exit_code == 2

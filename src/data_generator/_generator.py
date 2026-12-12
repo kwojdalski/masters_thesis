@@ -145,6 +145,8 @@ class PriceDataGenerator:
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         freq: str = "h",
         seed: int | None = None,
+        legacy_ohlc: bool = False,
+        legacy_smoothing: bool = False,
     ) -> pd.DataFrame:
         return generate_sine_wave_pattern(
             self.output_dir,
@@ -159,6 +161,8 @@ class PriceDataGenerator:
             start_date=start_date,
             freq=freq,
             seed=seed,
+            legacy_ohlc=legacy_ohlc,
+            legacy_smoothing=legacy_smoothing,
         )
 
     def generate_upward_drift_pattern(
@@ -172,6 +176,7 @@ class PriceDataGenerator:
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         seed: int | None = None,
         legacy_ohlc: bool = False,
+        legacy_smoothing: bool = False,
     ) -> pd.DataFrame:
         return generate_upward_drift_pattern(
             self.output_dir,
@@ -185,6 +190,7 @@ class PriceDataGenerator:
             start_date=start_date,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
+            legacy_smoothing=legacy_smoothing,
         )
 
     def generate_random_walk_pattern(
@@ -218,6 +224,7 @@ class PriceDataGenerator:
         shock_magnitude: float = 0.15,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         seed: int | None = None,
+        legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
         return generate_mean_reversion_pattern(
             self.output_dir,
@@ -231,6 +238,7 @@ class PriceDataGenerator:
             shock_magnitude=shock_magnitude,
             start_date=start_date,
             seed=seed,
+            legacy_ohlc=legacy_ohlc,
         )
 
     def generate_trending_pattern(
@@ -246,6 +254,7 @@ class PriceDataGenerator:
         consolidation_prob: float = 0.2,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
         seed: int | None = None,
+        legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
         return generate_trending_pattern(
             self.output_dir,
@@ -261,6 +270,7 @@ class PriceDataGenerator:
             consolidation_prob=consolidation_prob,
             start_date=start_date,
             seed=seed,
+            legacy_ohlc=legacy_ohlc,
         )
 
     def generate_hft_sine_wave_lob(

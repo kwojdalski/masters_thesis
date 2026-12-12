@@ -269,10 +269,13 @@ def print_df_head(
             t.add_column("Column", style="cyan")
             for lbl in index_labels:
                 t.add_column(lbl, justify="right")
+            # By position: two equal timestamps in the index make a label
+            # lookup return a Series (#1297).
             for col in col_chunk:
+                c = all_columns.index(col)
                 t.add_row(
                     str(col),
-                    *[_fmt_cell(head_df.at[idx, col]) for idx in head_df.index],
+                    *[_fmt_cell(head_df.iloc[r, c]) for r in range(len(head_df))],
                 )
             return t
 

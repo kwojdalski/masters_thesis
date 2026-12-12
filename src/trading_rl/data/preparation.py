@@ -20,6 +20,7 @@ from logger import get_logger, setup_logging
 from trading_rl.constants import EnvBackend, EnvMode, EvalSymbolSelection
 from trading_rl.data.cache import (
     _feature_cache_key,
+    _invalidate_prepared_cache,
     _load_prepared_pipeline_state,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
@@ -563,7 +564,13 @@ def _per_symbol_worker(
         mid = len(val_df_j) // 2
         val_p = tmp_dir / f"{val_index}_val.parquet"
         test_p = tmp_dir / f"{val_index}_test.parquet"
-        val_df_j.iloc[:mid].to_parquet(val_p)
+        # The val file starts a cold session like every training day, so drop
+        # the same unconverged warm-up rows. The cut at mid stays where it is so
+        # the test boundary does not move; the test half continues the session.
+        val_half = _apply_warmup_skip(
+            val_df_j.iloc[:mid], warmup_rows, _logger, label=f"val file {val_path}"
+        )
+        val_half.to_parquet(val_p)
         val_df_j.iloc[mid:].to_parquet(test_p)
         val_entry = {"val": str(val_p), "test": str(test_p)}
         del val_df_j
@@ -1148,6 +1155,13 @@ def build_prepared_dataset(
             memmap_paths or None,
             cached_pipeline_state,
         )
+
+    # The build below rewrites the shared memmaps (and, in pooled mode, the
+    # prepared parquets) before the metadata is rewritten. A failed or
+    # non-lazy build would leave the old metadata describing another config's
+    # cache, so drop it up front (#1268).
+    if prepared_dir:
+        _invalidate_prepared_cache(prepared_dir, logger)
 
     data_paths = getattr(config.data, "data_paths", None)
     if data_paths and len(data_paths) > 1 and not memmap_dir:

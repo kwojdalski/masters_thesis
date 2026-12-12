@@ -456,8 +456,14 @@ def generate_data(
     drift_rate: float | None = None,
     drift_volatility: float | None = None,
     drift_floor: float | None = None,
+    base_price: float | None = None,
 ) -> dict[str, Any]:
-    """Generate or copy synthetic price data, or list available generated files."""
+    """Generate or copy synthetic price data, or list available generated files.
+
+    ``base_price`` sets the starting level for sine and upward-drift patterns
+    (as ``--base-price`` does in the CLI); ``sine_base_price`` is kept as an
+    alias that wins for the sine path.
+    """
     params = DataGenerationParams(
         scenario=scenario,
         source_dir=source_dir,
@@ -474,13 +480,14 @@ def generate_data(
         enabled=sine_wave,
         n_periods=sine_n_periods,
         samples_per_period=sine_samples_per_period,
-        base_price=sine_base_price,
+        base_price=sine_base_price if sine_base_price is not None else base_price,
         amplitude=sine_amplitude,
         trend_slope=sine_trend_slope,
         volatility=sine_volatility,
     )
     drift_params = UpwardDriftParams(
         enabled=upward_drift,
+        base_price=base_price if base_price is not None else sine_base_price,
         drift_samples=drift_samples,
         drift_rate=drift_rate,
         drift_volatility=drift_volatility,

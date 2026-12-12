@@ -25,8 +25,12 @@ def generate_trending_pattern(
     consolidation_prob: float = 0.2,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     seed: int | None = None,
+    legacy_ohlc: bool = False,
 ) -> pd.DataFrame:
     """Generate synthetic OHLCV data with sustained trend and consolidation segments.
+
+    ``legacy_ohlc`` restores bars built around the close only, where the open
+    (previous close) is clipped into the bar (#1309).
 
     The last trend absorbs whatever remains of ``n_samples``, so it can exceed
     ``max_trend_length`` when ``n_trends * max_trend_length < n_samples - 1``
@@ -97,14 +101,14 @@ def generate_trending_pattern(
         end_idx = min(current_idx + seg["length"], n_samples)
         seg_len = end_idx - current_idx
         if seg["is_consolidation"]:
-            base_level = prices[current_idx - 1]
+            # Multiplicative like the trend steps: an additive walk over a
+            # few hundred steps can cross zero and crash the high/low scale
+            # below with "scale < 0" (#1372).
             for j in range(seg_len):
                 if current_idx + j >= n_samples:
                     break
-                prices[current_idx + j] = (
-                    prices[current_idx + j - 1]
-                    + rng.normal(0, volatility * base_level)
-                    + rng.normal(0, 0.1 * volatility * base_level)
+                prices[current_idx + j] = prices[current_idx + j - 1] * np.exp(
+                    rng.normal(0, volatility) + rng.normal(0, 0.1 * volatility)
                 )
         else:
             # Geometric drift keeps the price positive and the trend
@@ -122,22 +126,24 @@ def generate_trending_pattern(
             break
 
     price_changes = np.abs(np.diff(prices, prepend=prices[0]))
-    highs = (
-        prices
-        + 0.3 * price_changes
-        + np.abs(rng.normal(0, volatility * prices * 0.2, n_samples))
+    high_ext = 0.3 * price_changes + np.abs(
+        rng.normal(0, volatility * prices * 0.2, n_samples)
     )
-    lows = (
-        prices
-        - 0.3 * price_changes
-        - np.abs(rng.normal(0, volatility * prices * 0.2, n_samples))
+    low_ext = 0.3 * price_changes + np.abs(
+        rng.normal(0, volatility * prices * 0.2, n_samples)
     )
 
     opens = np.roll(prices, 1)
     opens[0] = prices[0]
     opens = opens + rng.normal(0, 0.3 * volatility * prices, n_samples)
-    opens = np.clip(opens, lows, highs)
-    prices = np.clip(prices, lows, highs)
+    if legacy_ohlc:
+        highs = prices + high_ext
+        lows = prices - low_ext
+        opens = np.clip(opens, lows, highs)
+        prices = np.clip(prices, lows, highs)
+    else:
+        highs = np.maximum(opens, prices) + high_ext
+        lows = np.minimum(opens, prices) - low_ext
 
     base_volume = 1_000_000
     momentum = np.abs(np.diff(prices, prepend=prices[0]))

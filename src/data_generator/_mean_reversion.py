@@ -23,8 +23,13 @@ def generate_mean_reversion_pattern(
     shock_magnitude: float = 0.15,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     seed: int | None = None,
+    legacy_ohlc: bool = False,
 ) -> pd.DataFrame:
-    """Generate synthetic OHLCV data with mean-reverting price dynamics."""
+    """Generate synthetic OHLCV data with mean-reverting price dynamics.
+
+    ``legacy_ohlc`` restores bars built around the close only, where the open
+    (previous close) is clipped into the bar (#1309).
+    """
     logger.info(
         "Generating mean reversion pattern -> samples={}, mean_price={}, reversion_strength={}",
         n_samples,
@@ -49,14 +54,18 @@ def generate_mean_reversion_pattern(
 
     high_var = np.abs(rng.normal(0, volatility * mean_price * 0.3, n_samples))
     low_var = np.abs(rng.normal(0, volatility * mean_price * 0.3, n_samples))
-    highs = prices + high_var
-    lows = prices - low_var
-
     opens = np.roll(prices, 1)
     opens[0] = prices[0]
     opens = opens + rng.normal(0, 0.5 * volatility * mean_price, n_samples)
-    opens = np.clip(opens, lows, highs)
-    prices = np.clip(prices, lows, highs)
+    if legacy_ohlc:
+        highs = prices + high_var
+        lows = prices - low_var
+        opens = np.clip(opens, lows, highs)
+        prices = np.clip(prices, lows, highs)
+    else:
+        # Wrap the range around both open and close so neither is clipped.
+        highs = np.maximum(opens, prices) + high_var
+        lows = np.minimum(opens, prices) - low_var
 
     base_volume = 1_000_000
     price_deviation = np.abs(prices - mean_price) / mean_price

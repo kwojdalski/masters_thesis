@@ -709,3 +709,70 @@ def test_per_day_without_memmap_trains_on_the_training_days(tmp_path, monkeypatc
     assert set(ds.train_df.index.normalize().unique()) == {pd.Timestamp("2026-02-25")}
     assert len(ds.train_df) == 400
     assert ds.train_df.index.max() < ds.val_df.index.min()
+
+
+def test_per_day_val_half_drops_the_cold_start_warmup(tmp_path, monkeypatch):
+    """#1411: each val file starts a cold session, like every training day."""
+    from trading_rl.data.preparation import build_prepared_dataset
+
+    n = 400
+    bid = 100 + np.arange(n) * 0.01
+
+    def _lob(day: str) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "bid_px_00": bid,
+                "ask_px_00": bid + 0.01,
+                "bid_sz_00": np.full(n, 100.0),
+                "ask_sz_00": np.full(n, 100.0),
+            },
+            index=pd.date_range(f"{day} 14:30", periods=n, freq="100ms"),
+        )
+
+    (tmp_path / "AAPL").mkdir()
+    train_p = tmp_path / "AAPL" / "AAPL_2026-02-25_raw.parquet"
+    val_p = tmp_path / "AAPL" / "AAPL_2026-03-02_raw.parquet"
+    _lob("2026-02-25").to_parquet(train_p)
+    _lob("2026-03-02").to_parquet(val_p)
+    feature_yaml = tmp_path / "f.yaml"
+    feature_yaml.write_text(
+        "features:\n  - name: bp\n    feature_type: book_pressure\n"
+        "    params: {level: 0}\n"
+    )
+    data = types.SimpleNamespace(
+        data_paths=[str(train_p)],
+        val_data_paths=[str(val_p)],
+        feature_config=str(feature_yaml),
+        feature_groups=None,
+        filter_lob_levels=None,
+        filter_lob_keep_trades=False,
+        max_rows_per_file=None,
+        warmup_rows=20,
+        feature_cache_dir=None,
+        n_workers=1,
+        symbols=None,
+        train_size=None,
+        validation_size=None,
+        test_size=None,
+        lazy_load=False,
+        prepared_data_dir=None,
+        memmap_dir=None,
+        eval_symbol_selection="first",
+    )
+    cfg = types.SimpleNamespace(
+        data=data,
+        env=types.SimpleNamespace(
+            mode="hft", backend="streaming", price_column="close", feature_columns=None
+        ),
+        logging=types.SimpleNamespace(log_dir=str(tmp_path / "logs")),
+        seed=0,
+    )
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+
+    ds = build_prepared_dataset(cfg, _TEST_LOGGER)
+
+    # 400 rows -> 200 val / 200 test; the val half loses its 20 warm-up rows.
+    assert len(ds.val_df) == 180
+    assert len(ds.test_df) == 200

@@ -24,8 +24,17 @@ def generate_sine_wave_pattern(
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     freq: str = "h",
     seed: int | None = None,
+    legacy_ohlc: bool = False,
+    legacy_smoothing: bool = False,
 ) -> pd.DataFrame:
-    """Generate synthetic OHLCV data with sine wave pattern and optional upward trend."""
+    """Generate synthetic OHLCV data with sine wave pattern and optional upward trend.
+
+    ``legacy_ohlc`` restores bars built around the close only, where the open
+    (previous close) is clipped into the bar (#1309). ``legacy_smoothing`` restores
+    the 5-bar moving average over close+noise, which shrinks the realized noise
+    to ~1/sqrt(5) of ``volatility``, adds a lag-5 autocorrelation of -0.5 to the
+    returns and delays the sine by two bars (#1377).
+    """
     logger.info(
         "Generating sine wave pattern -> periods={}, samples_per_period={}, "
         "amplitude={}, trend_slope={}, freq={}",
@@ -55,20 +64,17 @@ def generate_sine_wave_pattern(
         noise = np.zeros_like(base_prices)
     close_prices = base_prices + noise
 
-    close_prices = (
-        pd.Series(close_prices)
-        .rolling(window=5, min_periods=1, center=False)
-        .mean()
-        .to_numpy()
-    )
+    if legacy_smoothing:
+        close_prices = (
+            pd.Series(close_prices)
+            .rolling(window=5, min_periods=1, center=False)
+            .mean()
+            .to_numpy()
+        )
 
     variation_scale = max(amplitude * 0.05, base_price * 0.002)
-    highs = close_prices + variation_scale * (
-        0.5 + 0.3 * rng.uniform(-1, 1, total_samples)
-    )
-    lows = close_prices - variation_scale * (
-        0.5 + 0.3 * rng.uniform(-1, 1, total_samples)
-    )
+    high_ext = variation_scale * (0.5 + 0.3 * rng.uniform(-1, 1, total_samples))
+    low_ext = variation_scale * (0.5 + 0.3 * rng.uniform(-1, 1, total_samples))
 
     opens = np.roll(close_prices, 1)
     opens[0] = close_prices[0]
@@ -76,8 +82,14 @@ def generate_sine_wave_pattern(
     if gap_amplitude > 0:
         opens = opens + rng.normal(0.0, gap_amplitude, total_samples)
 
-    opens = np.clip(opens, lows, highs)
-    close_prices = np.clip(close_prices, lows, highs)
+    if legacy_ohlc:
+        highs = close_prices + high_ext
+        lows = close_prices - low_ext
+        opens = np.clip(opens, lows, highs)
+        close_prices = np.clip(close_prices, lows, highs)
+    else:
+        highs = np.maximum(opens, close_prices) + high_ext
+        lows = np.minimum(opens, close_prices) - low_ext
 
     price_changes = np.abs(np.diff(close_prices, prepend=close_prices[0]))
     price_change_scale = np.max(price_changes) or 1.0

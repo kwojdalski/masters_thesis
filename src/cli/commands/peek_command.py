@@ -156,6 +156,14 @@ class PeekCommand(BaseCommand):
 
         detected_warmup = self._detect_warmup(config)
         effective_skip = resolve_effective_skip(params.skip_rows, detected_warmup)
+        n_train = len(dataset.train_df)
+        if effective_skip >= n_train:
+            # An empty sample would print nan statistics with nulls=0 (#1332).
+            self.console.print(
+                f"[yellow]Skip of {effective_skip:,} rows is not below the "
+                f"{n_train:,} train rows; showing them all (skip=0).[/yellow]"
+            )
+            effective_skip = 0
 
         export_dir: Path | None = None
         if params.export:
@@ -386,7 +394,6 @@ class PeekCommand(BaseCommand):
                     val = fc.params.get(key)
                     if isinstance(val, int):
                         detected = max(detected, val)
-                detected = max(detected, fc.rolling_window or 0)
         except Exception as exc:
             logger.debug("failed to detect warmup from feature pipeline: {}", exc)
         return detected
@@ -679,7 +686,7 @@ class PeekCommand(BaseCommand):
     ) -> pd.DataFrame | None:
         import numpy as np
 
-        price_col = getattr(config.env, "price_column", "close")
+        price_col = getattr(config.env, "price_column", None) or "close"
 
         # Prices come from the prepared frame the features are in. Matching the
         # raw file by position is off by every row filtering or warmup removed.
@@ -763,7 +770,7 @@ class PeekCommand(BaseCommand):
         import numpy as np
         from scipy.stats import spearmanr
 
-        price_col = getattr(config.env, "price_column", "close")
+        price_col = getattr(config.env, "price_column", None) or "close"
         feat_cols = list(
             getattr(config.env, "feature_columns", None) or dataset.feature_columns
         )

@@ -44,8 +44,21 @@ def clear_configured_caches(config: Any) -> list[str]:
     from the default, so clearing only DEFAULT_CACHE_DIRS would leave the cache
     the run is about to reuse. Returns the directories that were targeted.
     """
-    cache_dir = getattr(getattr(config, "data", None), "feature_cache_dir", None)
-    if not cache_dir:
-        return []
-    clear_all_caches(str(cache_dir))
-    return [str(cache_dir)]
+    data_cfg = getattr(config, "data", None)
+    cleared: list[str] = []
+    cache_dir = getattr(data_cfg, "feature_cache_dir", None)
+    if cache_dir:
+        clear_all_caches(str(cache_dir))
+        cleared.append(str(cache_dir))
+
+    # build_prepared_dataset checks the prepared-splits cache before the feature
+    # cache, so with lazy_load a hit there serves the old features unchanged.
+    # Invalidate its files (not the whole directory, which may hold other
+    # experiment output); the memmaps are then rebuilt by the next run (#1334).
+    prepared_dir = getattr(data_cfg, "prepared_data_dir", None)
+    if getattr(data_cfg, "lazy_load", False) and prepared_dir:
+        from trading_rl.data.cache import _invalidate_prepared_cache, logger
+
+        if _invalidate_prepared_cache(Path(prepared_dir), logger):
+            cleared.append(str(prepared_dir))
+    return cleared

@@ -9,6 +9,7 @@ Example:
     python scripts/validate_prepared_data.py data/prepared/pooled_aapl_msft_tsla_nvda
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -315,11 +316,48 @@ def split_files(data_dir: Path) -> dict[str, Path]:
     return files
 
 
+def memmap_train_sample(
+    data_dir: Path, max_rows: int = 500_000
+) -> tuple[pd.DataFrame, int, int] | None:
+    """Evenly strided sample of the real training memmaps, if the cache has any.
+
+    In pooled streaming mode ``train_prepared.parquet`` is only a staging sample
+    (one symbol, a few minutes); training streams the memmaps listed in
+    ``_prepared_cache_metadata.json`` (#1355). Returns (sample, files, total rows).
+    """
+    meta_path = data_dir / "_prepared_cache_metadata.json"
+    if not meta_path.exists():
+        return None
+    files = [Path(f) for f in json.loads(meta_path.read_text()).get("memmap_files", [])]
+    if not files or not all(f.exists() for f in files):
+        return None
+    arrays = [np.load(f, mmap_mode="r") for f in files]
+    total = sum(len(a) for a in arrays)
+    frames = []
+    for f, arr in zip(files, arrays, strict=True):
+        columns = json.loads(
+            (f.parent / f.name.replace("_train_data.npy", "_columns.json")).read_text()
+        )
+        step = max(1, total // max_rows)
+        frames.append(pd.DataFrame(np.asarray(arr[::step]), columns=columns))
+    return pd.concat(frames, ignore_index=True), len(files), total
+
+
 def load_splits(data_dir: Path) -> dict[str, pd.DataFrame]:
     splits = {}
     for label, file_path in split_files(data_dir).items():
         print(f"Loading {label} split from: {file_path}")
         splits[label] = pd.read_parquet(file_path)
+    memmaps = memmap_train_sample(data_dir)
+    if memmaps is not None:
+        sample, n_files, total = memmaps
+        print(
+            f"train_prepared.parquet is a staging sample ({len(splits.get('train', [])):,} "
+            f"rows); validating a strided sample of the {n_files} training "
+            f"memmaps ({total:,} rows) instead"
+        )
+        splits["train[memmaps]"] = sample
+        splits.pop("train", None)
     return splits
 
 

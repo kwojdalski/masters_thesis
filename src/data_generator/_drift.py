@@ -23,11 +23,15 @@ def generate_upward_drift_pattern(
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
     seed: int | None = None,
     legacy_ohlc: bool = False,
+    legacy_smoothing: bool = False,
 ) -> pd.DataFrame:
     """Generate synthetic OHLCV data with strong upward drift and minimal volatility.
 
     ``legacy_ohlc`` restores bars built around the close only, where the open
     (previous close) is clipped to the low whenever drift exceeds the spread.
+    ``legacy_smoothing`` restores the 5-bar moving average over the noisy
+    close, which shrinks the realized noise and autocorrelates the returns
+    (#1377).
     """
     logger.info(
         "Generating upward drift pattern -> samples={}, base_price={}, "
@@ -44,12 +48,11 @@ def generate_upward_drift_pattern(
     drift_curve = base_price * np.exp(drift_rate * steps)
 
     noise = rng.normal(0, volatility, n_samples)
-    close_prices = (
-        pd.Series(drift_curve * (1 + noise))
-        .rolling(window=5, min_periods=1)
-        .mean()
-        .to_numpy()
-    )
+    close_prices = drift_curve * (1 + noise)
+    if legacy_smoothing:
+        close_prices = (
+            pd.Series(close_prices).rolling(window=5, min_periods=1).mean().to_numpy()
+        )
 
     # Enforce shallow pullbacks relative to the close series' own running
     # peak. Comparing against the un-lagged drift_curve instead would clamp

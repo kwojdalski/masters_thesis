@@ -23,26 +23,25 @@ SUFFIX = "_raw_mbp-10_us_hours.parquet"
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def find_source(symbol: str, source_dir: Path | None = None) -> Path | None:
-    """Return the widest-date-range us_hours parquet for this symbol.
+def _end_date(p: Path) -> str:
+    # SYMBOL_START_END_raw_mbp-10_us_hours.parquet, or SYMBOL_DATE_raw_...
+    # for a single-day file. Take the last date-shaped part: parts[2] was
+    # "raw" for a single-day file, which sorts above every date.
+    dates = [part for part in p.stem.split("_") if _DATE_RE.fullmatch(part)]
+    return dates[-1] if dates else ""
 
-    Picks the file whose end-date component (second date in the filename) is
-    latest, so AAPL_2026-02-25_2026-03-03_... beats AAPL_2026-02-25_2026-02-27_...
-    """
+
+def find_source(symbol: str, source_dir: Path | None = None) -> Path | None:
+    """Return the us_hours parquet with the latest end date for this symbol."""
+    sources = find_sources(symbol, source_dir)
+    return sources[-1] if sources else None
+
+
+def find_sources(symbol: str, source_dir: Path | None = None) -> list[Path]:
+    """Return every us_hours parquet of this symbol, oldest end date first."""
     source_dir = SOURCE_DIR if source_dir is None else source_dir
     candidates = sorted(source_dir.glob(f"{symbol}_*_raw_mbp-10_us_hours.parquet"))
-    if not candidates:
-        return None
-
-    def end_date(p: Path) -> str:
-        # SYMBOL_START_END_raw_mbp-10_us_hours.parquet, or SYMBOL_DATE_raw_...
-        # for a single-day file. Take the last date-shaped part: parts[2] was
-        # "raw" for a single-day file, which sorts above every date and won
-        # the widest-range pick.
-        dates = [part for part in p.stem.split("_") if _DATE_RE.fullmatch(part)]
-        return dates[-1] if dates else ""
-
-    return sorted(candidates, key=end_date, reverse=True)[0]
+    return sorted(candidates, key=_end_date)
 
 
 def split_symbol(
@@ -51,27 +50,36 @@ def split_symbol(
     source_dir: Path | None = None,
     out_dir: Path | None = None,
 ) -> list[Path]:
-    source = find_source(symbol, source_dir)
-    if source is None:
+    # Every source is split: a newly downloaded earlier window must not be
+    # skipped just because a later-ending file is already on disk (#1353).
+    sources = find_sources(symbol, source_dir)
+    if not sources:
         print(f"  [{symbol}] no source file found — skipping")
         return []
 
-    print(f"  [{symbol}] reading {source.name}  ...", end=" ", flush=True)
-    df = pd.read_parquet(source)
-    df.index = pd.to_datetime(df.index, utc=True)
-    print(f"{len(df):,} rows")
-
     out_dir = (OUT_DIR if out_dir is None else out_dir) / symbol
     written: list[Path] = []
+    # A day can sit in two overlapping windows; keep the fuller copy.
+    best_rows: dict[str, int] = {}
 
-    for date, group in df.groupby(df.index.date):
-        date_str = str(date)
-        out_path = out_dir / f"{symbol}_{date_str}{SUFFIX}"
-        print(f"    {date_str}  {len(group):>9,} rows  →  {out_path}")
-        if not dry_run:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            group.to_parquet(out_path)
-            written.append(out_path)
+    for source in sources:
+        print(f"  [{symbol}] reading {source.name}  ...", end=" ", flush=True)
+        df = pd.read_parquet(source)
+        df.index = pd.to_datetime(df.index, utc=True)
+        print(f"{len(df):,} rows")
+
+        for date, group in df.groupby(df.index.date):
+            date_str = str(date)
+            if len(group) <= best_rows.get(date_str, 0):
+                continue
+            best_rows[date_str] = len(group)
+            out_path = out_dir / f"{symbol}_{date_str}{SUFFIX}"
+            print(f"    {date_str}  {len(group):>9,} rows  →  {out_path}")
+            if not dry_run:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                group.to_parquet(out_path)
+                if out_path not in written:
+                    written.append(out_path)
 
     return written
 

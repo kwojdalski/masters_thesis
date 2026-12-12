@@ -721,7 +721,11 @@ def evaluate_per_symbol(
             # Data preparation cuts every val file 50/50 into val (first half)
             # and test (second half); scoring the whole file would leak the
             # held-out test rows into the "val" metrics.
+            # The cold-start warm-up rows are dropped as in data preparation.
             df = df.iloc[: len(df) // 2]
+            warmup_rows = getattr(config.data, "warmup_rows", 0) or 0
+            if warmup_rows:
+                df = df.iloc[warmup_rows:]
             validation_size = getattr(config.data, "validation_size", None)
             if validation_size is not None:
                 df = df.iloc[:validation_size]
@@ -915,6 +919,7 @@ def build_final_metrics(
     split_results: dict[str, dict[str, Any]],
     total_env_steps: int = 0,
     total_episodes: int = 0,
+    train_rows: int | None = None,
 ) -> dict[str, Any]:
     is_portfolio_backend = config.env.backend == EnvBackend.TRADINGENV
     duration_entries = logs.get("training_duration_s", [])
@@ -1040,9 +1045,11 @@ def build_final_metrics(
             else (str(train_df.index[-1]) if not train_df.empty else "unknown")
         ),
         "data_size_total": (
-            _row_count(train_df) + _row_count(val_df) + _row_count(test_df)
+            (_row_count(train_df) if train_rows is None else train_rows)
+            + _row_count(val_df)
+            + _row_count(test_df)
         ),
-        "train_size": _row_count(train_df),
+        "train_size": _row_count(train_df) if train_rows is None else train_rows,
         "validation_size": _row_count(val_df),
         "test_size": _row_count(test_df),
         "trading_fees": config.env.trading_fees,

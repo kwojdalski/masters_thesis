@@ -375,7 +375,7 @@ def _log_data_diagnostics(
     n_feat = len([c for c in train_df.columns if str(c).startswith("feature_")])
     log_banner(
         logger,
-        f"DATA PREPARATION END  train={train_df.shape[0]:,}  val={val_df.shape[0]:,}  test={test_df.shape[0]:,}  features={n_feat}",
+        f"DATA PREPARATION END  train={prepared_dataset.train_rows:,}  val={val_df.shape[0]:,}  test={test_df.shape[0]:,}  features={n_feat}",
     )
 
 
