@@ -20,6 +20,7 @@ from logger import get_logger, setup_logging
 from trading_rl.constants import EnvBackend, EnvMode, EvalSymbolSelection
 from trading_rl.data.cache import (
     _feature_cache_key,
+    _invalidate_prepared_cache,
     _load_prepared_pipeline_state,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
@@ -1148,6 +1149,13 @@ def build_prepared_dataset(
             memmap_paths or None,
             cached_pipeline_state,
         )
+
+    # The build below rewrites the shared memmaps (and, in pooled mode, the
+    # prepared parquets) before the metadata is rewritten. A failed or
+    # non-lazy build would leave the old metadata describing another config's
+    # cache, so drop it up front (#1268).
+    if prepared_dir:
+        _invalidate_prepared_cache(prepared_dir, logger)
 
     data_paths = getattr(config.data, "data_paths", None)
     if data_paths and len(data_paths) > 1 and not memmap_dir:

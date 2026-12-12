@@ -114,6 +114,32 @@ def _prepared_cache_metadata_path(prepared_dir: Path) -> Path:
     return prepared_dir / "_prepared_cache_metadata.json"
 
 
+def _invalidate_prepared_cache(prepared_dir: Path, logger: Any) -> list[Path]:
+    """Delete the prepared-splits cache files (metadata, parquets, pipeline state).
+
+    A directory without metadata is accepted as a legacy cache, so the parquets
+    must go together with the metadata.
+    """
+    removed: list[Path] = []
+    if not prepared_dir.exists():
+        return removed
+    candidates = [
+        _prepared_cache_metadata_path(prepared_dir),
+        _prepared_pipeline_state_path(prepared_dir),
+        _prepared_pipeline_state_checksum_path(prepared_dir),
+        *prepared_dir.glob("*_prepared.parquet"),
+    ]
+    for path in candidates:
+        if path.exists():
+            path.unlink()
+            removed.append(path)
+    if removed:
+        logger.info(
+            "invalidated prepared cache dir={} files={}", prepared_dir, len(removed)
+        )
+    return removed
+
+
 def _data_source_signature(config: Any) -> list[dict[str, Any]]:
     paths = list(config.data.data_paths or [config.data.data_path])
     val_paths = list(getattr(config.data, "val_data_paths", None) or [])
