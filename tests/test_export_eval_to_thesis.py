@@ -593,3 +593,27 @@ def test_find_plots_ignores_top_level_per_symbol_only(tmp_path: Path) -> None:
     (tmp_path / "test_AAPL_reward_plot.png").write_bytes(b"aapl")
 
     assert export_eval_to_thesis._find_plots([tmp_path]) == {}
+
+
+def test_results_without_metrics_do_not_overwrite_the_snapshot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Shape left by `evaluate --only plots`: split entries but no metrics dict.
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps({"test_AAPL": {"plots": {}}, "test_AMZN": {"plots": {}}})
+    )
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    report = snapshot / "evaluation_report.json"
+    report.write_text(json.dumps({"sharpe_ratio": 1.23}))
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 1
+    assert json.loads(report.read_text()) == {"sharpe_ratio": 1.23}

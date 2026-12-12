@@ -836,7 +836,20 @@ def main() -> int:
     # --------------------------------------------------------------------------
     metrics, source_split, source_keys = _aggregate_split_metrics(results)
     if not metrics:
-        logger.warning("no metrics found in results.json")
+        # `evaluate --only plots|benchmarks|stats` leaves entries without a
+        # metrics dict. Publishing {} would overwrite a good snapshot and still
+        # count as a successful export, so refuse before touching snapshot_dir.
+        logger.error(
+            "no metrics in {}; refusing to overwrite the thesis snapshot",
+            results_file,
+        )
+        logger.error(
+            "re-run evaluate with metrics:  uv run python src/cli.py evaluate {} "
+            "--output {} --per-symbol",
+            args.scenario or args.input,
+            primary_dir,
+        )
+        return 1
     else:
         logger.info(
             "aggregated {} metrics from {} {!r} entr{} ({})",
