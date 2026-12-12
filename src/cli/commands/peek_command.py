@@ -156,6 +156,14 @@ class PeekCommand(BaseCommand):
 
         detected_warmup = self._detect_warmup(config)
         effective_skip = resolve_effective_skip(params.skip_rows, detected_warmup)
+        n_train = len(dataset.train_df)
+        if effective_skip >= n_train:
+            # An empty sample would print nan statistics with nulls=0 (#1332).
+            self.console.print(
+                f"[yellow]Skip of {effective_skip:,} rows is not below the "
+                f"{n_train:,} train rows; showing them all (skip=0).[/yellow]"
+            )
+            effective_skip = 0
 
         export_dir: Path | None = None
         if params.export:
@@ -373,7 +381,6 @@ class PeekCommand(BaseCommand):
                     val = fc.params.get(key)
                     if isinstance(val, int):
                         detected = max(detected, val)
-                detected = max(detected, fc.rolling_window or 0)
         except Exception as exc:
             logger.debug("failed to detect warmup from feature pipeline: {}", exc)
         return detected

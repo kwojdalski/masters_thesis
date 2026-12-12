@@ -198,6 +198,24 @@ def test_installed_commands_exist() -> None:
         assert hasattr(importlib.import_module(module), attribute)
 
 
+def test_peek_warmup_ignores_the_normalizer_window(tmp_path: Path) -> None:
+    """#1332: the running z-score window is not an indicator warm-up."""
+    features = tmp_path / "f.yaml"
+    features.write_text(
+        "features:\n"
+        '  - name: "lag1"\n'
+        '    feature_type: "return_lag"\n'
+        "    normalize: true\n"
+        "    normalization_method: running\n"
+        "    params:\n"
+        '      column: "close"\n'
+        "      lag: 1\n"
+    )
+    config = SimpleNamespace(data=SimpleNamespace(feature_config=str(features)))
+
+    assert PeekCommand(_console())._detect_warmup(config) == 0
+
+
 def test_options_are_spelled_with_hyphens(app) -> None:
     def _commands(command):
         yield command
