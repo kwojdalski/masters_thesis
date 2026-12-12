@@ -88,3 +88,18 @@ def test_all_benchmarks_in_results_get_a_row(tmp_path: Path) -> None:
         (tmp_path / "out" / "comparison" / "benchmark_table.json").read_text()
     )
     assert [r["benchmark"] for r in rows] == names
+
+
+def test_per_symbol_plots_are_collected(tmp_path: Path) -> None:
+    """#1298: evaluate --per-symbol writes PNGs under per_symbol/<SYM>/."""
+    src = Path(_source(tmp_path, "td3"))
+    png = src / "per_symbol" / "AAPL" / "test_AAPL_reward_plot.png"
+    png.parent.mkdir(parents=True)
+    png.write_bytes(b"png")
+    CollectResultsCommand(Console()).execute(
+        CollectResultsParams(
+            algorithms=["td3"], dirs=[str(src)], output_dir=tmp_path / "out"
+        )
+    )
+    copied = tmp_path / "out" / "td3" / "plots" / "per_symbol" / "AAPL"
+    assert (copied / "test_AAPL_reward_plot.png").read_bytes() == b"png"
