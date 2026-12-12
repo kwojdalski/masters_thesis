@@ -58,8 +58,14 @@ class RandomTrainer(BaseTrainer):
         self,
         path: str,
         feature_pipeline_state: dict[str, dict[str, float]] | None = None,
+        mlflow_meta: dict | None = None,
     ) -> None:
         import torch
+
+        from trading_rl.trainers.base import _collect_mlflow_meta
+
+        if mlflow_meta is None:
+            mlflow_meta = _collect_mlflow_meta()
 
         torch.save(
             {
@@ -67,6 +73,11 @@ class RandomTrainer(BaseTrainer):
                 "n_obs": self.n_obs,
                 "n_act": self.n_act,
                 "feature_pipeline_state": feature_pipeline_state,
+                "mlflow_run_id": mlflow_meta.get("run_id"),
+                "mlflow_run_name": mlflow_meta.get("run_name"),
+                "mlflow_tracking_uri": mlflow_meta.get("tracking_uri"),
+                "mlflow_experiment_id": mlflow_meta.get("experiment_id"),
+                "mlflow_experiment_name": mlflow_meta.get("experiment_name"),
             },
             path,
         )
