@@ -65,6 +65,18 @@ def _derive_experiment_name(path: Path) -> str:
         return path.stem
 
 
+def scenario_experiment_name(scenario: str) -> str:
+    """Experiment name for a scenario given as a name or as a path.
+
+    ``pooled/foo`` and ``src/configs/scenarios/pooled/foo/`` (or its
+    ``train.yaml``) both map to ``pooled_foo``, the directory the thesis reads.
+    """
+    path = Path(scenario)
+    if "scenarios" in path.parts:
+        return _derive_experiment_name(path)
+    return scenario.strip("/").replace("/", "_")
+
+
 def _apply_derived_defaults(config_dict: dict, derived_name: str) -> None:
     """Fill in experiment_name, env.name, and log_dir if not already set."""
     if "experiment_name" not in config_dict:

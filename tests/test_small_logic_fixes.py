@@ -110,3 +110,18 @@ def test_evaluate_keeps_earlier_splits_of_the_same_checkpoint(tmp_path):
     assert set(_merge_earlier_splits(out, new, Path("/c.pt"), 10)) == {"test", "val"}
     # A different checkpoint must not be mixed in.
     assert set(_merge_earlier_splits(out, new, Path("/d.pt"), 10)) == {"val"}
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "pooled/foo",
+        "src/configs/scenarios/pooled/foo/",
+        "src/configs/scenarios/pooled/foo/train.yaml",
+    ],
+)
+def test_scenario_path_and_name_share_an_experiment_name(scenario):
+    """Issue #1387: a path argument mangled the thesis results dir."""
+    from trading_rl.config import scenario_experiment_name
+
+    assert scenario_experiment_name(scenario) == "pooled_foo"
