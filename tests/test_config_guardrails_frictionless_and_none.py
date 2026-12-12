@@ -175,3 +175,29 @@ def test_the_four_h1_dsr_scenarios_opt_in_so_the_warning_is_silent() -> None:
         config = ExperimentConfig.load(scenario, command="train")
         assert config.env.allow_frictionless is True, algo
         assert _check_frictionless_microstructure(config) is None, algo
+
+
+def test_position_checks_ignore_backends_that_do_not_read_positions() -> None:
+    """Issue #1382: tradingenv/gym_anytrading ignore env.positions."""
+    from trading_rl.config_guardrails_checks import _check_positions_one_sided
+
+    config = ExperimentConfig()
+    config.env.positions = [0, 1]
+    config.env.backend = "tradingenv"
+    assert _check_positions_one_sided(config) is None
+    config.env.backend = "gym_trading_env.discrete"
+    assert _check_positions_one_sided(config) is not None
+
+
+def test_init_rand_too_small_only_fires_on_its_five_percent_rule() -> None:
+    """Issue #1383: the sample_size case belongs to another check."""
+    from trading_rl.config_guardrails_checks import _check_init_rand_too_small
+
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.buffer_size = 1000
+    config.training.sample_size = 128
+    config.training.init_rand_steps = 100
+    assert _check_init_rand_too_small(config) is None
+    config.training.init_rand_steps = 10
+    assert _check_init_rand_too_small(config) is not None

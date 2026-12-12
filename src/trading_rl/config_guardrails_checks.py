@@ -297,7 +297,8 @@ def _check_init_rand_too_small(config: ExperimentConfig) -> Finding | None:
         return None
     r = config.training.init_rand_steps
     b = config.training.buffer_size
-    threshold = max(config.training.sample_size, int(b * 0.05))
+    # The sample_size case is _check_sample_size_vs_init_rand's (#1383).
+    threshold = int(b * 0.05)
     if r < threshold:
         pct = r / b * 100
         return Finding(
@@ -852,6 +853,8 @@ def _check_log_interval_vs_eval_interval(config: ExperimentConfig) -> Finding | 
 
 def _check_single_position(config: ExperimentConfig) -> Finding | None:
     """WARN: only one position available → agent has no meaningful choice to learn."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if positions is not None and len(set(positions)) == 1:
         return Finding(
@@ -1083,8 +1086,19 @@ def _check_streaming_episode_too_long(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _backend_reads_positions(config: ExperimentConfig) -> bool:
+    """Only the gym_trading_env backends build their action space from env.positions.
+
+    tradingenv always uses a [-1, 1] box and gym_anytrading a fixed Sell/Buy pair,
+    so position checks on those backends would judge a value that is ignored (#1382).
+    """
+    return str(config.env.backend).startswith("gym_trading_env")
+
+
 def _check_positions_one_sided(config: ExperimentConfig) -> Finding | None:
     """WARN: all positions non-negative or non-positive → agent cannot take the other side."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if not positions or len(set(positions)) < 2:
         return None
@@ -1317,6 +1331,8 @@ def _check_actor_network_bottleneck(config: ExperimentConfig) -> Finding | None:
 
 def _check_no_neutral_position(config: ExperimentConfig) -> Finding | None:
     """WARN: 0 not in positions → agent is always invested; cannot go flat."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if positions is None or len(positions) < 2:
         return None
@@ -1425,6 +1441,8 @@ def _check_val_test_imbalance(config: ExperimentConfig) -> Finding | None:
 
 def _check_positions_high_leverage(config: ExperimentConfig) -> Finding | None:
     """WARN: any position magnitude > 2 → more than 2× leverage, high bankruptcy risk."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if not positions:
         return None
