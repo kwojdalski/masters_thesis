@@ -198,6 +198,24 @@ class TrainingCommand(BaseCommand):
         self, config: Any, params: TrainingParams
     ) -> dict[str, Any]:
         """Run training with progress display."""
+        import mlflow
+
+        # The MLflow callback starts the run but nothing ends it. The CLI only got
+        # FINISHED via mlflow's atexit hook; the long-lived MCP server never exits,
+        # so end it here (#1350).
+        had_active_run = mlflow.active_run() is not None
+        status = "FAILED"
+        try:
+            result = self._run_training_with_progress_inner(config, params)
+            status = "FINISHED"
+            return result
+        finally:
+            if not had_active_run and mlflow.active_run() is not None:
+                mlflow.end_run(status=status)
+
+    def _run_training_with_progress_inner(
+        self, config: Any, params: TrainingParams
+    ) -> dict[str, Any]:
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
