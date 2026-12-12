@@ -132,4 +132,7 @@ def run_explainability_analysis(
             logger.info("save merged explainability plot")
 
     except Exception as e:
+        # Re-raise: the periodic hook counts failures and must not report a
+        # failed run as complete (#1279). The final-evaluation caller catches.
         logger.error("explainability analysis failed err={}", e)
+        raise

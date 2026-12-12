@@ -66,3 +66,25 @@ def test_position_feature_name_is_appended(monkeypatch):
         ),
     )
     assert seen["names"] == ["feature_a", "feature_b", "feature_position"]
+
+
+def test_failure_propagates_to_caller():
+    """#1279: a failing analysis must raise so hooks can count it."""
+    import pytest
+
+    class _Boom(_Env):
+        def rollout(self, **kwargs):
+            raise RuntimeError("boom")
+
+    config = SimpleNamespace(
+        explainability=SimpleNamespace(enabled=True, n_steps=3, methods=[]),
+        env=SimpleNamespace(feature_columns=["a"]),
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        run_explainability_analysis(
+            config=config,
+            trainer=SimpleNamespace(actor=object()),
+            eval_ctx=SimpleNamespace(env=_Boom(), max_steps=9),
+            train_df=None,
+            logger=SimpleNamespace(info=print, debug=print, warning=print, error=print),
+        )
