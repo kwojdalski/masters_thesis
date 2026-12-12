@@ -706,3 +706,39 @@ def test_weighted_ensemble_only_returns_features_a_split_selected():
         [["a"], ["a"], ["a"]], EnsembleMethod.WEIGHTED, [scores] * 3
     )
     assert result == ["a"]
+
+
+def test_conditional_ic_screens_every_candidate_on_its_own_icir():
+    """Issue #1340: a feature failing the |ICIR| screen is never selected."""
+    rng = np.random.default_rng(0)
+    target = pd.Series(rng.normal(size=2_000))
+    features = pd.DataFrame(
+        {
+            "feature_a": target + rng.normal(size=2_000),
+            "feature_b": target + rng.normal(size=2_000),
+        }
+    )
+    scores = pd.DataFrame({"feature": ["feature_a", "feature_b"], "icir": [0.5, 0.001]})
+    assert _select_features_conditional_ic(scores, features, target, 2, 0.02) == [
+        "feature_a"
+    ]
+
+
+def test_conditional_ic_residual_score_uses_rolling_icir_with_window():
+    """Issue #1342: residual gate is on the same ICIR scale as the first pick."""
+    rng = np.random.default_rng(1)
+    target = pd.Series(rng.normal(size=3_000))
+    features = pd.DataFrame(
+        {
+            "feature_a": target + rng.normal(size=3_000),
+            "feature_b": 0.3 * target + rng.normal(size=3_000),
+        }
+    )
+    scores = pd.DataFrame({"feature": ["feature_a", "feature_b"], "icir": [3.0, 2.0]})
+    # Full-sample IC of b is ~0.1 (< 0.5) but its rolling ICIR is well above it.
+    assert _select_features_conditional_ic(scores, features, target, 2, 0.5) == [
+        "feature_a"
+    ]
+    assert _select_features_conditional_ic(
+        scores, features, target, 2, 0.5, window_size=200
+    ) == ["feature_a", "feature_b"]

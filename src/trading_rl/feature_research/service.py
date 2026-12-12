@@ -301,6 +301,10 @@ def _select_features(
         if not (candidate_std > min_residual_std):
             continue
 
+        # Stage-2 screen applies to every candidate, not only the first (#1340).
+        if abs(float(original_icir.get(candidate, 0.0))) < icir_threshold:
+            continue
+
         if not selected:
             candidate_icir = float(original_icir.get(candidate, 0.0))
         else:

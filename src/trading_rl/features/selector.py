@@ -319,6 +319,7 @@ def _select_features_conditional_ic(
     target: pd.Series,
     top_k: int,
     icir_threshold: float = 0.02,
+    window_size: int | None = None,
 ) -> list[str]:
     """Greedy selection using conditional IC for redundancy filtering.
 
@@ -333,6 +334,9 @@ def _select_features_conditional_ic(
         target: Forward return target series.
         top_k: Maximum number of features to select.
         icir_threshold: Minimum absolute ICIR to be considered.
+        window_size: Rolling window for the residual ICIR, the same one that
+            produced ``scores`` so both sides of the threshold share a scale
+            (#1342). None keeps the single full-sample IC.
 
     Returns:
         List of selected feature names, in selection order.
@@ -351,7 +355,7 @@ def _select_features_conditional_ic(
         if residual_data[candidate].std() <= 1e-8 * feature_data[candidate].std():
             return 0.0
         ic_series = _compute_ic_series(
-            residual_data[candidate], target, window_size=None
+            residual_data[candidate], target, window_size=window_size
         )
         if len(ic_series) == 0:
             return 0.0
@@ -365,6 +369,9 @@ def _select_features_conditional_ic(
     while len(selected) < top_k and remaining_features:
         scored_candidates: list[tuple[str, float]] = []
         for candidate in remaining_features:
+            # Stage-2 screen applies to every candidate, not only the first (#1340).
+            if abs(original_scores.get(candidate, 0.0)) < icir_threshold:
+                continue
             score = _candidate_score(candidate)
             if abs(score) >= icir_threshold:
                 scored_candidates.append((candidate, abs(score)))
@@ -1033,6 +1040,7 @@ class FeatureSelector:
             train_aligned[train_target_col],
             top_k=cfg.top_k,
             icir_threshold=cfg.icir_threshold,
+            window_size=cfg.window_size,
         )
 
         # Map selected names back to FeatureConfig instances
