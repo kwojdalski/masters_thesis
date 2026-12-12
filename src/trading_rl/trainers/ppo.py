@@ -49,6 +49,22 @@ def _viz_rollout(env, actor, max_steps: int) -> TensorDict:
         return env.rollout(min(max_steps, _MAX_VIZ_STEPS), actor)
 
 
+def reject_throttled_env(config: Any) -> None:
+    """PPO needs the stored log-prob to belong to the stored action (#1333).
+
+    The throttle overwrites the action on held steps but leaves the policy's
+    log-prob of the proposal, so the first-epoch ratio is not 1 and the clipped
+    objective is wrong. Refuse instead of training on a biased update.
+    """
+    every_n = int(getattr(getattr(config, "env", None), "action_every_n_steps", 1) or 1)
+    if every_n > 1:
+        raise ValueError(
+            f"env.action_every_n_steps={every_n} is not supported by PPO trainers: "
+            "held actions keep the log-prob of the proposed action. Use 1, or an "
+            "off-policy algorithm (TD3, DDPG, SAC)."
+        )
+
+
 class PPOTrainer(BaseTrainer):
     """Trainer for PPO algorithm on trading environments."""
 
@@ -357,6 +373,7 @@ class PPOTrainer(BaseTrainer):
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
         """Factory for PPO actor and value network."""
+        reject_throttled_env(config)
         obs_ndim = len(env.observation_spec["observation"].shape)
         actor = create_ppo_actor(
             n_obs,
@@ -478,6 +495,7 @@ class PPOTrainerContinuous(PPOTrainer):
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
         """Factory for Continuous PPO actor and value network."""
+        reject_throttled_env(config)
         actor = create_continuous_ppo_actor(
             n_obs,
             n_act,

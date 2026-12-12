@@ -75,6 +75,9 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
     @staticmethod
     def build_models(n_obs: int, n_act: int, config: Any, env: Any):
         """Factory for RecurrentPPO GRU actor and value network."""
+        from trading_rl.trainers.ppo import reject_throttled_env
+
+        reject_throttled_env(config)
         network = config.network
         actor = create_recurrent_ppo_actor(
             n_obs,
