@@ -205,3 +205,22 @@ def test_paired_round_off_differences_count_as_ties():
     t = out["baselines"][0]["t_test"]
     assert t["p_value"] == 1.0
     assert not t["significant"]
+
+
+def test_empty_strategy_is_not_significant_against_random():
+    """Issue #1339: no data means no verdict, never p = 1/(B+1)."""
+    from trading_rl.evaluation.statistical_test_registry import PermutationMeanTest
+
+    res = PermutationMeanTest().run(
+        np.array([np.nan, np.nan]), np.array([0.1, 0.2]), n_permutations=99
+    )
+    assert np.isnan(res["p_value"]) and res["significant"] is False
+
+    out = run_all_statistical_tests(
+        strategy_returns=np.array([]),
+        benchmarks=[],
+        max_steps=50,
+        config=_config(["permutation_test"]),
+        random_baseline_trials=[np.zeros(50) for _ in range(2)],
+    )
+    assert out["baselines"][0]["error"] == "no finite strategy returns"

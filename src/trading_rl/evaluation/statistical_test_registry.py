@@ -273,6 +273,21 @@ class PermutationTest(StatisticalTest, ABC):
         paired = paired and len(strategy_returns) == len(baseline_returns)
 
         observed_stat = self.compute_test_statistic(strategy_returns, baseline_returns)
+        if (
+            not np.isfinite(observed_stat)
+            or len(strategy_returns) < 2
+            or len(baseline_returns) < 2
+        ):
+            # No data means no verdict (a NaN statistic would otherwise give
+            # the smallest possible p-value, #1339).
+            return {
+                "test_name": self.name,
+                "observed_statistic": float(observed_stat),
+                "p_value": float("nan"),
+                "n_permutations": n_permutations,
+                "paired": paired,
+                "significant": False,
+            }
         pooled = np.concatenate([strategy_returns, baseline_returns])
         n_strategy = len(strategy_returns)
 
