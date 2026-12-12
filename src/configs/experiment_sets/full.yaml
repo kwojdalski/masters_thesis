@@ -21,6 +21,10 @@ hypotheses:
   # percent of each instrument's test window, while the scenario configs specify
   # the full window (eval_fraction: 1.0). To reproduce those tables, run these
   # three hypotheses with --config-override evaluation.eval_fraction=0.1 (#843).
+  # Those runs, and the H5 arms, also trained for 500,000 steps (every exported
+  # snapshot has trained_steps=500000), while the scenarios default to 3,000,000.
+  # Reproduce them with --config-override training.max_steps=500000 as well; H5
+  # needs only the training.max_steps override (#1336).
   h2:  # transaction-cost sensitivity (0 bp arm is a config-identical clone of the H1 scenario; fee is the only factor)
     - pooled/td3_h2_fees_0_dsr
     - pooled/td3_h2_fees_1e6_dsr
