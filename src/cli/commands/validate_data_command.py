@@ -322,7 +322,7 @@ class ValidateDataCommand(BaseCommand):
                 df,
                 n_rows=n_rows,
                 title=title,
-                paginate=not transpose,
+                paginate=True,
                 transpose=transpose,
             )
 
