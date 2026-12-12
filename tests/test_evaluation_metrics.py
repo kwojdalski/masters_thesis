@@ -494,3 +494,13 @@ def test_sharpe_meta_does_not_claim_window_length_comparability():
     desc = next(m.description for m in metas if m.key == "sharpe_ratio")
     assert "comparable across evaluation windows" not in desc
     assert "same bar size" in desc
+
+
+def test_strided_index_keeps_terminal_step():
+    """#1363: a thinned series must end at the terminal observation."""
+    from trading_rl.evaluation.plots import _strided_index
+
+    idx = _strided_index(969_218, 19)
+    assert idx[-1] == 969_217 and idx[0] == 0
+    assert np.array_equal(_strided_index(10, 1), np.arange(10))
+    assert len(_strided_index(0, 3)) == 0

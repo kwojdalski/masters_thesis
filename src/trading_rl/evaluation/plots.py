@@ -74,6 +74,18 @@ _RUN_ORDER: list[str] = [
 ]
 
 
+def _strided_index(n: int, stride: int) -> np.ndarray:
+    """Every ``stride``-th index of an ``n``-long series, always keeping the last.
+
+    ``arange(n)[::stride]`` stops at the largest multiple of ``stride``, so a
+    thinned equity curve ended short of the terminal value the tables report
+    (#1363).
+    """
+    if n <= 0:
+        return np.array([], dtype=int)
+    return np.unique(np.r_[np.arange(0, n, stride), n - 1]).astype(int)
+
+
 def _as_ordered_run_categorical(series: pd.Series) -> pd.Categorical:
     """Convert a Run string column to an ordered Categorical with Deterministic first.
 
@@ -262,7 +274,7 @@ def build_rollout_plot_data(
     for i, rewards in enumerate(all_rewards):
         rewards_np = rewards.detach().cpu().numpy()
         cumsum = np.cumsum(rewards_np)
-        idx = np.arange(len(cumsum))[::stride]
+        idx = _strided_index(len(cumsum), stride)
         rewards_data.extend(
             [
                 {
@@ -270,7 +282,7 @@ def build_rollout_plot_data(
                     "Cumulative_Reward": float(val),
                     "Run": "Deterministic" if i == 0 else "Random",
                 }
-                for step, val in zip(idx, cumsum[::stride], strict=False)
+                for step, val in zip(idx, cumsum[idx], strict=False)
             ]
         )
     df_rewards = pd.DataFrame(rewards_data)
@@ -291,7 +303,7 @@ def build_rollout_plot_data(
 
             n_bad = int(np.sum(~np.isfinite(log_returns)))
             if n_bad == 0:
-                idx = np.arange(len(log_returns))[::stride]
+                idx = _strided_index(len(log_returns), stride)
                 # The agent's reward carries env.reward_scale; without it the
                 # benchmarks would sit 1/reward_scale below the agent (#1075).
                 for bench_name, sign in [
@@ -358,7 +370,7 @@ def build_rollout_plot_data(
                 # agent's cumsum, which has no such anchor (plots.py agent
                 # curve above): both then sum s+1 real terms at Steps=s.
                 dsr_cumsum = dsr_cumsum[1:]
-                idx = np.arange(len(dsr_cumsum))[::stride]
+                idx = _strided_index(len(dsr_cumsum), stride)
                 rewards_data.extend(
                     {
                         "Steps": int(s),
@@ -376,7 +388,7 @@ def build_rollout_plot_data(
                 scale=reward_scale,
             )
             twap_dsr_cumsum = twap_dsr_cumsum[1:]
-            idx = np.arange(len(twap_dsr_cumsum))[::stride]
+            idx = _strided_index(len(twap_dsr_cumsum), stride)
             rewards_data.extend(
                 {
                     "Steps": int(s),
@@ -392,7 +404,7 @@ def build_rollout_plot_data(
     actions_data = []
     for i, actions in enumerate(all_actions):
         actions_np = actions.detach().cpu().numpy()
-        idx = np.arange(len(actions_np))[::stride]
+        idx = _strided_index(len(actions_np), stride)
         actions_data.extend(
             [
                 {
@@ -400,7 +412,7 @@ def build_rollout_plot_data(
                     "Actions": float(val),
                     "Run": "Deterministic" if i == 0 else "Random",
                 }
-                for step, val in zip(idx, actions_np[::stride], strict=False)
+                for step, val in zip(idx, actions_np[idx], strict=False)
             ]
         )
     df_actions = pd.DataFrame(actions_data)
@@ -419,7 +431,7 @@ def build_rollout_plot_data(
                 pd.Series(actions.detach().cpu().numpy())
                 .rolling(window=allocation_ma_window, min_periods=1)
                 .mean()
-                .iloc[::stride]
+                .iloc[_strided_index(len(actions), stride)]
             )
             ma_rows.append(
                 pd.DataFrame(
@@ -470,7 +482,7 @@ def plot_rewards(
     if reward_label:
         reward_prefix += f" Reward function: {reward_label}."
     if stride > 1 and n_obs is not None:
-        n_plotted = len(range(0, n_obs, stride))
+        n_plotted = len(_strided_index(n_obs, stride))
         reward_prefix += f"\nRollout: {n_obs:,} steps total; showing {n_plotted:,} points (every {stride}th step)."
 
     reward_runs = list(df_rewards["Run"].unique())
@@ -732,10 +744,10 @@ def build_equity_plot_data(
     logger.trace("build_equity_plot_data start n_obs={} stride={}", n_obs, stride)
 
     def _extend_with_stride(run_name: str, values: np.ndarray) -> None:
-        idx = np.arange(len(values))[::stride]
+        idx = _strided_index(len(values), stride)
         returns_data.extend(
             {"Steps": int(s), "Portfolio_Value": float(v), "Run": run_name}
-            for s, v in zip(idx, values[::stride], strict=False)
+            for s, v in zip(idx, values[idx], strict=False)
         )
 
     if rollouts is None and actual_returns_list:
@@ -959,7 +971,7 @@ def plot_equity_curve(
     if pooled_note:
         caption_prefix = f"{caption_prefix}\n{pooled_note}"
     if stride > 1 and n_obs is not None:
-        n_plotted = len(range(0, n_obs, stride))
+        n_plotted = len(_strided_index(n_obs, stride))
         caption_prefix += f"\nRollout: {n_obs:,} steps total; showing {n_plotted:,} points (every {stride}th step)."
 
     return (
@@ -1077,12 +1089,12 @@ def create_equity_progression_plot(
         # Ceiling division: floor would round the stride down to 1 for
         # caps just under n and overshoot the budget by up to 2x.
         stride = max(1, -(-n // per_series_cap)) if per_series_cap < n else 1
-        idx = np.arange(n)[::stride]
+        idx = _strided_index(n, stride)
         frames.append(
             pd.DataFrame(
                 {
                     "Steps": idx.astype(int),
-                    "Portfolio_Value": equity[::stride].astype(float),
+                    "Portfolio_Value": equity[idx].astype(float),
                     "Training_Step": int(training_step),
                 }
             )
