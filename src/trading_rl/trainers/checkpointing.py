@@ -227,7 +227,9 @@ class CheckpointManager:
         would have been without the interruption.
         """
         path = Path(path)
-        if path.parent != self._dir:
+        # Resolved: an absolute --from-checkpoint and a relative log_dir name the
+        # same directory but never compare equal as written.
+        if self._dir is None or path.resolve().parent != self._dir.resolve():
             return
         prefix = f"{self._prefix}_checkpoint_step_"
         if path.name.startswith(prefix):
