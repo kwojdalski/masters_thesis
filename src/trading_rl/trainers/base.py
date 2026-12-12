@@ -892,6 +892,7 @@ class BaseTrainer(ABC):
             total_episodes=self.total_episodes,
             replay_buffer_max_step_count=int(self._replay_buffer_max_step_count),
             last_optimization_step=getattr(self, "_last_optimization_step", None),
+            critic_updates=int(getattr(self, "_critic_updates", 0)),
             episode_log_count=(
                 int(self.logs.get("episode_log_count", [0])[-1])
                 if self.logs.get("episode_log_count")
@@ -941,6 +942,7 @@ class BaseTrainer(ABC):
         self.total_episodes = checkpoint.total_episodes
         self._replay_buffer_max_step_count = checkpoint.replay_buffer_max_step_count
         self._last_optimization_step = checkpoint.last_optimization_step
+        self._critic_updates = int(getattr(checkpoint, "critic_updates", 0) or 0)
         self.checkpoint_manager._last_checkpoint_step = checkpoint.total_count
         hooks = getattr(self, "runtime_hooks", None)
         if hooks is not None:

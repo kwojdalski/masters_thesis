@@ -129,6 +129,8 @@ class TrainingCheckpoint:
     buffer_metadata: dict | None = None
     replay_buffer_max_step_count: int = 0
     last_optimization_step: int | None = None
+    # Completed critic updates; keys TD3's delayed-actor phase across a resume.
+    critic_updates: int = 0
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for
@@ -200,6 +202,7 @@ class CheckpointManager:
             "value_net_state_dict": {},
             "episode_log_count": 0,
             "replay_buffer_max_step_count": 0,
+            "critic_updates": 0,
         }
         for key, default in defaults.items():
             if common.get(key) is None:
