@@ -269,6 +269,36 @@ def test_runtime_hooks_count_cadence_from_the_resumed_step():
     assert hooks._explainability.last_step == 1_000_000
 
 
+def test_runtime_hooks_resume_from_checkpointed_fire_steps():
+    """#1397: a final/interrupt checkpoint step is not the last fire step."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks._evaluation = PeriodicEvaluationHook(
+        splits=[], config=None, algorithm="td3", effective_interval=400
+    )
+    hooks.resume_at(600, {"evaluation": 400, "effective_interval": 200})
+    assert hooks._evaluation.last_step == 400
+    assert hooks._evaluation.effective_interval == 200
+    assert hooks.schedule_state() == {"evaluation": 400, "effective_interval": 200}
+
+
+def test_checkpoint_manager_records_its_own_fire_in_the_snapshot(tmp_path):
+    from trading_rl.trainers.checkpointing import CheckpointManager
+
+    manager = CheckpointManager(tmp_path, "run", interval=100)
+    seen: list[int] = []
+    manager.maybe_save(100, lambda _p: seen.append(manager._last_checkpoint_step))
+    assert seen == [100]
+
+
 def test_resumed_run_draws_a_different_random_stream():
     """Issue #910: resuming at step N must not replay the stream from step 0."""
     from types import SimpleNamespace

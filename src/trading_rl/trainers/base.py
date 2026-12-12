@@ -515,6 +515,17 @@ class BaseTrainer(ABC):
         self._critic_updates = 0
         self._consecutive_skips = 0
 
+    def _schedule_state(self) -> dict:
+        """Last fire steps of checkpoint/eval/explainability, for exact resumption."""
+        state: dict = {}
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None and hasattr(manager, "_last_checkpoint_step"):
+            state["checkpoint"] = int(manager._last_checkpoint_step)
+        hooks = getattr(self, "runtime_hooks", None)
+        if hooks is not None and hasattr(hooks, "schedule_state"):
+            state.update(hooks.schedule_state())
+        return state
+
     def _in_warmup(self) -> bool:
         """Off-policy trainer that has not run its first gradient update yet."""
         return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
@@ -900,6 +911,7 @@ class BaseTrainer(ABC):
             replay_buffer_max_step_count=int(self._replay_buffer_max_step_count),
             last_optimization_step=getattr(self, "_last_optimization_step", None),
             critic_updates=int(getattr(self, "_critic_updates", 0)),
+            schedule_state=self._schedule_state(),
             health_monitor_state=(
                 monitor.state_dict()
                 if (monitor := getattr(self, "health_monitor", None)) is not None
@@ -960,10 +972,13 @@ class BaseTrainer(ABC):
         state = getattr(checkpoint, "health_monitor_state", None)
         if monitor is not None and state and hasattr(monitor, "load_state_dict"):
             monitor.load_state_dict(state)
-        self.checkpoint_manager._last_checkpoint_step = checkpoint.total_count
+        schedule = getattr(checkpoint, "schedule_state", None) or {}
+        self.checkpoint_manager._last_checkpoint_step = int(
+            schedule.get("checkpoint", checkpoint.total_count)
+        )
         hooks = getattr(self, "runtime_hooks", None)
         if hooks is not None:
-            hooks.resume_at(checkpoint.total_count)
+            hooks.resume_at(checkpoint.total_count, schedule)
         # In place: the episode tracker holds a reference to this dict.
         self.logs.clear()
         self.logs.update(checkpoint.logs)

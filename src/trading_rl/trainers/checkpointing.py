@@ -133,6 +133,8 @@ class TrainingCheckpoint:
     critic_updates: int = 0
     # Rolling windows of the runtime guardrails, so a resume keeps their history.
     health_monitor_state: dict | None = None
+    # Last fire steps of the periodic checkpoint/eval/explainability schedules.
+    schedule_state: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for
@@ -265,7 +267,14 @@ class CheckpointManager:
         if not self._should_save(step):
             return
         path = self._build_path(f"step_{step}")
-        save_fn(path)
+        # Set before saving so the snapshot records this fire, not the previous.
+        previous_step = self._last_checkpoint_step
+        self._last_checkpoint_step = step
+        try:
+            save_fn(path)
+        except BaseException:
+            self._last_checkpoint_step = previous_step
+            raise
         if self._last_periodic_path is not None:
             shutil.rmtree(self.buffer_dir(self._last_periodic_path), ignore_errors=True)
         self._last_periodic_path = Path(path)
