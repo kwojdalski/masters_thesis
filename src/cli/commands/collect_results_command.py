@@ -62,6 +62,18 @@ class CollectResultsCommand(BaseCommand):
                 f"[red]Output dir already exists: {out}. Use --overwrite to replace.[/red]"
             )
             raise typer.Exit(1)
+        # Validate every source before clearing anything: a typo in --dir used
+        # to wipe the previous collection and still exit 0 (#1352).
+        missing = [
+            f"{algo}: {Path(d) / 'results.json'}"
+            for algo, d in zip(params.algorithms, params.dirs, strict=False)
+            if not (Path(d) / "results.json").exists()
+        ]
+        if missing:
+            self.handle_error(
+                FileNotFoundError("results.json not found for " + "; ".join(missing)),
+                "result collect",
+            )
         if out.exists():
             self._clear_previous(out)
         out.mkdir(parents=True, exist_ok=True)
