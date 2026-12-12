@@ -45,6 +45,11 @@ EXPERIMENT_OUTPUT_DIR = Path(
     os.environ.get("EXPERIMENT_OUTPUT_DIR", "output/experiments")
 )
 
+# Default MLflow store for train/evaluate (.env.example documents this knob).
+# Read once here, like EXPERIMENT_OUTPUT_DIR: mlflow.set_tracking_uri rewrites
+# the env var later in the process.
+DEFAULT_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI") or "sqlite:///mlflow.db"
+
 
 def _derive_experiment_name(path: Path) -> str:
     """Derive a unique experiment name from a config file or scenario path.
@@ -509,7 +514,9 @@ class EvaluationConfig:
 class LoggingConfig:
     """Logging configuration."""
 
-    log_dir: str = str(EXPERIMENT_OUTPUT_DIR)
+    # Factories, not literals, so the module-level defaults are read at
+    # instantiation (tests redirect them to a tmp dir).
+    log_dir: str = field(default_factory=lambda: str(EXPERIMENT_OUTPUT_DIR))
     log_file: str = "trading_env_debug.log"
     log_level: str = "INFO"
     tensorboard_dir: str = "runs"
@@ -528,7 +535,7 @@ class LoggingConfig:
 class TrackingConfig:
     """MLflow tracking backend configuration."""
 
-    tracking_uri: str = "sqlite:///mlflow.db"
+    tracking_uri: str = field(default_factory=lambda: DEFAULT_TRACKING_URI)
 
 
 @dataclass
