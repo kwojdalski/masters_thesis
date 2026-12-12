@@ -46,9 +46,9 @@ class _RolloutEnv:
         n = len(self.rewards)
         return TensorDict(
             {
-                "step_count": torch.tensor(self.step_counts, dtype=torch.int64),
                 "next": TensorDict(
                     {
+                        "step_count": torch.tensor(self.step_counts, dtype=torch.int64),
                         "reward": torch.tensor(self.rewards, dtype=torch.float32),
                     },
                     batch_size=[n],
@@ -195,9 +195,11 @@ def test_ppo_evaluate_falls_back_after_mode_rollout_error() -> None:
             n = len(self.rewards)
             return TensorDict(
                 {
-                    "step_count": torch.tensor(self.step_counts, dtype=torch.int64),
                     "next": TensorDict(
                         {
+                            "step_count": torch.tensor(
+                                self.step_counts, dtype=torch.int64
+                            ),
                             "reward": torch.tensor(self.rewards, dtype=torch.float32),
                         },
                         batch_size=[n],

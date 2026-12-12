@@ -811,7 +811,7 @@ class BaseTrainer(ABC):
 
             mean_reward = eval_rollout["next", "reward"].mean().item()
             sum_reward = eval_rollout["next", "reward"].sum().item()
-            max_steps = eval_rollout["step_count"].max().item()
+            max_steps = eval_rollout["next", "step_count"].max().item()
 
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
