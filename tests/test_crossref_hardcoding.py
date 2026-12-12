@@ -57,3 +57,12 @@ def test_in_range_literal_chapter_is_flagged(tmp_path: Path, monkeypatch) -> Non
 
     kinds = [v.kind for v in crossref_hardcoding.find_violations()]
     assert kinds == ["hardcoded-chapter"]
+
+
+def test_pseudocode_fences_keep_line_numbers_aligned() -> None:
+    """#1358: each pseudocode fence shifted later line numbers up by one."""
+    from crossref_hardcoding import _strip_non_prose
+
+    text = "a\n```pseudocode\n\\begin{algorithm}\n```\nb\n```{python}\nx\n```\nc\n"
+    stripped = _strip_non_prose(text).splitlines()
+    assert stripped.index("c") == text.splitlines().index("c")

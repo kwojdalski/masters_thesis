@@ -97,7 +97,9 @@ def _strip_fence(match: re.Match[str]) -> str:
     """
     info, body = match.group(1).strip(), match.group(2)
     if info.startswith("pseudocode"):
-        return _FENCE_OPTION_LINE_RE.sub("", body)
+        # The leading newline stands in for the dropped opening-fence line,
+        # so reported line numbers stay aligned with the file (#1358).
+        return "\n" + _FENCE_OPTION_LINE_RE.sub("", body)
     return "\n" * match.group(0).count("\n")
 
 
