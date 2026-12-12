@@ -131,11 +131,19 @@ def download_file_via_api(service, file_id: str, dest_path: Path) -> None:
     from googleapiclient.http import MediaIoBaseDownload
 
     request = service.files().get_media(fileId=file_id)
-    with dest_path.open("wb") as fh:
-        downloader = MediaIoBaseDownload(fh, request)
-        done = False
-        while not done:
-            _, done = downloader.next_chunk()
+    # Download beside the target and rename on success, so a failed transfer
+    # leaves any good existing copy untouched and no partial file (#1274).
+    part_path = dest_path.with_name(dest_path.name + ".part")
+    try:
+        with part_path.open("wb") as fh:
+            downloader = MediaIoBaseDownload(fh, request)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+        os.replace(part_path, dest_path)
+    except BaseException:
+        part_path.unlink(missing_ok=True)
+        raise
 
 
 def list_folder_files(service, folder_id: str) -> list[dict]:

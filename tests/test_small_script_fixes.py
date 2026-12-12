@@ -245,3 +245,36 @@ def test_filter_us_hours_closes_at_1300_on_early_close_days():
     )
     out = filter_us_trading_hours(pd.DataFrame({"x": [1, 2, 3]}, index=idx))
     assert list(out["x"]) == [1, 3]
+
+
+def test_failed_drive_download_keeps_the_existing_file(tmp_path: Path, monkeypatch):
+    """Issue #1274: a failed transfer must not truncate a good local copy."""
+    import sys
+    import types
+
+    import pytest
+
+    from scripts import download_stocks_from_gdrive as gd
+
+    class _Failing:
+        def __init__(self, fh, request):
+            fh.write(b"partial")
+
+        def next_chunk(self):
+            raise RuntimeError("HTTP 403")
+
+    http = types.ModuleType("googleapiclient.http")
+    http.MediaIoBaseDownload = _Failing
+    monkeypatch.setitem(sys.modules, "googleapiclient", types.ModuleType("g"))
+    monkeypatch.setitem(sys.modules, "googleapiclient.http", http)
+    service = types.SimpleNamespace(
+        files=lambda: types.SimpleNamespace(get_media=lambda fileId: None)
+    )
+    dest = tmp_path / "AAPL.parquet"
+    dest.write_bytes(b"good")
+
+    with pytest.raises(RuntimeError):
+        gd.download_file_via_api(service, "id", dest)
+
+    assert dest.read_bytes() == b"good"
+    assert list(tmp_path.iterdir()) == [dest]
