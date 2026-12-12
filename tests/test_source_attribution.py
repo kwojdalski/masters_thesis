@@ -37,3 +37,32 @@ def test_every_figure_and_table_has_a_source_line() -> None:
     """
     violations = find_violations()
     assert violations == [], "\n" + "\n".join(str(v) for v in violations)
+
+
+def test_hidden_floats_and_sourceless_table_note_are_caught(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1356: raw-LaTeX floats and comparison_table_html were invisible, and a
+    table_note() without source= counted as a Source line."""
+    import source_attribution
+
+    (tmp_path / "masters-thesis.qmd").write_text("{{< include ./ch.qmd >}}\n")
+    (tmp_path / "ch.qmd").write_text(
+        "```{=latex}\n\\begin{figure}[h]\n\\end{figure}\n```\n\n"
+        "## A\n\n```{python}\ndisplay(comparison_table_html(rows, cols))\n"
+        "table_note(\n    note='x',\n)\n```\n\n"
+        "## B\n\n```{=latex}\n\\begin{longtable}{ll}\n\\end{longtable}\n"
+        "\\textit{Source:} Author.\n```\n\n"
+        "## C\n\n```{python}\nshow_plot(fig)\n"
+        "table_note(\n    note='y',\n    source='Author.',\n)\n```\n"
+    )
+    monkeypatch.setattr(source_attribution, "_SRC", tmp_path)
+    monkeypatch.setattr(source_attribution, "_MASTERS", tmp_path / "masters-thesis.qmd")
+
+    kinds = {f.kind: f.is_violation for f in source_attribution.find_findings()}
+    assert kinds == {
+        "figure (raw LaTeX)": True,
+        "table (comparison_table_html)": True,
+        "table (raw LaTeX)": False,
+        "figure (show_plot)": False,
+    }
