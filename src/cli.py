@@ -492,7 +492,7 @@ def data_generate(
 def train(
     config_file: ScenarioArgument = None,
     trials: int = typer.Option(
-        1, "--trials", "-t", help="Number of trials to run (1 = single run)"
+        1, "--trials", "-t", min=1, help="Number of trials to run (1 = single run)"
     ),
     experiment_name: str | None = typer.Option(
         None,
@@ -588,6 +588,10 @@ def train(
         if from_checkpoint or from_last_checkpoint or additional_steps:
             raise typer.BadParameter(
                 "Checkpoint resume options are only supported for single-run training."
+            )
+        if interactive:
+            raise typer.BadParameter(
+                "--interactive is only supported for single-run training."
             )
         from cli.commands import ExperimentCommand, ExperimentParams
 
@@ -694,7 +698,7 @@ def evaluate(
         help=(
             "For multi-symbol scenarios: evaluate each symbol independently and write "
             "artifacts to <output>/per_symbol/<SYMBOL>/. "
-            "Without this flag, val/test evaluation is skipped for multi-symbol configs."
+            "Without this flag, val/test evaluation of multi-symbol configs is refused; use --split train for the training split."
         ),
     ),
 ):
@@ -709,7 +713,7 @@ def evaluate(
     Use --no-mlflow to skip MLflow logging.
 
     Examples:
-        # Evaluate the latest checkpoint on val and test splits (default)
+        # Evaluate the latest checkpoint on train, val and test (default)
         python src/cli.py evaluate sine_wave/ppo_no_trend
 
         # Evaluate only one split
@@ -1073,6 +1077,9 @@ def guardrail_check(
 
     Use --all to validate every scenario in src/configs/scenarios at once.
     """
+    if all_scenarios and scenario:
+        raise typer.BadParameter("Give a SCENARIO or --all, not both.")
+
     from rich.markup import escape as _escape
 
     from trading_rl import ExperimentConfig
