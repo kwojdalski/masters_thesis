@@ -9,6 +9,7 @@ import pandas as pd
 from trading_rl.callbacks import MLflowTrainingCallback
 from trading_rl.config import ExperimentConfig
 from trading_rl.constants import ExplainabilityMethod
+from trading_rl.envs.tradingenvxy_wrapper import RUNTIME_POSITION_FEATURE
 from trading_rl.evaluation import EvaluationContext
 from trading_rl.evaluation.explainability import RLInterpretabilityAnalyzer
 
@@ -45,6 +46,14 @@ def run_explainability_analysis(
                 col for col in train_df.columns if str(col).startswith("feature_")
             ]
 
+        # The env appends the runtime position column last (static columns
+        # first), so the attribution vector has one more entry than the names.
+        if (
+            getattr(config.env, "include_position_feature", False)
+            and RUNTIME_POSITION_FEATURE not in feature_names
+        ):
+            feature_names = [*feature_names, RUNTIME_POSITION_FEATURE]
+
         logger.debug(
             "explainability n_features={} features={}",
             len(feature_names),
@@ -58,6 +67,11 @@ def run_explainability_analysis(
         rollout = _run_rollout(trainer, eval_ctx, config.explainability.n_steps)
         obs_batch = rollout["observation"]
         logger.debug("explainability obs_batch n_rows={} n_cols={}", *obs_batch.shape)
+        if len(feature_names) != obs_batch.shape[-1]:
+            raise ValueError(
+                f"explainability: {len(feature_names)} feature names for "
+                f"{obs_batch.shape[-1]} observation columns"
+            )
 
         analyzer = RLInterpretabilityAnalyzer(trainer, feature_names)
         results = {}

@@ -32,3 +32,37 @@ def test_rollout_uses_trained_actor():
     )
     assert env.calls and env.calls[0]["policy"] is actor
     assert env.calls[0]["max_steps"] == 3
+
+
+def test_position_feature_name_is_appended(monkeypatch):
+    """#1263: include_position_feature adds a feature_position column last."""
+    import trading_rl.pipeline.explainability as mod
+
+    seen = {}
+
+    class _Env3(_Env):
+        def rollout(self, **kwargs):
+            return {"observation": torch.zeros(3, 3)}
+
+    class _Analyzer:
+        def __init__(self, trainer, feature_names):
+            seen["names"] = feature_names
+
+    monkeypatch.setattr(mod, "RLInterpretabilityAnalyzer", _Analyzer)
+    config = SimpleNamespace(
+        explainability=SimpleNamespace(enabled=True, n_steps=3, methods=[]),
+        env=SimpleNamespace(
+            feature_columns=["feature_a", "feature_b"],
+            include_position_feature=True,
+        ),
+    )
+    run_explainability_analysis(
+        config=config,
+        trainer=SimpleNamespace(actor=object()),
+        eval_ctx=SimpleNamespace(env=_Env3(), max_steps=99),
+        train_df=None,
+        logger=SimpleNamespace(
+            info=print, debug=print, warning=print, exception=print, error=print
+        ),
+    )
+    assert seen["names"] == ["feature_a", "feature_b", "feature_position"]
