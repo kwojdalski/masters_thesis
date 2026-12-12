@@ -243,3 +243,16 @@ def test_options_are_spelled_with_hyphens(app) -> None:
     for command in _commands(typer.main.get_command(app)):
         for parameter in command.params:
             assert "_" not in parameter.opts[0] or parameter.opts[0].isidentifier()
+
+
+def test_data_generate_passes_legacy_ohlc_to_the_drift_generator() -> None:
+    """#1271: the CLI route dropped the legacy_ohlc pin of the drift configs."""
+    from cli.commands.data_generator_command import UpwardDriftParams
+
+    command = DataGeneratorCommand(_console())
+    pinned = command._collect_upward_drift_params(
+        UpwardDriftParams(), {"legacy_ohlc": True}
+    )
+    default = command._collect_upward_drift_params(UpwardDriftParams(), {})
+
+    assert pinned["legacy_ohlc"] is True and default["legacy_ohlc"] is False

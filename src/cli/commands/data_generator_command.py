@@ -336,6 +336,9 @@ class DataGeneratorCommand(BaseCommand):
             # None means "unseeded" (non-reproducible); only an explicit
             # seed: in the scenario YAML makes generation deterministic.
             "seed": pattern_defaults.get("seed"),
+            # Pins the bars models were trained on; dropping it silently wrote
+            # the corrected OHLC (#1271).
+            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
         }
 
     def _generate_upward_drift(
@@ -361,6 +364,7 @@ class DataGeneratorCommand(BaseCommand):
             pullback_floor=float(drift_params["pullback_floor"]),
             start_date=str(drift_params["start_date"]),
             seed=drift_params["seed"],
+            legacy_ohlc=drift_params["legacy_ohlc"],
         )
         self.logger.info("generate upward drift pattern rows={}", len(df))
 
