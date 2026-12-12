@@ -116,8 +116,14 @@ def _align_feature_frames(
     pipeline = _research_pipeline(data_config)
     pipeline.fit(train_df)
 
-    train_features = pipeline.transform(train_df)
-    val_features = pipeline.transform(val_df)
+    # One pass over train+val, as prepare_data does: transforming val on its own
+    # restarts the session-aware normalisers mid-session and yields cold-start
+    # z-scores up to thousands (#1269).
+    all_features = pipeline.transform(pd.concat([train_df, val_df]))
+    # The pipeline drops NaN rows, so split by timestamp rather than position.
+    split = all_features.index.searchsorted(val_df.index[0], side="left")
+    train_features = all_features.iloc[:split]
+    val_features = all_features.iloc[split:]
 
     if train_features.empty or val_features.empty:
         raise ValueError(
@@ -541,7 +547,7 @@ def _score_single_symbol(
             config.data.filter_lob_levels, config.data.filter_lob_keep_trades
         )
         cache_key = hashlib.md5(
-            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}{_formula_sig}".encode(),
+            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}|onepass{_formula_sig}".encode(),
             usedforsecurity=False,
         ).hexdigest()
         cache_entry = Path(config.data.feature_cache_dir) / f"fr_{cache_key}"

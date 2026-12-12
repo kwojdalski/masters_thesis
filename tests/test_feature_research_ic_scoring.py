@@ -660,3 +660,31 @@ def test_summary_target_description_follows_target_type():
     assert "sharpe proxy, vol window=50" in _target_description(cfg("sharpe"))
     assert "vol" not in _target_description(cfg("return"))
     assert "return" in _target_description(cfg("return"))
+
+
+def test_val_features_are_not_cold_started(monkeypatch):
+    """Issue #1269: val rows are transformed in one pass with train."""
+    from trading_rl.feature_research import service
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    pipeline = FeaturePipeline(
+        [
+            FeatureConfig(
+                name="x",
+                feature_type="column_value",
+                params={"column": "x"},
+                normalization_method="running",
+                normalization_min_periods=3,
+            )
+        ]
+    )
+    monkeypatch.setattr(service, "_research_pipeline", lambda _cfg: pipeline)
+    index = pd.date_range("2024-01-02 09:30", periods=400, freq="1s")
+    x = np.r_[np.zeros(200), np.random.default_rng(0).normal(size=200)]
+    df = pd.DataFrame({"x": x + 100.0}, index=index)
+    train, val, _ = service._align_feature_frames(df.iloc[:200], df.iloc[200:], None)
+    assert len(train) == 200 and len(val) == 200
+    # A cold start gives val[0:3] == 0 then a huge z-score at val[3].
+    assert val.iloc[:3].abs().to_numpy().max() > 0
+    assert val.abs().to_numpy().max() < 50
