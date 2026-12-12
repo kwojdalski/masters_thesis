@@ -410,3 +410,9 @@ def test_skew_and_kurtosis_match_scipy_moment_estimators():
     report = build_metric_report(r, None, None, 252)
     assert report.return_skewness == pytest.approx(stats.skew(r), rel=1e-9)
     assert report.return_kurtosis == pytest.approx(stats.kurtosis(r), rel=1e-9)
+
+
+def test_n_trades_is_nan_without_positions():
+    """#1281: an absent action series is unknown, not zero trades."""
+    report = _report([0.01, -0.02, 0.03], benchmark=None)
+    assert np.isnan(report["n_trades"])

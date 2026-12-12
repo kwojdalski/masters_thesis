@@ -606,7 +606,11 @@ def build_metric_report(
     # A trade is a step where the position moved by more than _TRADE_EPS, not any
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).
-    n_trades = float(np.sum(_trade_mask(actions_arr))) if actions_arr.size > 1 else 0.0
+    # No known positions (e.g. random_actions benchmark) is unknown, not zero trades.
+    if actions_arr.size > 1:
+        n_trades = float(np.sum(_trade_mask(actions_arr)))
+    else:
+        n_trades = 0.0 if actions_arr.size == 1 else _NAN
 
     # Ex-post Sharpe: sharpe_raw × √n_bars — has t-statistic interpretation for H0: μ=0
     # Use the same _MIN_ANNUAL_VOL guard as sharpe_ratio for consistency
