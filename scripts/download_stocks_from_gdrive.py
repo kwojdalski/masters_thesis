@@ -291,7 +291,6 @@ def main() -> int:
         url=url,
         output=str(destination),
         quiet=args.quiet,
-        remaining_ok=True,
     )
 
     if not downloaded_files:
