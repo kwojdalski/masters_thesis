@@ -224,3 +224,18 @@ def test_rolling_session_zscore_waits_for_min_periods():
 
     assert run(3).iloc[:3].abs().max() == 0.0
     assert run(1).iloc[2] == pytest.approx(500.0)
+
+
+def test_rolling_window_below_min_periods_does_not_crash():
+    """Issue #1393: window < normalization_min_periods (default 10)."""
+    df = pd.DataFrame({"x": np.arange(30.0)})
+    feature = FeatureConfig(
+        name="x",
+        feature_type="column_value",
+        params={"column": "x"},
+        normalize=True,
+        normalization_method="rolling",
+        rolling_window=5,
+    )
+    out = ColumnValueFeature(feature).fit(df).transform(df)
+    assert len(out) == 30

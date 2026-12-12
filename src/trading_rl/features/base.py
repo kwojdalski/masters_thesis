@@ -637,7 +637,10 @@ class Feature(ABC):
         ):
             self.scaler = RollingWindowScaler(
                 window=config.rolling_window,
-                min_periods=config.normalization_min_periods,
+                # pandas rejects min_periods > window (#1393)
+                min_periods=min(
+                    config.normalization_min_periods, config.rolling_window
+                ),
                 epsilon=config.normalization_epsilon,
             )
         elif (
