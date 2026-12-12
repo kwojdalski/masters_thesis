@@ -783,7 +783,12 @@ class StreamingTradingEnvXY(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action: float = 0.0
-        self._execution_price = execution_price
+        if str(execution_price) not in ("mid", "bid_ask"):
+            raise ValueError(
+                "execution_price must be either 'mid' or 'bid_ask', "
+                f"got {execution_price!r}"
+            )
+        self._execution_price = str(execution_price)
         self._bid_column = bid_column
         self._ask_column = ask_column
         self._obs_latency = obs_latency
