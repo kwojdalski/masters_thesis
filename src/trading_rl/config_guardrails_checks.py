@@ -342,21 +342,57 @@ def _check_frames_per_batch_vs_buffer(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
+    """How often ``step % interval == 0`` fires over the run's optimisation steps.
+
+    The trainers test the global optimisation-step index (batch_idx *
+    steps_per_batch + j), not env frames. Off-policy trainers start that index
+    after the init_rand_steps warm-up batches. None for RANDOM/LINEAR, which never
+    evaluate or log on it.
+    """
+    t = config.training
+    algo = t.algorithm.upper()
+    fpb = max(1, t.frames_per_batch)
+    n_batches = t.max_steps // fpb
+    if _is_off_policy(algo):
+        per_batch = t.optim_steps_per_batch
+        first_batch = -(-t.init_rand_steps // fpb)
+    elif algo == "PPO":
+        per_batch = t.ppo.epochs * math.ceil(fpb / max(1, t.sample_size))
+        first_batch = 0
+    elif algo == "RECURRENT_PPO":
+        per_batch = t.ppo.epochs
+        first_batch = 0
+    else:
+        return None
+    start, end = first_batch * per_batch, n_batches * per_batch
+    if end <= start or interval <= 0:
+        return 0
+    # Multiples of interval in [start, end).
+    return (
+        (end - 1) // interval - (start - 1) // interval
+        if start > 0
+        else ((end - 1) // interval + 1)
+    )
+
+
 def _check_eval_interval(config: ExperimentConfig) -> Finding | None:
     """WARN: fewer than 4 evaluation checkpoints during the full run."""
     ei = config.training.eval_interval
     ms = config.training.max_steps
-    if ei > 0 and ms // ei < 4:
-        n = ms // ei
+    n = _interval_hits(config, ei)
+    if n is None:
+        return None
+    if ei > 0 and n < 4:
         return Finding(
             severity=Severity.WARN,
             parameter="training.eval_interval / training.max_steps",
             message=(
-                f"eval_interval={ei:_} against max_steps={ms:_} produces only "
+                f"eval_interval={ei:_} against max_steps={ms:_} (counted in optimisation steps) produces only "
                 f"{n} evaluation checkpoint{'s' if n != 1 else ''} — too coarse "
                 "to observe a learning curve."
             ),
-            suggestion=f"Set eval_interval <= max_steps // 10 = {ms // 10:_}.",
+            suggestion="Lower eval_interval: it counts optimisation steps, not env frames.",
         )
     return None
 
@@ -1184,18 +1220,20 @@ def _check_log_interval_too_coarse(config: ExperimentConfig) -> Finding | None:
     """WARN: fewer than 4 log entries over the entire run → nearly blind training."""
     li = config.training.log_interval
     ms = config.training.max_steps
-    if li > 0 and ms // li < 4:
-        n = ms // li
+    n = _interval_hits(config, li)
+    if n is None:
+        return None
+    if li > 0 and n < 4:
         return Finding(
             severity=Severity.WARN,
             parameter="training.log_interval / training.max_steps",
             message=(
-                f"log_interval={li:_} against max_steps={ms:_} produces only "
+                f"log_interval={li:_} against max_steps={ms:_} (counted in optimisation steps) produces only "
                 f"{n} log entr{'ies' if n != 1 else 'y'} for the entire run. "
                 "Without frequent loss logging it is nearly impossible to detect "
                 "divergence, instability, or a flat loss early enough to intervene."
             ),
-            suggestion=f"Set log_interval <= max_steps // 20 = {ms // 20:_}.",
+            suggestion="Lower log_interval: it counts optimisation steps, not env frames.",
         )
     return None
 

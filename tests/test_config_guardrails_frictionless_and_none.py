@@ -201,3 +201,46 @@ def test_init_rand_too_small_only_fires_on_its_five_percent_rule() -> None:
     assert _check_init_rand_too_small(config) is None
     config.training.init_rand_steps = 10
     assert _check_init_rand_too_small(config) is not None
+
+
+def _interval_config(algorithm, **training):
+    config = ExperimentConfig()
+    config.training.algorithm = algorithm
+    for key, value in training.items():
+        setattr(config.training, key, value)
+    return config
+
+
+def test_eval_and_log_interval_checks_count_optimisation_steps() -> None:
+    """Issue #1374: intervals are in optimisation steps, not env frames."""
+    from trading_rl.config_guardrails_checks import (
+        _check_eval_interval,
+        _check_log_interval_too_coarse,
+    )
+
+    # TD3: 100k frames look like 100 checkpoints, but the run does 0 evaluations.
+    td3 = _interval_config(
+        "TD3",
+        max_steps=100_000,
+        frames_per_batch=1000,
+        optim_steps_per_batch=1,
+        init_rand_steps=5000,
+        eval_interval=1000,
+        log_interval=1000,
+    )
+    assert _check_eval_interval(td3) is not None
+    assert _check_log_interval_too_coarse(td3) is not None
+    # PPO: 10k frames / 3000 would say 3; real count is 1.
+    ppo = _interval_config(
+        "PPO",
+        max_steps=10_000,
+        frames_per_batch=2000,
+        sample_size=64,
+        eval_interval=3000,
+    )
+    ppo.training.ppo.epochs = 4
+    finding = _check_eval_interval(ppo)
+    assert finding is not None and "only 1 evaluation checkpoint" in finding.message
+    # RANDOM never evaluates.
+    rnd = _interval_config("RANDOM", max_steps=2000, eval_interval=1000)
+    assert _check_eval_interval(rnd) is None
