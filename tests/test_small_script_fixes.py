@@ -109,6 +109,25 @@ def test_validate_per_symbol_formats_only_prices_as_dollars():
     assert "Price range: $" in text
 
 
+def test_validate_per_symbol_reads_every_symbol_file(tmp_path: Path):
+    """Issue #1304: pooled dirs keep one file per symbol next to a bare one."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    for sym in ("AAPL", "MSFT"):
+        pd.DataFrame({"price": [1.0, 2.0]}).to_parquet(
+            tmp_path / f"val_{sym}_prepared.parquet"
+        )
+    pd.DataFrame({"price": [9.0]}).to_parquet(tmp_path / "val_prepared.parquet")
+
+    df = vps.load_split(tmp_path, "val")
+
+    assert sorted(df["symbol"].unique()) == ["AAPL", "MSFT"]
+    assert len(df) == 4
+    assert vps.load_split(tmp_path, "test") is None
+
+
 def test_fetch_crypto_reports_the_pickle_gym_trading_env_writes():
     """Issue #1112: the script looked for .parquet; the library writes .pkl."""
     from scripts import fetch_crypto

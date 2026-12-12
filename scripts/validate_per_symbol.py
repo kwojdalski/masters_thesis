@@ -214,6 +214,31 @@ def validate_split_per_symbol(
         print(compare_symbol_ranges(result))
 
 
+def load_split(data_dir: Path, split_name: str) -> pd.DataFrame | None:
+    """Load one split, concatenating <split>_<SYM>_prepared.parquet files.
+
+    In pooled directories the bare val/test file holds one symbol only, so the
+    per-symbol files are read and tagged with a ``symbol`` column (#1304); the
+    bare file is the fallback.
+    """
+    suffix = "_prepared.parquet"
+    frames = []
+    for path in sorted(data_dir.glob(f"{split_name}_*{suffix}")):
+        symbol = path.name[len(split_name) + 1 : -len(suffix)]
+        print(f"Loading {split_name} split ({symbol}) from: {path}")
+        frame = pd.read_parquet(path)
+        if "symbol" not in frame.columns:
+            frame = frame.assign(symbol=symbol)
+        frames.append(frame)
+    if frames:
+        return pd.concat(frames)
+    bare = data_dir / f"{split_name}{suffix}"
+    if bare.exists():
+        print(f"Loading {split_name} split from: {bare}")
+        return pd.read_parquet(bare)
+    return None
+
+
 def main():
     """Main function."""
     if len(sys.argv) < 2:
@@ -229,12 +254,11 @@ def main():
     # Load splits
     splits = {}
     for split_name in ["train", "val", "test"]:
-        file_path = data_dir / f"{split_name}_prepared.parquet"
-        if file_path.exists():
-            print(f"Loading {split_name} split from: {file_path}")
-            splits[split_name] = pd.read_parquet(file_path)
+        df = load_split(data_dir, split_name)
+        if df is not None:
+            splits[split_name] = df
         else:
-            print(f"⚠️  {split_name} split not found: {file_path}")
+            print(f"⚠️  {split_name} split not found in: {data_dir}")
 
     if not splits:
         print("Error: No prepared split files found!")
