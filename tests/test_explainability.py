@@ -275,3 +275,21 @@ def test_proxy_discrete_ppo_actor_is_deterministic_and_feature_sensitive() -> No
     df = analyzer.compute_global_ig(obs)
     assert len(df) == 5
     assert (df["importance"] > 0).any()
+
+
+def test_proxy_handles_tanh_normal_actor_without_mode():
+    """#1265: TanhNormal has no analytical mode; the proxy must fall back to loc."""
+    from tensordict.nn import NormalParamExtractor
+    from torchrl.modules import ProbabilisticActor, TanhNormal
+
+    net = nn.Sequential(nn.Linear(3, 2), NormalParamExtractor())
+    module = TensorDictModule(net, in_keys=["observation"], out_keys=["loc", "scale"])
+    actor = ProbabilisticActor(
+        module,
+        in_keys=["loc", "scale"],
+        distribution_class=TanhNormal,
+        return_log_prob=False,
+    )
+    proxy = ActorCaptumProxy(actor, "observation")
+    out = proxy(torch.randn(5, 3))
+    assert out.shape[0] == 5 and torch.isfinite(out).all()

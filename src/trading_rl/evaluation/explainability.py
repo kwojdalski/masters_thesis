@@ -48,8 +48,15 @@ class ActorCaptumProxy(nn.Module):
 
         # MODE so a stochastic actor returns its deterministic output instead of
         # a random draw, which would give every feature the same importance.
-        with set_interaction_type(InteractionType.MODE):
-            result_td = self.actor(td)
+        try:
+            with set_interaction_type(InteractionType.MODE):
+                result_td = self.actor(td)
+        except RuntimeError:
+            # TanhNormal has no analytical mode and raises. Its ``loc`` is
+            # written regardless of how the action is drawn and does not depend
+            # on the draw, so attribute that (#1265).
+            with set_interaction_type(InteractionType.RANDOM):
+                result_td = self.actor(td)
 
         # We want to attribute the distribution 'loc' (mean) for continuous actors.
         if "loc" in result_td.keys():
