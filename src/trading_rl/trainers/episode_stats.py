@@ -97,8 +97,12 @@ class EpisodeStatsTracker:
         ],
         health_monitor: Any = None,
         policy_actions: Callable[[Any], Any] | None = None,
+        is_warmup: Callable[[], bool] | None = None,
     ) -> None:
         self._env = env
+        # True while the actor has not been optimised yet (random warm-up): its
+        # near-constant output says nothing about staleness (#1347).
+        self._is_warmup = is_warmup
         self._logs = logs
         self._compute_exploration_ratio = compute_exploration_ratio
         self._get_last_episode_final_nlv = get_last_episode_final_nlv
@@ -392,6 +396,7 @@ class EpisodeStatsTracker:
                 actions,
                 pct_extreme=pct_extreme,
                 action_bound=_action_bound(getattr(self._env, "action_spec", None)),
+                record_stale=not (self._is_warmup is not None and self._is_warmup()),
                 **extra,
             )
 

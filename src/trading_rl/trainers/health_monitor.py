@@ -70,6 +70,7 @@ class TrainingHealthMonitor:
         pct_extreme: float | None = None,
         policy_actions: list | None = None,
         action_bound: float = 1.0,
+        record_stale: bool = True,
     ) -> None:
         """Compute and store per-episode behavioral signals.
 
@@ -86,6 +87,9 @@ class TrainingHealthMonitor:
             action_bound: Largest absolute action the env allows. A step counts
                 as a position change when it moves by more than
                 ``STALE_CHANGE_FRACTION`` of this bound.
+            record_stale: False during the random warm-up, when the untrained
+                actor's output is near constant; the stale window is then left
+                untouched. Saturation still uses the collected actions.
         """
         if not actions:
             return
@@ -96,7 +100,7 @@ class TrainingHealthMonitor:
             else arr
         )
 
-        if self._stale_ratio > 0.0:
+        if self._stale_ratio > 0.0 and record_stale:
             if len(stale_arr) > 1:
                 # Relative to the action bound, not the episode's own spread:
                 # a policy pinned at one position with numerical jitter has a

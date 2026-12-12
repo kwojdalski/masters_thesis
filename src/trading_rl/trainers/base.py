@@ -492,6 +492,7 @@ class BaseTrainer(ABC):
             get_current_episode_context=self._get_current_episode_context,
             health_monitor=self.health_monitor,
             policy_actions=self._deterministic_policy_actions,
+            is_warmup=self._in_warmup,
         )
         self.warmup_controller = WarmupController(
             collector=self.collector,
@@ -513,6 +514,12 @@ class BaseTrainer(ABC):
         # collected during random warm-up and the skipped (non-finite) ones.
         self._critic_updates = 0
         self._consecutive_skips = 0
+
+    def _in_warmup(self) -> bool:
+        """Off-policy trainer that has not run its first gradient update yet."""
+        return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
+            "loss_value"
+        )
 
     @property
     def callback(self) -> TrainerCallback:

@@ -27,3 +27,14 @@ def test_load_state_dict_truncates_to_the_current_window() -> None:
     monitor = TrainingHealthMonitor(saturation_max_rate=0.01, saturation_window=1)
     monitor.load_state_dict({"saturation_rates": [0.1, 0.2, 0.3]})
     assert monitor.state_dict()["saturation_rates"] == [0.3]
+
+
+def test_warmup_episodes_do_not_feed_the_stale_window() -> None:
+    """#1347: an untrained actor's flat output must not trip the guardrail."""
+    monitor = TrainingHealthMonitor(stale_policy_min_ratio=0.3, stale_policy_window=1)
+    monitor.record_episode(
+        [1.0, -1.0] * 5, policy_actions=[0.0] * 10, record_stale=False
+    )
+    assert monitor.check() is None
+    monitor.record_episode([1.0, -1.0] * 5, policy_actions=[0.0] * 10)
+    assert monitor.check() is not None
