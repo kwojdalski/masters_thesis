@@ -9,6 +9,7 @@ import numpy as np
 from logger import get_logger
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
+from trading_rl.evaluation.metrics import _RETURN_EPS
 from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
@@ -130,6 +131,9 @@ def run_all_statistical_tests(
                     spec.name,
                     int((~pair_mask).sum()),
                 )
+            # Broker returns carry ~1e-16 round-off; differences below
+            # _RETURN_EPS are ties, not real return differences (#855, #1264).
+            s_pair = np.where(np.abs(s_pair - b_pair) < _RETURN_EPS, b_pair, s_pair)
             # Same time steps as the strategy, so the tests are paired.
             baseline_results = run_statistical_tests(
                 s_pair[pair_mask], b_pair[pair_mask], spec.name, config, paired=True
@@ -187,19 +191,28 @@ def run_all_statistical_tests(
                     BenchmarkName.RANDOM_ACTIONS,
                     n_dropped,
                 )
-            random_results = run_statistical_tests(
-                random_strategy_returns[strategy_finite_mask],
-                random_returns_flat[baseline_finite_mask],
-                BenchmarkName.RANDOM_ACTIONS,
-                config,
-            )
-            random_results.update(
-                summarize_random_baseline_trials(
-                    random_baseline_trials, periods_per_year=periods_per_year
+            if int(strategy_finite_mask.sum()) < 2:
+                all_results["baselines"].append(
+                    {
+                        "baseline": BenchmarkName.RANDOM_ACTIONS,
+                        "error": "no finite strategy returns",
+                    }
                 )
-            )
-            all_results["baselines"].append(random_results)
-            _status(f"  [{idx}/{n_baselines}] {BenchmarkName.RANDOM_ACTIONS} done")
+                _status(f"  [{idx}/{n_baselines}] random skipped (no data)")
+            else:
+                random_results = run_statistical_tests(
+                    random_strategy_returns[strategy_finite_mask],
+                    random_returns_flat[baseline_finite_mask],
+                    BenchmarkName.RANDOM_ACTIONS,
+                    config,
+                )
+                random_results.update(
+                    summarize_random_baseline_trials(
+                        random_baseline_trials, periods_per_year=periods_per_year
+                    )
+                )
+                all_results["baselines"].append(random_results)
+                _status(f"  [{idx}/{n_baselines}] {BenchmarkName.RANDOM_ACTIONS} done")
         except Exception as e:
             logger.error("random baseline comparison failed err={}", e)
             all_results["baselines"].append(

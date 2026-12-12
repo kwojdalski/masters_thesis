@@ -273,6 +273,21 @@ class PermutationTest(StatisticalTest, ABC):
         paired = paired and len(strategy_returns) == len(baseline_returns)
 
         observed_stat = self.compute_test_statistic(strategy_returns, baseline_returns)
+        if (
+            not np.isfinite(observed_stat)
+            or len(strategy_returns) < 2
+            or len(baseline_returns) < 2
+        ):
+            # No data means no verdict (a NaN statistic would otherwise give
+            # the smallest possible p-value, #1339).
+            return {
+                "test_name": self.name,
+                "observed_statistic": float(observed_stat),
+                "p_value": float("nan"),
+                "n_permutations": n_permutations,
+                "paired": paired,
+                "significant": False,
+            }
         pooled = np.concatenate([strategy_returns, baseline_returns])
         n_strategy = len(strategy_returns)
 
@@ -346,6 +361,11 @@ class TTest(StatisticalTest):
         )
         if paired:
             t_stat, p_value = stats.ttest_rel(strategy_returns, baseline_returns)
+            if np.isnan(p_value) and np.all(
+                np.asarray(strategy_returns) == np.asarray(baseline_returns)
+            ):
+                # Identical series: zero differences, no evidence of a gap.
+                t_stat, p_value = 0.0, 1.0
         else:
             t_stat, p_value = stats.ttest_ind(
                 strategy_returns, baseline_returns, equal_var=False

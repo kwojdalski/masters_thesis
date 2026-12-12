@@ -864,6 +864,11 @@ def run_primary_split_explainability(
             logger=logger,
             artifact_path_prefix=ArtifactPaths.explainability(primary_split),
         )
+    except Exception:
+        # A failed explainability pass must not kill the final evaluation.
+        logger.opt(exception=True).error(
+            "explainability failed split={}", primary_split
+        )
     finally:
         try:
             explainability_ctx.env.close()

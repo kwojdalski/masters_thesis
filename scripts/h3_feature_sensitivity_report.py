@@ -225,6 +225,8 @@ def build_report_table(
         t.caption = (
             f"Evaluated on {', '.join(only.symbols)} (equal-weight mean)"
             if only.kind == "per_symbol"
+            else "Evaluated on the training-written first file only"
+            if only.kind == "training"
             else "Evaluated on the pooled split"
         )
     elif bases:

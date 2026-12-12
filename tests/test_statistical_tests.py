@@ -185,3 +185,42 @@ def test_parametric_tests_report_python_bool_significant():
     )
     for name in ("t_test", "mann_whitney"):
         assert type(out["baselines"][0][name]["significant"]) is bool
+
+
+def test_paired_round_off_differences_count_as_ties():
+    """Issue #1264: 1e-16 round-off between strategy and benchmark is not a
+    return difference; identical P&L must not be significant."""
+    from trading_rl.evaluation.benchmarks import BenchmarkSpec
+
+    rng = np.random.default_rng(0)
+    b = rng.normal(0.0, 0.01, 300)
+    strategy = b + rng.normal(0.0, 1e-16, 300)
+    spec = BenchmarkSpec(name="buy_and_hold", compute_returns=lambda n: b[:n])
+    out = run_all_statistical_tests(
+        strategy_returns=strategy,
+        benchmarks=[spec],
+        max_steps=len(b),
+        config=_config(["t_test"]),
+    )
+    t = out["baselines"][0]["t_test"]
+    assert t["p_value"] == 1.0
+    assert not t["significant"]
+
+
+def test_empty_strategy_is_not_significant_against_random():
+    """Issue #1339: no data means no verdict, never p = 1/(B+1)."""
+    from trading_rl.evaluation.statistical_test_registry import PermutationMeanTest
+
+    res = PermutationMeanTest().run(
+        np.array([np.nan, np.nan]), np.array([0.1, 0.2]), n_permutations=99
+    )
+    assert np.isnan(res["p_value"]) and res["significant"] is False
+
+    out = run_all_statistical_tests(
+        strategy_returns=np.array([]),
+        benchmarks=[],
+        max_steps=50,
+        config=_config(["permutation_test"]),
+        random_baseline_trials=[np.zeros(50) for _ in range(2)],
+    )
+    assert out["baselines"][0]["error"] == "no finite strategy returns"

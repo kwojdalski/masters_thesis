@@ -244,8 +244,9 @@ def _performance_summary(
         sharpe = np.nan
         sortino = np.nan
 
+    # Raw steps: the ratio bars drop the partial tail (#1318), total_return keeps it.
+    total_return = float(np.prod(1.0 + r_steps) - 1.0)
     equity = np.cumprod(1.0 + r)
-    total_return = float(equity[-1] - 1.0)
     # Too-short windows are not annualised, as in build_metric_report (#1073).
     if (
         _should_compute_annualized_growth(periods_per_year)
@@ -432,6 +433,7 @@ def summarize_random_baseline_trials(
     trial_sharpes: list[float] = []
     trial_step_sharpes: list[float] = []
     for trial in random_trials:
+        trial = np.asarray(trial, dtype=float)
         finite = trial[np.isfinite(trial)]
         r, _ = aggregate_to_reporting_frequency(finite, periods_per_year)
         sigma = float(np.std(r, ddof=1)) if r.size > 1 else 0.0

@@ -36,16 +36,18 @@ METRIC_META: list[MetricMeta] = [
         "Bars",
         ".0f",
         "Metadata",
-        "Observations after frequency aggregation (e.g. 1-min ticks compounded to 5-min bars) "
-        "to remove zero-inflation and restore GBM scaling.",
+        "Complete, equal-width bars after frequency aggregation (e.g. raw ticks compounded "
+        "to 1-min bars; the coarsest rung giving at least 50 bars) to remove "
+        "zero-inflation and restore GBM scaling.",
     ),
     MetricMeta(
         "periods_per_year_used",
         "Periods / Year",
         ".0f",
         "Metadata",
-        "Effective annualisation factor used for all ratio calculations (auto-selected from "
-        "a frequency ladder: annual / quarterly / monthly / weekly / daily / hourly / 5-min).",
+        "Effective annualisation factor used for all ratio calculations (auto-selected as "
+        "the coarsest rung of a frequency ladder, daily / hourly / 15-min / 1-min / "
+        "5-second, that gives at least 50 bars).",
     ),
     # ── Return ────────────────────────────────────────────────────────────────
     MetricMeta(
@@ -61,7 +63,7 @@ METRIC_META: list[MetricMeta] = [
         "Ann. Return (CAGR)",
         ".2%",
         "Return",
-        "Compound Annual Growth Rate: (1 + total_return)^(periods_per_year / n_periods) - 1. "
+        "Compound Annual Growth Rate: (1 + total_return)^(periods_per_year_used / n_bars) - 1. "
         "Misleading on sub-day HFT data — use total_return instead.",
         is_pct=True,
     ),
@@ -148,7 +150,8 @@ METRIC_META: list[MetricMeta] = [
         "Avg Drawdown",
         ".2%",
         "Drawdown",
-        "Mean of all individual drawdown magnitudes (not just the maximum). "
+        "Mean drawdown over all steps spent below the prior peak (time-weighted, "
+        "reported as a negative fraction; not the mean of per-spell depths). "
         "Reflects the typical pain level rather than the worst case.",
         is_pct=True,
     ),

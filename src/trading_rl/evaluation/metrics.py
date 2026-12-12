@@ -36,17 +36,23 @@ def _compound_return_chunks(
     simple_returns: np.ndarray,
     steps_per_bar: int,
 ) -> np.ndarray:
-    """Compound returns into fixed-width chunks, keeping the final partial chunk."""
-    if simple_returns.size == 0:
-        return np.array([], dtype=float)
+    """Compound returns into fixed-width chunks, dropping the final partial chunk.
+
+    A short remainder bar has a different horizon from the others, so it would
+    enter the Sharpe/vol/Sortino sample as a low-variance outlier (#1318).
+    total_return and drawdown are computed from the raw steps and keep the tail.
+    Input is cast to float64: float32 compounding of ~1e-5 steps loses ~75% of
+    the per-bar Sharpe (#1313).
+    """
+    simple_returns = np.asarray(simple_returns, dtype=float)
     steps_per_bar = max(1, steps_per_bar)
-    return np.asarray(
-        [
-            np.prod(1.0 + simple_returns[start : start + steps_per_bar]) - 1.0
-            for start in range(0, len(simple_returns), steps_per_bar)
-        ],
-        dtype=float,
+    n_full = len(simple_returns) // steps_per_bar
+    if n_full == 0:
+        return np.array([], dtype=float)
+    bars = (1.0 + simple_returns[: n_full * steps_per_bar]).reshape(
+        n_full, steps_per_bar
     )
+    return np.prod(bars, axis=1) - 1.0
 
 
 def _bar_periods_per_year(periods_per_year: int, steps_per_bar: int) -> int:
@@ -88,7 +94,7 @@ def aggregate_to_reporting_frequency(
 
     for freq in _REPORTING_LADDER:
         steps_per_bar = max(1, round(periods_per_year / freq.periods_per_year))
-        n_bars = math.ceil(len(simple_returns) / steps_per_bar)
+        n_bars = len(simple_returns) // steps_per_bar
         if n_bars >= _MIN_SR_OBSERVATIONS:
             return _compound_return_chunks(
                 simple_returns, steps_per_bar
@@ -97,7 +103,7 @@ def aggregate_to_reporting_frequency(
     # Fallback: finest ladder entry (5-second) even if < 50 bars.
     finest = _REPORTING_LADDER[-1]
     steps_per_bar = max(1, round(periods_per_year / finest.periods_per_year))
-    n_bars = math.ceil(len(simple_returns) / steps_per_bar)
+    n_bars = len(simple_returns) // steps_per_bar
     if n_bars < 2:
         # The eval window covers less than one bar at the finest supported
         # resolution (5-second). We cannot aggregate, so we keep the raw tick
@@ -606,7 +612,11 @@ def build_metric_report(
     # A trade is a step where the position moved by more than _TRADE_EPS, not any
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).
-    n_trades = float(np.sum(_trade_mask(actions_arr))) if actions_arr.size > 1 else 0.0
+    # No known positions (e.g. random_actions benchmark) is unknown, not zero trades.
+    if actions_arr.size > 1:
+        n_trades = float(np.sum(_trade_mask(actions_arr)))
+    else:
+        n_trades = 0.0 if actions_arr.size == 1 else _NAN
 
     # Ex-post Sharpe: sharpe_raw × √n_bars — has t-statistic interpretation for H0: μ=0
     # Use the same _MIN_ANNUAL_VOL guard as sharpe_ratio for consistency
