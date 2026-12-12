@@ -256,3 +256,30 @@ def test_data_generate_passes_legacy_ohlc_to_the_drift_generator() -> None:
     default = command._collect_upward_drift_params(UpwardDriftParams(), {})
 
     assert pinned["legacy_ohlc"] is True and default["legacy_ohlc"] is False
+
+
+def test_data_generate_rejects_options_the_pattern_drops() -> None:
+    """#1292: pattern options were silently ignored for most config patterns."""
+    from cli.commands.data_generator_command import SineWaveParams, UpwardDriftParams
+
+    reject = DataGeneratorCommand._reject_unused_pattern_options
+    with pytest.raises(typer.BadParameter, match="--base-price"):
+        reject(SineWaveParams(base_price=100.0), UpwardDriftParams(), "mean_reversion")
+    with pytest.raises(typer.BadParameter, match="--volatility"):
+        reject(
+            SineWaveParams(volatility=0.05),
+            UpwardDriftParams(enabled=True),
+            "upward_drift",
+        )
+    # Options the pattern uses, and no options at all, pass.
+    reject(SineWaveParams(volatility=0.05), UpwardDriftParams(), "random_walk")
+    reject(SineWaveParams(), UpwardDriftParams(), "mean_reversion")
+
+
+def test_data_generate_kind_must_match_the_config_pattern() -> None:
+    """#1378: --kind contradicting any config pattern is an error."""
+    derive = DataGeneratorCommand(_console())._derive_generation_flags
+    for pattern in ("random_walk", "mean_reversion", "trending", "hft_sine_wave_lob"):
+        with pytest.raises(typer.BadParameter, match="--kind"):
+            derive(True, False, pattern)
+    assert derive(False, False, "random_walk") == (False, False)

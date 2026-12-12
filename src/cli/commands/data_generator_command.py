@@ -116,6 +116,10 @@ class DataGeneratorCommand(BaseCommand):
                     "generator configs; set start_date in the config."
                 )
 
+            self._reject_unused_pattern_options(
+                sine_wave, upward_drift, defaults.pattern_type
+            )
+
             # A path in output_file names the directory as well.
             if params.output_file and Path(params.output_file).parent != Path():
                 target = Path(params.output_file)
@@ -136,7 +140,12 @@ class DataGeneratorCommand(BaseCommand):
                 self._list_files(generator)
             elif defaults.pattern_type == PatternType.RANDOM_WALK:
                 self._generate_random_walk(
-                    generator, defaults, params.output_file, start
+                    generator,
+                    defaults,
+                    params.output_file,
+                    start,
+                    base_price=sine_wave.base_price,
+                    volatility=sine_wave.volatility,
                 )
             elif sine_wave.enabled:
                 self._generate_sine_wave(
@@ -201,6 +210,63 @@ class DataGeneratorCommand(BaseCommand):
             f"Scenario '{scenario}' not found. Provide a valid path or name in src/configs/scenarios."
         )
 
+    @staticmethod
+    def _reject_unused_pattern_options(
+        sine_wave: SineWaveParams,
+        upward_drift: UpwardDriftParams,
+        pattern_type: str | None,
+    ) -> None:
+        """Error on pattern options the resolved pattern would silently drop (#1292)."""
+        given = {
+            "--n-periods": ("n_periods", sine_wave.n_periods),
+            "--samples-per-period": (
+                "samples_per_period",
+                sine_wave.samples_per_period,
+            ),
+            "--base-price": ("base_price", sine_wave.base_price),
+            "--amplitude": ("amplitude", sine_wave.amplitude),
+            "--trend-slope": ("trend_slope", sine_wave.trend_slope),
+            "--volatility": ("volatility", sine_wave.volatility),
+            "--drift-samples": ("drift_samples", upward_drift.drift_samples),
+            "--drift-rate": ("drift_rate", upward_drift.drift_rate),
+            "--drift-volatility": ("drift_volatility", upward_drift.drift_volatility),
+            "--drift-floor": ("drift_floor", upward_drift.drift_floor),
+        }
+        if pattern_type == PatternType.RANDOM_WALK:
+            used = {"base_price", "volatility"}
+        elif sine_wave.enabled:
+            used = {
+                "n_periods",
+                "samples_per_period",
+                "base_price",
+                "amplitude",
+                "trend_slope",
+                "volatility",
+            }
+        elif upward_drift.enabled:
+            used = {
+                "base_price",
+                "drift_samples",
+                "drift_rate",
+                "drift_volatility",
+                "drift_floor",
+            }
+        elif pattern_type:
+            used = set()
+        else:
+            return
+        unused = [
+            flag
+            for flag, (key, value) in given.items()
+            if value is not None and key not in used
+        ]
+        if unused:
+            raise typer.BadParameter(
+                f"{', '.join(unused)} not used by the '{pattern_type or 'selected'}' "
+                "pattern; set it in the config (upward drift takes "
+                "--drift-volatility, not --volatility)."
+            )
+
     def _derive_generation_flags(
         self, explicit_sine: bool, explicit_drift: bool, pattern_type: str | None
     ) -> tuple[bool, bool]:
@@ -222,6 +288,13 @@ class DataGeneratorCommand(BaseCommand):
                 )
             upward_drift = True
             sine_wave = False
+        elif pattern_type and (explicit_sine or explicit_drift):
+            # --kind only names sine-wave and upward-drift, so for every other
+            # config pattern it contradicts the config (#1378).
+            kind = "sine-wave" if explicit_sine else "upward-drift"
+            raise typer.BadParameter(
+                f"Config generates '{pattern_type}' but --kind {kind} was given."
+            )
 
         return sine_wave, upward_drift
 
@@ -407,6 +480,8 @@ class DataGeneratorCommand(BaseCommand):
         defaults: ScenarioDefaults,
         output_file: str | None,
         start_date: str | None = None,
+        base_price: float | None = None,
+        volatility: float | None = None,
     ) -> None:
         """Generate a driftless random walk (the white-noise negative control)."""
         output_file_name = output_file or "random_walk_pattern.parquet"
@@ -416,9 +491,11 @@ class DataGeneratorCommand(BaseCommand):
             output_file=output_file_name,
             n_samples=int(self._coalesce(pattern_defaults.get("n_samples"), 500)),
             base_price=float(
-                self._coalesce(pattern_defaults.get("base_price"), 50000.0)
+                self._coalesce(base_price, pattern_defaults.get("base_price"), 50000.0)
             ),
-            volatility=float(self._coalesce(pattern_defaults.get("volatility"), 0.001)),
+            volatility=float(
+                self._coalesce(volatility, pattern_defaults.get("volatility"), 0.001)
+            ),
             start_date=str(
                 self._coalesce(
                     start_date, pattern_defaults.get("start_date"), "2024-01-01"
