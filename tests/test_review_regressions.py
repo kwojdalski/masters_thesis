@@ -419,3 +419,51 @@ def test_resuming_from_a_final_checkpoint_still_drops_the_old_buffer(
 
     assert not manager.buffer_dir(periodic).exists()
     assert manager.buffer_dir(other).exists()  # belongs to another run
+
+
+def test_continue_from_accepts_an_absolute_path_with_a_relative_log_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    periodic = _save_checkpoint(tmp_path / "run_checkpoint_step_600.pt", "a", 600, 1)
+    manager = CheckpointManager(Path("."), "run", interval=100)
+    monkeypatch.chdir(tmp_path)
+    manager.buffer_dir(periodic).mkdir()
+
+    manager.continue_from(periodic)
+    manager.maybe_save(1_000, lambda _path: None)
+
+    assert not manager.buffer_dir(periodic).exists()
+
+
+def test_checkpoint_delete_removes_the_meta_sidecar(tmp_path: Path) -> None:
+    import typer
+    from rich.console import Console
+
+    from cli.commands.checkpoints_command import (
+        CheckpointsCommand,
+        CheckpointsParams,
+    )
+    from trading_rl.evaluation.asset_meta import meta_path
+
+    ckpt = tmp_path / "amber-fox_checkpoint.pt"
+    ckpt.write_bytes(b"x")
+    meta_path(ckpt).write_text("{}")
+
+    with pytest.raises(typer.Exit):
+        CheckpointsCommand(Console()).execute(
+            CheckpointsParams(log_dir=tmp_path, delete="amber-fox", force=True)
+        )
+
+    assert not ckpt.exists()
+    assert not meta_path(ckpt).exists()
+
+
+def test_resume_without_scenario_is_rejected() -> None:
+    from cli.services.training_config_service import (
+        TrainingConfigRequest,
+        TrainingConfigService,
+    )
+
+    request = TrainingConfigRequest(from_checkpoint=Path("x.pt"))
+    with pytest.raises(ValueError, match="SCENARIO"):
+        TrainingConfigService._load(request, lambda *a, **k: None)

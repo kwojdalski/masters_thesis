@@ -215,10 +215,15 @@ $$
 \begin{aligned}
 \ell_t &= \log\frac{P_t}{P_{t-1}}, \\
 \widehat{\sigma}_{t,v} &= \operatorname{sd}\!\left(\ell_{t-v+1},\ldots,\ell_t\right), \\
-g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}+10^{-10}},
+g_{t,h} &= \frac{\log(P_{t+h}/P_t)}{\widehat{\sigma}_{t,v}},
 \qquad h \in \mathcal{H}=\{10,50,200\},\quad v=50.
 \end{aligned}
 $$ {#eq-proxy-target}
+
+Rows with $\widehat{\sigma}_{t,v}=0$ (a flat window) have no defined proxy
+target and are excluded from the scoring below. The selected feature set
+reported in this thesis was produced before this exclusion was added to the
+code, when such rows were instead divided by $\widehat{\sigma}_{t,v}+10^{-10}$.
 
 **Scoring.** The Information Coefficient (IC) of feature $f_i$ is the
 Spearman rank correlation between feature and proxy-target vectors within a

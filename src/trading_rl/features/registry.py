@@ -4,6 +4,15 @@ from typing import ClassVar
 
 from trading_rl.features.base import Feature, FeatureConfig
 
+# Types registered by talib_features, which is skipped when TA-Lib is missing.
+_TALIB_FEATURE_TYPES = frozenset(
+    {
+        "sma", "ema", "wma", "dema", "tema", "talib_rsi", "macd", "mom", "roc",
+        "cmo", "willr", "cci", "atr", "natr", "bbands", "obv", "ad", "adosc",
+        "adx", "aroon",
+    }
+)  # fmt: skip
+
 
 class FeatureRegistry:
     """Registry for feature implementations.
@@ -37,6 +46,11 @@ class FeatureRegistry:
             ValueError: If feature_type is not registered
         """
         feature_class = cls._registry.get(config.feature_type)
+        if feature_class is None and config.feature_type in _TALIB_FEATURE_TYPES:
+            raise ImportError(
+                f"Feature type '{config.feature_type}' needs the optional "
+                "'TA-Lib' package (pip install TA-Lib), which is not installed."
+            )
         if feature_class is None:
             raise ValueError(
                 f"Unknown feature type: {config.feature_type}. "

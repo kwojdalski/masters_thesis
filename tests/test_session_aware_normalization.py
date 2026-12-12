@@ -38,10 +38,11 @@ def test_running_normalization_resets_and_updates_within_session():
 
     assert not result.equals(df["x"])
     assert result.iloc[0] == pytest.approx(0.0)
-    assert result.iloc[1] != pytest.approx(0.0)
+    # One prior observation has no variance (#1394): still warm-up.
+    assert result.iloc[1] == pytest.approx(0.0)
     assert result.iloc[2] != pytest.approx(0.0)
     assert result.iloc[3] == pytest.approx(0.0)
-    assert result.iloc[4] != pytest.approx(0.0)
+    assert result.iloc[4] == pytest.approx(0.0)
     assert result.iloc[5] != pytest.approx(0.0)
 
 
@@ -88,9 +89,10 @@ def test_time_weighted_running_normalization_rejects_infinite_values():
             "2024-01-02 09:30:00",
             "2024-01-02 09:31:00",
             "2024-01-02 09:32:00",
+            "2024-01-02 09:33:00",
         ]
     )
-    df = pd.DataFrame({"x": [float("inf"), 5.0, 6.0]}, index=idx)
+    df = pd.DataFrame({"x": [float("inf"), 5.0, 6.0, 8.0]}, index=idx)
     feature = ColumnValueFeature(
         FeatureConfig(
             name="x",
@@ -111,8 +113,8 @@ def test_time_weighted_running_normalization_rejects_infinite_values():
     assert result.iloc[0] == pytest.approx(0.0)
     # Real signal after the inf must survive, not be silently zeroed by a
     # poisoned (inf/NaN) scaler state.
-    assert result.iloc[2] != pytest.approx(0.0)
-    assert np.isfinite(result.iloc[2])
+    assert result.iloc[3] != pytest.approx(0.0)
+    assert np.isfinite(result.iloc[3])
 
 
 def test_time_weighted_first_row_does_not_get_a_one_second_weight():
@@ -145,7 +147,9 @@ def test_running_session_zscore_has_no_spike_on_second_tick():
     idx = pd.date_range("2024-01-02 09:30", periods=6, freq="1s")
     values = [100.0, 100.5, 100.2, 99.9, 100.4, 100.1]
     legacy = _running(values, idx, normalization_min_periods=1)
-    assert legacy[1] == pytest.approx(50.0)
+    # A single prior tick has no variance, so it is warm-up even at min 1 (#1394).
+    assert legacy[1] == pytest.approx(0.0)
+    assert legacy[2] != pytest.approx(0.0)
     new = _running(values, idx)
     assert new == pytest.approx(np.zeros(6))
     ten = pd.date_range("2024-01-02 09:30", periods=12, freq="1s")
@@ -223,4 +227,20 @@ def test_rolling_session_zscore_waits_for_min_periods():
         return feature.fit(df).transform(df)
 
     assert run(3).iloc[:3].abs().max() == 0.0
-    assert run(1).iloc[2] == pytest.approx(500.0)
+    # Flat history has no variance: no 1/sqrt(epsilon) blow-up (#1394).
+    assert run(1).iloc[2] == pytest.approx(0.0)
+
+
+def test_rolling_window_below_min_periods_does_not_crash():
+    """Issue #1393: window < normalization_min_periods (default 10)."""
+    df = pd.DataFrame({"x": np.arange(30.0)})
+    feature = FeatureConfig(
+        name="x",
+        feature_type="column_value",
+        params={"column": "x"},
+        normalize=True,
+        normalization_method="rolling",
+        rolling_window=5,
+    )
+    out = ColumnValueFeature(feature).fit(df).transform(df)
+    assert len(out) == 30

@@ -24,6 +24,27 @@ from trading_rl.envs.latency import resolve_total_latency_ticks
 from trading_rl.models import RECURRENT_STATE_KEY, recurrent_state_shape
 
 
+def _feature_kwargs(feature_columns: list[str] | None) -> dict:
+    return {"feature_columns": feature_columns} if feature_columns else {}
+
+
+def _restrict_to_feature_columns(
+    df: pd.DataFrame, feature_columns: list[str] | None
+) -> pd.DataFrame:
+    """Drop 'feature*' columns that env.feature_columns does not select.
+
+    gym_trading_env builds its observation from every column whose name contains
+    'feature' and has no notion of a selection, so an explicit subset was
+    silently ignored while explainability still labelled inputs with it (#1407).
+    Without a selection the frame is returned unchanged.
+    """
+    if not feature_columns:
+        return df
+    keep = set(feature_columns)
+    drop = [c for c in df.columns if "feature" in str(c) and c not in keep]
+    return df.drop(columns=drop) if drop else df
+
+
 def _neutral_position(positions: list[float]) -> float:
     """Return the flat/neutral (HOLD == 0) entry of a positions list.
 
@@ -463,6 +484,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
+        df = _restrict_to_feature_columns(df, params.trading_env.feature_columns)
         base_env = gym.make(
             "TradingEnv",
             name=params.common.env_name,
@@ -589,6 +611,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             memmap_paths=memmap_paths,
             episode_length=episode_length,
             seed=params.common.seed,
+            **_feature_kwargs(params.trading_env.feature_columns),
             name=params.common.env_name,
             positions=params.common.positions,
             # gym_trading_env defaults to 'random', drawn from *global* np.random

@@ -22,6 +22,7 @@ from trading_rl.constants import (
     EnvBackend,
     EnvMode,
     EvalSymbolSelection,
+    ExecutionPrice,
     ExplainabilityMethod,
     LossFunction,
     MetricName,
@@ -63,6 +64,18 @@ def _derive_experiment_name(path: Path) -> str:
         )
     except ValueError:
         return path.stem
+
+
+def scenario_experiment_name(scenario: str) -> str:
+    """Experiment name for a scenario given as a name or as a path.
+
+    ``pooled/foo`` and ``src/configs/scenarios/pooled/foo/`` (or its
+    ``train.yaml``) both map to ``pooled_foo``, the directory the thesis reads.
+    """
+    path = Path(scenario)
+    if "scenarios" in path.parts:
+        return _derive_experiment_name(path)
+    return scenario.strip("/").replace("/", "_")
 
 
 def _apply_derived_defaults(config_dict: dict, derived_name: str) -> None:
@@ -372,7 +385,7 @@ class TempEvalConfig:
 
     # Dense mode — shorten cadence when training metrics show sustained improvement
     dense_enabled: bool = False
-    dense_min_evals: int = 3  # Evaluations required before density adaptation activates
+    dense_min_evals: int = 4  # Evaluations before density adaptation activates; must be >= dense_window + 1 (the vote compares two windows)
     dense_window: int = 3  # Comparison window (evaluations per side)
     dense_improvement_threshold: float = (
         0.05  # Min relative improvement to enter dense mode
@@ -625,7 +638,7 @@ class StatisticalTestingConfig:
 
 
 # Top-level scenario sections read by other tools, not by ExperimentConfig.
-_NON_CONFIG_SECTIONS = frozenset({"data_generator", "environment"})
+_NON_CONFIG_SECTIONS = frozenset({"data_generator"})
 
 
 def _validate_experiment_config(
@@ -654,6 +667,49 @@ def _validate_experiment_config(
         errors.append(
             f"data.eval_symbol_selection={cfg.data.eval_symbol_selection!r} is not "
             f"one of {sorted(m.value for m in EvalSymbolSelection)}"
+        )
+
+    # Unknown names in list-of-enum fields were dropped silently at run time.
+    for path, values, allowed in (
+        ("training.temp_eval.splits", cfg.training.temp_eval.splits, SplitName),
+        (
+            "explainability.methods",
+            cfg.explainability.methods,
+            ExplainabilityMethod,
+        ),
+        (
+            "statistical_testing.tests",
+            cfg.statistical_testing.tests,
+            StatisticalTest,
+        ),
+    ):
+        valid = {m.value for m in allowed}
+        bad = [str(v) for v in values if str(v) not in valid]
+        if bad:
+            errors.append(f"{path} has unknown value(s) {bad}; allowed {sorted(valid)}")
+    allowed_plots = {"rewards", "positions", "portfolio_value"}
+    bad_plots = [str(v) for v in cfg.evaluation.eval_plots if v not in allowed_plots]
+    if bad_plots:
+        errors.append(
+            f"evaluation.eval_plots has unknown value(s) {bad_plots}; "
+            f"allowed {sorted(allowed_plots)}"
+        )
+
+    temp_eval = cfg.training.temp_eval
+    if (
+        temp_eval.dense_enabled
+        and temp_eval.dense_min_evals < temp_eval.dense_window + 1
+    ):
+        errors.append(
+            f"training.temp_eval.dense_min_evals ({temp_eval.dense_min_evals}) must "
+            f"be >= dense_window + 1 ({temp_eval.dense_window + 1}): the first vote "
+            "needs an earlier window to compare against"
+        )
+
+    if str(cfg.env.execution_price) not in {m.value for m in ExecutionPrice}:
+        errors.append(
+            f"env.execution_price={cfg.env.execution_price!r} is not one of "
+            f"{sorted(m.value for m in ExecutionPrice)}"
         )
 
     # Training hyperparameters
@@ -1105,6 +1161,10 @@ class ExperimentConfig:
         Returns:
             ExperimentConfig instance
         """
+        if "environment" in config_dict:
+            # The alias is gone; ignoring the section would silently train with
+            # default fees, reward and backend (#1327).
+            raise ValueError("Top-level 'environment:' was renamed to 'env:'")
         config = cls()
         unknown_keys: list[str] = []
 
@@ -1263,8 +1323,7 @@ class ExperimentConfig:
         Includes every field from every sub-config dataclass so that
         ``ExperimentConfig.from_dict(config.to_dict())`` round-trips without
         data loss.  Sub-configs are serialised under their canonical field
-        names (e.g. ``"env"``); ``from_dict`` already accepts both ``"env"``
-        and the legacy ``"environment"`` key.
+        names (e.g. ``"env"``); the legacy ``"environment"`` key is rejected.
 
         Returns:
             Dictionary representation of the config

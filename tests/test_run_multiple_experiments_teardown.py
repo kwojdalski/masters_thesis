@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import gc
+from pathlib import Path
 from typing import Any
 
 import trading_rl.train_trading_agent as tta
@@ -68,3 +69,48 @@ def test_run_multiple_experiments_writes_seed_sweep_manifest(
     )
     manifest = json.loads((tmp_path / SEED_SWEEP_MANIFEST).read_text())
     assert manifest == {"seeds": [42, 43, 44]}
+
+
+def test_stale_seed_results_removed_before_trial(monkeypatch, tmp_path) -> None:
+    """#1391: a trial that writes nothing must not leave the old sweep's results."""
+    seed_dir = tmp_path / "seed_42"
+    seed_dir.mkdir()
+    (seed_dir / "results.json").write_text("{}")
+    (seed_dir / "evaluated_checkpoint.json").write_text("{}")
+
+    monkeypatch.setattr(tta, "setup_mlflow_experiment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tta.mlflow, "start_run", lambda *args, **kwargs: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(tta, "run_single_experiment", lambda **kwargs: {})
+    config = tta.ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    tta.run_multiple_experiments(
+        n_trials=1, base_seed=42, custom_config=config, show_progress=False
+    )
+    assert not (seed_dir / "results.json").exists()
+    assert not (seed_dir / "evaluated_checkpoint.json").exists()
+
+
+def test_sweep_saves_plots_when_enabled(monkeypatch, tmp_path) -> None:
+    """#1399: logging.save_plots must be honored per trial."""
+
+    class _Plot:
+        def save(self, path, verbose=False):
+            Path(path).write_text("png")
+
+    monkeypatch.setattr(tta, "setup_mlflow_experiment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tta.mlflow, "start_run", lambda *args, **kwargs: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(
+        tta, "run_single_experiment", lambda **kw: {"plots": {"loss": _Plot()}}
+    )
+    config = tta.ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    config.logging.save_plots = True
+    tta.run_multiple_experiments(
+        n_trials=2, base_seed=42, custom_config=config, show_progress=False
+    )
+    assert (tmp_path / "seed_42" / "plots" / "loss.png").exists()
+    assert (tmp_path / "seed_43" / "plots" / "loss.png").exists()

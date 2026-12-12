@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import typer
 from rich.table import Table
 
+from ..services.mlflow_uri import resolve_tracking_uri
 from .base_command import BaseCommand
 
 
@@ -34,10 +35,9 @@ class ArtifactsCommand(BaseCommand):
         import mlflow
         from mlflow.tracking import MlflowClient
 
-        if params.tracking_uri:
-            mlflow.set_tracking_uri(params.tracking_uri)
-
-        client = MlflowClient()
+        # Explicit URI: never read or write mlflow's process-global tracking URI.
+        params.tracking_uri = resolve_tracking_uri(params.tracking_uri)
+        client = MlflowClient(tracking_uri=params.tracking_uri)
 
         if params.run_id:
             self._handle_single_run(client, mlflow, params)
@@ -148,18 +148,17 @@ class ArtifactsCommand(BaseCommand):
                                 table.add_row(entry["path"], size)
                             self.console.print(table)
             else:
-                runs = mlflow.search_runs(
+                runs = client.search_runs(
                     experiment_ids=[exp["experiment_id"]],
-                    max_results=params.max_runs or 100_000,
+                    max_results=min(params.max_runs or 50_000, 50_000),
                     order_by=["start_time DESC"],
                 )
-                if runs.empty:
+                if not runs:
                     self.console.print(
                         f"[yellow]No runs for experiment {exp['name']}.[/yellow]"
                     )
                     continue
-                for _, row in runs.iterrows():
-                    run = client.get_run(row["run_id"])
+                for run in runs:
                     artifacts_list = self._list_run_artifacts(
                         client, run.info.run_id, params.prefix
                     )
@@ -254,11 +253,12 @@ class ArtifactsCommand(BaseCommand):
         self,
         tracking_uri: str | None = None,
     ) -> tuple[list[dict[str, str]], bool, Path | None]:
-        import mlflow
         import yaml
+        from mlflow.tracking import MlflowClient
 
+        uri = resolve_tracking_uri(tracking_uri)
         try:
-            experiments_list = mlflow.search_experiments()
+            experiments_list = MlflowClient(tracking_uri=uri).search_experiments()
             return (
                 [
                     {"experiment_id": exp.experiment_id, "name": exp.name}
@@ -273,7 +273,6 @@ class ArtifactsCommand(BaseCommand):
                 "Falling back to scanning the file store.[/yellow]"
             )
 
-        uri = tracking_uri or mlflow.get_tracking_uri()
         parsed = urlparse(uri)
         if parsed.scheme in ("", "file"):
             base_path = Path(parsed.path or uri)

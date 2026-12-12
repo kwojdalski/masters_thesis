@@ -28,6 +28,7 @@ but replaces learning with a closed-form fit:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,7 +39,7 @@ from torch import nn
 
 from logger import get_logger
 from trading_rl.evaluation.asset_meta import write_asset_meta
-from trading_rl.trainers.base import BaseTrainer
+from trading_rl.trainers.base import BaseTrainer, _collect_mlflow_meta
 
 logger = get_logger(__name__)
 
@@ -87,9 +88,13 @@ class LinearSignPolicy(nn.Module):
         z = (x - self.mean) / self.std
         return z @ self.weight + self.bias
 
-    def forward(self, observation: torch.Tensor) -> torch.Tensor:
-        action = torch.sign(self.score(observation)).unsqueeze(-1)
-        return action.expand(*action.shape[:-1], self.n_act).contiguous()
+    def forward(self, observation: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        score = self.score(observation).unsqueeze(-1)
+        action = torch.sign(score)
+        shape = (*score.shape[:-1], self.n_act)
+        # The raw score is also returned (as "loc") so attribution methods can
+        # differentiate it; the gradient of sign() is zero everywhere.
+        return action.expand(*shape).contiguous(), score.expand(*shape).contiguous()
 
 
 def build_linear_actor(n_features: int, n_obs: int, n_act: int) -> TensorDictModule:
@@ -97,7 +102,7 @@ def build_linear_actor(n_features: int, n_obs: int, n_act: int) -> TensorDictMod
     return TensorDictModule(
         LinearSignPolicy(n_features, n_obs, n_act),
         in_keys=["observation"],
-        out_keys=["action"],
+        out_keys=["action", "loc"],
     )
 
 
@@ -212,6 +217,8 @@ class LinearTrainer(BaseTrainer):
     def ridge_alpha(self, value: float) -> None:
         self._ridge_alpha = float(value)
 
+    _fitted: bool = False
+
     @property
     def _policy(self) -> LinearSignPolicy:
         return self.actor.module
@@ -229,6 +236,8 @@ class LinearTrainer(BaseTrainer):
         action_spec = env.action_spec
         long_action = torch.ones(action_spec.shape, dtype=action_spec.dtype)
         max_steps = int(self.config.max_steps)
+        budget_s = getattr(self.config, "max_train_seconds", None)
+        t0 = time.time()
 
         def live_log_nlv() -> float:
             broker = _find_broker(env)
@@ -246,6 +255,16 @@ class LinearTrainer(BaseTrainer):
         td = env.reset()
         log_nlv.append(live_log_nlv())
         while steps < max_steps:
+            if budget_s is not None and (time.time() - t0) >= budget_s:
+                logger.info(
+                    "linear rollout stopped max_train_seconds={} steps={}",
+                    budget_s,
+                    steps,
+                )
+                self.logs.setdefault("early_stop_reason", []).append(
+                    f"timeout:max_train_seconds:{budget_s}"
+                )
+                break
             obs_rows.append(
                 td["observation"].detach().cpu().numpy().reshape(-1)[:n_features]
             )
@@ -274,8 +293,10 @@ class LinearTrainer(BaseTrainer):
 
     def collect_dataset(self, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         """Roll out the training env and return stacked ``(X, y)``."""
+        # Kept on the instance so an interrupt can still fit on what was gathered.
         xs: list[np.ndarray] = []
         ys: list[np.ndarray] = []
+        self._partial_xy = (xs, ys)
         for obs, log_nlv in self._rollout_episode_arrays():
             x, y = horizon_pairs(obs, log_nlv, horizon)
             if len(y):
@@ -294,12 +315,30 @@ class LinearTrainer(BaseTrainer):
             cfg.horizon,
             cfg.ridge_alpha,
         )
-        X, y = self.collect_dataset(int(cfg.horizon))
+        if self._fitted and self.total_count >= int(self.config.max_steps):
+            # Resumed run that already finished: nothing left to train (#1081).
+            logger.info("linear baseline already at max_steps; nothing to train")
+            return dict(self.logs)
+        # A ridge refit cannot continue from coefficients; counters describe
+        # this rollout only.
+        self.total_count = 0
+        self.total_episodes = 0
+        try:
+            X, y = self.collect_dataset(int(cfg.horizon))
+        except KeyboardInterrupt:
+            xs, ys = getattr(self, "_partial_xy", ([], []))
+            if ys and sum(len(v) for v in ys) >= 2:
+                partial_X, partial_y = np.concatenate(xs), np.concatenate(ys)
+                self._apply_fit(
+                    fit_ridge(partial_X, partial_y, float(cfg.ridge_alpha)), cfg
+                )
+                logger.warning(
+                    "linear rollout interrupted; fitted on {} collected pairs",
+                    len(partial_y),
+                )
+            raise
         fit = fit_ridge(X, y, float(cfg.ridge_alpha))
-        self._policy.set_parameters(fit.weight, fit.bias, fit.mean, fit.std)
-        self.fit = fit
-        self.horizon = int(cfg.horizon)
-        self.ridge_alpha = float(cfg.ridge_alpha)
+        self._apply_fit(fit, cfg)
 
         score = ((X - fit.mean) / fit.std) @ fit.weight + fit.bias
         corr = (
@@ -318,6 +357,13 @@ class LinearTrainer(BaseTrainer):
         logger.info("linear baseline fit {}", self.fit_summary)
         return dict(self.logs)
 
+    def _apply_fit(self, fit: RidgeFit, cfg: Any) -> None:
+        self._policy.set_parameters(fit.weight, fit.bias, fit.mean, fit.std)
+        self.fit = fit
+        self.horizon = int(cfg.horizon)
+        self.ridge_alpha = float(cfg.ridge_alpha)
+        self._fitted = True
+
     # -- checkpointing -------------------------------------------------------
 
     def save_checkpoint(
@@ -326,8 +372,15 @@ class LinearTrainer(BaseTrainer):
         feature_pipeline_state: dict[str, dict[str, float]] | None = None,
         mlflow_meta: dict | None = None,
     ) -> None:
+        if not self._fitted:
+            raise RuntimeError(
+                "LINEAR model was never fitted or loaded; refusing to save the "
+                "all-zero policy as a trained checkpoint"
+            )
         if feature_pipeline_state is None:
             feature_pipeline_state = self.feature_pipeline_state
+        if mlflow_meta is None:
+            mlflow_meta = _collect_mlflow_meta()
         policy = self._policy
         torch.save(
             {
@@ -345,6 +398,11 @@ class LinearTrainer(BaseTrainer):
                 "total_count": int(self.total_count),
                 "total_episodes": int(self.total_episodes),
                 "feature_pipeline_state": feature_pipeline_state,
+                "mlflow_run_id": mlflow_meta.get("run_id"),
+                "mlflow_run_name": mlflow_meta.get("run_name"),
+                "mlflow_tracking_uri": mlflow_meta.get("tracking_uri"),
+                "mlflow_experiment_id": mlflow_meta.get("experiment_id"),
+                "mlflow_experiment_name": mlflow_meta.get("experiment_name"),
             },
             path,
         )
@@ -363,6 +421,12 @@ class LinearTrainer(BaseTrainer):
         self.total_count = int(checkpoint.get("total_count", 0))
         self.total_episodes = int(checkpoint.get("total_episodes", 0))
         self.feature_pipeline_state = checkpoint.get("feature_pipeline_state")
+        self.mlflow_run_id = checkpoint.get("mlflow_run_id")
+        self.mlflow_run_name = checkpoint.get("mlflow_run_name")
+        self.mlflow_tracking_uri = checkpoint.get("mlflow_tracking_uri")
+        self.mlflow_experiment_id = checkpoint.get("mlflow_experiment_id")
+        self.mlflow_experiment_name = checkpoint.get("mlflow_experiment_name")
+        self._fitted = True
         logger.info("load linear checkpoint path={}", path)
 
     def setup_periodic_explainability(

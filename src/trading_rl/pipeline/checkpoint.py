@@ -119,6 +119,16 @@ def _create_resumption_callback(
         action_thresholds=list(config.env.continuous_action_thresholds),
     )
     mlflow_callback._episode_count = _get_episode_count_from_trainer(trainer)
+    # Whole-run summaries (episode_avg_reward, total_position_changes, ...) are
+    # computed from the callback, so seed it with the earlier segment's episodes.
+    logs = getattr(trainer, "logs", None) or {}
+    rewards = list(logs.get("cb_episode_reward", []))
+    changes = list(logs.get("cb_position_changes", []))
+    if rewards and len(rewards) == len(changes):
+        mlflow_callback.training_stats["episode_rewards"].extend(rewards)
+        mlflow_callback.training_stats["position_change_counts"].extend(changes)
+        mlflow_callback.position_change_counts.extend(changes)
+        mlflow_callback.prior_action_count = int(sum(logs.get("cb_n_actions", [])))
     return mlflow_callback
 
 
@@ -142,9 +152,12 @@ def _reseed_env_rng(env: Any, seed: int) -> bool:
     for _ in range(10):
         if obj is None:
             break
-        if hasattr(obj, "_symbol_rng"):
+        # Ownership, not hasattr: TorchRL wrappers forward unknown attributes to
+        # the wrapped env, so hasattr() is True on the outermost wrapper and the
+        # assignment would shadow the inner generator instead of replacing it.
+        if "_symbol_rng" in vars(obj):
             obj._symbol_rng = np.random.default_rng(seed)
-            if hasattr(obj, "_symbol_queue"):
+            if "_symbol_queue" in vars(obj):
                 obj._symbol_queue = []
             return True
         obj = (

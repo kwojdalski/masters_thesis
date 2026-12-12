@@ -78,7 +78,9 @@ def load_metrics_with_seeds(
         seed's split was resolved (pooled entry, or a mean over per-symbol
         entries) so the table can show it and flag a mixed comparison.
     """
-    loaded = [_load_single(path, split) for path in seed_result_files(log_dir)]
+    loaded = [
+        _load_single(path, split) for path in seed_result_files(log_dir, split=split)
+    ]
     loaded = [(m, b) for m, b in loaded if m]
 
     if not loaded:
@@ -225,6 +227,8 @@ def build_report_table(
         t.caption = (
             f"Evaluated on {', '.join(only.symbols)} (equal-weight mean)"
             if only.kind == "per_symbol"
+            else "Evaluated on the training-written first file only"
+            if only.kind == "training"
             else "Evaluated on the pooled split"
         )
     elif bases:

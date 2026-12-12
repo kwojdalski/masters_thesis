@@ -458,6 +458,19 @@ def evaluate_split(
             split=split, df=split_df, config=config
         )
 
+    # first_traded_row trims the frame (e.g. by the anytrading window), so the
+    # untrimmed length check above does not catch a split left with no steps.
+    if split_ctx.max_steps < 1:
+        logger.warning(
+            "Skipping {} split evaluation: no evaluable steps after trimming "
+            "({} rows in, {} rows left). The split is shorter than the "
+            "backend's observation window.",
+            split,
+            len(split_df),
+            len(split_ctx.df),
+        )
+        return None
+
     try:
         with profiler.stage(f"eval_observation_sample_{split}"):
             sample_path = MLflowTrainingCallback.save_observation_sample_artifact(
@@ -854,6 +867,11 @@ def run_primary_split_explainability(
             train_df=train_df,
             logger=logger,
             artifact_path_prefix=ArtifactPaths.explainability(primary_split),
+        )
+    except Exception:
+        # A failed explainability pass must not kill the final evaluation.
+        logger.opt(exception=True).error(
+            "explainability failed split={}", primary_split
         )
     finally:
         try:

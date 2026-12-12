@@ -166,20 +166,36 @@ class EvaluateCommand(BaseCommand):
                     mlflow_run_id=mlflow_run_id,
                 )
                 if split_output is not None:
+                    if params.data_path is not None:
+                        split_output["source_file"] = str(params.data_path)
                     all_results[split] = split_output
 
             # Write and upload results.json, keeping splits evaluated earlier
             # for the same checkpoint: `--split test` then `--split val` used to
             # leave only val.
             out_json = params.output_dir / "results.json"
+            # Checkpoint and steps are both None for RANDOM, so they alone let
+            # any two RANDOM scenarios/seeds merge (#1293).
+            policy_identity = {
+                "experiment_name": config.experiment_name,
+                "seed": config.seed,
+                "config_overrides": sorted(params.config_overrides or []),
+            }
             all_results = _merge_earlier_splits(
-                out_json, all_results, checkpoint_path, meta.get("total_count")
+                out_json,
+                all_results,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             with out_json.open("w", encoding="utf-8") as f:
                 _dump_json(all_results, f)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
             record_evaluated_checkpoint(
-                params.output_dir, checkpoint_path, meta.get("total_count")
+                params.output_dir,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             self.console.print(f"[green]Results written to {out_json}[/green]")
 
@@ -214,16 +230,35 @@ class EvaluateCommand(BaseCommand):
             train_symbols = sorted(
                 {Path(p).parent.name for p in config.data.data_paths}
             )
-        elif getattr(config.data, "symbols", None):
-            train_symbols = list(config.data.symbols)
         else:
-            train_symbols = []
+            # Same label rule as the training pipeline: DataConfig.symbols
+            # defaults to BTC/USDT, so single-file scenarios use the file stem.
+            from trading_rl.pipeline.evaluation import _single_file_symbols
+
+            train_symbols = _single_file_symbols(config.data)
         if getattr(config.data, "val_data_paths", None):
             val_symbols = sorted(
                 {Path(p).parent.name for p in config.data.val_data_paths}
             )
         else:
             val_symbols = train_symbols
+        if getattr(config.data, "val_data_paths", None) and getattr(
+            config.data, "memmap_dir", None
+        ):
+            # In memmap mode the train frame is one day file of the single eval
+            # symbol, not the pooled training symbols (#1329).
+            from trading_rl.constants import EvalSymbolSelection
+            from trading_rl.data.preparation import _resolve_symbol_index
+
+            val_paths = config.data.val_data_paths
+            idx = _resolve_symbol_index(
+                getattr(
+                    config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
+                ),
+                len(val_paths),
+                seed=getattr(config, "seed", None),
+            )
+            train_symbols = [Path(val_paths[min(idx, len(val_paths) - 1)]).parent.name]
 
         if params.data_path is not None:
             if not params.data_path.exists():
@@ -234,7 +269,11 @@ class EvaluateCommand(BaseCommand):
             arbitrary_df = self._prepare_arbitrary_df(
                 params.data_path, config, checkpoint_path
             )
-            split_name = params.data_path.stem
+            # Downstream parsers (result collect, the per-symbol router) read
+            # '<split>_<SYMBOL>'; the raw stem 'AAPL_2026-03-10_...' made them
+            # take the date as the symbol (#1404). LOB files start with the
+            # symbol; the full path is kept in the entry's source_file.
+            split_name = f"input_{_input_symbol(params.data_path)}"
             return [split_name], {split_name: arbitrary_df}, train_symbols, val_symbols
 
         val_data_paths = getattr(config.data, "val_data_paths", None)
@@ -428,20 +467,32 @@ class EvaluateCommand(BaseCommand):
 
         if "metrics" in components and result.metrics:
             self.console.print("[dim]  Computing metrics...[/dim]")
-            split_output["metrics"] = result.metrics
+            from trading_rl.pipeline.evaluation import (
+                enabled_metric_names,
+                filter_metric_report,
+            )
+
+            # Same filter as the training-time writers (#1388).
+            enabled_metrics = enabled_metric_names(config)
+            filtered_metrics = filter_metric_report(result.metrics, enabled_metrics)
+            split_output["metrics"] = filtered_metrics
             if per_symbol_sym is not None:
                 split_symbols = [per_symbol_sym]
             elif str(split).startswith("train"):
                 split_symbols = train_symbols
             else:
                 split_symbols = val_symbols
+            # Metrics cover only the bars the rollout stepped through
+            # (evaluation.eval_steps may cap it), so report that window (#1365).
+            n_scored = len(result.simple_returns)
+            shown_df = split_df.iloc[: n_scored + 1] if split_df is not None else None
             self._print_metrics_table(
-                split, result.metrics, split_df=split_df, symbols=split_symbols
+                split, result.metrics, split_df=shown_df, symbols=split_symbols
             )
             if mlflow_run_id:
                 from trading_rl.callbacks.artifacts import log_evaluation_report
 
-                log_evaluation_report(result.metrics, split_prefix=split)
+                log_evaluation_report(filtered_metrics, split_prefix=split)
 
         if "benchmarks" in components or "stats" in components:
             self.console.print("[dim]  Building benchmarks...[/dim]")
@@ -506,7 +557,13 @@ class EvaluateCommand(BaseCommand):
                 )
                 self._print_benchmark_table(split, bench_out, strategy_dict)
                 json_p, png_p = save_benchmark_table_artifact(
-                    split, split_df, bench_out, strategy_dict, split_out_dir
+                    split,
+                    # Only the rows the rollout scored (#1389), as the
+                    # training-time writer does.
+                    split_df.iloc[: split_ctx.max_steps + 1],
+                    bench_out,
+                    strategy_dict,
+                    split_out_dir,
                 )
                 self.console.print(f"[dim]  Benchmark table JSON → {json_p}[/dim]")
                 self.console.print(f"[dim]  Benchmark table PNG  → {png_p}[/dim]")
@@ -1123,13 +1180,23 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 
 
+def _input_symbol(data_path: Path) -> str:
+    """Symbol of an ``--input`` file: its stem up to the first underscore."""
+    return data_path.stem.split("_", 1)[0] or data_path.stem
+
+
 def _merge_earlier_splits(
     out_json: Path,
     new_results: dict[str, Any],
     checkpoint_path: Path | None,
     trained_steps: int | None,
+    identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Add splits from an earlier results.json of the same checkpoint."""
+    """Add splits from an earlier results.json of the same checkpoint.
+
+    ``identity`` (experiment name, seed, overrides) must match the recorded
+    one too; a record written without it never matches a non-empty identity.
+    """
     record = out_json.parent / "evaluated_checkpoint.json"
     if not (out_json.exists() and record.exists()):
         return new_results
@@ -1139,6 +1206,7 @@ def _merge_earlier_splits(
             earlier_ckpt.get("checkpoint")
             == (str(checkpoint_path) if checkpoint_path else None)
             and earlier_ckpt.get("trained_steps") == trained_steps
+            and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )
         if not same:
             return new_results
@@ -1147,7 +1215,16 @@ def _merge_earlier_splits(
         return new_results
     if not isinstance(earlier, dict):
         return new_results
-    return {**earlier, **new_results}
+    # One level deeper than the split: `--only stats` on an evaluated split
+    # must keep the metrics and benchmarks it did not re-run (#1294).
+    merged = dict(earlier)
+    for key, value in new_results.items():
+        old = earlier.get(key)
+        if isinstance(old, dict) and isinstance(value, dict):
+            merged[key] = {**old, **value}
+        else:
+            merged[key] = value
+    return merged
 
 
 def _dump_json(obj: Any, fp: Any) -> None:

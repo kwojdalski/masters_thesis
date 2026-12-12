@@ -137,6 +137,15 @@ def test_from_yaml_requires_groups_key(tmp_path) -> None:
         FeatureGroupResolver.from_yaml(path)
 
 
+def test_from_yaml_rejects_group_without_features_key(tmp_path) -> None:
+    """Issue #1291: a misspelt 'features' key must not load as an empty group."""
+    path = tmp_path / "groups.yaml"
+    path.write_text("groups:\n  flow:\n    feature: []\n")
+
+    with pytest.raises(ValueError, match="'features' key"):
+        FeatureGroupResolver.from_yaml(path)
+
+
 def test_validation_rejects_feature_without_feature_type() -> None:
     groups = {"broken": {"features": [{"name": "x"}]}}
 

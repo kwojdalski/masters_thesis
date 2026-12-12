@@ -83,6 +83,8 @@ class TrainerRuntimeHooks:
         self._explainability_consecutive_failures = 0
         self._progression_history: dict[str, list[tuple[int, Any]]] = {}
         self._price_plots_logged: set[str] = set()
+        self._resume_schedule: dict[str, int] = {}
+        self._resume_step: int | None = None
         self._ipc: IpcServer | None = None
         if getattr(getattr(trainer, "config", None), "ipc_enabled", False):
             self._ipc = IpcServer(trainer)
@@ -91,15 +93,43 @@ class TrainerRuntimeHooks:
     def _current_step(self) -> int:
         return int(getattr(self.trainer, "total_count", 0) or 0)
 
-    def resume_at(self, step: int) -> None:
+    def resume_at(self, step: int, schedule: dict | None = None) -> None:
         """Count the hook cadence from a restored step, not from zero.
 
         Otherwise the first batch after a resume always ran a full evaluation
-        and explainability pass, whatever the configured interval.
+        and explainability pass, whatever the configured interval. ``schedule``
+        carries the checkpointed last fire steps; the restored step is only the
+        fallback (it equals the last fire step for a periodic checkpoint of the
+        same interval, not for a final or interrupt one).
         """
-        for hook in (self._evaluation, self._explainability):
-            if hook is not None:
-                hook.last_step = step
+        self._resume_step = step
+        self._resume_schedule = dict(schedule or {})
+        if self._evaluation is not None:
+            self._evaluation.last_step = self._initial_last_step("evaluation")
+            interval = int(self._resume_schedule.get("effective_interval") or 0)
+            if interval > 0:
+                self._evaluation.effective_interval = interval
+        if self._explainability is not None:
+            self._explainability.last_step = self._initial_last_step("explainability")
+
+    def _initial_last_step(self, name: str) -> int:
+        """Last fire step of a hook: the checkpointed one, else the resume step."""
+        saved = self._resume_schedule.get(name)
+        if saved is not None:
+            return int(saved)
+        if self._resume_step is not None:
+            return self._resume_step
+        return self._current_step()
+
+    def schedule_state(self) -> dict[str, int]:
+        """Last fire steps of the hooks, persisted so a resume keeps the cadence."""
+        state: dict[str, int] = {}
+        if self._evaluation is not None:
+            state["evaluation"] = int(self._evaluation.last_step)
+            state["effective_interval"] = int(self._evaluation.effective_interval)
+        if self._explainability is not None:
+            state["explainability"] = int(self._explainability.last_step)
+        return state
 
     def _tracker(self) -> RuntimeTracker | None:
         tracker = getattr(self.trainer, "callback", None)
@@ -137,8 +167,12 @@ class TrainerRuntimeHooks:
             config=config,
             algorithm=algorithm,
             effective_interval=eval_interval,
-            last_step=self._current_step(),
+            last_step=self._initial_last_step("evaluation"),
         )
+        if self._resume_schedule.get("effective_interval"):
+            self._evaluation.effective_interval = int(
+                self._resume_schedule["effective_interval"]
+            )
         split_names = [s.split for s in splits]
         logger.info(
             "periodic evaluation enabled interval={} splits={} dense_eval={}",
@@ -177,7 +211,7 @@ class TrainerRuntimeHooks:
             max_steps=max_steps,
             config=config,
             eval_env=eval_env,
-            last_step=self._current_step(),
+            last_step=self._initial_last_step("explainability"),
         )
         logger.info(
             "Periodic explainability enabled: will analyze every {} training steps",

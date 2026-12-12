@@ -55,7 +55,7 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
         {"profit_factor": 1.2},
         {"profit_factor": 1.1},
     ]
-    monkeypatch.setattr(module, "seed_result_files", lambda _d: [0, 1, 2])
+    monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1, 2])
     monkeypatch.setattr(module, "_load_single", lambda p, s: (seeds[p], object()))
     mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.15)
@@ -110,3 +110,69 @@ def test_evaluate_keeps_earlier_splits_of_the_same_checkpoint(tmp_path):
     assert set(_merge_earlier_splits(out, new, Path("/c.pt"), 10)) == {"test", "val"}
     # A different checkpoint must not be mixed in.
     assert set(_merge_earlier_splits(out, new, Path("/d.pt"), 10)) == {"val"}
+
+
+def test_evaluate_does_not_merge_different_random_scenarios(tmp_path):
+    """Issue #1293: RANDOM has no checkpoint, so identity must decide."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"test_AAPL": {"sharpe": 1.0}}))
+    a = {"experiment_name": "random_a", "seed": 42, "config_overrides": []}
+    record_evaluated_checkpoint(tmp_path, None, None, identity=a)
+    new = {"val_AAPL": {"sharpe": 2.0}}
+    b = {**a, "experiment_name": "random_b", "seed": 7}
+    assert set(_merge_earlier_splits(out, new, None, None, identity=b)) == {"val_AAPL"}
+    assert set(_merge_earlier_splits(out, new, None, None, identity=a)) == {
+        "test_AAPL",
+        "val_AAPL",
+    }
+
+
+def test_evaluate_input_split_key_names_the_symbol():
+    """Issue #1404: the raw stem made collect take the date as the symbol."""
+    from cli.commands.collect_results_command import _symbol_from_split_key
+    from cli.commands.evaluate_command import _input_symbol
+
+    path = Path("data/raw/AAPL/AAPL_2026-03-10_raw_mbp-10_us_hours.parquet")
+    key = f"input_{_input_symbol(path)}"
+    assert key == "input_AAPL"
+    assert _symbol_from_split_key(key) == "AAPL"
+
+
+def test_evaluate_only_rerun_keeps_other_components_of_the_split(tmp_path):
+    """Issue #1294: `--only stats` on an evaluated split erased its metrics."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"test": {"metrics": {"s": 1.0}, "benchmarks": {}}}))
+    (tmp_path / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": "/c.pt", "trained_steps": 10})
+    )
+    new = {"test": {"statistical_tests": {"p": 0.1}}}
+    merged = _merge_earlier_splits(out, new, Path("/c.pt"), 10)
+    assert merged["test"] == {
+        "metrics": {"s": 1.0},
+        "benchmarks": {},
+        "statistical_tests": {"p": 0.1},
+    }
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "pooled/foo",
+        "src/configs/scenarios/pooled/foo/",
+        "src/configs/scenarios/pooled/foo/train.yaml",
+    ],
+)
+def test_scenario_path_and_name_share_an_experiment_name(scenario):
+    """Issue #1387: a path argument mangled the thesis results dir."""
+    from trading_rl.config import scenario_experiment_name
+
+    assert scenario_experiment_name(scenario) == "pooled_foo"

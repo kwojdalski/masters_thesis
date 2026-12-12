@@ -124,6 +124,17 @@ def test_reward_series_converts_log_rewards_to_simple_returns() -> None:
     np.testing.assert_allclose(simple.values, np.array([0.10, -0.05]))
 
 
+def test_reward_series_counts_ruin_penalty_as_total_loss_1346() -> None:
+    rewards = RewardSeries(
+        np.array([0.0, np.log(0.5), -1.0]),
+        RewardType.LOG_RETURN,
+    )
+
+    simple = rewards.to_return_series().to_simple()
+
+    np.testing.assert_allclose(simple.values, np.array([0.0, -0.5, -1.0]))
+
+
 def test_reward_series_rejects_shaped_rewards_as_returns() -> None:
     rewards = RewardSeries(
         np.array([0.1, 0.2]),

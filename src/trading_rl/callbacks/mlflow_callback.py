@@ -98,6 +98,8 @@ class MLflowTrainingCallback:
             "position_change_counts": [],
             "sum_positions": [],
         }
+        # Actions of episodes restored from a checkpoint (their list is not kept).
+        self.prior_action_count = 0
         self.price_series = price_series
 
         self.progress_bar = progress_bar

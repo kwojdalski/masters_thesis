@@ -107,7 +107,8 @@ extend-exclude = [
     "__pycache__",
     "build",
     "dist",
-    "notebooks/"
+    "notebooks/",
+    ".dsh",
 ]
 
 [tool.ruff.lint]

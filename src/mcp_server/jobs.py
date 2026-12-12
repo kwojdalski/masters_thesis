@@ -62,6 +62,10 @@ class JobManager:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        # Jobs share one process: mlflow's tracking URI and the torch/numpy/random
+        # RNGs are process-global, so overlapping jobs corrupt each other's runs
+        # (#1348, #1351). Run them one at a time; later jobs stay PENDING.
+        self._run_lock = threading.Lock()
 
     def start(
         self, kind: str, run: Callable[[Console, io.StringIO], dict[str, Any]]
@@ -76,6 +80,7 @@ class JobManager:
             self._jobs[job_id] = job
 
         def _target() -> None:
+            self._run_lock.acquire()
             job.status = JobStatus.RUNNING
             job.started_at = datetime.now(UTC)
             try:
@@ -95,6 +100,7 @@ class JobManager:
                 job.status = JobStatus.FAILED
             finally:
                 job.finished_at = datetime.now(UTC)
+                self._run_lock.release()
 
         threading.Thread(target=_target, name=f"mcp-job-{job_id}", daemon=True).start()
         return job_id

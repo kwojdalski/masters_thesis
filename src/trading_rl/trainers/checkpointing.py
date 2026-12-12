@@ -68,10 +68,18 @@ _EVALUATED_FILE = "evaluated_checkpoint.json"
 
 
 def record_evaluated_checkpoint(
-    output_dir: Path, checkpoint: Path | None, trained_steps: int | None
+    output_dir: Path,
+    checkpoint: Path | None,
+    trained_steps: int | None,
+    identity: dict | None = None,
 ) -> None:
-    """Note which policy the results.json in *output_dir* describes."""
+    """Note which policy the results.json in *output_dir* describes.
+
+    ``identity`` carries what tells checkpoint-less policies (RANDOM) apart,
+    e.g. experiment name and seed.
+    """
     payload = {
+        **(identity or {}),
         "checkpoint": str(checkpoint) if checkpoint else None,
         "trained_steps": trained_steps,
     }
@@ -129,6 +137,12 @@ class TrainingCheckpoint:
     buffer_metadata: dict | None = None
     replay_buffer_max_step_count: int = 0
     last_optimization_step: int | None = None
+    # Completed critic updates; keys TD3's delayed-actor phase across a resume.
+    critic_updates: int = 0
+    # Rolling windows of the runtime guardrails, so a resume keeps their history.
+    health_monitor_state: dict | None = None
+    # Last fire steps of the periodic checkpoint/eval/explainability schedules.
+    schedule_state: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for
@@ -200,6 +214,7 @@ class CheckpointManager:
             "value_net_state_dict": {},
             "episode_log_count": 0,
             "replay_buffer_max_step_count": 0,
+            "critic_updates": 0,
         }
         for key, default in defaults.items():
             if common.get(key) is None:
@@ -224,7 +239,9 @@ class CheckpointManager:
         would have been without the interruption.
         """
         path = Path(path)
-        if path.parent != self._dir:
+        # Resolved: an absolute --from-checkpoint and a relative log_dir name the
+        # same directory but never compare equal as written.
+        if self._dir is None or path.resolve().parent != self._dir.resolve():
             return
         prefix = f"{self._prefix}_checkpoint_step_"
         if path.name.startswith(prefix):
@@ -258,7 +275,14 @@ class CheckpointManager:
         if not self._should_save(step):
             return
         path = self._build_path(f"step_{step}")
-        save_fn(path)
+        # Set before saving so the snapshot records this fire, not the previous.
+        previous_step = self._last_checkpoint_step
+        self._last_checkpoint_step = step
+        try:
+            save_fn(path)
+        except BaseException:
+            self._last_checkpoint_step = previous_step
+            raise
         if self._last_periodic_path is not None:
             shutil.rmtree(self.buffer_dir(self._last_periodic_path), ignore_errors=True)
         self._last_periodic_path = Path(path)

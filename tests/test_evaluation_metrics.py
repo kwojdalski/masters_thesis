@@ -119,11 +119,12 @@ class TestTotalReturn:
         report = _report(returns, ppy=ppy)
 
         assert report["total_return"] == pytest.approx(0.01, rel=1e-12)
-        assert report["n_bars"] == 52.0
+        assert report["n_bars"] == 51.0  # tail is not a ratio bar (#1318)
 
 
 class TestAggregateToReportingFrequency:
-    def test_keeps_final_partial_chunk(self):
+    def test_drops_final_partial_chunk_from_ratio_sample(self):
+        """#1318: every bar covers the same number of steps."""
         returns = np.zeros(151)
         returns[-1] = 0.01
 
@@ -133,8 +134,18 @@ class TestAggregateToReportingFrequency:
         )
 
         assert ppy == 252
-        assert len(aggregated) == 51
-        assert aggregated[-1] == pytest.approx(0.01, rel=1e-12)
+        assert len(aggregated) == 50
+        assert np.all(aggregated == 0.0)
+
+    def test_float32_input_matches_float64(self):
+        """#1313: bars must not depend on the input dtype."""
+        rng = np.random.default_rng(0)
+        r64 = rng.normal(0, 1e-5, 20_000)
+        a32, _ = aggregate_to_reporting_frequency(r64.astype(np.float32), 252 * 390)
+        a64, _ = aggregate_to_reporting_frequency(
+            r64.astype(np.float32).astype(float), 252 * 390
+        )
+        assert np.array_equal(a32, a64)
 
 
 # ---------------------------------------------------------------------------
@@ -483,3 +494,13 @@ def test_sharpe_meta_does_not_claim_window_length_comparability():
     desc = next(m.description for m in metas if m.key == "sharpe_ratio")
     assert "comparable across evaluation windows" not in desc
     assert "same bar size" in desc
+
+
+def test_strided_index_keeps_terminal_step():
+    """#1363: a thinned series must end at the terminal observation."""
+    from trading_rl.evaluation.plots import _strided_index
+
+    idx = _strided_index(969_218, 19)
+    assert idx[-1] == 969_217 and idx[0] == 0
+    assert np.array_equal(_strided_index(10, 1), np.arange(10))
+    assert len(_strided_index(0, 3)) == 0

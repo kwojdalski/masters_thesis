@@ -31,7 +31,7 @@ from trading_rl.data_utils import load_trading_data
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.feature_research.config import FeatureResearchConfig, TargetType
 from trading_rl.features import FeaturePipeline
-from trading_rl.features.selector import _compute_ic_series
+from trading_rl.features.selector import _compute_ic_series, _ic_tstat
 
 logger = get_logger(__name__)
 
@@ -116,8 +116,14 @@ def _align_feature_frames(
     pipeline = _research_pipeline(data_config)
     pipeline.fit(train_df)
 
-    train_features = pipeline.transform(train_df)
-    val_features = pipeline.transform(val_df)
+    # One pass over train+val, as prepare_data does: transforming val on its own
+    # restarts the session-aware normalisers mid-session and yields cold-start
+    # z-scores up to thousands (#1269).
+    all_features = pipeline.transform(pd.concat([train_df, val_df]))
+    # The pipeline drops NaN rows, so split by timestamp rather than position.
+    split = all_features.index.searchsorted(val_df.index[0], side="left")
+    train_features = all_features.iloc[:split]
+    val_features = all_features.iloc[split:]
 
     if train_features.empty or val_features.empty:
         raise ValueError(
@@ -156,8 +162,7 @@ def _score_feature_at_horizon(
         mean_ic = float(ic_series.mean())
         ic_std = float(ic_std_raw)
         icir = mean_ic / ic_std
-        n = len(ic_series)
-        ic_tstat = mean_ic / (ic_std / np.sqrt(n)) if n > 1 else 0.0
+        ic_tstat = _ic_tstat(ic_series, window_size)
         ic_positive_ratio = float((ic_series > 0).mean())
 
     val_ic = _compute_ic_series(feat_val, val_target, window_size)
@@ -210,6 +215,20 @@ def _build_score_table(
             if len(train_aligned) < 10:
                 continue
 
+            effective_window = window_size
+            if window_size and window_size > 1 and len(train_aligned) < window_size:
+                # No full rolling window fits: every ICIR would be 0 and the
+                # selection silently empty (#1289). Score on the full sample.
+                logger.warning(
+                    "window_size={} exceeds {} usable train rows (feature={} "
+                    "horizon={}); falling back to full-sample IC",
+                    window_size,
+                    len(train_aligned),
+                    feat,
+                    h,
+                )
+                effective_window = None
+
             if len(val_aligned) < 10:
                 logger.warning(
                     "Insufficient val data for feature={} horizon={} ({} rows); "
@@ -223,7 +242,7 @@ def _build_score_table(
                     pd.Series([], dtype=float),
                     train_aligned.iloc[:, 1],
                     pd.Series([], dtype=float),
-                    window_size,
+                    effective_window,
                 )
                 stats["val_mean_ic"] = float("nan")
             else:
@@ -232,7 +251,7 @@ def _build_score_table(
                     val_aligned.iloc[:, 0],
                     train_aligned.iloc[:, 1],
                     val_aligned.iloc[:, 1],
-                    window_size,
+                    effective_window,
                 )
 
             if abs(stats["icir"]) > best_icir_abs:
@@ -302,6 +321,10 @@ def _select_features(
         if not (candidate_std > min_residual_std):
             continue
 
+        # Stage-2 screen applies to every candidate, not only the first (#1340).
+        if abs(float(original_icir.get(candidate, 0.0))) < icir_threshold:
+            continue
+
         if not selected:
             candidate_icir = float(original_icir.get(candidate, 0.0))
         else:
@@ -361,6 +384,13 @@ def _write_selected_feature_config(
     )
 
 
+def _target_description(config: FeatureResearchConfig) -> str:
+    target_type = TargetType(config.research.target_type)
+    if target_type == TargetType.SHARPE:
+        return f"{target_type.value} proxy, vol window={config.research.vol_window}"
+    return f"{target_type.value} target"
+
+
 def _write_summary(
     summary_path: Path,
     *,
@@ -375,7 +405,7 @@ def _write_summary(
         "",
         f"- Experiment: `{config.experiment_name}`",
         f"- Feature config: `{config.data.feature_groups or config.data.feature_config}`",
-        f"- Proxy target horizons: `{config.research.horizons}` (Sharpe-proxy, vol window={config.research.vol_window})",
+        f"- Proxy target horizons: `{config.research.horizons}` ({_target_description(config)})",
         f"- Requested top_k: `{config.research.top_k}`",
         f"- ICIR threshold: `{config.research.icir_threshold}`",
         "",
@@ -531,7 +561,7 @@ def _score_single_symbol(
             config.data.filter_lob_levels, config.data.filter_lob_keep_trades
         )
         cache_key = hashlib.md5(
-            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}{_formula_sig}".encode(),
+            f"{Path(data_path).name}|{_file_mtime}|{train_size_cfg}|{validation_size_resolved}|{_cfg_sig}|{_filter_sig}|onepass{_formula_sig}".encode(),
             usedforsecurity=False,
         ).hexdigest()
         cache_entry = Path(config.data.feature_cache_dir) / f"fr_{cache_key}"

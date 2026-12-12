@@ -62,6 +62,18 @@ def _forward_gap_weights(
     return gaps.to_numpy(dtype=float)
 
 
+_FLAT_VARIANCE_RTOL = 1e-12
+
+
+def _is_flat(var, mean):
+    """True where prior statistics carry no variance (history is constant).
+
+    The tolerance is relative to the mean's scale so float round-off in
+    ``E[x^2] - E[x]^2`` on a constant series does not read as variance.
+    """
+    return np.asarray(var) <= _FLAT_VARIANCE_RTOL * (1.0 + np.asarray(mean) ** 2)
+
+
 class RollingWindowScaler:
     """Causal rolling window z-score normalization.
 
@@ -123,6 +135,9 @@ class RollingWindowScaler:
         # from a value exactly at its rolling mean.
         denom = np.sqrt(rolling_std**2 + self.epsilon)
         normalized = (s - rolling_mean) / denom
+        # No prior variance (flat history): the first move would be scaled by
+        # 1/sqrt(epsilon); treat it like the warm-up instead (#1394).
+        normalized = normalized.where(~_is_flat(rolling_std**2, rolling_mean))
 
         n_zero_std = int((rolling_std == 0.0).sum())
         if n_zero_std:
@@ -637,7 +652,10 @@ class Feature(ABC):
         ):
             self.scaler = RollingWindowScaler(
                 window=config.rolling_window,
-                min_periods=config.normalization_min_periods,
+                # pandas rejects min_periods > window (#1393)
+                min_periods=min(
+                    config.normalization_min_periods, config.rolling_window
+                ),
                 epsilon=config.normalization_epsilon,
             )
         elif (
@@ -939,7 +957,7 @@ class Feature(ABC):
             epsilon = self.scaler.epsilon
             min_periods = max(self.config.normalization_min_periods, 1)
             normalized = np.where(
-                (counts >= min_periods) & ~nan_mask,
+                (counts >= min_periods) & ~nan_mask & ~_is_flat(var, mean),
                 (vals - mean) / np.sqrt(var + epsilon),
                 0.0,
             )
@@ -980,7 +998,11 @@ class Feature(ABC):
             # Normalize using pre-update stats so x_t is not included in its own
             # weighted mean/std estimate. Update after to keep the estimator causal.
             total_weight = getattr(self.scaler, "total_weight", 0.0)
-            if total_weight <= 0.0 or n_updates < min_periods:
+            if (
+                total_weight <= 0.0
+                or n_updates < min_periods
+                or _is_flat(self.scaler.var, self.scaler.mean)
+            ):
                 normalized = 0.0
             else:
                 normalized = (value - self.scaler.mean) / np.sqrt(

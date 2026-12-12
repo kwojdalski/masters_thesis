@@ -4,8 +4,9 @@ WNE UW formal requirements 10 and 11 require every table and figure to carry
 a source citation (table 10: "titled at left margin... with a title and a
 reference to the source"; figure 11: "10 pt source citation"). This module
 treats every numbered float in the document -- a markdown image, a Pandoc
-pipe-table caption, a Python-generated table (`display_df`), a Python-
-generated figure (`show_plot`), and a pseudocode algorithm block -- as one
+pipe-table caption, a Python-generated table (`display_df`,
+`comparison_table_html`), a Python-generated figure (`show_plot`), a raw-LaTeX
+figure/table/longtable, and a pseudocode algorithm block -- as one
 kind of object with the same obligation, per the user's framing, and checks
 each one for a `**Source:**` line (or the `table_note(source=...)` call that
 emits one) within the same block.
@@ -54,8 +55,14 @@ _LOOKAHEAD_LINES = 60
 
 _SOURCE_MARKERS = (
     re.compile(r"\*\*Source:\*\*"),
-    re.compile(r"table_note\s*\("),
+    # Raw-LaTeX floats print their Source as \textit{Source:}.
+    re.compile(r"\\textit\{Source:\}"),
 )
+# table_note() prints a Source line only when given source=; note=/legend=
+# alone print none (#1356). The call often spans several lines.
+_TABLE_NOTE_RE = re.compile(r"\btable_note\s*\(")
+_SOURCE_KWARG_RE = re.compile(r"\bsource\s*=")
+_TABLE_NOTE_MAX_LINES = 15
 _HEADING_RE = re.compile(r"^#{1,3}\s")
 
 _FIGURE_MD_RE = re.compile(r"^!\[.*?\]\(")
@@ -63,6 +70,10 @@ _TABLE_CAPTION_RE = re.compile(r"^:\s.*\{#tbl-")
 _TABLE_PYCALL_RE = re.compile(r"\bdisplay_df\s*\(")
 _FIGURE_PYCALL_RE = re.compile(r"\bshow_plot\s*\(")
 _ALGORITHM_RE = re.compile(r"\\begin\{algorithm\}")
+# Floats the PDF renders that the patterns above cannot see (#1356).
+_FIGURE_LATEX_RE = re.compile(r"\\begin\{figure\*?\}")
+_TABLE_LATEX_RE = re.compile(r"\\begin\{(?:longtable|table\*?)\}")
+_TABLE_HTML_RE = re.compile(r"\bcomparison_table_html\s*\(")
 _MISSING_DATA_RE = re.compile(r"\bmissing_data_notice\s*\(")
 
 
@@ -84,6 +95,43 @@ class Finding:
 
 
 _FENCE_START_RE = re.compile(r"^```")
+
+
+def _table_note_has_source(lines: list[str], idx: int) -> bool:
+    """Whether the table_note( call starting on ``lines[idx]`` passes source=."""
+    match = _TABLE_NOTE_RE.search(lines[idx])
+    if match is None:
+        return False
+    text = lines[idx][match.end() :]
+    depth = 1
+    offset = 0
+    while True:
+        for pos, ch in enumerate(text):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return bool(_SOURCE_KWARG_RE.search(text[:pos]))
+        if _SOURCE_KWARG_RE.search(text):
+            return True
+        offset += 1
+        if offset > _TABLE_NOTE_MAX_LINES or idx + offset >= len(lines):
+            return False
+        text = lines[idx + offset]
+
+
+def _starts_float(line: str) -> bool:
+    return bool(
+        _FIGURE_MD_RE.match(line)
+        or _TABLE_CAPTION_RE.match(line)
+        or _TABLE_PYCALL_RE.search(line)
+        or _FIGURE_PYCALL_RE.search(line)
+        or _ALGORITHM_RE.search(line)
+        or _FIGURE_LATEX_RE.search(line)
+        or _TABLE_LATEX_RE.search(line)
+        or _TABLE_HTML_RE.search(line)
+    )
 
 
 def _has_nearby_source(
@@ -119,15 +167,11 @@ def _has_nearby_source(
             continue
         if any(marker.search(line) for marker in _SOURCE_MARKERS):
             return True
+        if _table_note_has_source(lines, idx):
+            return True
         if not in_fence and _HEADING_RE.match(line):
             break
-        if offset > 1 and (
-            _FIGURE_MD_RE.match(line)
-            or _TABLE_CAPTION_RE.match(line)
-            or _TABLE_PYCALL_RE.search(line)
-            or _FIGURE_PYCALL_RE.search(line)
-            or _ALGORITHM_RE.search(line)
-        ):
+        if offset > 1 and _starts_float(line):
             break
     return False
 
@@ -141,7 +185,11 @@ def find_findings() -> list[Finding]:
             continue
         lines = path.read_text().splitlines()
 
+        in_fence = False
         for i, line in enumerate(lines):
+            if _FENCE_START_RE.match(line):
+                in_fence = not in_fence
+                continue
             if _FIGURE_MD_RE.match(line):
                 ok = _has_nearby_source(lines, i, starts_in_fence=False)
                 findings.append(
@@ -191,6 +239,15 @@ def find_findings() -> list[Finding]:
                         line.strip()[:88],
                         is_violation=not ok,
                     )
+                )
+            elif m := (
+                (_FIGURE_LATEX_RE.search(line) and "figure (raw LaTeX)")
+                or (_TABLE_LATEX_RE.search(line) and "table (raw LaTeX)")
+                or (_TABLE_HTML_RE.search(line) and "table (comparison_table_html)")
+            ):
+                ok = _has_nearby_source(lines, i, starts_in_fence=in_fence)
+                findings.append(
+                    Finding(fname, i + 1, m, line.strip()[:88], is_violation=not ok)
                 )
             elif _ALGORITHM_RE.search(line):
                 ok = _has_nearby_source(lines, i, starts_in_fence=True)

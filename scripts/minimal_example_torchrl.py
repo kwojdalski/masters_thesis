@@ -5,7 +5,7 @@ import torch
 from tensordict.nn import TensorDictModule as Mod
 from tensordict.nn import TensorDictSequential as Seq
 from torch.optim import Adam
-from torchrl.collectors import SyncDataCollector
+from torchrl.collectors import Collector
 from torchrl.data import LazyTensorStorage, ReplayBuffer
 from torchrl.envs import GymEnv, StepCounter, TransformedEnv
 from torchrl.modules import MLP, EGreedyModule, QValueModule
@@ -54,7 +54,7 @@ logger.info("Policy network and exploration module created")
 init_rand_steps = 1000
 frames_per_batch = 100
 optim_steps = 10
-collector = SyncDataCollector(
+collector = Collector(
     env,
     policy_explore,
     frames_per_batch=frames_per_batch,

@@ -9,7 +9,7 @@ from rich.columns import Columns
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from cli.services import TrainingConfigRequest, TrainingConfigService, ValidationReport
+from cli.services import TrainingConfigRequest, TrainingConfigService
 from trading_rl import run_single_experiment
 from trading_rl.constants import SplitName
 from trading_rl.evaluation.metric_meta import METRIC_LEGEND, METRIC_META_BY_KEY
@@ -162,27 +162,6 @@ class TrainingCommand(BaseCommand):
                 f"[blue]Loaded config from scenario: {params.scenario}[/blue]"
             )
 
-    def _display_validation(self, report: ValidationReport) -> None:
-        """Run validation before training starts and fail fast on errors."""
-        if report.has_warnings:
-            self.console.print(
-                f"[yellow]Validation warnings: {report.warning_count}[/yellow]"
-            )
-            for issue in report.issues:
-                if issue.severity == "warning":
-                    self.console.print(
-                        f"[yellow]- {issue.check} ({issue.code}): {issue.message}[/yellow]"
-                    )
-        if report.has_errors:
-            error_lines = [
-                f"- {issue.check} ({issue.code}): {issue.message}"
-                for issue in report.issues
-                if issue.severity == "error"
-            ]
-            raise ValueError(
-                "Validation failed before training:\n" + "\n".join(error_lines)
-            )
-
     def _display_config(self, config: Any, params: TrainingParams) -> None:
         """Display training configuration."""
         self.console.print(f"Experiment: [green]{config.experiment_name}[/green]")
@@ -198,6 +177,24 @@ class TrainingCommand(BaseCommand):
         self, config: Any, params: TrainingParams
     ) -> dict[str, Any]:
         """Run training with progress display."""
+        import mlflow
+
+        # The MLflow callback starts the run but nothing ends it. The CLI only got
+        # FINISHED via mlflow's atexit hook; the long-lived MCP server never exits,
+        # so end it here (#1350).
+        had_active_run = mlflow.active_run() is not None
+        status = "FAILED"
+        try:
+            result = self._run_training_with_progress_inner(config, params)
+            status = "FINISHED"
+            return result
+        finally:
+            if not had_active_run and mlflow.active_run() is not None:
+                mlflow.end_run(status=status)
+
+    def _run_training_with_progress_inner(
+        self, config: Any, params: TrainingParams
+    ) -> dict[str, Any]:
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),

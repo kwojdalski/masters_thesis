@@ -187,6 +187,8 @@ def _check_streaming_episode_vs_train_size(config: ExperimentConfig) -> Finding 
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
         return None
+    # The memmap holds train_size - warmup_rows rows (data_loading.memmap_limits).
+    ts = max(0, ts - (getattr(config.data, "warmup_rows", 0) or 0))
     if ep > ts:
         return Finding(
             severity=Severity.FATAL,
@@ -295,7 +297,8 @@ def _check_init_rand_too_small(config: ExperimentConfig) -> Finding | None:
         return None
     r = config.training.init_rand_steps
     b = config.training.buffer_size
-    threshold = max(config.training.sample_size, int(b * 0.05))
+    # The sample_size case is _check_sample_size_vs_init_rand's (#1383).
+    threshold = int(b * 0.05)
     if r < threshold:
         pct = r / b * 100
         return Finding(
@@ -339,21 +342,57 @@ def _check_frames_per_batch_vs_buffer(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
+    """How often ``step % interval == 0`` fires over the run's optimisation steps.
+
+    The trainers test the global optimisation-step index (batch_idx *
+    steps_per_batch + j), not env frames. Off-policy trainers start that index
+    after the init_rand_steps warm-up batches. None for RANDOM/LINEAR, which never
+    evaluate or log on it.
+    """
+    t = config.training
+    algo = t.algorithm.upper()
+    fpb = max(1, t.frames_per_batch)
+    n_batches = t.max_steps // fpb
+    if _is_off_policy(algo):
+        per_batch = t.optim_steps_per_batch
+        first_batch = -(-t.init_rand_steps // fpb)
+    elif algo == "PPO":
+        per_batch = t.ppo.epochs * math.ceil(fpb / max(1, t.sample_size))
+        first_batch = 0
+    elif algo == "RECURRENT_PPO":
+        per_batch = t.ppo.epochs
+        first_batch = 0
+    else:
+        return None
+    start, end = first_batch * per_batch, n_batches * per_batch
+    if end <= start or interval <= 0:
+        return 0
+    # Multiples of interval in [start, end).
+    return (
+        (end - 1) // interval - (start - 1) // interval
+        if start > 0
+        else ((end - 1) // interval + 1)
+    )
+
+
 def _check_eval_interval(config: ExperimentConfig) -> Finding | None:
     """WARN: fewer than 4 evaluation checkpoints during the full run."""
     ei = config.training.eval_interval
     ms = config.training.max_steps
-    if ei > 0 and ms // ei < 4:
-        n = ms // ei
+    n = _interval_hits(config, ei)
+    if n is None:
+        return None
+    if ei > 0 and n < 4:
         return Finding(
             severity=Severity.WARN,
             parameter="training.eval_interval / training.max_steps",
             message=(
-                f"eval_interval={ei:_} against max_steps={ms:_} produces only "
+                f"eval_interval={ei:_} against max_steps={ms:_} (counted in optimisation steps) produces only "
                 f"{n} evaluation checkpoint{'s' if n != 1 else ''} — too coarse "
                 "to observe a learning curve."
             ),
-            suggestion=f"Set eval_interval <= max_steps // 10 = {ms // 10:_}.",
+            suggestion="Lower eval_interval: it counts optimisation steps, not env frames.",
         )
     return None
 
@@ -679,8 +718,24 @@ def _check_trading_fees(config: ExperimentConfig) -> Finding | None:
 _MICROSTRUCTURE_FEATURE_HINTS = ("microprice", "ofi", "imbalance", "book_pressure")
 
 
+def _feature_config_outputs(config: ExperimentConfig) -> list[str]:
+    """Output names produced by data.feature_config (what feature_columns=None observes)."""
+    feature_config = getattr(config.data, "feature_config", None)
+    if not feature_config or not Path(feature_config).exists():
+        return []
+    data = yaml.safe_load(Path(feature_config).read_text()) or {}
+    return [
+        str(f.get("output_name") or f"feature_{f.get('name', '')}")
+        for f in data.get("features", []) or []
+        if isinstance(f, dict)
+    ]
+
+
 def _has_microstructure_feature(config: ExperimentConfig) -> bool:
-    cols = getattr(config.env, "feature_columns", None) or []
+    cols = getattr(config.env, "feature_columns", None)
+    if not cols:
+        # None means the env observes every feature_* column (#1381).
+        cols = _feature_config_outputs(config)
     return any(
         any(hint in str(col).lower() for hint in _MICROSTRUCTURE_FEATURE_HINTS)
         for col in cols
@@ -834,6 +889,8 @@ def _check_log_interval_vs_eval_interval(config: ExperimentConfig) -> Finding | 
 
 def _check_single_position(config: ExperimentConfig) -> Finding | None:
     """WARN: only one position available → agent has no meaningful choice to learn."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if positions is not None and len(set(positions)) == 1:
         return Finding(
@@ -1043,6 +1100,7 @@ def _check_streaming_episode_too_long(config: ExperimentConfig) -> Finding | Non
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
         return None
+    ts = max(1, ts - (getattr(config.data, "warmup_rows", 0) or 0))
     half = ts // 2
     if ep > half:
         episodes_per_pass = ts / ep
@@ -1064,8 +1122,19 @@ def _check_streaming_episode_too_long(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _backend_reads_positions(config: ExperimentConfig) -> bool:
+    """Only the gym_trading_env backends build their action space from env.positions.
+
+    tradingenv always uses a [-1, 1] box and gym_anytrading a fixed Sell/Buy pair,
+    so position checks on those backends would judge a value that is ignored (#1382).
+    """
+    return str(config.env.backend).startswith("gym_trading_env")
+
+
 def _check_positions_one_sided(config: ExperimentConfig) -> Finding | None:
     """WARN: all positions non-negative or non-positive → agent cannot take the other side."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if not positions or len(set(positions)) < 2:
         return None
@@ -1151,18 +1220,20 @@ def _check_log_interval_too_coarse(config: ExperimentConfig) -> Finding | None:
     """WARN: fewer than 4 log entries over the entire run → nearly blind training."""
     li = config.training.log_interval
     ms = config.training.max_steps
-    if li > 0 and ms // li < 4:
-        n = ms // li
+    n = _interval_hits(config, li)
+    if n is None:
+        return None
+    if li > 0 and n < 4:
         return Finding(
             severity=Severity.WARN,
             parameter="training.log_interval / training.max_steps",
             message=(
-                f"log_interval={li:_} against max_steps={ms:_} produces only "
+                f"log_interval={li:_} against max_steps={ms:_} (counted in optimisation steps) produces only "
                 f"{n} log entr{'ies' if n != 1 else 'y'} for the entire run. "
                 "Without frequent loss logging it is nearly impossible to detect "
                 "divergence, instability, or a flat loss early enough to intervene."
             ),
-            suggestion=f"Set log_interval <= max_steps // 20 = {ms // 20:_}.",
+            suggestion="Lower log_interval: it counts optimisation steps, not env frames.",
         )
     return None
 
@@ -1298,6 +1369,8 @@ def _check_actor_network_bottleneck(config: ExperimentConfig) -> Finding | None:
 
 def _check_no_neutral_position(config: ExperimentConfig) -> Finding | None:
     """WARN: 0 not in positions → agent is always invested; cannot go flat."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if positions is None or len(positions) < 2:
         return None
@@ -1406,6 +1479,8 @@ def _check_val_test_imbalance(config: ExperimentConfig) -> Finding | None:
 
 def _check_positions_high_leverage(config: ExperimentConfig) -> Finding | None:
     """WARN: any position magnitude > 2 → more than 2× leverage, high bankruptcy risk."""
+    if not _backend_reads_positions(config):
+        return None
     positions = config.env.positions
     if not positions:
         return None

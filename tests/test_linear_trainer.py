@@ -62,8 +62,8 @@ def test_sign_actor_outputs_and_ignores_position_feature() -> None:
 def test_sign_actor_standardises_with_fitted_stats() -> None:
     policy = LinearSignPolicy(1, 1, 1)
     policy.set_parameters([1.0], 0.0, [10.0], [2.0])
-    assert policy(torch.tensor([[11.0]])).item() == 1.0
-    assert policy(torch.tensor([[9.0]])).item() == -1.0
+    assert policy(torch.tensor([[11.0]]))[0].item() == 1.0
+    assert policy(torch.tensor([[9.0]]))[0].item() == -1.0
 
 
 def test_horizon_pairs_alignment_and_boundary() -> None:
@@ -95,6 +95,7 @@ def test_checkpoint_round_trip_through_policy_loader(tmp_path: Path) -> None:
     trainer.n_obs, trainer.n_act = 4, 1
     trainer.total_count, trainer.total_episodes = 100, 2
     trainer.horizon, trainer.ridge_alpha = 5, 2.5
+    trainer._fitted = True
     trainer.feature_pipeline_state = None
     path = str(tmp_path / "linear.pt")
     pipeline_state = {"f": {"mean": 1.0, "std": 2.0}}
@@ -245,6 +246,18 @@ def test_end_to_end_fit_save_load_and_target_matches_price(
 
     trainer.train()
     assert trainer.fit.n_samples > 0
+    # Resume contract: a finished run trains nothing and keeps its counters.
+    done_count, done_eps = trainer.total_count, trainer.total_episodes
+    n_fit = trainer.fit.n_samples
+    trainer.train()
+    assert (trainer.total_count, trainer.total_episodes) == (done_count, done_eps)
+    assert trainer.fit.n_samples == n_fit
+    # A rollout is cut short by the wall-clock budget instead of ignoring it.
+    trainer.config.max_train_seconds = 0
+    with pytest.raises(RuntimeError, match=r"no .*pairs"):
+        trainer.collect_dataset(horizon)
+    assert trainer.logs["early_stop_reason"][-1].startswith("timeout:")
+    trainer.config.max_train_seconds = None
     path = str(tmp_path / "ckpt.pt")
     trainer.save_checkpoint(path)
     loaded = PolicyLoader.from_checkpoint(path)
@@ -322,3 +335,31 @@ def test_streaming_env_pairs_never_cross_episodes_or_symbols(tmp_path: Path) -> 
     nxt = np.log(X[1:, 0] / X[:-1, 0])
     matches = np.isclose(y[:-1], nxt, atol=1e-4)
     assert (~matches).sum() <= trainer.total_episodes
+
+
+def test_save_refuses_unfitted_and_stores_mlflow_keys(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    trainer = LinearTrainer.__new__(LinearTrainer)
+    trainer.actor = build_linear_actor(2, 3, 1)
+    trainer.n_obs, trainer.n_act = 3, 1
+    trainer.total_count = trainer.total_episodes = 0
+    trainer.feature_pipeline_state = None
+    trainer.config = SimpleNamespace(linear=SimpleNamespace(horizon=1, ridge_alpha=1.0))
+    with pytest.raises(RuntimeError, match="never fitted"):
+        trainer.save_checkpoint(str(tmp_path / "a.pt"))
+    trainer._fitted = True
+    meta = {"run_id": "r1", "experiment_name": "exp", "tracking_uri": "u"}
+    trainer.save_checkpoint(str(tmp_path / "b.pt"), mlflow_meta=meta)
+    ckpt = torch.load(tmp_path / "b.pt", weights_only=True)
+    assert ckpt["mlflow_run_id"] == "r1"
+    assert ckpt["mlflow_experiment_name"] == "exp"
+
+
+def test_actor_exposes_differentiable_score_as_loc() -> None:
+    actor = build_linear_actor(2, 3, 1)
+    actor.module.set_parameters([1.0, -2.0], 0.0, [0.0, 0.0], [1.0, 1.0])
+    obs = torch.tensor([[1.0, 1.0, 0.0]], requires_grad=True)
+    out = actor(TensorDict({"observation": obs}, batch_size=[1]))
+    out["loc"].sum().backward()
+    assert torch.allclose(obs.grad, torch.tensor([[1.0, -2.0, 0.0]]))

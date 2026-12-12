@@ -17,10 +17,15 @@ hypotheses:
     - pooled/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr
     - pooled/ppo_hft_lob_state_space_pooled_streaming_selected_dsr
     - pooled/random_hft_lob_state_space_pooled_streaming_selected_dsr
+    - pooled/linear_hft_lob_state_space_pooled_streaming_selected_dsr
   # The exported H2, H3 and H4 results (Tables 6-8) were scored on the first ten
   # percent of each instrument's test window, while the scenario configs specify
   # the full window (eval_fraction: 1.0). To reproduce those tables, run these
   # three hypotheses with --config-override evaluation.eval_fraction=0.1 (#843).
+  # Those runs, and the H5 arms, also trained for 500,000 steps (every exported
+  # snapshot has trained_steps=500000), while the scenarios default to 3,000,000.
+  # Reproduce them with --config-override training.max_steps=500000 as well; H5
+  # needs only the training.max_steps override (#1336).
   h2:  # transaction-cost sensitivity (0 bp arm is a config-identical clone of the H1 scenario; fee is the only factor)
     - pooled/td3_h2_fees_0_dsr
     - pooled/td3_h2_fees_1e6_dsr
@@ -43,7 +48,8 @@ hypotheses:
 
   h5e:  # execution staleness in order-book events (exec_latency_ticks only)
     # 0-event baseline the h5e report compares every arm with (#923, #953).
-    - pooled/td3_h5_latency_0_dsr
+    # Own output dir, so it cannot replace the h5 0 us baseline run (#1335).
+    - pooled/td3_h5_events_k0_dsr
     - pooled/td3_h5_events_k1_dsr
     - pooled/td3_h5_events_k2_dsr
     - pooled/td3_h5_events_k4_dsr

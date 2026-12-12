@@ -31,8 +31,14 @@ The TD3 agent is evaluated against four benchmark strategies spanning passive ex
 Between $70\%$ (META) and $89\%$ (AMZN) of consecutive mid-price returns on the test split are zero. The mid-price does not
 move between most order-book events, so per-tick returns are far from Gaussian
 and a per-tick ratio is not a meaningful summary. The pipeline therefore
-compounds per-tick returns into the coarsest bar size with at least 50
-observations before computing the Sharpe ratio, which is reported as
+compounds per-tick returns into equal-event bars before computing the Sharpe ratio. The bar length is the number of events that
+corresponds to the coarsest clock interval (daily, hourly, 15 minutes, one minute,
+5 seconds) yielding at least 50 bars, given the mean event rate of the split. On the
+test splits this is one minute of average activity, between 618 events (META) and
+4,544 events (AMZN) per bar. The bars hold a fixed number of events, not a fixed
+clock time: their median span is 60 to 65 seconds, but individual bars range from
+under a second in bursts of activity to about 158 seconds in quiet periods. The
+Sharpe ratio is reported as
 $\mu/\sigma$ on the aggregated series with no annualization. The reported
 ratio therefore depends on the bar size: if a bar aggregates $N$ ticks, its
 $\mu/\sigma$ is roughly $\sqrt{N}$ times the per-tick ratio, so Sharpe ratios
@@ -47,7 +53,7 @@ instruments and estimated from a handful of bars on the rest, so an aggregate
 Sortino would average over one or two instruments while the aggregate Sharpe
 averages over all six, and the two would not be comparable. The statistic is well determined only for the random baseline,
 which loses on roughly half its bars. That the learned policies almost never
-close a one-minute bar at a loss is itself a consequence of the frictionless
+close an equal-event (about one-minute) bar at a loss is itself a consequence of the frictionless
 execution model rather than a property to be expected of a deployed strategy.
 
 ```{python}

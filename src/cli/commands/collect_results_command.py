@@ -62,6 +62,18 @@ class CollectResultsCommand(BaseCommand):
                 f"[red]Output dir already exists: {out}. Use --overwrite to replace.[/red]"
             )
             raise typer.Exit(1)
+        # Validate every source before clearing anything: a typo in --dir used
+        # to wipe the previous collection and still exit 0 (#1352).
+        missing = [
+            f"{algo}: {Path(d) / 'results.json'}"
+            for algo, d in zip(params.algorithms, params.dirs, strict=False)
+            if not (Path(d) / "results.json").exists()
+        ]
+        if missing:
+            self.handle_error(
+                FileNotFoundError("results.json not found for " + "; ".join(missing)),
+                "result collect",
+            )
         if out.exists():
             self._clear_previous(out)
         out.mkdir(parents=True, exist_ok=True)
@@ -184,15 +196,18 @@ class CollectResultsCommand(BaseCommand):
         manifest.unlink(missing_ok=True)
 
     def _copy_plots(self, src_dir: Path, plots_dir: Path) -> None:
-        pngs = list(src_dir.glob("*.png"))
+        # evaluate --per-symbol writes its PNGs under per_symbol/<SYM>/ (#1298);
+        # keep that layout so same-named files from two symbols cannot collide.
+        pngs = [*src_dir.glob("*.png"), *src_dir.glob("per_symbol/*/*.png")]
         if not pngs:
             return
-        plots_dir.mkdir(exist_ok=True)
         for p in pngs:
-            shutil.copy2(p, plots_dir / p.name)
+            dest = plots_dir / p.relative_to(src_dir)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dest)
             sidecar = p.with_name(p.name + ".meta.json")
             if sidecar.exists():
-                shutil.copy2(sidecar, plots_dir / sidecar.name)
+                shutil.copy2(sidecar, dest.with_name(sidecar.name))
 
 
 def _symbol_from_split_key(key: str) -> str:

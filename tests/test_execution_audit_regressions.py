@@ -58,8 +58,9 @@ def _prices(n: int = 400, seed: int = 0, start: str = "2024-01-01") -> pd.DataFr
     width = 1 + rng.uniform(0, 0.01, n)
     columns = {"open": close, "high": close * width, "low": close / width}
     columns["close"] = close
+    volume = rng.uniform(1.0, 2.0, n)  # varying: a constant feature is rejected
     index = pd.date_range(start, periods=n, freq="s")
-    return pd.DataFrame(columns | {"volume": 1.0}, index=index)
+    return pd.DataFrame(columns | {"volume": volume}, index=index)
 
 
 def _lag(**options) -> FeatureConfig:

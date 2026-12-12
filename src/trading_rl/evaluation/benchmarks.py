@@ -250,6 +250,15 @@ class BenchmarkEngine:
                 if volume_source:
                     result_meta["vwap_volume_source"] = volume_source
 
+        built = {spec.name for spec in specs}
+        for name in sorted(enabled):
+            if name not in built and name != BenchmarkName.RANDOM_ACTIONS:
+                logger.warning(
+                    "Benchmark '{}' is enabled but has no table spec; "
+                    "it is omitted from the benchmark table.",
+                    name,
+                )
+
         return specs, result_meta
 
 

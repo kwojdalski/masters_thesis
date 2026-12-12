@@ -17,6 +17,11 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from trading_rl.evaluation.asset_meta import load_asset_meta
+
+# "generator" of the .meta.json sidecar of a results.json written by training.
+_TRAINING_RESULTS_GENERATOR = "pipeline/experiment_runner.py"
+
 # Written by run_multiple_experiments into the sweep's base log dir. Seed dirs
 # from earlier sweeps are never deleted (they hold checkpoints), so without this
 # list a 3-seed rerun would be averaged together with an older 5-seed sweep.
@@ -44,7 +49,9 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
 class SplitEntry(NamedTuple):
     """One split's results entry plus the provenance it was derived from.
 
-    ``kind`` is "pooled", "per_symbol", or "" when nothing was found.
+    ``kind`` is "pooled", "per_symbol", "training" (the bare entry of a
+    training-written results.json, which covers only the first evaluated file,
+    not a pooled series, #1373), or "" when nothing was found.
     ``symbols`` lists the instruments averaged for a per-symbol entry.
     ``n_seeds`` counts the runs averaged by :func:`load_run_entry`.
     """
@@ -64,6 +71,8 @@ class SplitEntry(NamedTuple):
     def _basis_label(self) -> str:
         if self.kind == "pooled":
             return "pooled"
+        if self.kind == "training":
+            return "train-eval (first file)"
         if self.kind == "per_symbol":
             if len(self.symbols) == 1:
                 return self.symbols[0]
@@ -127,7 +136,9 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
 
     pooled = data.get(split)
     if pooled:
-        return SplitEntry(pooled, "pooled", [])
+        generator = (load_asset_meta(results_json) or {}).get("generator")
+        kind = "training" if generator == _TRAINING_RESULTS_GENERATOR else "pooled"
+        return SplitEntry(pooled, kind, [])
 
     prefix = f"{split}_"
     per_symbol = [
@@ -147,7 +158,7 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     return SplitEntry(averaged or {}, "per_symbol", symbols)
 
 
-def seed_result_files(log_dir: Path) -> list[Path]:
+def seed_result_files(log_dir: Path, split: str | None = None) -> list[Path]:
     """Results files of the latest evaluation of a scenario.
 
     Multi-trial training writes one ``seed_<N>`` directory per seed beside a
@@ -155,6 +166,10 @@ def seed_result_files(log_dir: Path) -> list[Path]:
     with the scenario group. Whichever set was written last is returned whole;
     seed dirs left over from an earlier sweep are excluded via the sweep
     manifest.
+
+    With ``split`` set, only groups holding that split are considered: a later
+    evaluate of another split (e.g. a train-only results.json in the
+    ``pooled_`` dir) must not hide the test evaluation still on disk (#1379).
     """
     groups = [
         files
@@ -165,6 +180,12 @@ def seed_result_files(log_dir: Path) -> list[Path]:
         )
         if files
     ]
+    if split is not None:
+        groups = [
+            files
+            for files in groups
+            if any(load_split_entry(f, split).entry for f in files)
+        ]
     if not groups:
         return []
     return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
@@ -172,7 +193,9 @@ def seed_result_files(log_dir: Path) -> list[Path]:
 
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
     """Resolve a split of a run directory, averaging over seeds when present."""
-    entries = [load_split_entry(path, split) for path in seed_result_files(log_dir)]
+    entries = [
+        load_split_entry(path, split) for path in seed_result_files(log_dir, split)
+    ]
     entries = [entry for entry in entries if entry.entry]
     if not entries:
         return SplitEntry({}, "", [])

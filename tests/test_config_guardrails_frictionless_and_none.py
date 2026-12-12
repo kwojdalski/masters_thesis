@@ -110,6 +110,33 @@ def test_frictionless_microstructure_combination_warns() -> None:
     assert finding.parameter == _FRICTIONLESS_PARAM
 
 
+def test_frictionless_warning_reads_feature_config_when_columns_unset(tmp_path) -> None:
+    """Issue #1381: feature_columns=None observes every feature_* column."""
+    path = tmp_path / "f.yaml"
+    path.write_text("features:\n  - name: hft_ofi\n    feature_type: column_value\n")
+    config = _frictionless_micro_config()
+    config.env.feature_columns = None
+    config.data.feature_config = str(path)
+    finding = _check_frictionless_microstructure(config)
+    assert finding is not None and finding.severity == Severity.WARN
+
+
+def test_streaming_episode_capacity_excludes_warmup_rows() -> None:
+    """Issue #1380: the memmap holds train_size - warmup_rows rows."""
+    from trading_rl.config_guardrails_checks import (
+        _check_streaming_episode_vs_train_size,
+    )
+
+    config = ExperimentConfig()
+    config.data.memmap_dir = "memmap-dir-placeholder"
+    config.data.val_data_paths = None
+    config.data.train_size = 50_000
+    config.data.warmup_rows = 300
+    config.env.streaming_episode_length = 50_000
+    finding = _check_streaming_episode_vs_train_size(config)
+    assert finding is not None and finding.severity == Severity.FATAL
+
+
 def test_opt_in_silences_the_frictionless_warning() -> None:
     config = _frictionless_micro_config()
     config.env.allow_frictionless = True
@@ -148,3 +175,72 @@ def test_the_four_h1_dsr_scenarios_opt_in_so_the_warning_is_silent() -> None:
         config = ExperimentConfig.load(scenario, command="train")
         assert config.env.allow_frictionless is True, algo
         assert _check_frictionless_microstructure(config) is None, algo
+
+
+def test_position_checks_ignore_backends_that_do_not_read_positions() -> None:
+    """Issue #1382: tradingenv/gym_anytrading ignore env.positions."""
+    from trading_rl.config_guardrails_checks import _check_positions_one_sided
+
+    config = ExperimentConfig()
+    config.env.positions = [0, 1]
+    config.env.backend = "tradingenv"
+    assert _check_positions_one_sided(config) is None
+    config.env.backend = "gym_trading_env.discrete"
+    assert _check_positions_one_sided(config) is not None
+
+
+def test_init_rand_too_small_only_fires_on_its_five_percent_rule() -> None:
+    """Issue #1383: the sample_size case belongs to another check."""
+    from trading_rl.config_guardrails_checks import _check_init_rand_too_small
+
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.buffer_size = 1000
+    config.training.sample_size = 128
+    config.training.init_rand_steps = 100
+    assert _check_init_rand_too_small(config) is None
+    config.training.init_rand_steps = 10
+    assert _check_init_rand_too_small(config) is not None
+
+
+def _interval_config(algorithm, **training):
+    config = ExperimentConfig()
+    config.training.algorithm = algorithm
+    for key, value in training.items():
+        setattr(config.training, key, value)
+    return config
+
+
+def test_eval_and_log_interval_checks_count_optimisation_steps() -> None:
+    """Issue #1374: intervals are in optimisation steps, not env frames."""
+    from trading_rl.config_guardrails_checks import (
+        _check_eval_interval,
+        _check_log_interval_too_coarse,
+    )
+
+    # TD3: 100k frames look like 100 checkpoints, but the run does 0 evaluations.
+    td3 = _interval_config(
+        "TD3",
+        max_steps=100_000,
+        frames_per_batch=1000,
+        optim_steps_per_batch=1,
+        init_rand_steps=5000,
+        eval_interval=1000,
+        log_interval=1000,
+    )
+    assert _check_eval_interval(td3) is not None
+    assert _check_log_interval_too_coarse(td3) is not None
+    # PPO: 10k frames / 3000 would say 3; real count is 1.
+    ppo = _interval_config(
+        "PPO",
+        max_steps=10_000,
+        frames_per_batch=2000,
+        sample_size=64,
+        eval_interval=3000,
+    )
+    ppo.training.ppo.epochs = 4
+    finding = _check_eval_interval(ppo)
+    assert finding is not None and "only 1 evaluation checkpoint" in finding.message
+    # RANDOM never evaluates.
+    rnd = _interval_config("RANDOM", max_steps=2000, eval_interval=1000)
+    assert _check_eval_interval(rnd) is None
