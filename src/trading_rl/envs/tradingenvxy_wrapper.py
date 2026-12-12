@@ -340,6 +340,7 @@ class CustomFeature(Feature):
         data: pd.DataFrame,
         runtime_features: list[str] | None = None,
         traded_contracts: list[Stock] | None = None,
+        observed_prices: pd.Series | None = None,
     ):
         import gymnasium as gym
         import numpy as np
@@ -348,6 +349,10 @@ class CustomFeature(Feature):
         self._data = data
         self.runtime_features = runtime_features or []
         self.traded_contracts = traded_contracts or []
+        # Price at the observed row. Under latency the broker is fed the row
+        # t+k price on the same timestamp, so the runtime position must be
+        # revalued at this price or it leaks the move into the fill row (#1406).
+        self._observed_prices = observed_prices
 
         # Create space for the feature
         n_features = len(columns) + len(self.runtime_features)
@@ -390,7 +395,23 @@ class CustomFeature(Feature):
 
         holdings = self.broker.holdings_weights()
         contract = self.traded_contracts[0]
-        return float(holdings.get(contract, 0.0))
+        weight = float(holdings.get(contract, 0.0))
+        if self._observed_prices is None or weight == 0.0:
+            return weight
+
+        now = self._now()
+        if now is None or now not in self._observed_prices.index:
+            return weight
+        # Revalue the position at the observed price: the broker's notional is
+        # quantity * fill-row price, so swap only that term in value and NLV.
+        notional = self.broker.holdings_values()[contract]
+        nlv = self.broker.net_liquidation_value()
+        quantity = self.broker.holdings_quantity.get(contract, 0.0)
+        observed_notional = quantity * float(self._observed_prices.loc[now])
+        observed_nlv = nlv - notional + observed_notional
+        if observed_nlv <= 0:
+            return weight
+        return float(observed_notional / observed_nlv)
 
 
 class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
@@ -616,6 +637,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 feature_source[static_feature_columns],
                 runtime_features=runtime_feature_columns,
                 traded_contracts=stocks,
+                observed_prices=(
+                    feature_source[price_column] if latency_k > 0 else None
+                ),
             )
         ]
         logger.trace("CustomFeature built")
@@ -900,6 +924,11 @@ class StreamingTradingEnvXY(gym.Env):
                 feature_df[self._feature_columns],
                 runtime_features=self._runtime_feature_columns,
                 traded_contracts=stocks,
+                observed_prices=(
+                    window_df[self._price_column].iloc[: len(feature_df)]
+                    if total_latency_ticks > 0
+                    else None
+                ),
             )
         ]
         common_kwargs = {
