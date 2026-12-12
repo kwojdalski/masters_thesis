@@ -148,7 +148,8 @@ METRIC_META: list[MetricMeta] = [
         "Avg Drawdown",
         ".2%",
         "Drawdown",
-        "Mean of all individual drawdown magnitudes (not just the maximum). "
+        "Mean drawdown over all steps spent below the prior peak (time-weighted, "
+        "reported as a negative fraction; not the mean of per-spell depths). "
         "Reflects the typical pain level rather than the worst case.",
         is_pct=True,
     ),
