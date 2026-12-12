@@ -373,7 +373,7 @@ class TempEvalConfig:
 
     # Dense mode — shorten cadence when training metrics show sustained improvement
     dense_enabled: bool = False
-    dense_min_evals: int = 3  # Evaluations required before density adaptation activates
+    dense_min_evals: int = 4  # Evaluations before density adaptation activates; must be >= dense_window + 1 (the vote compares two windows)
     dense_window: int = 3  # Comparison window (evaluations per side)
     dense_improvement_threshold: float = (
         0.05  # Min relative improvement to enter dense mode
@@ -681,6 +681,17 @@ def _validate_experiment_config(
         errors.append(
             f"evaluation.eval_plots has unknown value(s) {bad_plots}; "
             f"allowed {sorted(allowed_plots)}"
+        )
+
+    temp_eval = cfg.training.temp_eval
+    if (
+        temp_eval.dense_enabled
+        and temp_eval.dense_min_evals < temp_eval.dense_window + 1
+    ):
+        errors.append(
+            f"training.temp_eval.dense_min_evals ({temp_eval.dense_min_evals}) must "
+            f"be >= dense_window + 1 ({temp_eval.dense_window + 1}): the first vote "
+            "needs an earlier window to compare against"
         )
 
     if str(cfg.env.execution_price) not in {m.value for m in ExecutionPrice}:

@@ -43,3 +43,19 @@ def test_legacy_environment_section_is_rejected() -> None:
     """Issue #1327."""
     with pytest.raises(ValueError, match="renamed to 'env:'"):
         ExperimentConfig.from_dict({"environment": {"trading_fees": 0.001}})
+
+
+def test_dense_min_evals_below_window_is_rejected() -> None:
+    """Issue #1328: dense_min_evals <= window had no effect."""
+    with pytest.raises(ValueError, match="dense_min_evals"):
+        ExperimentConfig.from_dict(
+            {
+                "training": {
+                    "temp_eval": {
+                        "dense_enabled": True,
+                        "dense_min_evals": 2,
+                        "dense_window": 3,
+                    }
+                }
+            }
+        )
