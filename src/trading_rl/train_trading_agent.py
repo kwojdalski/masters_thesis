@@ -252,6 +252,21 @@ def run_multiple_experiments(
                     progress_bar=progress if show_progress else None,
                 )
 
+            # A single run saves its plots in TrainingCommand; do the same per
+            # trial so logging.save_plots is honored for sweeps too (#1399).
+            if trial_config.logging.save_plots and isinstance(result, dict):
+                plots_dir = Path(trial_config.logging.log_dir) / "plots"
+                for plot_name, plot in (result.get("plots") or {}).items():
+                    if plot is None:
+                        continue
+                    plots_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        plot.save(str(plots_dir / f"{plot_name}.png"), verbose=False)
+                    except Exception as exc:
+                        logger.warning(
+                            "save plot failed name={} err={}", plot_name, exc
+                        )
+
             # Trial teardown (#363): each trial allocates a fresh trainer,
             # environments, and (off-policy) a buffer_size-capacity replay
             # buffer. Those objects die with run_single_experiment's frame,
