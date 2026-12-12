@@ -139,3 +139,14 @@ class TestFeatureConfigValidation:
     def test_params_default_to_empty_dict(self):
         cfg = FeatureConfig(name="x", feature_type="x")
         assert cfg.params == {}
+
+
+def test_missing_talib_raises_import_error_naming_the_package():
+    """Issue #1319: not a misleading 'Unknown feature type'."""
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.registry import FeatureRegistry
+
+    if "sma" in FeatureRegistry.list_features():
+        pytest.skip("TA-Lib installed")
+    with pytest.raises(ImportError, match="TA-Lib"):
+        FeatureRegistry.create(FeatureConfig(name="s", feature_type="sma"))
