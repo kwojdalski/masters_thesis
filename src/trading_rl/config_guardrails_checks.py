@@ -187,6 +187,8 @@ def _check_streaming_episode_vs_train_size(config: ExperimentConfig) -> Finding 
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
         return None
+    # The memmap holds train_size - warmup_rows rows (data_loading.memmap_limits).
+    ts = max(0, ts - (getattr(config.data, "warmup_rows", 0) or 0))
     if ep > ts:
         return Finding(
             severity=Severity.FATAL,
@@ -679,8 +681,24 @@ def _check_trading_fees(config: ExperimentConfig) -> Finding | None:
 _MICROSTRUCTURE_FEATURE_HINTS = ("microprice", "ofi", "imbalance", "book_pressure")
 
 
+def _feature_config_outputs(config: ExperimentConfig) -> list[str]:
+    """Output names produced by data.feature_config (what feature_columns=None observes)."""
+    feature_config = getattr(config.data, "feature_config", None)
+    if not feature_config or not Path(feature_config).exists():
+        return []
+    data = yaml.safe_load(Path(feature_config).read_text()) or {}
+    return [
+        str(f.get("output_name") or f"feature_{f.get('name', '')}")
+        for f in data.get("features", []) or []
+        if isinstance(f, dict)
+    ]
+
+
 def _has_microstructure_feature(config: ExperimentConfig) -> bool:
-    cols = getattr(config.env, "feature_columns", None) or []
+    cols = getattr(config.env, "feature_columns", None)
+    if not cols:
+        # None means the env observes every feature_* column (#1381).
+        cols = _feature_config_outputs(config)
     return any(
         any(hint in str(col).lower() for hint in _MICROSTRUCTURE_FEATURE_HINTS)
         for col in cols
@@ -1043,6 +1061,7 @@ def _check_streaming_episode_too_long(config: ExperimentConfig) -> Finding | Non
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
         return None
+    ts = max(1, ts - (getattr(config.data, "warmup_rows", 0) or 0))
     half = ts // 2
     if ep > half:
         episodes_per_pass = ts / ep

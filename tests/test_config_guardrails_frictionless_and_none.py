@@ -110,6 +110,33 @@ def test_frictionless_microstructure_combination_warns() -> None:
     assert finding.parameter == _FRICTIONLESS_PARAM
 
 
+def test_frictionless_warning_reads_feature_config_when_columns_unset(tmp_path) -> None:
+    """Issue #1381: feature_columns=None observes every feature_* column."""
+    path = tmp_path / "f.yaml"
+    path.write_text("features:\n  - name: hft_ofi\n    feature_type: column_value\n")
+    config = _frictionless_micro_config()
+    config.env.feature_columns = None
+    config.data.feature_config = str(path)
+    finding = _check_frictionless_microstructure(config)
+    assert finding is not None and finding.severity == Severity.WARN
+
+
+def test_streaming_episode_capacity_excludes_warmup_rows() -> None:
+    """Issue #1380: the memmap holds train_size - warmup_rows rows."""
+    from trading_rl.config_guardrails_checks import (
+        _check_streaming_episode_vs_train_size,
+    )
+
+    config = ExperimentConfig()
+    config.data.memmap_dir = "memmap-dir-placeholder"
+    config.data.val_data_paths = None
+    config.data.train_size = 50_000
+    config.data.warmup_rows = 300
+    config.env.streaming_episode_length = 50_000
+    finding = _check_streaming_episode_vs_train_size(config)
+    assert finding is not None and finding.severity == Severity.FATAL
+
+
 def test_opt_in_silences_the_frictionless_warning() -> None:
     config = _frictionless_micro_config()
     config.env.allow_frictionless = True
