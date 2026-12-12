@@ -138,6 +138,17 @@ class TrainingExecutionResult:
     interrupted: bool
 
 
+def _teardown_trainer_hooks(runtime: Any) -> None:
+    """Stop the trainer's IPC server and hook envs after a failed setup (#1337)."""
+    trainer = getattr(getattr(runtime, "training_bundle", None), "trainer", None)
+    teardown = getattr(trainer, "teardown_runtime_hooks", None)
+    if teardown is not None:
+        try:
+            teardown()
+        except Exception:
+            _logger.opt(exception=True).warning("runtime hook teardown failed")
+
+
 def _resolve_runtime(
     *,
     config: Any,
@@ -158,16 +169,20 @@ def _resolve_runtime(
         return runtime
 
     train_df = runtime.prepared_dataset.train_df
-    result = setup_checkpoint_resumption(
-        checkpoint_path=checkpoint_path,
-        trainer=runtime.training_bundle.trainer,
-        config=config,
-        train_df=train_df,
-        effective_experiment_name=runtime.effective_experiment_name,
-        additional_steps=additional_steps,
-        logger=runtime.logger,
-        setup_mlflow_experiment_fn=setup_mlflow_experiment,
-    )
+    try:
+        result = setup_checkpoint_resumption(
+            checkpoint_path=checkpoint_path,
+            trainer=runtime.training_bundle.trainer,
+            config=config,
+            train_df=train_df,
+            effective_experiment_name=runtime.effective_experiment_name,
+            additional_steps=additional_steps,
+            logger=runtime.logger,
+            setup_mlflow_experiment_fn=setup_mlflow_experiment,
+        )
+    except BaseException:
+        _teardown_trainer_hooks(runtime)
+        raise
     return ExperimentRuntime(
         logger=runtime.logger,
         effective_experiment_name=result.effective_experiment_name,
@@ -361,7 +376,11 @@ def execute_single_experiment(
             additional_steps=additional_steps,
             build_experiment_runtime_fn=build_experiment_runtime_fn,
         )
-        _configure_periodic_hooks(runtime=runtime, config=config)
+        try:
+            _configure_periodic_hooks(runtime=runtime, config=config)
+        except BaseException:
+            _teardown_trainer_hooks(runtime)
+            raise
 
     with profiler.stage("training"):
         training_result = _run_training_phase(runtime=runtime)
