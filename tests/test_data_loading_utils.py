@@ -205,3 +205,11 @@ def test_build_feature_pipeline_with_state_loads_checkpoint_state(tmp_path) -> N
         0.4,
         atol=1e-4,
     )
+
+
+def test_save_symbol_memmap_without_symbol_drops_stale_symbol_file(tmp_path) -> None:
+    save_symbol_memmap(_frame(), tmp_path, "0", symbol="AAPL")
+    save_symbol_memmap(_frame(), tmp_path, "0")
+
+    assert not (tmp_path / "0_symbol.txt").exists()
+    assert load_memmap_paths(tmp_path)[0].symbol != "AAPL"
