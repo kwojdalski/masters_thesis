@@ -559,7 +559,7 @@ def train(
         python src/cli.py train sine_wave/ppo_no_trend --from-last-checkpoint --additional-steps 5000
 
         # Resume from specific checkpoint
-        python src/cli.py train --from-checkpoint logs/my_exp/my_exp_checkpoint_step_1000.pt --additional-steps 10000
+        python src/cli.py train sine_wave/ppo_no_trend --from-checkpoint logs/my_exp/my_exp_checkpoint_step_1000.pt --additional-steps 10000
 
         # Verbose logging
         python src/cli.py --verbose train sine_wave/ppo_no_trend

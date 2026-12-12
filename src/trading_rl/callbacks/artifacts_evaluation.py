@@ -190,7 +190,9 @@ def log_final_metrics(
             mlflow.log_metric("total_position_changes", int(np.sum(position_changes)))
 
             total_episodes = len(training_curves["episode_rewards"])
-            total_actions = len(training_callback.training_stats["actions_taken"])
+            total_actions = len(
+                training_callback.training_stats["actions_taken"]
+            ) + int(getattr(training_callback, "prior_action_count", 0))
             avg_transitions = (
                 (total_actions - total_episodes) / total_episodes
                 if total_episodes > 0 and total_actions > total_episodes

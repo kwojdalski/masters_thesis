@@ -314,6 +314,7 @@ def test_restore_skips_redundant_value_net_state_when_network_state_present(
         total_episodes=0,
         replay_buffer_max_step_count=0,
         last_optimization_step=None,
+        critic_updates=7,
         logs={},
         mlflow_run_id=None,
         mlflow_run_name=None,
@@ -328,3 +329,5 @@ def test_restore_skips_redundant_value_net_state_when_network_state_present(
         trainer._restore(checkpoint)
     except RuntimeError as exc:  # would be the state_dict mismatch
         pytest.fail(f"value_net state_dict must not be loaded: {exc}")
+    # The delayed-actor phase continues across the resume boundary (#1344).
+    assert trainer._critic_updates == 7

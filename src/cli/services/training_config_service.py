@@ -85,6 +85,17 @@ class TrainingConfigService:
             return load_config(source, "train", request.config_overrides)
         if request.config_overrides:
             raise ValueError("--config-override needs a SCENARIO.")
+        if (
+            request.checkpoint_path
+            or request.from_checkpoint
+            or request.from_last_checkpoint
+        ):
+            # A checkpoint stores no config; the defaults would build an
+            # unrelated trainer (and download BTC data) before loading it.
+            raise ValueError(
+                "Resuming from a checkpoint needs the SCENARIO (or config file) "
+                "the checkpoint was trained with."
+            )
         return ExperimentConfig()
 
     @staticmethod

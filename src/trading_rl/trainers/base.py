@@ -336,6 +336,11 @@ def _run_evaluation(
                 n_total_symbols=params.n_total_symbols if params else None,
                 max_plot_points=params.max_plot_points if params else None,
                 reward_type=str(params.reward_type) if params else None,
+                value_source=(
+                    evaluator._equity_value_source()
+                    if hasattr(evaluator, "_equity_value_source")
+                    else None
+                ),
             )
             logger.trace(
                 "evaluate.plot_equity_curve elapsed_s={:.2f}", time.monotonic() - _t
@@ -492,6 +497,7 @@ class BaseTrainer(ABC):
             get_current_episode_context=self._get_current_episode_context,
             health_monitor=self.health_monitor,
             policy_actions=self._deterministic_policy_actions,
+            is_warmup=self._in_warmup,
         )
         self.warmup_controller = WarmupController(
             collector=self.collector,
@@ -513,6 +519,23 @@ class BaseTrainer(ABC):
         # collected during random warm-up and the skipped (non-finite) ones.
         self._critic_updates = 0
         self._consecutive_skips = 0
+
+    def _schedule_state(self) -> dict:
+        """Last fire steps of checkpoint/eval/explainability, for exact resumption."""
+        state: dict = {}
+        manager = self.__dict__.get("checkpoint_manager")
+        if manager is not None and hasattr(manager, "_last_checkpoint_step"):
+            state["checkpoint"] = int(manager._last_checkpoint_step)
+        hooks = getattr(self, "runtime_hooks", None)
+        if hooks is not None and hasattr(hooks, "schedule_state"):
+            state.update(hooks.schedule_state())
+        return state
+
+    def _in_warmup(self) -> bool:
+        """Off-policy trainer that has not run its first gradient update yet."""
+        return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
+            "loss_value"
+        )
 
     @property
     def callback(self) -> TrainerCallback:
@@ -793,7 +816,7 @@ class BaseTrainer(ABC):
 
             mean_reward = eval_rollout["next", "reward"].mean().item()
             sum_reward = eval_rollout["next", "reward"].sum().item()
-            max_steps = eval_rollout["step_count"].max().item()
+            max_steps = eval_rollout["next", "step_count"].max().item()
 
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
@@ -892,6 +915,14 @@ class BaseTrainer(ABC):
             total_episodes=self.total_episodes,
             replay_buffer_max_step_count=int(self._replay_buffer_max_step_count),
             last_optimization_step=getattr(self, "_last_optimization_step", None),
+            critic_updates=int(getattr(self, "_critic_updates", 0)),
+            schedule_state=self._schedule_state(),
+            health_monitor_state=(
+                monitor.state_dict()
+                if (monitor := getattr(self, "health_monitor", None)) is not None
+                and hasattr(monitor, "state_dict")
+                else None
+            ),
             episode_log_count=(
                 int(self.logs.get("episode_log_count", [0])[-1])
                 if self.logs.get("episode_log_count")
@@ -941,10 +972,18 @@ class BaseTrainer(ABC):
         self.total_episodes = checkpoint.total_episodes
         self._replay_buffer_max_step_count = checkpoint.replay_buffer_max_step_count
         self._last_optimization_step = checkpoint.last_optimization_step
-        self.checkpoint_manager._last_checkpoint_step = checkpoint.total_count
+        self._critic_updates = int(getattr(checkpoint, "critic_updates", 0) or 0)
+        monitor = getattr(self, "health_monitor", None)
+        state = getattr(checkpoint, "health_monitor_state", None)
+        if monitor is not None and state and hasattr(monitor, "load_state_dict"):
+            monitor.load_state_dict(state)
+        schedule = getattr(checkpoint, "schedule_state", None) or {}
+        self.checkpoint_manager._last_checkpoint_step = int(
+            schedule.get("checkpoint", checkpoint.total_count)
+        )
         hooks = getattr(self, "runtime_hooks", None)
         if hooks is not None:
-            hooks.resume_at(checkpoint.total_count)
+            hooks.resume_at(checkpoint.total_count, schedule)
         # In place: the episode tracker holds a reference to this dict.
         self.logs.clear()
         self.logs.update(checkpoint.logs)

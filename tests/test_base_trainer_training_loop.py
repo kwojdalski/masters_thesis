@@ -171,6 +171,32 @@ def test_run_training_loop_stops_at_max_steps_and_runs_hooks() -> None:
     assert len(logs["training_duration_s"]) == 1
 
 
+def test_checkpoint_is_taken_after_episode_stats_are_logged() -> None:
+    trainer = _trainer([_batch(3, done=[False, True, False])], max_steps=3)
+    order: list[str] = []
+    trainer.episode_stats = SimpleNamespace(
+        process_batch=lambda _data, _cb: order.append("stats")
+    )
+    trainer.checkpoint_manager.maybe_save = lambda *_a: order.append("checkpoint")
+
+    trainer._run_training_loop()
+
+    assert order == ["stats", "checkpoint"]
+
+
+def test_resume_from_warmup_checkpoint_keeps_fresh_run_step_numbering() -> None:
+    """#1398: warm-up batches consumed step indices in an uninterrupted run."""
+    trainer = _trainer([_batch(100)], max_steps=200)
+    trainer.config.frames_per_batch = 100
+    trainer.config.optim_steps_per_batch = 5
+    trainer.total_count = 100
+    trainer._last_optimization_step = None
+
+    trainer._run_training_loop()
+
+    assert trainer._log_step_offset == 5
+
+
 def test_run_training_loop_stops_at_runtime_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

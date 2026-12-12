@@ -52,6 +52,14 @@ class TrainingLoop:
                 len(trainer.logs.get("loss_actor", [])),
                 len(trainer.logs.get("loss_value", [])),
             )
+            fpb = int(getattr(trainer.config, "frames_per_batch", 0) or 0)
+            if trainer._log_step_offset == 0 and trainer.total_count > 0 and fpb > 0:
+                # Checkpointed during warm-up: a fresh run numbers steps by
+                # collector batch, so the warm-up batches already consumed
+                # indices and the resumed batch counter restarts at 0 (#1398).
+                trainer._log_step_offset = (trainer.total_count // fpb) * int(
+                    trainer.config.optim_steps_per_batch
+                )
 
         # A run resumed without its replay buffer restores total_count but not
         # the transitions; gating on total_count alone trained at once on the
@@ -149,17 +157,20 @@ class TrainingLoop:
                             trainer.total_episodes,
                         )
 
-                    with _profiler.stage("checkpoint", 2):
-                        trainer.checkpoint_manager.maybe_save(
-                            trainer.total_count, trainer.save_checkpoint
-                        )
-
                     with _profiler.stage("periodic_hooks", 2):
                         trainer.runtime_hooks.maybe_run(trainer.total_count)
 
                     # Always run: the health monitor is fed and the env's per-episode
                     # queues are drained from here, callback or not.
                     trainer._log_episode_stats(data, episode_stats_callback)
+
+                    # After the episode stats: a checkpoint taken earlier would carry
+                    # total_episodes that include this batch while the logged
+                    # episode_log_count does not (#1364).
+                    with _profiler.stage("checkpoint", 2):
+                        trainer.checkpoint_manager.maybe_save(
+                            trainer.total_count, trainer.save_checkpoint
+                        )
 
                     finding = trainer.health_monitor.check()
                     if finding is not None:

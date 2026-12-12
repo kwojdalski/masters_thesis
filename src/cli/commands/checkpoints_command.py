@@ -12,6 +12,8 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
+from trading_rl.evaluation.asset_meta import meta_path
+
 from .base_command import BaseCommand
 
 
@@ -122,12 +124,16 @@ class CheckpointsCommand(BaseCommand):
                 self.console.print("[yellow]Dry run: checkpoints to delete[/yellow]")
                 for path in targets:
                     self.console.print(f"  {path}")
+                    if meta_path(path).is_file():
+                        self.console.print(f"  {meta_path(path)}")
                     if _buffer_dir(path).is_dir():
                         self.console.print(f"  {_buffer_dir(path)}")
                 raise typer.Exit(0)
             to_confirm = []
             for p in targets:
                 to_confirm.append(str(p))
+                if meta_path(p).is_file():
+                    to_confirm.append(str(meta_path(p)))
                 if _buffer_dir(p).is_dir():
                     to_confirm.append(str(_buffer_dir(p)))
             if not self._confirm_delete(to_confirm, params.force):
@@ -135,6 +141,8 @@ class CheckpointsCommand(BaseCommand):
                 raise typer.Exit(0)
             for path in targets:
                 path.unlink(missing_ok=True)
+                # Provenance sidecar describes a file that no longer exists.
+                meta_path(path).unlink(missing_ok=True)
                 # The replay buffer is the largest part of an off-policy run.
                 shutil.rmtree(_buffer_dir(path), ignore_errors=True)
             self.console.print(f"[green]Deleted {len(targets)} checkpoints.[/green]")

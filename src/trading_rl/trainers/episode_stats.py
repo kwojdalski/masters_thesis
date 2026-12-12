@@ -97,8 +97,12 @@ class EpisodeStatsTracker:
         ],
         health_monitor: Any = None,
         policy_actions: Callable[[Any], Any] | None = None,
+        is_warmup: Callable[[], bool] | None = None,
     ) -> None:
         self._env = env
+        # True while the actor has not been optimised yet (random warm-up): its
+        # near-constant output says nothing about staleness (#1347).
+        self._is_warmup = is_warmup
         self._logs = logs
         self._compute_exploration_ratio = compute_exploration_ratio
         self._get_last_episode_final_nlv = get_last_episode_final_nlv
@@ -327,6 +331,22 @@ class EpisodeStatsTracker:
             exploration_ratio=exploration_ratio,
         )
 
+        # Persisted with the trainer logs so a resumed run's new callback can
+        # rebuild the whole-run summaries (#1395).
+        stats = getattr(callback, "training_stats", None)
+        if (
+            stats
+            and stats.get("episode_rewards")
+            and stats.get("position_change_counts")
+        ):
+            self._logs.setdefault("cb_episode_reward", []).append(
+                float(stats["episode_rewards"][-1])
+            )
+            self._logs.setdefault("cb_position_changes", []).append(
+                int(stats["position_change_counts"][-1])
+            )
+            self._logs.setdefault("cb_n_actions", []).append(len(actions))
+
         if hasattr(callback, "_episode_count"):
             callback._episode_count += 1
         else:
@@ -392,6 +412,7 @@ class EpisodeStatsTracker:
                 actions,
                 pct_extreme=pct_extreme,
                 action_bound=_action_bound(getattr(self._env, "action_spec", None)),
+                record_stale=not (self._is_warmup is not None and self._is_warmup()),
                 **extra,
             )
 
