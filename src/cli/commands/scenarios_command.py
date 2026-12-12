@@ -77,12 +77,24 @@ class ScenariosCommand(BaseCommand):
         self.console.print(
             "[bold blue]Available Scenario Configurations:[/bold blue]\n"
         )
+        # One entry per scenario: its directory holds train/evaluate/observation
+        # YAMLs; list the train file (what the other commands derive from).
+        by_scenario: dict[str, Path] = {}
         for config_file in config_files:
+            name = _scenario_name(config_file, config_dir)
+            if name not in by_scenario or config_file.stem == "train":
+                by_scenario[name] = config_file
+        for config_file in by_scenario.values():
             try:
                 with config_file.open("r", encoding="utf-8") as f:
                     config = yaml.safe_load(f) or {}
 
-                experiment_name = config.get("experiment_name", "N/A")
+                # YAMLs rarely set experiment_name; it is derived from the path.
+                from trading_rl.config import _derive_experiment_name
+
+                experiment_name = config.get(
+                    "experiment_name", _derive_experiment_name(config_file)
+                )
                 algorithm = config.get("training", {}).get("algorithm", "N/A")
                 data_path = config.get("data", {}).get("data_path", "N/A")
                 pattern_type = config.get("data_generator", {}).get(
