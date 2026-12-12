@@ -49,3 +49,30 @@ def test_held_steps_keep_position_and_value(execution_price: str, weight: float)
             continue
         assert q == pytest.approx(qty0[contract], rel=1e-6)
     assert inner.broker.net_liquidation_value() == pytest.approx(nlv0, rel=1e-8)
+
+
+@pytest.mark.parametrize("execution_price", ["mid", "bid_ask"])
+def test_held_steps_book_no_float32_dust_trades_1384(execution_price: str):
+    n = 60
+    rng = np.random.default_rng(1)
+    frame = _flat_frame(n)
+    mid = 100.0 * np.cumprod(1 + rng.normal(0, 0.003, n))
+    frame["close"] = mid
+    frame["bid_px_00"] = mid - 0.05
+    frame["ask_px_00"] = mid + 0.05
+    env = TradingEnvXYFactory().make(
+        frame,
+        feature_columns=["feature_a"],
+        price_column="close",
+        fee=0.0005,
+        execution_price=execution_price,
+        action_every_n_steps=10,
+        obs_clip=None,
+    )
+    gym = env.base_env._env
+    inner = gym._env
+    gym.reset()
+    for step in range(30):
+        gym.step(np.array([0.7], dtype=np.float32))
+        if step % 10 != 0 and step > 0:
+            assert inner.broker.track_record[-1].trades == []

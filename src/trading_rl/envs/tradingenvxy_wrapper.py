@@ -149,6 +149,16 @@ class _HoldAwareBoxPortfolio(BoxPortfolio):
     """
 
     hold_next: bool = False
+    # Largest |weight imbalance| treated as numerical noise on a held step. The
+    # float32 action dtype alone leaves ~1e-7 relative dust, which tradingenv
+    # would otherwise book as a real trade plus fee (#1384).
+    HELD_MARGIN: ClassVar[float] = 1e-6
+
+    def set_hold_next(self, held: bool) -> None:
+        if not hasattr(self, "_policy_margin"):
+            self._policy_margin = self._margin
+        self.hold_next = held
+        self._margin = self.HELD_MARGIN if held else self._policy_margin
 
     def contains(self, x):
         if self.hold_next:
@@ -182,7 +192,9 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
             weights[contract] *= acq_price / liq_price
     contracts = trading_env.action_space.contracts
     like = np.asarray(like)
-    return np.array([weights.get(c, 0.0) for c in contracts], dtype=like.dtype).reshape(
+    # float64, not like.dtype: the float32 action dtype rounds the weight and
+    # turns it back into a dust-sized trade (#1384).
+    return np.array([weights.get(c, 0.0) for c in contracts], dtype=np.float64).reshape(
         like.shape
     )
 
@@ -280,7 +292,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action = self._throttle.filter(action)
         action_value = float(np.asarray(action).flat[0])
         penalty = self._compute_action_penalty(action_value)
-        self._env.action_space.hold_next = held
+        self._env.action_space.set_hold_next(held)
         try:
             obs, reward, done, info = self._env.step(
                 _no_trade_action(self._env, action) if held else action
@@ -1134,7 +1146,7 @@ class StreamingTradingEnvXY(gym.Env):
         held = self._throttle.next_is_held
         action = self._throttle.filter(action)
         action_val = float(np.asarray(action).flat[0])
-        self._inner_env.action_space.hold_next = held
+        self._inner_env.action_space.set_hold_next(held)
         try:
             obs, reward, done, info = self._inner_env.step(
                 _no_trade_action(self._inner_env, action) if held else action
