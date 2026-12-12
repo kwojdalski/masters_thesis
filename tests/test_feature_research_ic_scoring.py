@@ -632,3 +632,70 @@ class TestWarmupRows:
         experiment.data.feature_config = "x.yaml"
         research = FeatureResearchConfig.from_experiment_config(experiment)
         assert research.data.warmup_rows == 123
+
+
+def test_ic_tstat_is_not_inflated_by_overlapping_windows():
+    """Issue #1412: noise must not read |t| >> 2 in most seeds."""
+    n_big = 0
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        f = pd.Series(rng.normal(size=3000))
+        t = pd.Series(rng.normal(size=3000))
+        stats = _score_feature_at_horizon(f, f.iloc[:0], t, t.iloc[:0], 200)
+        n_big += abs(stats["ic_tstat"]) > 3.0
+    assert n_big <= 1
+
+
+def test_summary_target_description_follows_target_type():
+    """Issue #1290: summary.md must not call a return target a Sharpe proxy."""
+    from types import SimpleNamespace
+
+    from trading_rl.feature_research.service import _target_description
+
+    def cfg(kind):
+        return SimpleNamespace(
+            research=SimpleNamespace(target_type=kind, vol_window=50)
+        )
+
+    assert "sharpe proxy, vol window=50" in _target_description(cfg("sharpe"))
+    assert "vol" not in _target_description(cfg("return"))
+    assert "return" in _target_description(cfg("return"))
+
+
+def test_val_features_are_not_cold_started(monkeypatch):
+    """Issue #1269: val rows are transformed in one pass with train."""
+    from trading_rl.feature_research import service
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    pipeline = FeaturePipeline(
+        [
+            FeatureConfig(
+                name="x",
+                feature_type="column_value",
+                params={"column": "x"},
+                normalization_method="running",
+                normalization_min_periods=3,
+            )
+        ]
+    )
+    monkeypatch.setattr(service, "_research_pipeline", lambda _cfg: pipeline)
+    index = pd.date_range("2024-01-02 09:30", periods=400, freq="1s")
+    x = np.r_[np.zeros(200), np.random.default_rng(0).normal(size=200)]
+    df = pd.DataFrame({"x": x + 100.0}, index=index)
+    train, val, _ = service._align_feature_frames(df.iloc[:200], df.iloc[200:], None)
+    assert len(train) == 200 and len(val) == 200
+    # A cold start gives val[0:3] == 0 then a huge z-score at val[3].
+    assert val.iloc[:3].abs().to_numpy().max() > 0
+    assert val.abs().to_numpy().max() < 50
+
+
+def test_window_larger_than_usable_rows_falls_back_to_full_sample():
+    """Issue #1289: no silent all-zero scoring when no window fits."""
+    rng = np.random.default_rng(0)
+    n = 300
+    raw = pd.DataFrame({"close": 100 + rng.normal(size=n).cumsum() + 50})
+    target = _build_sharpe_proxy_target(raw, 5, 20)
+    feats = pd.DataFrame({"feature_a": target.fillna(0.0).to_numpy()})
+    scores = _build_score_table(feats, feats, raw, raw, [5], 20, 1000)
+    assert scores["mean_ic"].abs().iloc[0] > 0.5

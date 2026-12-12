@@ -122,9 +122,10 @@ class FeatureGroupResolver:
         }
         groups = data["groups"]
         for group in groups.values():
-            group["features"] = [
-                {**defaults, **feat} for feat in group.get("features", [])
-            ]
+            # Groups without a 'features' key are left alone so _validate_groups
+            # reports them instead of silently loading an empty group (#1291).
+            if isinstance(group, dict) and "features" in group:
+                group["features"] = [{**defaults, **feat} for feat in group["features"]]
         return cls(groups=groups)
 
     def list_groups(self) -> list[str]:
