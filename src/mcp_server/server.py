@@ -69,6 +69,13 @@ if "MPLCONFIGDIR" not in os.environ:
     mpl_cache_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MPLCONFIGDIR"] = str(mpl_cache_dir.resolve())
 
+# Jobs run on worker threads, where interactive backends (macosx) cannot create
+# figures and plots are silently dropped; force a non-interactive backend (#1270).
+os.environ.setdefault("MPLBACKEND", "Agg")
+import matplotlib
+
+matplotlib.use("Agg", force=True)
+
 mcp_server = MCPServer(
     "trading-rl",
     instructions=(
