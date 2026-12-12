@@ -170,7 +170,11 @@ def _configure_logging(verbose: bool, log_regex: str | None) -> None:
         level=level,
         log_regex=log_regex,
     )
-    os.environ["LOG_LEVEL"] = level
+    # Export only what the user asked for (--verbose or an existing LOG_LEVEL);
+    # exporting the 'INFO' fallback would override logging.log_level from the
+    # config in the training pipeline (#1301).
+    if verbose:
+        os.environ["LOG_LEVEL"] = level
 
 
 # Add global options
