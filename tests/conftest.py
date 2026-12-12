@@ -18,6 +18,22 @@ if str(src_path) not in sys.path:
 # than forcing every local dev run to configure a SQL backend.
 os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
+# A git hook (the pre-commit pytest hook) exports GIT_DIR, GIT_INDEX_FILE and
+# friends. Any test that shells out to git in a tmp repo would inherit them and
+# act on the real repository instead: `git init` then sets core.bare=true and
+# `git config user.*` rewrites the repo identity. Drop them for the whole run.
+for _var in (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+):
+    os.environ.pop(_var, None)
+
 
 @pytest.fixture(autouse=True)
 def _close_mlflow_runs():
