@@ -61,6 +61,17 @@ def test_per_symbol_plot_data_prefers_test_over_val(tmr, tmp_path):
     assert data["split"] == "test"
 
 
+def test_per_symbol_plot_data_is_never_merged_across_symbols(tmr, tmp_path):
+    """#1324: files[-1] over all test_<SYM>/ dirs returned the last symbol."""
+    plots = tmp_path / "evaluation_plots"
+    _parquet(plots / "test_AMZN" / "t1_rewards_data.parquet")
+    _parquet(plots / "test_TSLA" / "t1_rewards_data.parquet")
+
+    assert tmr.find_evaluation_plot_data(str(tmp_path)) == {}
+    data = tmr.find_evaluation_plot_data(str(tmp_path), symbol="AMZN")
+    assert data["rewards"]["split"].iloc[0] == "test_AMZN"
+
+
 def test_final_plots_are_found_under_their_split_dir(tmr, tmp_path):
     """X9: final plots live in evaluation_plots/<split>/, not at its root."""
     final = tmp_path / "evaluation_plots" / "test" / "t1_rewards.png"

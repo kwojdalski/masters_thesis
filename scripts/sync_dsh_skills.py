@@ -3,6 +3,7 @@
 
 Sources (canonical):
   .claude/skills/<name>/skill.md  -> .dsh/skills/<name>/SKILL.md  (either case)
+  .claude/skills/<name>/<other>   -> .dsh/skills/<name>/<other>   (copied as-is)
   .claude/agents/<name>.md        -> .dsh/skills/<name>/SKILL.md (inlined, self-contained)
 
 Frontmatter is normalized to what DSH requires (name + description); Claude-only
@@ -35,6 +36,29 @@ NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # Frontmatter keys DSH understands; anything else is Claude-specific noise.
 KEEP_KEYS = {"name", "description", "whenToUse"}
 
+# Never copied alongside a skill: build/OS noise.
+_IGNORED_NAMES = {"__pycache__", ".DS_Store"}
+_IGNORED_SUFFIXES = {".pyc"}
+
+
+def support_files(skill_dir: Path | None) -> dict[str, Path]:
+    """Files a skill ships besides its skill.md (scripts/, references/, ...).
+
+    Skills tell the agent to run their scripts and read their references, so a
+    DSH copy holding only SKILL.md is broken (#1386).
+    """
+    if skill_dir is None:
+        return {}
+    files: dict[str, Path] = {}
+    for path in sorted(skill_dir.rglob("*")):
+        rel = path.relative_to(skill_dir)
+        if not path.is_file() or rel.as_posix().lower() == "skill.md":
+            continue
+        if _IGNORED_NAMES.intersection(rel.parts) or path.suffix in _IGNORED_SUFFIXES:
+            continue
+        files[rel.as_posix()] = path
+    return files
+
 
 def parse_skill(path: Path) -> tuple[dict[str, str], str]:
     """Split a markdown file into frontmatter dict and body."""
@@ -59,9 +83,13 @@ def render(name: str, description: str, body: str, provenance: str) -> str:
     return header + note + body.strip() + "\n"
 
 
-def collect() -> dict[str, tuple[str, str]]:
-    """Map destination skill name -> (rendered content, provenance)."""
-    skills: dict[str, tuple[str, str]] = {}
+def collect() -> dict[str, tuple[str, str, Path | None]]:
+    """Map destination skill name -> (rendered content, provenance, source dir).
+
+    The source dir is the skill's directory (None for an agent file), whose
+    other files are copied too.
+    """
+    skills: dict[str, tuple[str, str, Path | None]] = {}
 
     # Skill files are spelled both skill.md and SKILL.md. A literal glob only
     # matches both on a case-insensitive filesystem (default macOS), so on
@@ -80,6 +108,7 @@ def collect() -> dict[str, tuple[str, str]]:
         skills[name] = (
             render(name, description, body, f".claude/skills/{name}"),
             f".claude/skills/{name}",
+            path.parent,
         )
 
     for path in sorted(SOURCE_AGENTS.glob("*.md")):
@@ -94,6 +123,7 @@ def collect() -> dict[str, tuple[str, str]]:
         skills[name] = (
             render(name, description, body, f".claude/agents/{path.name}"),
             f".claude/agents/{path.name}",
+            None,
         )
 
     return skills
@@ -109,9 +139,16 @@ def sync(check_only: bool) -> int:
     # agree with the write about what "in sync" means.
     orphaned = present - set(skills)
 
-    for name, (content, _) in skills.items():
+    for name, (content, _, src_dir) in skills.items():
         target = DEST / name / "SKILL.md"
         if not target.exists() or target.read_text(encoding="utf-8") != content:
+            stale.append(name)
+            continue
+        expected = support_files(src_dir)
+        actual = support_files(DEST / name)
+        if expected.keys() != actual.keys() or any(
+            expected[rel].read_bytes() != actual[rel].read_bytes() for rel in expected
+        ):
             stale.append(name)
 
     if check_only:
@@ -133,10 +170,14 @@ def sync(check_only: bool) -> int:
 
     if DEST.exists():
         shutil.rmtree(DEST)
-    for name, (content, _) in skills.items():
+    for name, (content, _, src_dir) in skills.items():
         skill_dir = DEST / name
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(content, encoding="utf-8")
+        for rel, src in support_files(src_dir).items():
+            target = skill_dir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
     print(f"wrote {len(skills)} skills to {DEST}")
     return 0
 

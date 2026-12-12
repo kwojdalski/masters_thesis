@@ -490,6 +490,18 @@ def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> N
     assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
 
 
+def test_pooled_evaluate_benchmark_table_is_loaded(tmp_path: Path) -> None:
+    """#1323: a pooled evaluate writes <out>/test_benchmark_table.json."""
+    (tmp_path / "test_benchmark_table.json").write_text(
+        json.dumps({"rows": [{"name": "Agent", "is_strategy": True, "sharpe": 2.0}]})
+    )
+
+    table, split = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert split == "test"
+    assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 2.0}]
+
+
 def test_run_json_records_the_mlflow_run_behind_the_hyperparams(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -576,6 +588,26 @@ def test_effective_config_newer_than_checkpoint_is_refused(tmp_path: Path) -> No
     )
 
 
+def test_refused_effective_config_beside_eval_dir_is_not_returned(
+    tmp_path: Path,
+) -> None:
+    """#1409: evaluate writes into the training log dir by default, so the
+    refused file and the eval-dir fallback were the same file."""
+    run_dir = tmp_path / "logs" / "exp"
+    run_dir.mkdir(parents=True)
+    ckpt = run_dir / "final.pt"
+    ckpt.write_bytes(b"x")
+    cfg = run_dir / "effective_config.yaml"
+    cfg.write_text("training: {}\n")
+    (run_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(ckpt), "trained_steps": 1})
+    )
+    os.utime(ckpt, (1000, 1000))
+    os.utime(cfg, (2000, 2000))
+
+    assert export_eval_to_thesis._effective_config_path(run_dir) is None
+
+
 def test_find_plots_prefers_pooled_over_per_symbol_names(tmp_path: Path) -> None:
     """Top-level test_AAPL_* files are one symbol's; pooled ones win (#1174)."""
     for name in ("test_reward_plot.png", "test_action_plot.png"):
@@ -593,3 +625,52 @@ def test_find_plots_ignores_top_level_per_symbol_only(tmp_path: Path) -> None:
     (tmp_path / "test_AAPL_reward_plot.png").write_bytes(b"aapl")
 
     assert export_eval_to_thesis._find_plots([tmp_path]) == {}
+
+
+def test_results_without_metrics_do_not_overwrite_the_snapshot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Shape left by `evaluate --only plots`: split entries but no metrics dict.
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps({"test_AAPL": {"plots": {}}, "test_AMZN": {"plots": {}}})
+    )
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    report = snapshot / "evaluation_report.json"
+    report.write_text(json.dumps({"sharpe_ratio": 1.23}))
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 1
+    assert json.loads(report.read_text()) == {"sharpe_ratio": 1.23}
+
+
+def test_reexport_rewrites_params_and_latest_metrics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1414: files kept from an older MLflow export mixed two runs' provenance."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps({"test": {"metrics": {"total_return": 0.1}}})
+    )
+    results_root = tmp_path / "thesis-results"
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    snapshot.mkdir(parents=True)
+    (snapshot / "params.json").write_text(json.dumps({"training_max_steps": 3}))
+    (snapshot / "latest_metrics.json").write_text(json.dumps({"total_env_steps": 1}))
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    assert json.loads((snapshot / "params.json").read_text()) == {}
+    assert json.loads((snapshot / "latest_metrics.json").read_text()) == {}

@@ -247,6 +247,8 @@ def _scenario_log_dirs(experiment_name: str) -> list[Path]:
 def find_evaluation_plot_data(
     artifact_uri: str | None,
     artifact_subdir: str = "evaluation_plots",
+    *,
+    symbol: str | None = None,
 ) -> dict[str, Any]:
     """Return plot DataFrames and metadata saved by log_evaluation_plots.
 
@@ -258,6 +260,11 @@ def find_evaluation_plot_data(
     training_episodes, n_obs, allocation_ma_window, initial_portfolio_value,
     policy_mode, symbols, n_total_symbols.
     Returns an empty dict if no parquet files are found.
+
+    A per-symbol evaluate run writes one ``<split>_<SYMBOL>/`` dir per symbol.
+    Those are never merged: with ``symbol`` set only ``<split>_<symbol>/`` is
+    read; without it a split is used only when it has exactly one symbol dir,
+    so a run is never represented by whichever symbol sorts last (#1324).
     """
     import json
 
@@ -286,15 +293,22 @@ def find_evaluation_plot_data(
         hits = sorted(plot_dir.glob(pattern))
         if hits:
             return hits
+        any_per_symbol = False
         for split in ("test", "val", "train"):
-            hits = sorted(
-                p
-                for d in sorted(plot_dir.glob(f"{split}_*"))
-                if d.is_dir()
-                for p in d.glob(pattern)
-            )
+            symbol_dirs = [d for d in sorted(plot_dir.glob(f"{split}_*")) if d.is_dir()]
+            any_per_symbol = any_per_symbol or bool(symbol_dirs)
+            if symbol is not None:
+                symbol_dirs = [d for d in symbol_dirs if d.name == f"{split}_{symbol}"]
+            elif len(symbol_dirs) > 1:
+                # Several symbols and no choice made: picking one by path sort
+                # has no basis in the data, so this split is not used.
+                continue
+            hits = sorted(p for d in symbol_dirs for p in d.glob(pattern))
             if hits:
                 return hits
+        if any_per_symbol:
+            # The recursive glob would merge the symbols again.
+            return []
         return sorted(plot_dir.glob(f"**/{pattern}"))
 
     def _find_parquets(name: str) -> list[Path]:
@@ -326,6 +340,7 @@ def find_plot_run_in_experiment(
     experiment_name: str,
     *,
     require_checkpoint_step: int | None = None,
+    symbol: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]] | tuple[dict[str, Any], None]:
     """Find rollout plot data from any finished run of ``experiment_name``.
 
@@ -340,7 +355,9 @@ def find_plot_run_in_experiment(
     over a 31-minute window as well as from the 3M-step checkpoint over the
     full split -- and showing the wrong one beside the results tables would
     misrepresent them. Pass ``require_checkpoint_step`` to accept only runs
-    whose plots were produced at that training step.
+    whose plots were produced at that training step. Pass ``symbol`` to compare
+    per-symbol evaluate runs on that one symbol; without it a run holding
+    several symbols' rollouts is skipped, so ``n_obs`` is compared like for like.
 
     Returns ``(plot_data, provenance)``, where provenance carries the run id,
     the training step and the symbols covered so the caller can state in the
@@ -365,7 +382,7 @@ def find_plot_run_in_experiment(
     for _, run in runs.iterrows():
         if str(run.get("status", "")).upper() != "FINISHED":
             continue
-        data = find_evaluation_plot_data(run.get("artifact_uri"))
+        data = find_evaluation_plot_data(run.get("artifact_uri"), symbol=symbol)
         if not data:
             continue
         steps = data.get("training_steps")

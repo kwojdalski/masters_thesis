@@ -34,6 +34,7 @@ SCENARIOS: dict[str, list[str]] = {
         "pooled/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",
         "pooled/ppo_hft_lob_state_space_pooled_streaming_selected_dsr",
         "pooled/random_hft_lob_state_space_pooled_streaming_selected_dsr",
+        "pooled/linear_hft_lob_state_space_pooled_streaming_selected_dsr",
     ],
     "h2": [  # transaction-cost sensitivity (0 bp arm is the H1 agent)
         "pooled/td3_h2_fees_0_dsr",

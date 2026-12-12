@@ -97,7 +97,10 @@ def main() -> int:
     repo_root = _repo_root()
 
     scenario_name = Path(args.scenario).name
-    experiment_name = args.scenario.replace("/", "_")
+    from trading_rl.config import scenario_experiment_name
+
+    # A scenario path must land in the same dir as its name (#1387).
+    experiment_name = scenario_experiment_name(args.scenario)
 
     source_dir = args.peek_dir or (repo_root / "reports" / "peek" / scenario_name)
     thesis_results_root = args.thesis_results_root or (

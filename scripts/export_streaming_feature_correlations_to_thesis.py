@@ -120,7 +120,10 @@ def main() -> int:
         "pearson", key=lambda s: s.abs(), ascending=False
     )
 
-    experiment_name = args.scenario.replace("/", "_")
+    from trading_rl.config import scenario_experiment_name
+
+    # A scenario path must land in the same dir as its name (#1387).
+    experiment_name = scenario_experiment_name(args.scenario)
     dest = args.thesis_results_root / experiment_name / "peek" / "correlations.csv"
     dest.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(dest, index=False)

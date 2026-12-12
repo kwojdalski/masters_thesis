@@ -227,6 +227,7 @@ def _load_benchmark_table(
     Old (aggregated):  eval_dir/benchmark_tables/test_benchmark_table.json
     New (per-symbol):  eval_dir/test_AAPL_benchmark_table.json
                        eval_dir/test_AMZN_benchmark_table.json  …
+    Pooled evaluate:   eval_dir/test_benchmark_table.json
 
     For the per-symbol layout, numeric metrics are averaged across all symbols.
     format_benchmark_comparison_table() expects a 'strategy' key and a top-level
@@ -271,6 +272,14 @@ def _load_benchmark_table(
             eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
         ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
         if not per_symbol_files:
+            # A pooled `evaluate` (no --per-symbol) writes
+            # <eval_dir>/<split>_benchmark_table.json, which the per-symbol
+            # glob above cannot match. Training writes under benchmark_tables/,
+            # so this top-level file is always evaluate output.
+            pooled = _load_json(eval_dir / f"{split_prefix}_benchmark_table.json")
+            rows = (pooled or {}).get("rows", [])
+            if rows:
+                return {"benchmark_comparison_table": _convert_rows(rows)}, split_prefix
             continue
 
         # Collect rows keyed by strategy name, accumulating numeric values
@@ -392,14 +401,24 @@ def _evaluated_checkpoint(eval_dir: Path) -> Path | None:
         checkpoint = json.loads(record.read_text()).get("checkpoint")
     except (OSError, json.JSONDecodeError, AttributeError):
         return None
-    return Path(checkpoint) if checkpoint else None
+    if not checkpoint:
+        return None
+    path = Path(checkpoint)
+    # The record stores 'output/experiments/...' relative to the repo root;
+    # resolving it against the cwd made checkpoint.exists() cwd-dependent.
+    if not path.is_absolute() and (_repo_root() / path).exists():
+        path = _repo_root() / path
+    return path
 
 
-def _effective_config_path(eval_dir: Path) -> Path:
+def _effective_config_path(eval_dir: Path) -> Path | None:
     """Effective config of the evaluated run: beside its checkpoint if recorded.
 
     The file is rewritten at the start of every run in that log dir, so one
     newer than the evaluated checkpoint belongs to a later run and is refused.
+    Returns None when the refused file is also the eval-dir fallback (the
+    default layout, where evaluate writes into the training log dir), so the
+    caller moves on to the next tier instead of using it anyway (#1409).
     """
     checkpoint = _evaluated_checkpoint(eval_dir)
     if checkpoint is not None:
@@ -413,6 +432,9 @@ def _effective_config_path(eval_dir: Path) -> Path:
                     candidate,
                     checkpoint,
                 )
+                fallback = eval_dir / _EFFECTIVE_CONFIG_FILE
+                if fallback.exists() and fallback.resolve() == candidate.resolve():
+                    return None
             else:
                 return candidate
     return eval_dir / _EFFECTIVE_CONFIG_FILE
@@ -495,7 +517,7 @@ def _load_run_hyperparams(
             hyperparams["hyperparams_source"] = f"mlflow_effective_config:{run_id}"
             return hyperparams
     effective = _effective_config_path(eval_dir)
-    raw = _read_yaml(effective)
+    raw = _read_yaml(effective) if effective is not None else None
     if raw is not None:
         hyperparams = _hyperparams_from_config(raw)
         hyperparams["hyperparams_source"] = str(effective)
@@ -839,7 +861,20 @@ def main() -> int:
     # --------------------------------------------------------------------------
     metrics, source_split, source_keys = _aggregate_split_metrics(results)
     if not metrics:
-        logger.warning("no metrics found in results.json")
+        # `evaluate --only plots|benchmarks|stats` leaves entries without a
+        # metrics dict. Publishing {} would overwrite a good snapshot and still
+        # count as a successful export, so refuse before touching snapshot_dir.
+        logger.error(
+            "no metrics in {}; refusing to overwrite the thesis snapshot",
+            results_file,
+        )
+        logger.error(
+            "re-run evaluate with metrics:  uv run python src/cli.py evaluate {} "
+            "--output {} --per-symbol",
+            args.scenario or args.input,
+            primary_dir,
+        )
+        return 1
     else:
         logger.info(
             "aggregated {} metrics from {} {!r} entr{} ({})",
@@ -969,10 +1004,11 @@ def main() -> int:
 
     _write_json(snapshot_dir / "evaluation_report.json", metrics)
 
-    if not (snapshot_dir / "params.json").exists():
-        _write_json(snapshot_dir / "params.json", {})
-    if not (snapshot_dir / "latest_metrics.json").exists():
-        _write_json(snapshot_dir / "latest_metrics.json", {})
+    # Written fresh every time: run.json lists both as this run's files, and a
+    # copy kept from an older MLflow export would mix two runs' provenance.
+    # The evaluate CLI has nothing to put in them, hence {}.
+    _write_json(snapshot_dir / "params.json", {})
+    _write_json(snapshot_dir / "latest_metrics.json", {})
 
     # The directory may also hold a longer run than the evaluated one.
     trained_steps = evaluated_steps(eval_dir)

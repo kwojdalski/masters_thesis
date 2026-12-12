@@ -37,6 +37,23 @@ def test_seed_dirs_without_a_manifest_are_all_used(tmp_path):
     assert entry.n_seeds == 2
 
 
+def test_newer_group_without_the_split_does_not_hide_the_test_group(tmp_path):
+    """#1379: a later train-only evaluate in pooled_<name> dropped the arm."""
+    import os
+
+    run = tmp_path / "scen"
+    run.mkdir()
+    (run / "results.json").write_text(json.dumps({"test": {"total_return": 0.3}}))
+    os.utime(run / "results.json", (1000, 1000))
+    pooled = tmp_path / "pooled_scen"
+    pooled.mkdir()
+    (pooled / "results.json").write_text(json.dumps({"train": {"total_return": 9}}))
+    os.utime(pooled / "results.json", (2000, 2000))
+
+    assert load_run_entry(run, "test").entry == {"total_return": 0.3}
+    assert load_run_entry(run, "train").entry == {"total_return": 9}
+
+
 def test_training_double_underscore_key_names_the_symbol(tmp_path):
     from cli.commands.collect_results_command import _symbol_from_split_key
     from trading_rl.evaluation.results_io import load_split_entry

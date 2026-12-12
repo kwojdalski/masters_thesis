@@ -166,20 +166,36 @@ class EvaluateCommand(BaseCommand):
                     mlflow_run_id=mlflow_run_id,
                 )
                 if split_output is not None:
+                    if params.data_path is not None:
+                        split_output["source_file"] = str(params.data_path)
                     all_results[split] = split_output
 
             # Write and upload results.json, keeping splits evaluated earlier
             # for the same checkpoint: `--split test` then `--split val` used to
             # leave only val.
             out_json = params.output_dir / "results.json"
+            # Checkpoint and steps are both None for RANDOM, so they alone let
+            # any two RANDOM scenarios/seeds merge (#1293).
+            policy_identity = {
+                "experiment_name": config.experiment_name,
+                "seed": config.seed,
+                "config_overrides": sorted(params.config_overrides or []),
+            }
             all_results = _merge_earlier_splits(
-                out_json, all_results, checkpoint_path, meta.get("total_count")
+                out_json,
+                all_results,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             with out_json.open("w", encoding="utf-8") as f:
                 _dump_json(all_results, f)
             write_asset_meta(out_json, generator="cli/commands/evaluate_command.py")
             record_evaluated_checkpoint(
-                params.output_dir, checkpoint_path, meta.get("total_count")
+                params.output_dir,
+                checkpoint_path,
+                meta.get("total_count"),
+                identity=policy_identity,
             )
             self.console.print(f"[green]Results written to {out_json}[/green]")
 
@@ -234,7 +250,11 @@ class EvaluateCommand(BaseCommand):
             arbitrary_df = self._prepare_arbitrary_df(
                 params.data_path, config, checkpoint_path
             )
-            split_name = params.data_path.stem
+            # Downstream parsers (result collect, the per-symbol router) read
+            # '<split>_<SYMBOL>'; the raw stem 'AAPL_2026-03-10_...' made them
+            # take the date as the symbol (#1404). LOB files start with the
+            # symbol; the full path is kept in the entry's source_file.
+            split_name = f"input_{_input_symbol(params.data_path)}"
             return [split_name], {split_name: arbitrary_df}, train_symbols, val_symbols
 
         val_data_paths = getattr(config.data, "val_data_paths", None)
@@ -1124,13 +1144,23 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 
 
+def _input_symbol(data_path: Path) -> str:
+    """Symbol of an ``--input`` file: its stem up to the first underscore."""
+    return data_path.stem.split("_", 1)[0] or data_path.stem
+
+
 def _merge_earlier_splits(
     out_json: Path,
     new_results: dict[str, Any],
     checkpoint_path: Path | None,
     trained_steps: int | None,
+    identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Add splits from an earlier results.json of the same checkpoint."""
+    """Add splits from an earlier results.json of the same checkpoint.
+
+    ``identity`` (experiment name, seed, overrides) must match the recorded
+    one too; a record written without it never matches a non-empty identity.
+    """
     record = out_json.parent / "evaluated_checkpoint.json"
     if not (out_json.exists() and record.exists()):
         return new_results
@@ -1140,6 +1170,7 @@ def _merge_earlier_splits(
             earlier_ckpt.get("checkpoint")
             == (str(checkpoint_path) if checkpoint_path else None)
             and earlier_ckpt.get("trained_steps") == trained_steps
+            and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )
         if not same:
             return new_results
@@ -1148,7 +1179,16 @@ def _merge_earlier_splits(
         return new_results
     if not isinstance(earlier, dict):
         return new_results
-    return {**earlier, **new_results}
+    # One level deeper than the split: `--only stats` on an evaluated split
+    # must keep the metrics and benchmarks it did not re-run (#1294).
+    merged = dict(earlier)
+    for key, value in new_results.items():
+        old = earlier.get(key)
+        if isinstance(old, dict) and isinstance(value, dict):
+            merged[key] = {**old, **value}
+        else:
+            merged[key] = value
+    return merged
 
 
 def _dump_json(obj: Any, fp: Any) -> None:

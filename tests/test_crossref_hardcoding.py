@@ -37,3 +37,32 @@ def test_no_hardcoded_crossref_drift() -> None:
     """
     violations = find_violations()
     assert violations == [], "\n" + "\n".join(str(v) for v in violations)
+
+
+def test_in_range_literal_chapter_is_flagged(tmp_path: Path, monkeypatch) -> None:
+    """#1357: only out-of-range numerals were reported."""
+    import crossref_hardcoding
+
+    (tmp_path / "masters-thesis.qmd").write_text(
+        "{{< include ./01.qmd >}}\n{{< include ./02.qmd >}}\n"
+    )
+    (tmp_path / "01.qmd").write_text("# One {#sec-ch-one}\n\nText.\n")
+    (tmp_path / "02.qmd").write_text("# Two {#sec-ch-two}\n\nSee Chapter I.\n")
+    monkeypatch.setattr(crossref_hardcoding, "_SRC", tmp_path)
+    monkeypatch.setattr(
+        crossref_hardcoding, "_MASTERS", tmp_path / "masters-thesis.qmd"
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    kinds = [v.kind for v in crossref_hardcoding.find_violations()]
+    assert kinds == ["hardcoded-chapter"]
+
+
+def test_pseudocode_fences_keep_line_numbers_aligned() -> None:
+    """#1358: each pseudocode fence shifted later line numbers up by one."""
+    from crossref_hardcoding import _strip_non_prose
+
+    text = "a\n```pseudocode\n\\begin{algorithm}\n```\nb\n```{python}\nx\n```\nc\n"
+    stripped = _strip_non_prose(text).splitlines()
+    assert stripped.index("c") == text.splitlines().index("c")
