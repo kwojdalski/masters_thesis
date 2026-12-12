@@ -76,3 +76,24 @@ def test_held_steps_book_no_float32_dust_trades_1384(execution_price: str):
         gym.step(np.array([0.7], dtype=np.float32))
         if step % 10 != 0 and step > 0:
             assert inner.broker.track_record[-1].trades == []
+
+
+def test_tiny_short_position_is_not_zeroed_at_huge_prices_1376():
+    n = 12
+    idx = pd.date_range("2024-01-02 14:30", periods=n, freq="1s")
+    close = 1e21 * np.cumprod(np.full(n, 1.0015))
+    frame = pd.DataFrame({"close": close, "feature_a": np.zeros(n)}, index=idx)
+    env = TradingEnvXYFactory().make(
+        frame, feature_columns=["feature_a"], price_column="close", obs_clip=None
+    )
+    gym = env.base_env._env
+    inner = gym._env
+    gym.reset()
+    for _ in range(6):
+        gym.step(np.array([-0.008], dtype=np.float32))
+    qty = next(
+        q for c, q in inner.broker.holdings_quantity.items() if not isinstance(c, Cash)
+    )
+    assert qty < 0.0
+    # Short an asset that rose every bar: NLV must not have grown.
+    assert inner.broker.net_liquidation_value() <= 10_000.0 * (1 + 1e-9)

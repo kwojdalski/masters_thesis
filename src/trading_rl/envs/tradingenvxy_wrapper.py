@@ -98,6 +98,10 @@ class FastTradingEnv(TradingEnv):
         result = super().reset(*args, **kwargs)
         if self.broker is not None:
             self.broker.track_record = FastTrackRecord()
+            # The default epsilon=1e-7 zeroes any position smaller than 1e-7
+            # shares while keeping the short-sale cash, so at very high prices
+            # a short books free money (#1376). Fractional positions are valid.
+            self.broker._epsilon = 0.0
         return result
 
 
