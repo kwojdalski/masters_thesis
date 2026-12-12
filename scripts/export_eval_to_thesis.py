@@ -398,14 +398,24 @@ def _evaluated_checkpoint(eval_dir: Path) -> Path | None:
         checkpoint = json.loads(record.read_text()).get("checkpoint")
     except (OSError, json.JSONDecodeError, AttributeError):
         return None
-    return Path(checkpoint) if checkpoint else None
+    if not checkpoint:
+        return None
+    path = Path(checkpoint)
+    # The record stores 'output/experiments/...' relative to the repo root;
+    # resolving it against the cwd made checkpoint.exists() cwd-dependent.
+    if not path.is_absolute() and (_repo_root() / path).exists():
+        path = _repo_root() / path
+    return path
 
 
-def _effective_config_path(eval_dir: Path) -> Path:
+def _effective_config_path(eval_dir: Path) -> Path | None:
     """Effective config of the evaluated run: beside its checkpoint if recorded.
 
     The file is rewritten at the start of every run in that log dir, so one
     newer than the evaluated checkpoint belongs to a later run and is refused.
+    Returns None when the refused file is also the eval-dir fallback (the
+    default layout, where evaluate writes into the training log dir), so the
+    caller moves on to the next tier instead of using it anyway (#1409).
     """
     checkpoint = _evaluated_checkpoint(eval_dir)
     if checkpoint is not None:
@@ -419,6 +429,9 @@ def _effective_config_path(eval_dir: Path) -> Path:
                     candidate,
                     checkpoint,
                 )
+                fallback = eval_dir / _EFFECTIVE_CONFIG_FILE
+                if fallback.exists() and fallback.resolve() == candidate.resolve():
+                    return None
             else:
                 return candidate
     return eval_dir / _EFFECTIVE_CONFIG_FILE
@@ -501,7 +514,7 @@ def _load_run_hyperparams(
             hyperparams["hyperparams_source"] = f"mlflow_effective_config:{run_id}"
             return hyperparams
     effective = _effective_config_path(eval_dir)
-    raw = _read_yaml(effective)
+    raw = _read_yaml(effective) if effective is not None else None
     if raw is not None:
         hyperparams = _hyperparams_from_config(raw)
         hyperparams["hyperparams_source"] = str(effective)

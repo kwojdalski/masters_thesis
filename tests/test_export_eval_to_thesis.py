@@ -588,6 +588,26 @@ def test_effective_config_newer_than_checkpoint_is_refused(tmp_path: Path) -> No
     )
 
 
+def test_refused_effective_config_beside_eval_dir_is_not_returned(
+    tmp_path: Path,
+) -> None:
+    """#1409: evaluate writes into the training log dir by default, so the
+    refused file and the eval-dir fallback were the same file."""
+    run_dir = tmp_path / "logs" / "exp"
+    run_dir.mkdir(parents=True)
+    ckpt = run_dir / "final.pt"
+    ckpt.write_bytes(b"x")
+    cfg = run_dir / "effective_config.yaml"
+    cfg.write_text("training: {}\n")
+    (run_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(ckpt), "trained_steps": 1})
+    )
+    os.utime(ckpt, (1000, 1000))
+    os.utime(cfg, (2000, 2000))
+
+    assert export_eval_to_thesis._effective_config_path(run_dir) is None
+
+
 def test_find_plots_prefers_pooled_over_per_symbol_names(tmp_path: Path) -> None:
     """Top-level test_AAPL_* files are one symbol's; pooled ones win (#1174)."""
     for name in ("test_reward_plot.png", "test_action_plot.png"):
