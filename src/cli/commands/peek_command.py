@@ -220,7 +220,6 @@ class PeekCommand(BaseCommand):
 
     def _print_scenario_status(self, config) -> None:
         """Print MLflow run status, latest eval metrics, and checkpoint currency."""
-        import os
         from datetime import datetime
 
         experiment_name: str = getattr(config, "experiment_name", "") or ""
@@ -230,11 +229,25 @@ class PeekCommand(BaseCommand):
         # ── 1. MLflow run ──────────────────────────────────────────────
         run = None
         try:
-            import mlflow
+            from mlflow.tracking import MlflowClient
 
-            tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-            mlflow.set_tracking_uri(tracking_uri)
-            client = mlflow.tracking.MlflowClient()
+            from ..services import mlflow_uri
+
+            # Explicit client: do not flip mlflow's process-global URI, which
+            # would redirect a concurrently running MCP training job (#1348).
+            # The config's store is what train/evaluate log to (#1367).
+            tracking_uri = (
+                getattr(getattr(config, "tracking", None), "tracking_uri", None)
+                or mlflow_uri._STARTUP_ENV_URI
+                or "sqlite:///mlflow.db"
+            )
+            if (
+                tracking_uri.startswith("sqlite:///")
+                and not Path(tracking_uri[len("sqlite:///") :]).exists()
+            ):
+                # Opening a missing sqlite store would create an empty one.
+                raise FileNotFoundError(tracking_uri)
+            client = MlflowClient(tracking_uri=tracking_uri)
             exp = client.get_experiment_by_name(experiment_name)
             if exp:
                 runs = client.search_runs(

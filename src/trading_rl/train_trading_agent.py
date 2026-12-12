@@ -239,11 +239,33 @@ def run_multiple_experiments(
                 Path(trial_config.logging.log_dir) / f"seed_{trial_config.seed}"
             )
 
+            # Seeds repeat across sweeps (base_seed+i), so a rerun reuses old
+            # seed_<N> dirs. The manifest already names this seed; drop the old
+            # results so a trial that crashes or skips final eval cannot leave
+            # the previous sweep's numbers to be averaged in as current (#1391).
+            for stale in ("results.json", "evaluated_checkpoint.json"):
+                (Path(trial_config.logging.log_dir) / stale).unlink(missing_ok=True)
+
             with mlflow.start_run(run_name=f"trial_{trial_number}"):
                 result = run_single_experiment(
                     custom_config=trial_config,
                     progress_bar=progress if show_progress else None,
                 )
+
+            # A single run saves its plots in TrainingCommand; do the same per
+            # trial so logging.save_plots is honored for sweeps too (#1399).
+            if trial_config.logging.save_plots and isinstance(result, dict):
+                plots_dir = Path(trial_config.logging.log_dir) / "plots"
+                for plot_name, plot in (result.get("plots") or {}).items():
+                    if plot is None:
+                        continue
+                    plots_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        plot.save(str(plots_dir / f"{plot_name}.png"), verbose=False)
+                    except Exception as exc:
+                        logger.warning(
+                            "save plot failed name={} err={}", plot_name, exc
+                        )
 
             # Trial teardown (#363): each trial allocates a fresh trainer,
             # environments, and (off-policy) a buffer_size-capacity replay

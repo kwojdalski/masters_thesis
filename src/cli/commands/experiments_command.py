@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
+from ..services.mlflow_uri import resolve_tracking_uri
 from .base_command import BaseCommand
 
 if TYPE_CHECKING:
@@ -44,11 +45,11 @@ class ExperimentsCommand(BaseCommand):
             self._list_experiments(params.tracking_uri)
             return
 
-        import mlflow
+        from mlflow.tracking import MlflowClient
 
-        if params.tracking_uri:
-            mlflow.set_tracking_uri(params.tracking_uri)
-        experiments_list = mlflow.search_experiments()
+        uri = resolve_tracking_uri(params.tracking_uri)
+        client = MlflowClient(tracking_uri=uri)
+        experiments_list = client.search_experiments()
         pattern = re.compile(params.delete) if params.delete else None
         targets = [
             exp
@@ -60,7 +61,7 @@ class ExperimentsCommand(BaseCommand):
             raise typer.Exit(0)
         # Resolve before deleting anything so a non-sqlite URI cannot leave the
         # experiments soft-deleted but not purged.
-        db_path = self._resolve_sqlite_path(params.tracking_uri)
+        db_path = self._resolve_sqlite_path(uri)
         if params.dry_run:
             self.console.print(
                 "[yellow]Dry run: experiments to permanently delete[/yellow]"
@@ -72,7 +73,7 @@ class ExperimentsCommand(BaseCommand):
             self.console.print("[yellow]Deletion cancelled.[/yellow]")
             raise typer.Exit(0)
         for exp in targets:
-            mlflow.delete_experiment(exp.experiment_id)
+            client.delete_experiment(exp.experiment_id)
         # Purge only what the user confirmed; re-matching by pattern would also
         # wipe previously trashed (restorable) experiments they never listed.
         self._purge_experiments_sqlite(
@@ -88,12 +89,12 @@ class ExperimentsCommand(BaseCommand):
         )
 
     def _list_experiments(self, tracking_uri: str | None) -> None:
-        import mlflow
+        from mlflow.tracking import MlflowClient
         from rich.table import Table
 
-        if tracking_uri:
-            mlflow.set_tracking_uri(tracking_uri)
-        experiments_list = mlflow.search_experiments()
+        experiments_list = MlflowClient(
+            tracking_uri=resolve_tracking_uri(tracking_uri)
+        ).search_experiments()
         if not experiments_list:
             self.console.print("[yellow]No experiments found.[/yellow]")
             return
@@ -106,11 +107,9 @@ class ExperimentsCommand(BaseCommand):
         self.console.print(table)
 
     def _resolve_sqlite_path(self, tracking_uri: str | None) -> str:
-        import mlflow
-
-        # Same resolution MLflow uses for delete_experiment (honours
-        # MLFLOW_TRACKING_URI), so the purge hits the store that was trashed.
-        uri = tracking_uri or mlflow.get_tracking_uri()
+        # Same resolution the delete/list paths use, so the purge hits the
+        # store that was trashed and never mlflow's mutable global URI.
+        uri = resolve_tracking_uri(tracking_uri)
         if uri.startswith("sqlite:///"):
             return uri[len("sqlite:///") :]
         raise typer.BadParameter(

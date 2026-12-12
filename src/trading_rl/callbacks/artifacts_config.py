@@ -112,9 +112,24 @@ def log_training_parameters(config) -> None:
         _log_param_once(
             "data_train_size", "all" if train_size is None else int(train_size)
         )
-        _log_param_once("data_timeframe", str(config.data.timeframe))
-        _log_param_once("data_exchange_names", json.dumps(config.data.exchange_names))
-        _log_param_once("data_symbols", json.dumps(config.data.symbols))
+        # The crypto DataConfig defaults (BTC/USDT, bitfinex2, 1m) only describe
+        # runs that download data; log the symbols actually trained on (#1330).
+        if config.data.download_data:
+            _log_param_once("data_timeframe", str(config.data.timeframe))
+            _log_param_once(
+                "data_exchange_names", json.dumps(config.data.exchange_names)
+            )
+            _log_param_once("data_symbols", json.dumps(config.data.symbols))
+        else:
+            from pathlib import Path
+
+            from trading_rl.pipeline.evaluation import _single_file_symbols
+
+            if config.data.data_paths:
+                symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
+            else:
+                symbols = _single_file_symbols(config.data)
+            _log_param_once("data_symbols", json.dumps(symbols))
         _log_param_once("data_download_data", bool(config.data.download_data))
 
         _log_param_once("env_name", str(config.env.name))

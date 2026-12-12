@@ -117,5 +117,14 @@ class AttachCommand(BaseCommand):
                     except (ConnectionRefusedError, FileNotFoundError, OSError):
                         self.console.print("[yellow]Process exited.[/yellow]")
                         return
-        except (ConnectionRefusedError, FileNotFoundError, OSError) as exc:
+                    except RuntimeError as exc:
+                        # Server-side error (e.g. a bad --path), not an exit.
+                        self.console.print(f"[red]attach failed: {exc}[/red]")
+                        return
+        except (
+            ConnectionRefusedError,
+            FileNotFoundError,
+            OSError,
+            RuntimeError,
+        ) as exc:
             self.handle_error(exc, "attach")

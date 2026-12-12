@@ -230,16 +230,35 @@ class EvaluateCommand(BaseCommand):
             train_symbols = sorted(
                 {Path(p).parent.name for p in config.data.data_paths}
             )
-        elif getattr(config.data, "symbols", None):
-            train_symbols = list(config.data.symbols)
         else:
-            train_symbols = []
+            # Same label rule as the training pipeline: DataConfig.symbols
+            # defaults to BTC/USDT, so single-file scenarios use the file stem.
+            from trading_rl.pipeline.evaluation import _single_file_symbols
+
+            train_symbols = _single_file_symbols(config.data)
         if getattr(config.data, "val_data_paths", None):
             val_symbols = sorted(
                 {Path(p).parent.name for p in config.data.val_data_paths}
             )
         else:
             val_symbols = train_symbols
+        if getattr(config.data, "val_data_paths", None) and getattr(
+            config.data, "memmap_dir", None
+        ):
+            # In memmap mode the train frame is one day file of the single eval
+            # symbol, not the pooled training symbols (#1329).
+            from trading_rl.constants import EvalSymbolSelection
+            from trading_rl.data.preparation import _resolve_symbol_index
+
+            val_paths = config.data.val_data_paths
+            idx = _resolve_symbol_index(
+                getattr(
+                    config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
+                ),
+                len(val_paths),
+                seed=getattr(config, "seed", None),
+            )
+            train_symbols = [Path(val_paths[min(idx, len(val_paths) - 1)]).parent.name]
 
         if params.data_path is not None:
             if not params.data_path.exists():
@@ -463,8 +482,12 @@ class EvaluateCommand(BaseCommand):
                 split_symbols = train_symbols
             else:
                 split_symbols = val_symbols
+            # Metrics cover only the bars the rollout stepped through
+            # (evaluation.eval_steps may cap it), so report that window (#1365).
+            n_scored = len(result.simple_returns)
+            shown_df = split_df.iloc[: n_scored + 1] if split_df is not None else None
             self._print_metrics_table(
-                split, result.metrics, split_df=split_df, symbols=split_symbols
+                split, result.metrics, split_df=shown_df, symbols=split_symbols
             )
             if mlflow_run_id:
                 from trading_rl.callbacks.artifacts import log_evaluation_report

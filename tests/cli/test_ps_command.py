@@ -182,3 +182,19 @@ class TestAttachExecute:
             assert "attach failed" in console.export_text()
         finally:
             sock_path.unlink(missing_ok=True)
+
+
+def test_execute_reports_server_side_error_not_crash(monkeypatch):
+    """A bad --path makes IpcClient raise RuntimeError; report it, exit 1 (#1405)."""
+
+    class _Client:
+        def get(self, path):
+            raise RuntimeError("no attribute 'algoritm'")
+
+    console = _console()
+    cmd = AttachCommand(console)
+    monkeypatch.setattr(cmd, "_resolve_client", lambda run_id: _Client())
+    with pytest.raises(typer.Exit) as exc_info:
+        cmd.execute(AttachParams(run_id="x", path="config.algoritm"))
+    assert exc_info.value.exit_code == 1
+    assert "attach failed" in console.export_text()

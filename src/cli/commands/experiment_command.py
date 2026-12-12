@@ -8,6 +8,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from trading_rl.config import ExperimentConfig
 
+from ..services import validate_experiment_config
 from .base_command import BaseCommand
 
 
@@ -36,6 +37,9 @@ class ExperimentCommand(BaseCommand):
             if params.clear_cache:
                 self._clear_caches(config)
             base_seed = self.resolve_seed(config.seed)
+
+            # Same fail-fast validation as a single `train` run (#1392).
+            self._display_validation(validate_experiment_config(config))
 
             # Display experiment info
             self._display_experiment_info(config, params, base_seed)
@@ -119,7 +123,10 @@ class ExperimentCommand(BaseCommand):
                 f"Running 1/{params.n_trials} trials...", total=None
             )
 
+            started = {"n": 0}
+
             def _on_trial_start(trial_number: int, n_trials: int) -> None:
+                started["n"] = trial_number + 1
                 progress.update(
                     task, description=f"Running {trial_number + 1}/{n_trials} trials..."
                 )
@@ -136,7 +143,9 @@ class ExperimentCommand(BaseCommand):
                 )
                 progress.update(task, description="Experiments complete!")
 
-                self._display_experiment_results(experiment_result, params.n_trials)
+                self._display_experiment_results(
+                    experiment_result, params.n_trials, started["n"]
+                )
                 return experiment_result
 
             except Exception as e:
@@ -144,12 +153,23 @@ class ExperimentCommand(BaseCommand):
                 raise e
 
     def _display_experiment_results(
-        self, experiment_result: str, n_trials: int
+        self, experiment_result: str, n_trials: int, n_started: int | None = None
     ) -> None:
-        """Display experiment results."""
-        self.console.print("\n[bold green]All experiments completed![/bold green]")
+        """Display experiment results.
+
+        The sweep stops early on a time budget or Ctrl-C, so report the trials
+        actually started rather than the requested count (#1295).
+        """
+        n_run = n_trials if n_started is None else n_started
+        if n_run < n_trials:
+            self.console.print(
+                f"\n[bold yellow]Stopped early: ran {n_run} of {n_trials} "
+                "trials[/bold yellow]"
+            )
+        else:
+            self.console.print("\n[bold green]All experiments completed![/bold green]")
         self.console.print(f"MLflow experiment: [green]{experiment_result}[/green]")
-        self.console.print(f"Total trials: [green]{n_trials}[/green]")
+        self.console.print(f"Total trials: [green]{n_run}[/green]")
         self.console.print(
             "\n[dim]Check MLflow UI for detailed metrics and comparisons[/dim]"
         )
