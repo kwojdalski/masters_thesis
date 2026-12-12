@@ -101,14 +101,14 @@ def generate_trending_pattern(
         end_idx = min(current_idx + seg["length"], n_samples)
         seg_len = end_idx - current_idx
         if seg["is_consolidation"]:
-            base_level = prices[current_idx - 1]
+            # Multiplicative like the trend steps: an additive walk over a
+            # few hundred steps can cross zero and crash the high/low scale
+            # below with "scale < 0" (#1372).
             for j in range(seg_len):
                 if current_idx + j >= n_samples:
                     break
-                prices[current_idx + j] = (
-                    prices[current_idx + j - 1]
-                    + rng.normal(0, volatility * base_level)
-                    + rng.normal(0, 0.1 * volatility * base_level)
+                prices[current_idx + j] = prices[current_idx + j - 1] * np.exp(
+                    rng.normal(0, volatility) + rng.normal(0, 0.1 * volatility)
                 )
         else:
             # Geometric drift keeps the price positive and the trend
