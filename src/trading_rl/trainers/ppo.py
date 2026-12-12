@@ -496,12 +496,23 @@ class PPOTrainerContinuous(PPOTrainer):
         rollout = _viz_rollout(env, actor, max_steps)
         mean = rollout["loc"].reshape(len(rollout), -1)[:, 0].cpu().numpy()
         std = rollout["scale"].reshape(len(rollout), -1)[:, 0].cpu().numpy()
+        # loc/scale are pre-tanh; the policy acts on tanh(loc) mapped to the
+        # action-spec bounds, so plot the band in action units (#1287).
+        try:
+            low = float(env.action_spec.space.low.flatten()[0])
+            high = float(env.action_spec.space.high.flatten()[0])
+        except Exception:
+            low, high = -1.0, 1.0
+
+        def _to_action(x: np.ndarray) -> np.ndarray:
+            return low + (np.tanh(x) + 1.0) * 0.5 * (high - low)
+
         df_cont = pd.DataFrame(
             {
                 "Step": np.arange(len(mean)),
-                "Mean": mean,
-                "Upper": mean + std,
-                "Lower": mean - std,
+                "Mean": _to_action(mean),
+                "Upper": _to_action(mean + std),
+                "Lower": _to_action(mean - std),
             }
         )
 

@@ -223,6 +223,7 @@ def test_ppo_uses_the_configured_entropy_weight_and_plots_its_policy(
     plot = trainer._build_action_probabilities_plot(trainer.env, trainer.actor, 30)
     assert len(plot.data) == 30
     assert (plot.data["Upper"] > plot.data["Lower"]).all()
+    assert plot.data["Mean"].abs().max() <= 1.0  # tanh-squashed (#1287)
 
 
 def test_interrupt_in_later_split_keeps_finished_splits(monkeypatch):
