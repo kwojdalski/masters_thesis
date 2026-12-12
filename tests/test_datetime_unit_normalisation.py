@@ -24,6 +24,19 @@ def test_inter_event_time_is_unit_independent():
     assert list(us) == pytest.approx(list(ns))
 
 
+def test_inter_event_time_exact_ns_gaps():
+    # #1314: epoch-scale ns timestamps must not be rounded to 256 ns.
+    import numpy as np
+
+    base = pd.Timestamp("2026-03-02 14:30:00").value
+    idx = pd.DatetimeIndex([base, base, base + 1000, base + 1100]).as_unit("ns")
+    feature = FeatureRegistry.create(
+        FeatureConfig(name="t", feature_type="inter_event_time", params={})
+    )
+    out = feature.compute(pd.DataFrame({"x": [1, 2, 3, 4]}, index=idx))
+    assert list(out) == pytest.approx(list(np.log1p([0.0, 0.0, 1000.0, 100.0])))
+
+
 def test_hft_dedup_keeps_microsecond_dates():
     from loguru import logger
 

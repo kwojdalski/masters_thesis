@@ -103,7 +103,7 @@ class QueueDepletionFeature(LOBFeature):
 class InterEventTimeFeature(LOBFeature):
     """Log inter-event time between consecutive order book updates."""
 
-    FORMULA_VERSION = 2  # computed per session (#925)
+    FORMULA_VERSION = 3  # 3: exact int64 ns gap, no float64 rounding (#1314)
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
@@ -111,13 +111,24 @@ class InterEventTimeFeature(LOBFeature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         # astype(int64) counts in the index's own unit; force nanoseconds.
-        index_ns = pd.DatetimeIndex(df.index).as_unit("ns").astype(np.int64)
-        gap_ns = (
-            pd.Series(index_ns, index=df.index, dtype=float)
-            .diff()
-            .fillna(0.0)
-            .clip(lower=0.0)
-        )
+        index_ns = np.asarray(pd.DatetimeIndex(df.index).as_unit("ns").astype(np.int64))
+        if len(index_ns) == 0:
+            return pd.Series(index=df.index, dtype=float)
+        if self._p("legacy_formula", False):
+            gap_ns = (
+                pd.Series(index_ns, index=df.index, dtype=float)
+                .diff()
+                .fillna(0.0)
+                .clip(lower=0.0)
+            )
+        else:
+            # Difference in int64 first: epoch ns (~1.8e18) exceeds float64's
+            # exact integer range, so casting before diff() rounds to 256 ns.
+            gap_ns = (
+                pd.Series(np.diff(index_ns, prepend=index_ns[0]), index=df.index)
+                .clip(lower=0)
+                .astype(float)
+            )
         return np.log1p(gap_ns)
 
 
