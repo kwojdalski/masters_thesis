@@ -688,3 +688,14 @@ def test_val_features_are_not_cold_started(monkeypatch):
     # A cold start gives val[0:3] == 0 then a huge z-score at val[3].
     assert val.iloc[:3].abs().to_numpy().max() > 0
     assert val.abs().to_numpy().max() < 50
+
+
+def test_window_larger_than_usable_rows_falls_back_to_full_sample():
+    """Issue #1289: no silent all-zero scoring when no window fits."""
+    rng = np.random.default_rng(0)
+    n = 300
+    raw = pd.DataFrame({"close": 100 + rng.normal(size=n).cumsum() + 50})
+    target = _build_sharpe_proxy_target(raw, 5, 20)
+    feats = pd.DataFrame({"feature_a": target.fillna(0.0).to_numpy()})
+    scores = _build_score_table(feats, feats, raw, raw, [5], 20, 1000)
+    assert scores["mean_ic"].abs().iloc[0] > 0.5

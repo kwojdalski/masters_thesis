@@ -215,6 +215,20 @@ def _build_score_table(
             if len(train_aligned) < 10:
                 continue
 
+            effective_window = window_size
+            if window_size and window_size > 1 and len(train_aligned) < window_size:
+                # No full rolling window fits: every ICIR would be 0 and the
+                # selection silently empty (#1289). Score on the full sample.
+                logger.warning(
+                    "window_size={} exceeds {} usable train rows (feature={} "
+                    "horizon={}); falling back to full-sample IC",
+                    window_size,
+                    len(train_aligned),
+                    feat,
+                    h,
+                )
+                effective_window = None
+
             if len(val_aligned) < 10:
                 logger.warning(
                     "Insufficient val data for feature={} horizon={} ({} rows); "
@@ -228,7 +242,7 @@ def _build_score_table(
                     pd.Series([], dtype=float),
                     train_aligned.iloc[:, 1],
                     pd.Series([], dtype=float),
-                    window_size,
+                    effective_window,
                 )
                 stats["val_mean_ic"] = float("nan")
             else:
@@ -237,7 +251,7 @@ def _build_score_table(
                     val_aligned.iloc[:, 0],
                     train_aligned.iloc[:, 1],
                     val_aligned.iloc[:, 1],
-                    window_size,
+                    effective_window,
                 )
 
             if abs(stats["icir"]) > best_icir_abs:
