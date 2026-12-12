@@ -224,6 +224,7 @@ def _load_benchmark_table(
     Old (aggregated):  eval_dir/benchmark_tables/test_benchmark_table.json
     New (per-symbol):  eval_dir/test_AAPL_benchmark_table.json
                        eval_dir/test_AMZN_benchmark_table.json  …
+    Pooled evaluate:   eval_dir/test_benchmark_table.json
 
     For the per-symbol layout, numeric metrics are averaged across all symbols.
     format_benchmark_comparison_table() expects a 'strategy' key and a top-level
@@ -268,6 +269,14 @@ def _load_benchmark_table(
             eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
         ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
         if not per_symbol_files:
+            # A pooled `evaluate` (no --per-symbol) writes
+            # <eval_dir>/<split>_benchmark_table.json, which the per-symbol
+            # glob above cannot match. Training writes under benchmark_tables/,
+            # so this top-level file is always evaluate output.
+            pooled = _load_json(eval_dir / f"{split_prefix}_benchmark_table.json")
+            rows = (pooled or {}).get("rows", [])
+            if rows:
+                return {"benchmark_comparison_table": _convert_rows(rows)}, split_prefix
             continue
 
         # Collect rows keyed by strategy name, accumulating numeric values

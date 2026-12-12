@@ -490,6 +490,18 @@ def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> N
     assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
 
 
+def test_pooled_evaluate_benchmark_table_is_loaded(tmp_path: Path) -> None:
+    """#1323: a pooled evaluate writes <out>/test_benchmark_table.json."""
+    (tmp_path / "test_benchmark_table.json").write_text(
+        json.dumps({"rows": [{"name": "Agent", "is_strategy": True, "sharpe": 2.0}]})
+    )
+
+    table, split = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert split == "test"
+    assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 2.0}]
+
+
 def test_run_json_records_the_mlflow_run_behind_the_hyperparams(
     tmp_path: Path, monkeypatch
 ) -> None:
