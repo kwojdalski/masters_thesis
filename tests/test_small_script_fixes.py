@@ -345,3 +345,14 @@ def test_validate_all_raw_lob_exits_nonzero_on_unreadable_file(
 
     assert exc.value.code == 1
     assert "NO SYSTEMATIC ISSUES" not in capsys.readouterr().out
+
+
+def test_fetch_crypto_rejects_exchanges_the_library_lacks():
+    """Issue #1308: kraken/coinbasepro raised KeyError inside gym_trading_env."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_crypto
+
+    assert set(fetch_crypto.supported_exchanges()) == {"bitfinex2", "binance", "huobi"}
+    result = CliRunner().invoke(fetch_crypto.app, ["--exchange", "kraken"])
+    assert result.exit_code == 2
