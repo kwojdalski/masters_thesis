@@ -632,3 +632,15 @@ class TestWarmupRows:
         experiment.data.feature_config = "x.yaml"
         research = FeatureResearchConfig.from_experiment_config(experiment)
         assert research.data.warmup_rows == 123
+
+
+def test_ic_tstat_is_not_inflated_by_overlapping_windows():
+    """Issue #1412: noise must not read |t| >> 2 in most seeds."""
+    n_big = 0
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        f = pd.Series(rng.normal(size=3000))
+        t = pd.Series(rng.normal(size=3000))
+        stats = _score_feature_at_horizon(f, f.iloc[:0], t, t.iloc[:0], 200)
+        n_big += abs(stats["ic_tstat"]) > 3.0
+    assert n_big <= 1

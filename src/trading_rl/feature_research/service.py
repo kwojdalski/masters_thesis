@@ -31,7 +31,7 @@ from trading_rl.data_utils import load_trading_data
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.feature_research.config import FeatureResearchConfig, TargetType
 from trading_rl.features import FeaturePipeline
-from trading_rl.features.selector import _compute_ic_series
+from trading_rl.features.selector import _compute_ic_series, _ic_tstat
 
 logger = get_logger(__name__)
 
@@ -156,8 +156,7 @@ def _score_feature_at_horizon(
         mean_ic = float(ic_series.mean())
         ic_std = float(ic_std_raw)
         icir = mean_ic / ic_std
-        n = len(ic_series)
-        ic_tstat = mean_ic / (ic_std / np.sqrt(n)) if n > 1 else 0.0
+        ic_tstat = _ic_tstat(ic_series, window_size)
         ic_positive_ratio = float((ic_series > 0).mean())
 
     val_ic = _compute_ic_series(feat_val, val_target, window_size)

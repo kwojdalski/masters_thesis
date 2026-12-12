@@ -171,6 +171,23 @@ def _build_proxy_target(df: pd.DataFrame, horizon: int) -> pd.Series:
     return target.rename(f"target_log_return_h{horizon}")
 
 
+def _ic_tstat(ic_series: pd.Series, window_size: int | None) -> float:
+    """t-statistic of the mean IC from non-overlapping windows.
+
+    The rolling IC advances one row at a time, so consecutive values share
+    window_size - 1 rows; dividing by sqrt(len(ic_series)) overstated the
+    evidence by roughly sqrt(window_size) (#1412). Subsampling every
+    window_size-th value gives approximately independent observations.
+    """
+    step = int(window_size) if window_size and window_size > 1 else 1
+    sub = ic_series.iloc[::step]
+    n = len(sub)
+    sd = sub.std()
+    if n <= 1 or not (sd > 1e-10):
+        return 0.0
+    return float(sub.mean() / (sd / np.sqrt(n)))
+
+
 def _compute_ic_series(
     feature: pd.Series,
     target: pd.Series,
@@ -218,7 +235,7 @@ def _build_icir_score_table(
     - mean_ic: mean of rolling IC values on the training split
     - ic_std: standard deviation of rolling IC values
     - icir: mean_ic / ic_std (Information Coefficient Information Ratio)
-    - ic_tstat: approximate t-statistic (mean_ic / (ic_std / sqrt(n)))
+    - ic_tstat: approximate t-statistic from non-overlapping windows (#1412)
     - ic_positive_ratio: fraction of rolling windows with IC > 0
     - val_mean_ic: mean IC on the validation split (out-of-sample stability check)
     - ic_stability: abs difference between train and val mean IC
@@ -266,10 +283,7 @@ def _build_icir_score_table(
             mean_ic = float(ic_series.mean())
             ic_std = float(ic_std_raw)
             icir = mean_ic / ic_std
-            n = len(ic_series)
-            ic_tstat = (
-                mean_ic / (ic_std / np.sqrt(n)) if n > 1 and ic_std > 1e-10 else 0.0
-            )
+            ic_tstat = _ic_tstat(ic_series, window_size)
             ic_positive_ratio = float((ic_series > 0).mean())
 
         # Compute validation IC for out-of-sample stability reporting only
@@ -576,8 +590,7 @@ def _build_multi_horizon_score_table(
                 mean_ic = float(ic_series.mean())
                 ic_std = float(ic_std_raw)
                 icir = mean_ic / ic_std
-                n = len(ic_series)
-                ic_tstat = mean_ic / (ic_std / np.sqrt(n)) if n > 1 else 0.0
+                ic_tstat = _ic_tstat(ic_series, window_size)
                 ic_positive_ratio = float((ic_series > 0).mean())
 
             # Compute validation IC for out-of-sample stability reporting only
