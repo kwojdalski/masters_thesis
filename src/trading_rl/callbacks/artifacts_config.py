@@ -179,7 +179,7 @@ def log_training_parameters(config) -> None:
         # training.td3.policy_noise, ...); looking them up flat logged none.
         import dataclasses
 
-        for name in ("ppo", "td3", "sac"):
+        for name in ("ppo", "td3", "sac", "linear"):
             sub = getattr(config.training, name, None)
             if sub is None or not dataclasses.is_dataclass(sub):
                 continue
