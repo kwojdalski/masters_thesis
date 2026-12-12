@@ -354,3 +354,45 @@ def test_clear_configured_caches_noop_when_cache_disabled() -> None:
 
     config = SimpleNamespace(data=SimpleNamespace(feature_cache_dir=None))
     assert clear_configured_caches(config) == []
+
+
+def test_resumption_callback_is_seeded_with_earlier_episodes(monkeypatch) -> None:
+    """#1395: whole-run summaries must include the pre-resume segment."""
+
+    class CallbackProbe:
+        def __init__(self, *args, **kwargs):
+            self.training_stats = {"episode_rewards": [], "position_change_counts": []}
+            self.position_change_counts = []
+            self.prior_action_count = 0
+
+    monkeypatch.setattr(
+        "trading_rl.pipeline.checkpoint.MLflowTrainingCallback", CallbackProbe
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(
+            price_column="close",
+            initial_portfolio_value=500.0,
+            reward_type="log_return",
+            reward_scale=1.0,
+            positions=[-1, 1],
+            backend="tradingenv",
+            continuous_action_thresholds=[-0.33, 0.33],
+        ),
+        tracking=SimpleNamespace(tracking_uri=None),
+    )
+    trainer = SimpleNamespace(
+        logs={
+            "episode_log_count": [2],
+            "cb_episode_reward": [-0.1, 0.2],
+            "cb_position_changes": [3, 4],
+            "cb_n_actions": [10, 12],
+        },
+        total_episodes=2,
+    )
+    callback = _create_resumption_callback(
+        trainer, config, pd.DataFrame({"close": [1.0, 2.0]}), "exp", tracking_uri=None
+    )
+    assert callback.training_stats["episode_rewards"] == [-0.1, 0.2]
+    assert callback.training_stats["position_change_counts"] == [3, 4]
+    assert callback.position_change_counts == [3, 4]
+    assert callback.prior_action_count == 22

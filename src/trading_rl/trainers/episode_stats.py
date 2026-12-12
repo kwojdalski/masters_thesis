@@ -331,6 +331,22 @@ class EpisodeStatsTracker:
             exploration_ratio=exploration_ratio,
         )
 
+        # Persisted with the trainer logs so a resumed run's new callback can
+        # rebuild the whole-run summaries (#1395).
+        stats = getattr(callback, "training_stats", None)
+        if (
+            stats
+            and stats.get("episode_rewards")
+            and stats.get("position_change_counts")
+        ):
+            self._logs.setdefault("cb_episode_reward", []).append(
+                float(stats["episode_rewards"][-1])
+            )
+            self._logs.setdefault("cb_position_changes", []).append(
+                int(stats["position_change_counts"][-1])
+            )
+            self._logs.setdefault("cb_n_actions", []).append(len(actions))
+
         if hasattr(callback, "_episode_count"):
             callback._episode_count += 1
         else:
