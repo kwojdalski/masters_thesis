@@ -11,6 +11,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, RewardType
+from trading_rl.rewards import _INVALID_VALUATION_PENALTY
 
 logger = get_logger(__name__)
 
@@ -149,6 +150,15 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
+        ruin = self.values == _INVALID_VALUATION_PENALTY
+        if ruin.any():
+            # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
+            # stream of a gym_trading_env step whose portfolio fell to zero or
+            # below. Read as a log return it is only -63%; a ruined account
+            # lost everything, so count that step as -100% (#1346).
+            simple = np.expm1(self.values)
+            simple[ruin] = -1.0
+            return ReturnSeries(simple, ReturnKind.SIMPLE, self.name)
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
 
 
