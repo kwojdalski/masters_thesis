@@ -44,6 +44,7 @@ class StreamingTradingEnv(TradingEnv):
         memmap_paths: list[MemmapPaths],
         episode_length: int,
         seed: int | None = None,
+        feature_columns: list[str] | None = None,
         **gym_kwargs,
     ) -> None:
         if not memmap_paths:
@@ -51,6 +52,7 @@ class StreamingTradingEnv(TradingEnv):
 
         self._memmap_paths = memmap_paths
         self._episode_length = episode_length
+        self._feature_columns = feature_columns
         self._symbol_queue: list[int] = []
         self._symbol_rng = np.random.default_rng(seed)
 
@@ -98,7 +100,18 @@ class StreamingTradingEnv(TradingEnv):
             )
             index = pd.RangeIndex(len(window_data))
 
-        return pd.DataFrame(window_data, columns=mp.columns, index=index)
+        window = pd.DataFrame(window_data, columns=mp.columns, index=index)
+        feature_columns = getattr(self, "_feature_columns", None)
+        if feature_columns:
+            # gym_trading_env observes every 'feature*' column; keep only the
+            # configured subset (#1407).
+            keep = set(feature_columns)
+            window = window.drop(
+                columns=[
+                    c for c in window.columns if "feature" in str(c) and c not in keep
+                ]
+            )
+        return window
 
     # ------------------------------------------------------------------
     # Override reset to swap in a fresh window each episode
