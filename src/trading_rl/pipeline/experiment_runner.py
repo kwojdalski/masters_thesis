@@ -462,6 +462,7 @@ def execute_single_experiment(
                 split_results=split_results,
                 total_env_steps=int(trainer.total_count),
                 total_episodes=int(trainer.total_episodes),
+                train_rows=prepared_dataset.train_rows,
             )
             log_final_metrics(
                 logs=training_result.logs,
@@ -496,6 +497,7 @@ def execute_single_experiment(
             split_results=split_results,
             total_env_steps=int(trainer.total_count),
             total_episodes=int(trainer.total_episodes),
+            train_rows=prepared_dataset.train_rows,
         )
         log_final_metrics(
             logs=training_result.logs,

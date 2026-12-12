@@ -901,6 +901,7 @@ def build_final_metrics(
     split_results: dict[str, dict[str, Any]],
     total_env_steps: int = 0,
     total_episodes: int = 0,
+    train_rows: int | None = None,
 ) -> dict[str, Any]:
     is_portfolio_backend = config.env.backend == EnvBackend.TRADINGENV
     duration_entries = logs.get("training_duration_s", [])
@@ -1026,9 +1027,11 @@ def build_final_metrics(
             else (str(train_df.index[-1]) if not train_df.empty else "unknown")
         ),
         "data_size_total": (
-            _row_count(train_df) + _row_count(val_df) + _row_count(test_df)
+            (_row_count(train_df) if train_rows is None else train_rows)
+            + _row_count(val_df)
+            + _row_count(test_df)
         ),
-        "train_size": _row_count(train_df),
+        "train_size": _row_count(train_df) if train_rows is None else train_rows,
         "validation_size": _row_count(val_df),
         "test_size": _row_count(test_df),
         "trading_fees": config.env.trading_fees,

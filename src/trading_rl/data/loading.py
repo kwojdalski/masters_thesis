@@ -33,6 +33,17 @@ class PreparedDataset:
     # so evaluation can use training-time normalization statistics.
     feature_pipeline_state: dict[str, dict[str, float]] | None = None
 
+    @property
+    def train_rows(self) -> int:
+        """Training rows the run uses: the streamed memmaps if any, else train_df.
+
+        In pooled streaming mode ``train_df`` is only the eval symbol's staging
+        frame (#1331).
+        """
+        if self.memmap_train_paths:
+            return sum(mp.n_rows for mp in self.memmap_train_paths)
+        return len(self.train_df)
+
 
 @dataclass(frozen=True)
 class FeaturePipelineRestoreResult:

@@ -162,6 +162,25 @@ def test_load_memmap_paths_reads_legacy_memmap_without_symbol(tmp_path) -> None:
     assert paths[0].symbol == ""
 
 
+def test_prepared_dataset_train_rows_counts_streamed_memmaps(tmp_path) -> None:
+    """#1331: train_df is only the staging frame in pooled streaming mode."""
+    from trading_rl.data.loading import PreparedDataset
+
+    frame = _frame()
+    mps = [save_symbol_memmap(frame, tmp_path, str(i), symbol="AAPL") for i in range(2)]
+    base = {
+        "train_df": frame,
+        "val_df": frame,
+        "test_df": frame,
+        "feature_columns": [],
+        "price_column": "close",
+        "raw_columns": [],
+    }
+
+    assert PreparedDataset(**base).train_rows == 3
+    assert PreparedDataset(**base, memmap_train_paths=mps).train_rows == 6
+
+
 def test_build_feature_pipeline_with_state_restores_provided_scaler_state(
     tmp_path,
 ) -> None:
