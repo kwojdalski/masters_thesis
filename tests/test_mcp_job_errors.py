@@ -54,3 +54,26 @@ def test_failed_job_reports_exit_code() -> None:
     job = _run(_Exit)
     assert job.status is JobStatus.FAILED
     assert job.summary()["error"] == "exit code 3"
+
+
+def test_jobs_never_overlap() -> None:
+    """Jobs share process-global mlflow URI and RNGs, so run one at a time (#1348, #1351)."""
+    import threading
+
+    manager = JobManager()
+    state = {"active": 0, "peak": 0}
+    guard = threading.Lock()
+
+    def slow(console, buffer):
+        with guard:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.05)
+        with guard:
+            state["active"] -= 1
+        return {"ok": True}
+
+    ids = [manager.start("t", slow) for _ in range(3)]
+    for job_id in ids:
+        _wait(manager, job_id)
+    assert state["peak"] == 1
