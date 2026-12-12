@@ -88,3 +88,24 @@ def test_log_training_parameters_survives_changed_resumed_param(tmp_path):
     params = mlflow.get_run(run.info.run_id).data.params
     assert params["training_max_steps"] == "1000"
     assert "logging_log_dir" in params
+
+
+def test_log_training_parameters_logs_trained_symbols_not_crypto_defaults(
+    monkeypatch,
+):
+    """#1330: pooled stock runs must not log BTC/USDT / bitfinex2 / 1m."""
+    logged = {}
+    monkeypatch.setattr(
+        "trading_rl.callbacks.artifacts_config.mlflow.log_param",
+        lambda key, value: logged.__setitem__(key, value),
+    )
+    config = ExperimentConfig()
+    config.seed = 1
+    config.data.download_data = False
+    config.data.data_paths = ["stocks/AAPL/a.parquet", "stocks/MSFT/b.parquet"]
+
+    log_training_parameters(config)
+
+    assert logged["data_symbols"] == '["AAPL", "MSFT"]'
+    assert "data_exchange_names" not in logged
+    assert "data_timeframe" not in logged
