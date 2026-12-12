@@ -171,6 +171,19 @@ def test_run_training_loop_stops_at_max_steps_and_runs_hooks() -> None:
     assert len(logs["training_duration_s"]) == 1
 
 
+def test_checkpoint_is_taken_after_episode_stats_are_logged() -> None:
+    trainer = _trainer([_batch(3, done=[False, True, False])], max_steps=3)
+    order: list[str] = []
+    trainer.episode_stats = SimpleNamespace(
+        process_batch=lambda _data, _cb: order.append("stats")
+    )
+    trainer.checkpoint_manager.maybe_save = lambda *_a: order.append("checkpoint")
+
+    trainer._run_training_loop()
+
+    assert order == ["stats", "checkpoint"]
+
+
 def test_run_training_loop_stops_at_runtime_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

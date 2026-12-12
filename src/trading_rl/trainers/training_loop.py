@@ -149,17 +149,20 @@ class TrainingLoop:
                             trainer.total_episodes,
                         )
 
-                    with _profiler.stage("checkpoint", 2):
-                        trainer.checkpoint_manager.maybe_save(
-                            trainer.total_count, trainer.save_checkpoint
-                        )
-
                     with _profiler.stage("periodic_hooks", 2):
                         trainer.runtime_hooks.maybe_run(trainer.total_count)
 
                     # Always run: the health monitor is fed and the env's per-episode
                     # queues are drained from here, callback or not.
                     trainer._log_episode_stats(data, episode_stats_callback)
+
+                    # After the episode stats: a checkpoint taken earlier would carry
+                    # total_episodes that include this batch while the logged
+                    # episode_log_count does not (#1364).
+                    with _profiler.stage("checkpoint", 2):
+                        trainer.checkpoint_manager.maybe_save(
+                            trainer.total_count, trainer.save_checkpoint
+                        )
 
                     finding = trainer.health_monitor.check()
                     if finding is not None:
