@@ -103,8 +103,8 @@ Learn **how much to hold** from the state of the market.
 <h3>Observe</h3>
 
 Ten microstructure features:<br>
-imbalance, depth, flow,<br>
-spread and volatility
+imbalance, fair value,<br>
+depth slope and order flow
 :::
 ::: {.flow-arrow aria-hidden="true"}
 →
@@ -148,8 +148,8 @@ Source: thesis, Chapters 4–5. TD3 = Twin Delayed Deep Deterministic Policy Gra
 **45 seconds · cumulative 1:05**
 
 The order book records supply and demand close to the current price. I represent
-it with ten selected features, including imbalance, depth, trade flow, spread,
-and volatility. The agent chooses a continuous position between fully short
+it with ten selected features, including imbalance, fair value, depth slope,
+and order flow. The agent chooses a continuous position between fully short
 and fully long, rather than only a buy-or-sell decision. TD3 uses a policy
 network and two value networks to learn that choice. Its Differential Sharpe
 reward makes the balance between return and risk part of training. The baseline
@@ -593,8 +593,8 @@ Questions only · Design choices & remaining controls
 ::::
 
 ::: {.next-step .small}
-**Additional controls:** more seeds and sessions; a non-RL model on the same
-features; realistic execution and delay.
+**Additional controls:** more seeds and sessions; realistic execution and delay.
+A linear baseline on the same features is already reported.
 :::
 
 ::: {.source}
