@@ -42,3 +42,22 @@ def test_check_flags_orphaned_dest_skill(dirs):
     (dirs["dest"] / "gone").mkdir()
     (dirs["dest"] / "gone" / "SKILL.md").write_text("x")
     assert sync_dsh_skills.sync(check_only=True) == 1
+
+
+def test_support_files_are_copied_and_checked(dirs):
+    """Issue #1386: only SKILL.md reached .dsh/skills, and --check said ok."""
+    _skill(dirs["skills"] / "tool" / "SKILL.md", "tool")
+    script = dirs["skills"] / "tool" / "scripts" / "run.py"
+    script.parent.mkdir()
+    script.write_text("print(1)\n")
+    (dirs["skills"] / "tool" / "scripts" / "__pycache__").mkdir()
+    (dirs["skills"] / "tool" / "scripts" / "__pycache__" / "run.pyc").write_bytes(b"")
+
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    copied = dirs["dest"] / "tool" / "scripts"
+    assert (copied / "run.py").read_text() == "print(1)\n"
+    assert not (copied / "__pycache__").exists()
+    assert sync_dsh_skills.sync(check_only=True) == 0
+
+    (copied / "run.py").unlink()
+    assert sync_dsh_skills.sync(check_only=True) == 1
