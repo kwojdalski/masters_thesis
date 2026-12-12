@@ -43,6 +43,15 @@ def dispatch_from_config(
             legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
     if pattern_type == PatternType.SINE_WAVE:
+        # The size is n_periods * samples_per_period; a different n_samples
+        # would be silently ignored (#1310).
+        n_samples = cfg.get("n_samples")
+        expected = cfg.get("n_periods", 5) * cfg.get("samples_per_period", 100)
+        if n_samples is not None and n_samples != expected:
+            raise ValueError(
+                f"n_samples={n_samples} contradicts n_periods x samples_per_period"
+                f" = {expected}; sine_wave size comes from the latter"
+            )
         return generator.generate_sine_wave_pattern(
             output_file=output_file,
             n_periods=cfg.get("n_periods", 5),

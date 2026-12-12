@@ -79,3 +79,23 @@ def test_other_patterns_keep_the_open_inside_the_bar(tmp_path):
         legacy["open"], legacy["high"]
     )
     assert legacy_pinned.mean() > 0.5
+
+
+def test_sine_config_rejects_a_contradicting_n_samples(tmp_path):
+    """Issue #1310: n_samples was ignored by the sine dispatcher."""
+    import pytest
+
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    ok = tmp_path / "ok.yaml"
+    ok.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 5\n"
+        "  samples_per_period: 100\n  n_samples: 500\n"
+    )
+    assert len(dispatch_from_config(gen, str(ok), "ok.parquet")) == 500
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 5\n"
+        "  samples_per_period: 100\n  n_samples: 5000\n"
+    )
+    with pytest.raises(ValueError, match="n_samples"):
+        dispatch_from_config(gen, str(bad), "bad.parquet")
