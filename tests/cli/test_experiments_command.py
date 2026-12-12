@@ -8,11 +8,13 @@ import typer
 from rich.console import Console
 
 from cli.commands.experiments_command import ExperimentsCommand, ExperimentsParams
+from cli.services import mlflow_uri
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
     uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.setattr(mlflow_uri, "_STARTUP_ENV_URI", uri)
     mlflow.set_tracking_uri(uri)
     client = mlflow.MlflowClient(uri)
     old = client.create_experiment("foo_old")
@@ -106,3 +108,16 @@ def test_purge_removes_inputs_and_experiment_rows(tmp_path):
         con.close()
     finally:
         mlflow.set_tracking_uri("sqlite:///:memory:")
+
+
+def test_default_uri_ignores_global_set_by_other_job(store, tmp_path):
+    """A job flipping mlflow's global URI must not redirect default tool calls (#1349)."""
+    other = f"sqlite:///{tmp_path / 'other.db'}"
+    mlflow.MlflowClient(other).create_experiment("only_in_other")
+    mlflow.set_tracking_uri(other)
+    cmd = ExperimentsCommand(Console(record=True, width=120))
+    cmd._list_experiments(None)
+    out = cmd.console.export_text()
+    assert "foo_new" in out
+    assert "only_in_other" not in out
+    assert mlflow.get_tracking_uri() == other  # not modified by the command
