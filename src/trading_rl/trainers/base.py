@@ -336,6 +336,11 @@ def _run_evaluation(
                 n_total_symbols=params.n_total_symbols if params else None,
                 max_plot_points=params.max_plot_points if params else None,
                 reward_type=str(params.reward_type) if params else None,
+                value_source=(
+                    evaluator._equity_value_source()
+                    if hasattr(evaluator, "_equity_value_source")
+                    else None
+                ),
             )
             logger.trace(
                 "evaluate.plot_equity_curve elapsed_s={:.2f}", time.monotonic() - _t

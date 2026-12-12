@@ -121,6 +121,9 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
             calls["policy"] = policy
             calls["config"] = config
 
+        def _equity_value_source(self):
+            return "fake-source"
+
         def evaluate_split(self, split, df, env):
             calls["evaluate_split"] = (split, df, env)
             return SimpleNamespace(
@@ -180,6 +183,7 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
     assert calls["evaluate_split"] == ("eval", df, "dedicated-eval-env")
     assert calls["equity_kwargs"]["max_plot_points"] == 7
     assert calls["equity_kwargs"]["initial_portfolio_value"] == pytest.approx(1234.0)
+    assert calls["equity_kwargs"]["value_source"] == "fake-source"
     assert calls["equity_kwargs"]["training_steps"] == 11
     assert calls["equity_kwargs"]["training_episodes"] == 3
     assert calls["equity_kwargs"]["n_total_symbols"] == 2
