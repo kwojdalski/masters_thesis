@@ -364,6 +364,13 @@ def _write_selected_feature_config(
     )
 
 
+def _target_description(config: FeatureResearchConfig) -> str:
+    target_type = TargetType(config.research.target_type)
+    if target_type == TargetType.SHARPE:
+        return f"{target_type.value} proxy, vol window={config.research.vol_window}"
+    return f"{target_type.value} target"
+
+
 def _write_summary(
     summary_path: Path,
     *,
@@ -378,7 +385,7 @@ def _write_summary(
         "",
         f"- Experiment: `{config.experiment_name}`",
         f"- Feature config: `{config.data.feature_groups or config.data.feature_config}`",
-        f"- Proxy target horizons: `{config.research.horizons}` (Sharpe-proxy, vol window={config.research.vol_window})",
+        f"- Proxy target horizons: `{config.research.horizons}` ({_target_description(config)})",
         f"- Requested top_k: `{config.research.top_k}`",
         f"- ICIR threshold: `{config.research.icir_threshold}`",
         "",

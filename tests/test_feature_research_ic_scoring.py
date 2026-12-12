@@ -644,3 +644,19 @@ def test_ic_tstat_is_not_inflated_by_overlapping_windows():
         stats = _score_feature_at_horizon(f, f.iloc[:0], t, t.iloc[:0], 200)
         n_big += abs(stats["ic_tstat"]) > 3.0
     assert n_big <= 1
+
+
+def test_summary_target_description_follows_target_type():
+    """Issue #1290: summary.md must not call a return target a Sharpe proxy."""
+    from types import SimpleNamespace
+
+    from trading_rl.feature_research.service import _target_description
+
+    def cfg(kind):
+        return SimpleNamespace(
+            research=SimpleNamespace(target_type=kind, vol_window=50)
+        )
+
+    assert "sharpe proxy, vol window=50" in _target_description(cfg("sharpe"))
+    assert "vol" not in _target_description(cfg("return"))
+    assert "return" in _target_description(cfg("return"))
