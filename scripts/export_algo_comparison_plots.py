@@ -76,8 +76,20 @@ def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     return pd.concat(out).reset_index(drop=True)
 
 
-def _find_rollout(algo: str, split: str, checkpoint_step: int | None):
-    """Return (plot_dir, meta) for the algorithm's matching rollout, or None."""
+def _find_rollout(
+    algo: str,
+    split: str,
+    checkpoint_step: int | None,
+    symbol: str | None = None,
+):
+    """Return (plot_dir, meta) for the algorithm's matching rollout, or None.
+
+    ``evaluate --per-symbol`` writes ``<split>_<SYM>/`` instead of ``<split>/``,
+    so when ``symbol`` is given those directories are searched too, and among
+    equally long rollouts the newest run wins. Without this a figure silently
+    falls back to training's own final rollout, which for Random is a different
+    draw from the one the results tables report.
+    """
     import mlflow
 
     mlflow.set_tracking_uri(f"sqlite:///{REPO_ROOT / 'mlflow.db'}")
@@ -88,10 +100,17 @@ def _find_rollout(algo: str, split: str, checkpoint_step: int | None):
         return None
 
     best = None
+    candidates: list[tuple[int, str, Path]] = []
     for run in client.search_runs([experiment.experiment_id], max_results=200):
-        split_dir = Path(run.info.artifact_uri) / "evaluation_plots" / split
-        if not split_dir.is_dir():
-            continue
+        plots_root = Path(run.info.artifact_uri) / "evaluation_plots"
+        names = [split] + ([f"{split}_{symbol}"] if symbol else [])
+        for dname in names:
+            if (plots_root / dname).is_dir():
+                candidates.append(
+                    (run.info.start_time, run.info.run_id, plots_root / dname)
+                )
+    # Oldest first, so that on a tie in n_obs the newest run replaces it.
+    for _, run_id, split_dir in sorted(candidates, key=lambda c: c[0]):
         for meta_path in sorted(split_dir.glob("*_plot_meta.json")):
             meta = json.loads(meta_path.read_text())
             steps = meta.get("training_steps")
@@ -103,12 +122,12 @@ def _find_rollout(algo: str, split: str, checkpoint_step: int | None):
                 and steps != checkpoint_step
             ):
                 continue
-            if best is None or (meta.get("n_obs") or 0) > (best[1].get("n_obs") or 0):
+            if best is None or (meta.get("n_obs") or 0) >= (best[1].get("n_obs") or 0):
                 # Keep the evaluation's timestamp prefix: a directory can hold
                 # several evaluations, and the frames must be the ones this
                 # meta describes, not the lexicographically last.
                 prefix = meta_path.name.removesuffix("_plot_meta.json")
-                best = (split_dir, meta, run.info.run_id, prefix)
+                best = (split_dir, meta, run_id, prefix)
     return best
 
 
@@ -117,11 +136,16 @@ def main() -> int:
     ap.add_argument("--checkpoint-step", type=int, default=3_000_000)
     ap.add_argument("--stride", type=int, default=DEFAULT_STRIDE)
     ap.add_argument("--split", default="test")
+    ap.add_argument(
+        "--symbol",
+        default=None,
+        help="Also accept evaluation_plots/<split>_<SYMBOL>/ (evaluate --per-symbol).",
+    )
     args = ap.parse_args()
 
     found: dict[str, tuple[Path, dict, str, str]] = {}
     for algo in ALGORITHMS:
-        hit = _find_rollout(algo, args.split, args.checkpoint_step)
+        hit = _find_rollout(algo, args.split, args.checkpoint_step, args.symbol)
         if hit is None:
             print(f"  {algo}: no rollout at the requested checkpoint", file=sys.stderr)
             return 1
