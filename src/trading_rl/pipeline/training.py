@@ -74,12 +74,15 @@ def setup_logging(
         str(Path(params.log_dir) / params.log_file) if params.log_to_file else None
     )
 
-    configure_root_logging(
-        level=log_level,
-        log_file=log_file_path,
-        console_output=True,
-        colored_output=True,
-    )
+    # An embedding host (the MCP server) owns the sinks; reconfiguring would
+    # drop its log file for the rest of the process.
+    if not os.environ.get("TRADING_RL_LOGGING_OWNED"):
+        configure_root_logging(
+            level=log_level,
+            log_file=log_file_path,
+            console_output=True,
+            colored_output=True,
+        )
 
     import warnings
 

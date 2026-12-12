@@ -496,6 +496,8 @@ def main() -> None:
     _setup_root_logging(
         level="INFO", console_output=False, log_file="logs/mcp_server.log"
     )
+    # Tell the training pipeline not to replace our sinks (#1300).
+    os.environ["TRADING_RL_LOGGING_OWNED"] = "1"
     mcp_server.run()
 
 
