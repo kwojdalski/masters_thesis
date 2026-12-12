@@ -278,3 +278,27 @@ def test_failed_drive_download_keeps_the_existing_file(tmp_path: Path, monkeypat
 
     assert dest.read_bytes() == b"good"
     assert list(tmp_path.iterdir()) == [dest]
+
+
+def test_fetch_stocks_empty_result_is_a_failure_and_not_recorded(tmp_path):
+    """Issue #1303: no rows means no file; do not report success."""
+    import types
+
+    import pandas as pd
+
+    from scripts import fetch_stocks
+
+    recorded = []
+    fetcher = types.SimpleNamespace(
+        output_dir=str(tmp_path), fetch_stock_data=lambda **kw: pd.DataFrame()
+    )
+    tracker = types.SimpleNamespace(
+        should_download=lambda **kw: (True, "new"),
+        record_download=lambda **kw: recorded.append(kw),
+    )
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher, tracker, "ZZZZ", "2024-01-01", "2024-01-02", "d", "s", "1h", True, "x"
+    )
+
+    assert result["status"] == "failed" and not recorded

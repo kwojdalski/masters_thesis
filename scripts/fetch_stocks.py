@@ -125,6 +125,17 @@ def download_single_symbol(
             save_to_file=True,
         )
 
+        # An empty frame is written nowhere (wrong symbol, weekend range), so
+        # it is a failure and must not be recorded as a download (#1303).
+        if df is None or len(df) == 0:
+            logger.error(f"[{symbol}] FAILED: no data returned")
+            return {
+                "symbol": symbol,
+                "status": "failed",
+                "error": "no data returned",
+                "rows": 0,
+            }
+
         # Record download
         tracker.record_download(
             symbols=[symbol],
