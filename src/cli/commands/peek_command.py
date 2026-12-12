@@ -220,7 +220,6 @@ class PeekCommand(BaseCommand):
 
     def _print_scenario_status(self, config) -> None:
         """Print MLflow run status, latest eval metrics, and checkpoint currency."""
-        import os
         from datetime import datetime
 
         experiment_name: str = getattr(config, "experiment_name", "") or ""
@@ -230,11 +229,14 @@ class PeekCommand(BaseCommand):
         # ── 1. MLflow run ──────────────────────────────────────────────
         run = None
         try:
-            import mlflow
+            from mlflow.tracking import MlflowClient
 
-            tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-            mlflow.set_tracking_uri(tracking_uri)
-            client = mlflow.tracking.MlflowClient()
+            from ..services import mlflow_uri
+
+            # Explicit client: do not flip mlflow's process-global URI, which
+            # would redirect a concurrently running MCP training job (#1348).
+            tracking_uri = mlflow_uri._STARTUP_ENV_URI or "sqlite:///mlflow.db"
+            client = MlflowClient(tracking_uri=tracking_uri)
             exp = client.get_experiment_by_name(experiment_name)
             if exp:
                 runs = client.search_runs(
