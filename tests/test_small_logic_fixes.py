@@ -55,7 +55,7 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
         {"profit_factor": 1.2},
         {"profit_factor": 1.1},
     ]
-    monkeypatch.setattr(module, "seed_result_files", lambda _d: [0, 1, 2])
+    monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1, 2])
     monkeypatch.setattr(module, "_load_single", lambda p, s: (seeds[p], object()))
     mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.15)

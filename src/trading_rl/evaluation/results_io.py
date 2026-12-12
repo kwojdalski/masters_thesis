@@ -147,7 +147,7 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     return SplitEntry(averaged or {}, "per_symbol", symbols)
 
 
-def seed_result_files(log_dir: Path) -> list[Path]:
+def seed_result_files(log_dir: Path, split: str | None = None) -> list[Path]:
     """Results files of the latest evaluation of a scenario.
 
     Multi-trial training writes one ``seed_<N>`` directory per seed beside a
@@ -155,6 +155,10 @@ def seed_result_files(log_dir: Path) -> list[Path]:
     with the scenario group. Whichever set was written last is returned whole;
     seed dirs left over from an earlier sweep are excluded via the sweep
     manifest.
+
+    With ``split`` set, only groups holding that split are considered: a later
+    evaluate of another split (e.g. a train-only results.json in the
+    ``pooled_`` dir) must not hide the test evaluation still on disk (#1379).
     """
     groups = [
         files
@@ -165,6 +169,12 @@ def seed_result_files(log_dir: Path) -> list[Path]:
         )
         if files
     ]
+    if split is not None:
+        groups = [
+            files
+            for files in groups
+            if any(load_split_entry(f, split).entry for f in files)
+        ]
     if not groups:
         return []
     return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
@@ -172,7 +182,9 @@ def seed_result_files(log_dir: Path) -> list[Path]:
 
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
     """Resolve a split of a run directory, averaging over seeds when present."""
-    entries = [load_split_entry(path, split) for path in seed_result_files(log_dir)]
+    entries = [
+        load_split_entry(path, split) for path in seed_result_files(log_dir, split)
+    ]
     entries = [entry for entry in entries if entry.entry]
     if not entries:
         return SplitEntry({}, "", [])
