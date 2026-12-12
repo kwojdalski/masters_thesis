@@ -89,3 +89,22 @@ def test_dropped_nan_rows_are_logged(monkeypatch, tmp_path) -> None:
     out = cmd._prepare_arbitrary_df(data, config)
     assert len(out) == 3
     assert any("drop rows with NaN" in str(w[0]) for w in cmd.warnings)
+
+
+def test_eval_cache_key_changes_when_a_formula_version_is_bumped(
+    monkeypatch, tmp_path
+) -> None:
+    """#1385: a corrected feature formula must not be served from the old cache."""
+    data, config = _setup(monkeypatch, tmp_path, restored=True)
+    cmd = _command()
+    cmd._prepare_arbitrary_df(data, config, allow_fit=False)
+    cache = tmp_path / "cache"
+    before = {p.name for p in cache.glob("eval_*.parquet")}
+
+    monkeypatch.setattr(
+        "trading_rl.data.cache.pipeline_formula_signature",
+        lambda feature_configs: {"feat": {"formula_version": 3}},
+    )
+    cmd._prepare_arbitrary_df(data, config, allow_fit=False)
+    after = {p.name for p in cache.glob("eval_*.parquet")}
+    assert len(before) == 1 and len(after) == 2
