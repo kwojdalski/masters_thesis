@@ -25,6 +25,7 @@ from trading_rl.data.loading import build_feature_pipeline_with_state
 from trading_rl.data.preparation import (
     _drop_incomplete_rows,
     resolve_feature_pipeline,
+    symbol_from_path,
 )
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.envs.latency import latency_price_frame
@@ -692,7 +693,8 @@ def evaluate_per_symbol(
     results: dict[str, dict[str, Any]] = {}
     for raw_path in val_data_paths:
         data_path = Path(raw_path)
-        symbol = data_path.parent.name
+        # The per-symbol scaler states are keyed by filename prefix (#1603).
+        symbol = symbol_from_path(data_path)
         split_key = f"val__{symbol}"
         logger.info("per-symbol eval symbol={} path={}", symbol, data_path)
         try:

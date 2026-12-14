@@ -585,11 +585,15 @@ def test_per_day_train_sample_follows_the_eval_symbol(tmp_path, monkeypatch):
     assert train_df["close"].iloc[0] == pytest.approx(200.0)
 
 
+@pytest.mark.parametrize("folder", ["{s}", "flat"])
 def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, folder
 ) -> None:
     """On a prepared-cache hit the train-eval sample must come from the same
-    symbol as the rotated val/test, not from the symbol that built the cache."""
+    symbol as the rotated val/test, not from the symbol that built the cache.
+
+    Also with day files outside per-symbol folders: the symbol is the filename
+    prefix, not the parent folder (#1603)."""
     from types import SimpleNamespace
 
     import numpy as np
@@ -634,8 +638,8 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
         lazy_load=True,
         prepared_data_dir=str(prepared),
         memmap_dir=str(memmap),
-        data_paths=[f"/x/{s}/train.parquet" for s in syms],
-        val_data_paths=[f"/x/{s}/val.parquet" for s in syms],
+        data_paths=[f"/x/{folder.format(s=s)}/{s}_train.parquet" for s in syms],
+        val_data_paths=[f"/x/{folder.format(s=s)}/{s}_val.parquet" for s in syms],
         eval_symbol_selection="rotated",
         train_size=None,
         validation_size=None,

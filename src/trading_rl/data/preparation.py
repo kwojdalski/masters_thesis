@@ -108,6 +108,17 @@ def _resolve_symbol_index(
     return 0
 
 
+def symbol_from_path(path: str | Path) -> str:
+    """Symbol of a day file: its filename prefix up to the first underscore.
+
+    ``AAPL_2026-02-25_raw_mbp-10_us_hours.parquet`` -> ``AAPL``. The per-day
+    builder names ``val_<SYM>_prepared.parquet`` and the memmaps this way, so
+    every lookup of those files must too; the parent folder is not the symbol
+    when day files are not stored in per-symbol folders (#1603).
+    """
+    return Path(path).name.split("_")[0]
+
+
 def _record_eval_symbol(config: Any, symbol: str) -> None:
     """Record the resolved eval symbol under this run's log_dir.
 
@@ -648,7 +659,7 @@ def _check_memmaps_precede_val(
     for vpath, halves in zip(val_paths, val_tmp, strict=True):
         index = pd.read_parquet(halves["val"], columns=[]).index
         if len(index) and isinstance(index, pd.DatetimeIndex):
-            val_start[Path(vpath).name.split("_")[0]] = (index[0].value, vpath)
+            val_start[symbol_from_path(vpath)] = (index[0].value, vpath)
     for mp in memmap_paths:
         if mp.symbol not in val_start or mp.n_rows == 0:
             continue
@@ -716,7 +727,7 @@ def _build_per_day_splits(
 
     def _symbol_of(path: str, known_symbols: set[str] | None = None) -> str:
         name = Path(path).name
-        sym = name.split("_")[0]
+        sym = symbol_from_path(path)
         if not sym or sym[0].isdigit():
             raise ValueError(
                 f"Cannot extract symbol from '{name}': expected SYMBOL_YYYY-MM-DD_*.parquet "
@@ -1213,9 +1224,17 @@ def build_prepared_dataset(
         # Also for "first": the shared cache holds whichever symbol was selected by
         # the run that built it.
         if _val_paths_cfg and memmap_dir and prepared_dir:
-            _syms = [Path(p).parent.name for p in _val_paths_cfg]
+            _syms = [symbol_from_path(p) for p in _val_paths_cfg]
             _per_sym_val = [prepared_dir / f"val_{s}_prepared.parquet" for s in _syms]
-            if all(p.exists() for p in _per_sym_val):
+            if not all(p.exists() for p in _per_sym_val):
+                # The cached bare val/test belong to whichever symbol built the
+                # cache, so the eval symbol would silently not follow the config.
+                logger.warning(
+                    "cache-hit: per-symbol val files missing in {}; serving the "
+                    "cached val/test, which may be another symbol",
+                    prepared_dir,
+                )
+            else:
                 _idx = _resolve_symbol_index(
                     _strategy,
                     len(_val_paths_cfg),
@@ -1301,9 +1320,9 @@ def build_prepared_dataset(
         _symbol_index = _resolve_symbol_index(
             _strategy, len(_val_paths), seed=getattr(config, "seed", None)
         )
-        _eval_symbol = Path(
+        _eval_symbol = symbol_from_path(
             _val_paths[min(_symbol_index, len(_val_paths) - 1)]
-        ).parent.name
+        )
         _record_eval_symbol(config, _eval_symbol)
         train_df, val_df, test_df, memmap_paths, pipeline_state = _build_pooled_splits(
             config,
