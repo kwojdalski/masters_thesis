@@ -740,17 +740,18 @@ class EvaluateCommand(BaseCommand):
                 trades_sig += f":rows{max_rows_per_file}"
             # A corrected feature formula must not hit entries built with the old
             # one; appended only when non-empty so existing keys hold (#1385).
-            from trading_rl.data.cache import pipeline_formula_signature
+            from trading_rl.data.cache import (
+                pipeline_formula_signature,
+                pipeline_normalization_signature,
+            )
 
             _key_pipeline = resolve_feature_pipeline(config, self.logger)
-            formulas = (
-                pipeline_formula_signature(
-                    getattr(_key_pipeline, "feature_configs", [])
-                )
-                if _key_pipeline is not None
-                else {}
-            )
+            _key_configs = getattr(_key_pipeline, "feature_configs", [])
+            formulas = pipeline_formula_signature(_key_configs)
             formula_sig = f"|{sorted(formulas.items())}" if formulas else ""
+            # Normalizer changes (#1394) must not hit old entries either (#1597).
+            norms = pipeline_normalization_signature(_key_configs)
+            formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
             sig = hashlib.md5(
                 f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}{formula_sig}".encode(),
                 usedforsecurity=False,

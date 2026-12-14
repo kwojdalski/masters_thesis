@@ -91,13 +91,28 @@ def pipeline_formula_signature(feature_configs: Any) -> dict[str, dict[str, int]
     return signature
 
 
+def pipeline_normalization_signature(feature_configs: Any) -> dict[str, dict[str, Any]]:
+    """Epsilon and normalizer entries of a pipeline's features; empty if none apply.
+
+    Used by the prepared-splits and per-day feature caches, so a code-side
+    normalizer change (#1394 flat guard, a new ``normalization_min_periods``
+    default) invalidates them as it does the single-file feature cache (#1597).
+    """
+    signature = {}
+    for fc in feature_configs:
+        entry = {**_epsilon_signature(fc), **_normalization_signature(fc)}
+        if entry:
+            signature[fc.get_output_name()] = entry
+    return signature
+
+
 class _QuietLogger:
     def info(self, *args: Any, **kwargs: Any) -> None:
         pass
 
 
 def _config_formula_signature(config: Any) -> dict[str, Any]:
-    """Formula versions of the features this config resolves to.
+    """Formula versions and normalizer entries of the features this config resolves to.
 
     The YAML hash alone misses code-side changes (a FORMULA_VERSION bump) and the
     default pipeline, which has no YAML at all.
@@ -108,8 +123,15 @@ def _config_formula_signature(config: Any) -> dict[str, Any]:
     pipeline = (
         resolve_feature_pipeline(config, _QuietLogger()) or create_default_pipeline()
     )
-    signature = pipeline_formula_signature(pipeline.feature_configs)
-    return {"feature_formulas": signature} if signature else {}
+    formulas = pipeline_formula_signature(pipeline.feature_configs)
+    normalization = pipeline_normalization_signature(pipeline.feature_configs)
+    signature: dict[str, Any] = {}
+    if formulas:
+        signature["feature_formulas"] = formulas
+    # Present only when non-empty, so caches of unnormalised pipelines still match.
+    if normalization:
+        signature["feature_normalization"] = normalization
+    return signature
 
 
 def _sig_without_sizes(sig: dict) -> dict:

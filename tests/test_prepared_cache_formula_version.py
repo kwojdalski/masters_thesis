@@ -21,3 +21,20 @@ def test_prepared_signature_follows_formula_version(monkeypatch) -> None:
     _bump_formula(monkeypatch, feature_type)
 
     assert _config_cache_signature(config) != before
+
+
+def test_prepared_signature_follows_normalizer_changes(monkeypatch) -> None:
+    """Issue #1597: a normalizer change must invalidate the prepared cache."""
+    import trading_rl.data.cache as cache
+
+    config = ExperimentConfig()
+    signature = _config_cache_signature(config)
+    # The default pipeline has running-normalised features, all with the guard.
+    assert signature["feature_normalization"]
+    assert all(
+        entry.get("flat_guard") == 2
+        for entry in signature["feature_normalization"].values()
+    )
+
+    monkeypatch.setattr(cache, "_normalization_signature", lambda fc: {})
+    assert "feature_normalization" not in _config_cache_signature(config)

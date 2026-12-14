@@ -407,7 +407,11 @@ def _per_symbol_worker(
     _logger.configure(patcher=_add_worker_tag)
 
     from trading_rl.constants import EnvBackend, EnvMode
-    from trading_rl.data.cache import lob_filter_signature, pipeline_formula_signature
+    from trading_rl.data.cache import (
+        lob_filter_signature,
+        pipeline_formula_signature,
+        pipeline_normalization_signature,
+    )
     from trading_rl.data.hft import _deduplicate_hft_index_single
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
@@ -443,6 +447,9 @@ def _per_symbol_worker(
         # Appended only when a formula was corrected, so existing keys hold.
         formulas = pipeline_formula_signature(pipeline.feature_configs)
         formula_sig = f"|{sorted(formulas.items())}" if formulas else ""
+        # Normalizer changes (#1394) must invalidate these files too (#1597).
+        norms = pipeline_normalization_signature(pipeline.feature_configs)
+        formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
         key = _hashlib.md5(
             (
                 f"{_Path(path).name}|{mtime}"
