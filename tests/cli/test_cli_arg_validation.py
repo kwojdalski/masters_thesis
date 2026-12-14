@@ -28,6 +28,7 @@ def app():
         ["run", "status", "x", "--watch", "--interval", "0"],
         ["data", "check", "x", "--lob-levels", "0"],  # #1654
         ["data", "check", "x", "--lob-levels", "-1"],
+        ["config", "list", "--limit", "-1"],  # #1656
     ],
 )
 def test_rejected(app, argv):

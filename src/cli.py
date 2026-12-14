@@ -917,7 +917,7 @@ def data_preview(
 
 @config_app.command("list", cls=renamed({"--top": "--limit", "-f": "--filter"}))
 def config_list(
-    n: int = typer.Option(20, "--limit", "-n", help="Number of configs to show"),
+    n: int = typer.Option(20, "--limit", "-n", min=0, help="Number of configs to show"),
     search_dir: Path | None = typer.Option(  # noqa: B008
         None, "--dir", "-d", help="Directory to search (default: src/configs)"
     ),
