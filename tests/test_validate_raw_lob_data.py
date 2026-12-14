@@ -38,3 +38,17 @@ def test_null_rate_above_threshold_is_an_issue_1664() -> None:
     df["price"] = np.nan
 
     assert _null_issues(vrl.analyze_lob_data(df))
+
+
+def test_time_range_uses_min_and_max_for_out_of_order_index_1665() -> None:
+    df = _mbp_frame()
+    true_first, true_last = df.index.min(), df.index.max()
+    # Move a late record to the front, as an out-of-order file would have it.
+    df = pd.concat([df.iloc[[-1]], df.iloc[:-1]])
+
+    result = vrl.analyze_lob_data(df)
+
+    assert "Timestamps not monotonically increasing" in result["issues"]
+    assert result["first_timestamp"] == str(true_first)
+    assert result["last_timestamp"] == str(true_last)
+    assert result["time_span"] == str(true_last - true_first)

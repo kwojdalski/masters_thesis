@@ -61,12 +61,14 @@ def analyze_lob_data(df: pd.DataFrame) -> dict:
         if not df.index.is_monotonic_increasing:
             result["issues"].append("Timestamps not monotonically increasing")
 
-        # Check timestamp range
+        # Check timestamp range. min/max, not the first/last row: on the
+        # out-of-order files checked above, positional ends gave a wrong or
+        # even negative span (#1665).
         if len(df) > 0:
-            time_span = df.index[-1] - df.index[0]
-            result["time_span"] = str(time_span)
-            result["first_timestamp"] = str(df.index[0])
-            result["last_timestamp"] = str(df.index[-1])
+            first, last = df.index.min(), df.index.max()
+            result["time_span"] = str(last - first)
+            result["first_timestamp"] = str(first)
+            result["last_timestamp"] = str(last)
 
     # Check for LOB-specific issues
     lob_columns = [
