@@ -1317,7 +1317,7 @@ PrefixOption = Annotated[
     str | None, typer.Option("--prefix", help="Only artifacts under this path prefix")
 ]
 RunLimit = Annotated[
-    int, typer.Option("--limit", "-n", help="Maximum runs per experiment")
+    int, typer.Option("--limit", "-n", min=1, help="Maximum runs per experiment")
 ]
 
 
@@ -1367,6 +1367,7 @@ def artifact_remove(
         typer.Option(
             "--limit",
             "-n",
+            min=1,
             help="Only the newest N runs per experiment (default: all runs)",
             show_default=False,
         ),

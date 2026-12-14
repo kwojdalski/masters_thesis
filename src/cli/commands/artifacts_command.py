@@ -27,6 +27,12 @@ class ArtifactsParams:
     dry_run: bool = False
     max_runs: int | None = 50  # None: every run
 
+    def __post_init__(self) -> None:
+        # 0 would read as "no limit" on the server path but as "no run" on the
+        # file-store path; a negative value crashes search_runs (#1650).
+        if self.max_runs is not None and self.max_runs < 1:
+            raise ValueError(f"max_runs must be >= 1 or None, got {self.max_runs}")
+
 
 class ArtifactsCommand(BaseCommand):
     """List MLflow artifacts grouped by experiment and run."""
@@ -150,7 +156,11 @@ class ArtifactsCommand(BaseCommand):
             else:
                 runs = client.search_runs(
                     experiment_ids=[exp["experiment_id"]],
-                    max_results=min(params.max_runs or 50_000, 50_000),
+                    max_results=(
+                        50_000
+                        if params.max_runs is None
+                        else min(params.max_runs, 50_000)
+                    ),
                     order_by=["start_time DESC"],
                 )
                 if not runs:

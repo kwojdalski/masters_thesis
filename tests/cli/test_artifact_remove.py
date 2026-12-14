@@ -51,3 +51,24 @@ def test_file_store_delete_reports_the_removed_file(tmp_path: Path) -> None:
 
     assert command._delete_artifact_path(object(), "run1", "a/b.txt", str(tmp_path))
     assert not (tmp_path / "a" / "b.txt").exists()
+
+
+@pytest.mark.parametrize("command", ["list", "remove"])
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_non_positive_limit_is_rejected(command: str, limit: str) -> None:
+    """#1650: --limit 0 used to select every run on the server path."""
+    app = runpy.run_path(str(_CLI_SCRIPT))["app"]
+    argv = ["artifact", command, "--limit", limit]
+    if command == "remove":
+        argv.insert(2, "--all")
+
+    result = CliRunner().invoke(app, argv)
+
+    assert result.exit_code == 2, result.output
+
+
+def test_params_reject_non_positive_max_runs() -> None:
+    from cli.commands.artifacts_command import ArtifactsParams
+
+    with pytest.raises(ValueError, match="max_runs"):
+        ArtifactsParams(max_runs=0)
