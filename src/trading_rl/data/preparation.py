@@ -624,6 +624,45 @@ def _parquet_index_tz(path: Path) -> Any:
     return index.tz if isinstance(index, pd.DatetimeIndex) else None
 
 
+def _check_memmaps_precede_val(
+    memmap_paths: list[MemmapPaths],
+    val_paths: list[str],
+    val_tmp: list[dict[str, Path]],
+) -> None:
+    """Raise unless every training memmap ends before its symbol's val file starts.
+
+    ``validate_prepared_data`` sees only the eval symbol's first training day in
+    memmap mode, so a later training day overlapping val/test passed (#1602).
+    Index values are compared as UTC nanoseconds, as the memmaps store them.
+
+    Parameters
+    ----------
+    memmap_paths
+        Training memmaps, one per training day file.
+    val_paths
+        Configured val files, one per symbol.
+    val_tmp
+        Transformed val/test halves, in ``val_paths`` order.
+    """
+    val_start: dict[str, tuple[int, str]] = {}
+    for vpath, halves in zip(val_paths, val_tmp, strict=True):
+        index = pd.read_parquet(halves["val"], columns=[]).index
+        if len(index) and isinstance(index, pd.DatetimeIndex):
+            val_start[Path(vpath).name.split("_")[0]] = (index[0].value, vpath)
+    for mp in memmap_paths:
+        if mp.symbol not in val_start or mp.n_rows == 0:
+            continue
+        last_ns = int(np.load(mp.index_path, allow_pickle=True)[-1])
+        start_ns, vpath = val_start[mp.symbol]
+        if last_ns >= start_ns:
+            raise ValueError(
+                f"Training memmap {mp.data_path} of symbol {mp.symbol!r} ends at "
+                f"{pd.Timestamp(last_ns)} (UTC), not before its val file {vpath} "
+                f"starts at {pd.Timestamp(start_ns)} (UTC): training would overlap "
+                "the val/test rows."
+            )
+
+
 def _build_per_day_splits(
     config: Any,
     logger: Any,
@@ -720,6 +759,17 @@ def _build_per_day_splits(
                 "validation file per symbol."
             )
         symbol_val_path[sym] = (vp, j)
+
+    # The checks on the train sample see one training day only, so a val file
+    # also listed as a training day would be trained on unnoticed (#1602).
+    overlap = {Path(p).resolve() for p in train_paths} & {
+        Path(p).resolve() for p in val_paths
+    }
+    if overlap:
+        raise ValueError(
+            "data.data_paths and data.val_data_paths share files; the agent would "
+            f"train on its val/test rows: {sorted(str(p) for p in overlap)}"
+        )
 
     # Validate all val symbols have a fitted pipeline available
     all_symbols = sorted(symbol_train_paths.keys())
@@ -832,6 +882,9 @@ def _build_per_day_splits(
         if entry is None:
             raise RuntimeError(f"Missing val result for val_paths[{j}]")
         val_tmp.append({"val": Path(entry["val"]), "test": Path(entry["test"])})
+
+    if memmap_dir:
+        _check_memmaps_precede_val(collected_memmap_paths, val_paths, val_tmp)
 
     # first_train_df: with memmaps it is a train-eval sample read back from the
     # eval symbol's memmap; without them it is the frame the env trains on, so

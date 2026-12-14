@@ -85,3 +85,36 @@ def test_val_data_paths_without_data_paths_is_rejected(tmp_path: Path) -> None:
     # The cache row checks follow the builder: this is not per-day mode.
     cfg.data.train_size = 100
     assert _expected_cached_split_rows(cfg, None)["train"] == 100
+
+
+def test_val_file_listed_as_training_day_is_rejected(tmp_path: Path) -> None:
+    """Issue #1602: memmap mode trained on the val day without any error."""
+    val = [str(tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet")]
+    cfg = _per_day_config(tmp_path, val)
+    with pytest.raises(ValueError, match="share files"):
+        _build_per_day_splits(cfg, logger, [*cfg.data.data_paths, *val], val, None)
+
+
+@pytest.mark.parametrize("tz", [None, "America/New_York"])
+def test_training_memmap_after_val_start_is_rejected(tmp_path: Path, tz) -> None:
+    """Issue #1602: every training day must end before its val file starts."""
+    import numpy as np
+
+    from trading_rl.data.preparation import _check_memmaps_precede_val
+    from trading_rl.data_loading import save_symbol_memmap
+
+    def frame(day: str) -> pd.DataFrame:
+        index = pd.date_range(f"{day} 14:30", periods=5, freq="s", tz=tz)
+        return pd.DataFrame({"x": np.arange(5.0)}, index=index)
+
+    val_p = tmp_path / "val.parquet"
+    frame("2026-03-02").to_parquet(val_p)
+    val_paths = ["AAPL_2026-03-02_x.parquet"]
+    halves = [{"val": val_p, "test": val_p}]
+    early = save_symbol_memmap(frame("2026-02-25"), tmp_path, "0", symbol="AAPL")
+    late = save_symbol_memmap(frame("2026-03-03"), tmp_path, "1", symbol="AAPL")
+    other = save_symbol_memmap(frame("2026-03-03"), tmp_path, "2", symbol="MSFT")
+
+    _check_memmaps_precede_val([early, other], val_paths, halves)
+    with pytest.raises(ValueError, match="not before its val file"):
+        _check_memmaps_precede_val([early, late], val_paths, halves)

@@ -87,6 +87,11 @@ def _skip_validation(monkeypatch):
         "trading_rl.data.preparation.validate_prepared_data",
         lambda *a, **kw: None,
     )
+    # The minimal frames reuse the same timestamps for train and val days.
+    monkeypatch.setattr(
+        "trading_rl.data.preparation._check_memmaps_precede_val",
+        lambda *a, **kw: None,
+    )
 
 
 # ---------------------------------------------------------------------------
