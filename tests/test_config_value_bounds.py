@@ -84,3 +84,15 @@ def test_zero_random_trials_allowed_without_random_baseline_1670() -> None:
         {"benchmarks": {"enabled": ["buy_and_hold"], "n_random_trials": 0}}
     )
     assert not cfg.benchmarks.is_random
+
+
+@pytest.mark.parametrize("value", ["huber", "huber2"])
+def test_unknown_loss_function_is_rejected_1673(value: str) -> None:
+    with pytest.raises(ValueError, match="smooth_l1 for Huber"):
+        ExperimentConfig.from_dict({"training": {"loss_function": value}})
+
+
+@pytest.mark.parametrize("value", ["l1", "l2", "smooth_l1"])
+def test_known_loss_function_loads_1673(value: str) -> None:
+    cfg = ExperimentConfig.from_dict({"training": {"loss_function": value}})
+    assert cfg.training.loss_function == value

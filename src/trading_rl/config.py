@@ -790,6 +790,14 @@ def _validate_experiment_config(
             f"{sorted(m.value for m in ExecutionPrice)}"
         )
 
+    # TorchRL's distance_loss rejects an unknown name only at the first
+    # optimization step, after the whole warm-up has been collected (#1673).
+    if str(cfg.training.loss_function) not in {m.value for m in LossFunction}:
+        errors.append(
+            f"training.loss_function={cfg.training.loss_function!r} is not one of "
+            f"{sorted(m.value for m in LossFunction)} (use smooth_l1 for Huber)"
+        )
+
     # Training hyperparameters
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
