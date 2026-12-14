@@ -578,3 +578,29 @@ def test_validate_all_raw_lob_reports_empty_file(tmp_path: Path, monkeypatch, ca
     out = capsys.readouterr().out
     assert "empty file (0 rows)" in out
     assert "META_raw_mbp-10_us_hours.parquet" in out
+
+
+def test_compare_equity_curves_plots_the_random_baseline(tmp_path: Path):
+    """Issue #1715: the RANDOM policy is written as Run "Random"."""
+    import pandas as pd
+
+    def write(name: str, policy: str) -> str:
+        log_dir = tmp_path / name
+        log_dir.mkdir()
+        pd.DataFrame(
+            [
+                {"Steps": s, "Portfolio_Value": 1.0, "Run": r}
+                for r in (policy, "Buy-and-Hold")
+                for s in (0, 1)
+            ]
+        ).to_csv(log_dir / "val_META_portfolio_value_plot.csv", index=False)
+        return str(log_dir)
+
+    td3, rnd = write("td3", "Deterministic"), write("random", "Random")
+    expected = {"TD3", "Random baseline", "Buy-and-Hold"}
+    for scenarios in (
+        [(td3, "TD3"), (rnd, "Random baseline")],
+        [(rnd, "Random baseline"), (td3, "TD3")],
+    ):
+        merged = compare_equity_curves.build_merged_df(scenarios, "META", "val", 1)
+        assert set(merged["Run"].astype(str)) == expected

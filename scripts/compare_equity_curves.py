@@ -52,10 +52,12 @@ SCENARIOS: list[tuple[str, str]] = [
     # ("output/experiments/some_other_scenario", "Label"),
 ]
 
-# The per-run label of the evaluated policy. Every other Run in a
-# portfolio_value_plot.csv is a benchmark; an allow-list silently dropped
-# whichever ones it did not name, e.g. Short-and-Hold and Max Profit (#1438).
-_POLICY_RUN = "Deterministic"
+# Per-run labels of the evaluated policy, in order of preference: learners
+# write "Deterministic", the RANDOM baseline is relabelled "Random" by
+# policy_plot_identity (#1715). Every other Run in a portfolio_value_plot.csv
+# is a benchmark; an allow-list silently dropped whichever ones it did not
+# name, e.g. Short-and-Hold and Max Profit (#1438).
+_POLICY_RUNS: tuple[str, ...] = ("Deterministic", "Random")
 
 # Wong (2011) colorblind-safe colors for agent lines, in order
 _AGENT_COLORS: list[str] = [
@@ -90,6 +92,16 @@ def _load_csv(log_dir: str | Path, split: str, symbol: str) -> pd.DataFrame:
 def _bah_final(df: pd.DataFrame) -> float | None:
     bah = df[df["Run"] == "Buy-and-Hold"]
     return float(bah["Portfolio_Value"].iloc[-1]) if not bah.empty else None
+
+
+def _policy_run(df: pd.DataFrame) -> str | None:
+    """Run label of the evaluated policy in one equity CSV, if any.
+
+    "Deterministic" wins when present, so a learner's extra "Random" rollout
+    stays a baseline line rather than replacing the policy.
+    """
+    runs = set(df["Run"].astype(str))
+    return next((r for r in _POLICY_RUNS if r in runs), None)
 
 
 def build_merged_df(
@@ -142,20 +154,22 @@ def build_merged_df(
         # equity curve, the value the comparison is mostly read for.
         keep_steps = set(all_steps[::stride]) | {all_steps[-1]}
 
+        policy_run = _policy_run(raw)
+
         # Add benchmarks once (they are identical across scenarios on the same data)
         if not benchmarks_added:
             bench = raw[
-                (raw["Run"] != _POLICY_RUN) & raw["Steps"].isin(keep_steps)
+                (raw["Run"] != policy_run) & raw["Steps"].isin(keep_steps)
             ].copy()
             if not bench.empty:
                 frames.append(bench)
             benchmarks_added = True
 
         # Add agent line with scenario label
-        agent = raw[raw["Run"] == _POLICY_RUN].copy()
-        if agent.empty:
-            print(f"WARNING: no 'Deterministic' run in '{label}' — skipping")
+        if policy_run is None:
+            print(f"WARNING: no policy run {_POLICY_RUNS} in '{label}' — skipping")
             continue
+        agent = raw[raw["Run"] == policy_run].copy()
         agent = agent[agent["Steps"].isin(keep_steps)].copy()
         agent["Run"] = label
         frames.append(agent)
