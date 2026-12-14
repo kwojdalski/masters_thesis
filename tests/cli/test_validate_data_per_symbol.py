@@ -119,3 +119,22 @@ def test_zero_variance_check_uses_env_feature_columns(monkeypatch):
     )
     out = cmd.console.export_text()
     assert "feature_const" not in out
+
+
+def test_data_glimpse_goes_to_command_console(capsys):
+    """verbose glimpse must land in the command's (captured) console (#1635)."""
+    import io
+
+    from rich.console import Console
+
+    import cli.commands.validate_data_command as mod
+
+    idx = pd.date_range("2024-01-01", periods=3, freq="s")
+    df = pd.DataFrame({"close": [1.0, 2.0, 3.0]}, index=idx)
+    buf = io.StringIO()
+    cmd = mod.ValidateDataCommand(Console(file=buf, width=200))
+
+    cmd._print_data_glimpse(SimpleNamespace(train_df=df, val_df=df, test_df=df))
+
+    assert buf.getvalue().count("Data Glimpse") == 3
+    assert "Data Glimpse" not in capsys.readouterr().out

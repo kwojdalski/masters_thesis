@@ -252,12 +252,18 @@ def print_df_head(
     paginate: bool = False,
     columns_per_page: int = 10,
     transpose: bool = False,
+    console: Console | None = None,
 ) -> None:
-    """Print the first n_rows of a DataFrame as a Rich table."""
+    """Print the first n_rows of a DataFrame as a Rich table.
+
+    Args:
+        console: Console to print to. Callers that capture output (e.g. the
+            MCP server) must pass theirs; the default writes to stdout.
+    """
     if df.empty:
         return
 
-    console = Console()
+    console = console or Console()
     head_df = df.head(n_rows)
     all_columns = list(head_df.columns)
     index_labels = [str(i) for i in head_df.index]

@@ -329,6 +329,9 @@ class ValidateDataCommand(BaseCommand):
                 title=title,
                 paginate=True,
                 transpose=transpose,
+                # The MCP server captures self.console; a fresh stdout Console
+                # would send the glimpse to its stderr log (#1635).
+                console=self.console,
             )
 
     def _print_checks_table(self, params: ValidateDataParams) -> None:
