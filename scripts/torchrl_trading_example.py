@@ -266,6 +266,9 @@ _ = action_plot  # Display plot in notebook
 loss_vals = ddpg_loss(rollout)
 loss_vals["loss_value"].backward()
 loss_vals["loss_actor"].backward()
+# The demo gradients must not leak into the first optimizer step, which
+# should use only the first replay sample (#1703).
+ddpg_loss.zero_grad(set_to_none=True)
 
 
 # Adam optimizer with learning rate 1e-4 for gradient-based optimization
