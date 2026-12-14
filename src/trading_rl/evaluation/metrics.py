@@ -118,10 +118,11 @@ def aggregate_to_reporting_frequency(
 
 _NAN = float("nan")
 
-# Minimum |Δposition| between consecutive steps that counts as a discrete trade.
-# Continuous-action policies (TD3/DDPG/PPO) emit a slightly different value every
-# step, so an exact `diff != 0` test counts ~every step as a trade (897k "trades"
-# in 969k steps). 1e-2 = 1% of the [-1, 1] action range.
+# Minimum position change, since the last counted trade, that counts as a trade;
+# also the band around 0 that counts as flat exposure. Continuous-action
+# policies (TD3/DDPG/PPO) emit a slightly different value every step, so an
+# exact `diff != 0` test counts ~every step as a trade (897k "trades" in 969k
+# steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
 
 # Returns and drawdowns no larger than this are float round-off, not P&L. The
@@ -406,10 +407,38 @@ def _step_position_delta(actions: np.ndarray) -> np.ndarray:
 
 
 def _trade_mask(actions: np.ndarray) -> np.ndarray:
-    """Step boundaries where the position moved by more than _TRADE_EPS."""
+    """Step boundaries where the position moved by more than _TRADE_EPS.
+
+    The move is measured from the position at the last counted trade, not from
+    the previous step: a per-step test reported a ramp in steps below 1% (TWAP
+    over more than 100 steps, a slowly scaling agent) as zero trades however far
+    it moved (#1644), while jitter that stays within _TRADE_EPS still is no
+    trade. 2-D positions use the L1 distance across columns.
+
+    Returns:
+        Boolean array of length ``len(actions) - 1``; entry ``i`` marks a trade
+        on the move into step ``i + 1``.
+    """
     if actions.size <= 1:
         return np.zeros(0, dtype=bool)
-    return _step_position_delta(actions) > _TRADE_EPS
+    # Inherently sequential (each trade resets the reference), so loop over
+    # plain floats, which is far faster than per-element numpy indexing.
+    path = np.asarray(actions, dtype=float).reshape(len(actions), -1)
+    mask = np.zeros(len(path) - 1, dtype=bool)
+    if path.shape[1] == 1:
+        values = path[:, 0].tolist()
+        anchor = values[0]
+        for i, value in enumerate(values[1:]):
+            if abs(value - anchor) > _TRADE_EPS:
+                mask[i] = True
+                anchor = value
+        return mask
+    anchor_row = path[0]
+    for i in range(1, len(path)):
+        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS:
+            mask[i - 1] = True
+            anchor_row = path[i]
+    return mask
 
 
 def _turnover(actions: np.ndarray) -> float:

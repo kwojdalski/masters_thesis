@@ -176,17 +176,19 @@ def test_per_bar_and_annualised_sharpe_are_distinct_and_consistently_scaled():
 # ---------------------------------------------------------------------------
 
 
-def test_continuous_action_drift_below_eps_is_not_counted_as_trading():
+def test_continuous_action_drift_below_eps_counts_per_tolerance_moved():
     n = 2_000
-    # Position ramps by 1e-3 per step -- below _TRADE_EPS (1e-2). A raw
-    # `diff != 0` test would call every step a trade.
+    # Position ramps by 5e-4 per step -- below _TRADE_EPS (1e-2). A raw
+    # `diff != 0` test would call every step a trade; a per-step threshold
+    # called a ramp from 0 to 1 no trade at all (#1644). A trade is counted
+    # each time the position has moved more than _TRADE_EPS since the last.
     actions = np.arange(n, dtype=float) * (_TRADE_EPS / 20.0)
     returns = np.full(n, 1e-5)
 
     rep = build_metric_report(returns, None, actions, periods_per_year=252)
 
-    assert rep["n_trades"] == 0.0
-    assert rep["average_holding_period"] == pytest.approx(float(n))
+    assert n / 25 <= rep["n_trades"] <= n / 19
+    assert 19 <= rep["average_holding_period"] <= 25
 
 
 def test_real_position_flips_are_counted_and_segment_the_holding_period():
