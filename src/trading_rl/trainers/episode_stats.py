@@ -374,18 +374,7 @@ class EpisodeStatsTracker:
             short_pct = 100.0 * np.sum(arr < 0) / n_values
             neutral_pct = 100.0 - long_pct - short_pct
             mean_exposure = float(np.mean(np.abs(arr)))
-            if self._is_discrete_action_spec():
-                pct_extreme = (long_pct + short_pct) / 100.0
-            else:
-                # "any nonzero" is not "extreme" for continuous actions --
-                # a float essentially never lands on exact zero, so that
-                # definition would flag near-total saturation on almost
-                # every actively-trading episode. Use proximity to the
-                # action spec's actual bound instead.
-                threshold = _extreme_action_threshold(
-                    getattr(self._env, "action_spec", None)
-                )
-                pct_extreme = float(np.mean(np.abs(arr) > threshold))
+            pct_extreme = self._pct_extreme(arr)
             position_str = (
                 f" long_pct={long_pct:.1f}"
                 f" short_pct={short_pct:.1f}"
@@ -408,11 +397,18 @@ class EpisodeStatsTracker:
             # Staleness is about the position held, so the policy's raw output
             # must pass through the same mapping as the logged actions (a
             # continuous output wiggling inside the dead zone is still flat).
-            extra = (
-                {}
-                if policy_actions is None
-                else {"policy_actions": self.executed_actions(policy_actions, callback)}
-            )
+            extra: dict[str, Any] = {}
+            if policy_actions is not None:
+                executed_policy = self.executed_actions(policy_actions, callback)
+                extra["policy_actions"] = executed_policy
+                # Collected actions carry exploration noise (TD3/DDPG) or are
+                # samples (SAC/PPO), which pulls a policy pinned at the bound
+                # below the extreme threshold on a share of steps; saturation
+                # is about the policy itself, like staleness (#1743).
+                if executed_policy:
+                    pct_extreme = self._pct_extreme(
+                        np.asarray(executed_policy, dtype=float)
+                    )
             # Warm-up episodes come from the random policy, not the agent, so
             # neither guardrail should score them (#1347, #1659).
             in_warmup = self._is_warmup is not None and self._is_warmup()
@@ -425,6 +421,24 @@ class EpisodeStatsTracker:
                 and self._backend_has_flat_position(callback),
                 **extra,
             )
+
+    def _pct_extreme(self, arr: np.ndarray) -> float:
+        """Fraction of steps at an extreme (full-exposure) position.
+
+        Args:
+            arr: Executed positions or actions of one episode.
+
+        Returns:
+            Share of steps counted as extreme, in [0, 1].
+        """
+        if self._is_discrete_action_spec():
+            return float(np.sum(arr != 0) / arr.size)
+        # "any nonzero" is not "extreme" for continuous actions -- a float
+        # essentially never lands on exact zero, so that definition would flag
+        # near-total saturation on almost every actively-trading episode. Use
+        # proximity to the action spec's actual bound instead.
+        threshold = _extreme_action_threshold(getattr(self._env, "action_spec", None))
+        return float(np.mean(np.abs(arr) > threshold))
 
     def _backend_has_flat_position(self, callback: Any) -> bool:
         """Return False for backends where every step is at full exposure.

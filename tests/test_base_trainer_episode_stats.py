@@ -477,3 +477,36 @@ def test_anytrading_episodes_are_kept_out_of_the_saturation_window() -> None:
 
     assert monitor.state_dict()["saturation_rates"] == []
     assert monitor.check() is None
+
+
+def test_saturation_uses_noise_free_policy_output() -> None:
+    """#1743: a policy pinned at +1 is fully saturated even when exploration
+    noise pulls many collected actions below the extreme threshold."""
+    spy = _KwargsHealthSpy()
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = _tracker(env, spy)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4,
+        actions=[0.7, 1.0, 0.8, 1.0],
+        callback=_Callback(),
+        policy_actions=[1.0, 1.0, 1.0, 1.0],
+    )
+    assert spy.calls[0]["pct_extreme"] == 1.0
+
+
+def test_saturation_falls_back_to_collected_actions() -> None:
+    spy = _KwargsHealthSpy()
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = _tracker(env, spy)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4, actions=[0.7, 1.0, 0.8, 1.0], callback=_Callback()
+    )
+    assert spy.calls[0]["pct_extreme"] == 0.5
