@@ -16,6 +16,28 @@ from trading_rl.evaluation.metric_meta import METRIC_LEGEND, METRIC_META_BY_KEY
 
 from .base_command import BaseCommand
 
+_POST_TRAINING_INTERRUPTED_MSG = (
+    "Training complete, but checkpoint save or final evaluation was "
+    "interrupted; partial results saved."
+)
+
+
+def _post_training_interrupted(result: dict[str, Any]) -> bool:
+    """Return True when Ctrl-C hit the phase after training.
+
+    The runner records an interrupt during the checkpoint save or the final
+    evaluation only in ``final_metrics``; the top-level flag covers training
+    alone. Without this the CLI reported a normal finish while results.json
+    held only the splits that finished (#1698).
+
+    Args:
+        result: Payload returned by ``run_single_experiment``.
+
+    Returns:
+        Whether the post-training phase was cut short.
+    """
+    return bool((result.get("final_metrics") or {}).get("interrupted"))
+
 
 @dataclass
 class TrainingParams:
@@ -240,6 +262,8 @@ class TrainingCommand(BaseCommand):
                         task,
                         description="Training interrupted; final evaluation complete!",
                     )
+                elif _post_training_interrupted(result):
+                    progress.update(task, description=_POST_TRAINING_INTERRUPTED_MSG)
                 else:
                     progress.update(task, description="Training complete!")
 
@@ -277,6 +301,8 @@ class TrainingCommand(BaseCommand):
             self.console.print(
                 "[yellow]Training resumed, interrupted, and final evaluation completed.[/yellow]"
             )
+        elif _post_training_interrupted(result):
+            self.console.print(f"[yellow]{_POST_TRAINING_INTERRUPTED_MSG}[/yellow]")
         else:
             self.console.print(
                 "[green]Training resumed and completed successfully![/green]"
