@@ -619,7 +619,12 @@ class TrainerRuntimeHooks:
                                 save_plot as _save_plot,
                             )
 
-                            _prog_plot = create_equity_progression_plot(_prog_history)
+                            # Rescale to the run's own capital, as the equity
+                            # curve and train/val progression plots do (#1619).
+                            _prog_plot = create_equity_progression_plot(
+                                _prog_history,
+                                initial_portfolio_value=hook.config.env.initial_portfolio_value,
+                            )
                             if _prog_plot is not None:
                                 with tempfile.TemporaryDirectory() as _tmpdir:
                                     _tmp_path = os.path.join(_tmpdir, "progression.png")
