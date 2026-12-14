@@ -36,10 +36,16 @@ class TrainingParams:
     clear_cache: bool = False
 
     def __post_init__(self) -> None:
+        # 0 was read as "not given" and a negative budget set a target below
+        # the checkpoint step, then reported a successful resume (#1647).
+        if self.additional_steps is not None and self.additional_steps < 1:
+            raise ValueError(
+                f"additional_steps must be >= 1, got {self.additional_steps}."
+            )
         # additional_steps is only read on the resume path, so without a
         # checkpoint it was silently ignored and a fresh full-length run
         # started. Checked here so the CLI and the MCP tool both reject it.
-        if self.additional_steps and not (
+        if self.additional_steps is not None and not (
             self.checkpoint_path or self.from_checkpoint or self.from_last_checkpoint
         ):
             raise ValueError(

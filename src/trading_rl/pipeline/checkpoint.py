@@ -250,7 +250,7 @@ def setup_checkpoint_resumption(
         collector=getattr(trainer, "collector", None),
     )
 
-    if additional_steps:
+    if additional_steps is not None:
         trainer.config.max_steps = original_steps + additional_steps
         logger.info(
             "extend training additional_steps={} target_steps={}",
@@ -275,7 +275,7 @@ def setup_checkpoint_resumption(
     if mlflow.active_run():
         MLflowTrainingCallback.log_parameter_faq_artifact()
         MLflowTrainingCallback.log_training_parameters(config)
-        if additional_steps:
+        if additional_steps is not None:
             # The param keeps the original budget (MLflow forbids changing it).
             mlflow.set_tag("training_max_steps_resumed", str(trainer.config.max_steps))
         MLflowTrainingCallback.log_config_artifact(config)

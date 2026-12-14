@@ -518,6 +518,7 @@ def train(
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
+        min=1,
         help=(
             "Additional steps to train when resuming "
             "(requires --from-checkpoint or --from-last-checkpoint)"
@@ -579,13 +580,13 @@ def train(
             log_regex or _requested_logging["log_regex"],
         )
 
-    if additional_steps and not (from_checkpoint or from_last_checkpoint):
+    if additional_steps is not None and not (from_checkpoint or from_last_checkpoint):
         raise typer.BadParameter(
             "--additional-steps needs --from-checkpoint or --from-last-checkpoint."
         )
 
     if trials > 1:
-        if from_checkpoint or from_last_checkpoint or additional_steps:
+        if from_checkpoint or from_last_checkpoint or additional_steps is not None:
             raise typer.BadParameter(
                 "Checkpoint resume options are only supported for single-run training."
             )

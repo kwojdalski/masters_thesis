@@ -33,3 +33,12 @@ def test_mcp_experiment_start_rejects_non_positive_trials(monkeypatch, n_trials)
     with pytest.raises(ValueError, match="n_trials"):
         server.experiment_start(scenario="x", n_trials=n_trials)
     assert started == []
+
+
+@pytest.mark.parametrize("additional_steps", [0, -300])
+def test_non_positive_additional_steps_is_rejected(additional_steps):
+    """#1647: 0 resumed to the old budget, -N trained nothing and succeeded."""
+    with pytest.raises(ValueError, match="additional_steps must be >= 1"):
+        TrainingParams(
+            scenario="x", additional_steps=additional_steps, from_last_checkpoint=True
+        )
