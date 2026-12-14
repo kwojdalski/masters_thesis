@@ -132,3 +132,27 @@ def test_plural_references_check_every_target(tmp_path: Path, monkeypatch) -> No
         ("hardcoded-algorithm", 10),
         ("hardcoded-appendix", 10),
     ]
+
+
+def test_arabic_chapter_number_is_flagged(tmp_path: Path, monkeypatch) -> None:
+    """#1562: "Chapter 2" (Arabic digits) was never matched."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\nText.\n",
+            "02.qmd": "# Two\n\nThe Chapter 2 convention; see Chapter 9.\n",
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    found = crossref_hardcoding.find_violations()
+    assert [(v.kind, v.text) for v in found] == [
+        ("hardcoded-chapter", "2"),
+        ("hardcoded-chapter", "9"),
+    ]
+    assert "exists today" in found[0].reason
+    assert "does not exist" in found[1].reason

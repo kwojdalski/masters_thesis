@@ -195,7 +195,12 @@ _APPENDIX_REF_RE = re.compile(
 _SECTION_TARGET_RE = re.compile(_SECTION_NUM)
 _ALGORITHM_TARGET_RE = re.compile(r"\d+")
 _APPENDIX_TARGET_RE = re.compile(r"\b[A-Z]\b")
-_CHAPTER_REF_RE = re.compile(r"\bChapters?\s+([IVXLCDM]+)(?:\s+and\s+([IVXLCDM]+))?\b")
+# Chapters display as Roman numerals, but a chapter number typed in Arabic
+# digits ("the Chapter 2 convention") is the same hardcoded literal (#1562).
+_CHAPTER_NUM = r"(?:[IVXLCDM]+|\d+)\b"
+_CHAPTER_REF_RE = re.compile(
+    rf"\bChapters?\s+({_CHAPTER_NUM})(?:\s+and\s+({_CHAPTER_NUM}))?"
+)
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
@@ -351,7 +356,7 @@ def find_violations() -> list[Violation]:
         # @sec-ch-... crossref, which a range test cannot catch (#1357).
         for m in _CHAPTER_REF_RE.finditer(prose):
             for numeral in (g for g in m.groups() if g is not None):
-                n = _roman_to_int(numeral)
+                n = int(numeral) if numeral.isdigit() else _roman_to_int(numeral)
                 status = (
                     "exists today but will drift"
                     if 1 <= n <= hmap.max_chapter
