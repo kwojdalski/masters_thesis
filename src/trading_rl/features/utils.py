@@ -179,3 +179,46 @@ def apply_per_session_with_params(
         return pd.concat(results)
     else:
         return func(series, *func_args, **func_kwargs)
+
+
+LEGACY_SESSION_PARAM = "legacy_session_formula"
+
+
+def session_local(compute):
+    """Run a bar-feature ``compute`` on each trading session separately (#1493).
+
+    Shifts, pct_change and rolling windows over a multi-day frame carry the
+    previous session's closes and the overnight gap into the first bars of the
+    next one. ``params.legacy_session_formula: true`` computes over the whole
+    frame as before. The marker attribute ``SESSION_FORMULA_VERSION`` on the
+    feature class adds ``session_formula`` to the cache key, so values from
+    both behaviors can never be mixed (a pinned config keeps its old key).
+    """
+    import functools
+    import itertools
+
+    @functools.wraps(compute)
+    def wrapper(self, df: pd.DataFrame) -> pd.Series:
+        params = self.config.params
+        if (
+            params.get(LEGACY_SESSION_PARAM, False)
+            or not isinstance(df.index, pd.DatetimeIndex)
+            or len(df) < 2
+        ):
+            return compute(self, df)
+        threshold = params.get("session_break_threshold_hours")
+        if threshold is None:
+            threshold = self.config.session_break_threshold_hours
+        starts = detect_session_breaks(df.index, float(threshold))
+        if len(starts) <= 1:
+            return compute(self, df)
+        bounds = [*starts, len(df)]
+        return pd.concat(
+            [
+                compute(self, df.iloc[a:b])
+                for a, b in itertools.pairwise(bounds)
+                if a < b
+            ]
+        )
+
+    return wrapper

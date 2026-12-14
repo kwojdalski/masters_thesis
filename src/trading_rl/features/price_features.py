@@ -5,6 +5,7 @@ import pandas as pd
 
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
+from trading_rl.features.utils import session_local
 
 
 @register_feature("log_return")
@@ -14,9 +15,12 @@ class LogReturnFeature(Feature):
     Captures price momentum and direction.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute log returns."""
         ret = np.log(df["close"] / df["close"].shift(1))
@@ -126,9 +130,12 @@ class SimpleReturnFeature(Feature):
     Alternative to log_return for those who prefer percentage changes.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute simple returns."""
         return df["close"].pct_change().fillna(0)
@@ -145,9 +152,12 @@ class RSIFeature(Feature):
 
     FORMULA_VERSION = 2
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute RSI with configurable period using Wilder's exponential smoothing."""
         period = self.config.params.get("period", 14)
@@ -181,10 +191,13 @@ class ReturnLagFeature(Feature):
     Useful for building autoregressive signals without leaking future data.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         column = self.config.params.get("column", "close")
         return [column]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute lagged simple return."""
         column = self.config.params.get("column", "close")

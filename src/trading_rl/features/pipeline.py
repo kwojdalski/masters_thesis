@@ -449,7 +449,9 @@ def create_default_pipeline() -> FeaturePipeline:
             name="log_return",
             feature_type="log_return",
             normalize=True,
-            params={},
+            # Keep the default pipeline's values (computed across session
+            # breaks) so existing runs and caches are unchanged (#1493).
+            params={"legacy_session_formula": True},
         ),
         FeatureConfig(
             name="high",

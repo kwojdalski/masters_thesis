@@ -65,8 +65,16 @@ def _formula_signature(feature_config: Any) -> dict[str, int]:
 
     feature_class = FeatureRegistry._registry.get(feature_config.feature_type)
     version = getattr(feature_class, "FORMULA_VERSION", 1)
-    legacy = bool((feature_config.params or {}).get("legacy_formula", False))
-    return {} if version == 1 or legacy else {"formula_version": version}
+    params = feature_config.params or {}
+    legacy = bool(params.get("legacy_formula", False))
+    signature = {} if version == 1 or legacy else {"formula_version": version}
+    # Session-local bar features (#1493, #1494): a separate key, so a config
+    # pinning legacy_session_formula keeps its previous key and an unpinned one
+    # can never be served values computed across session breaks.
+    session_version = getattr(feature_class, "SESSION_FORMULA_VERSION", 0)
+    if session_version and not params.get("legacy_session_formula", False):
+        signature["session_formula"] = session_version
+    return signature
 
 
 def pipeline_formula_signature(feature_configs: Any) -> dict[str, dict[str, int]]:

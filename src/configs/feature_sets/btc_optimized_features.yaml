@@ -20,6 +20,7 @@ features:
     name: "return_lag_1"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 1  # 1 hour ago (immediate)
 
@@ -27,6 +28,7 @@ features:
     name: "return_lag_6"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 6  # 6 hours ago (short-term)
 
@@ -34,6 +36,7 @@ features:
     name: "return_lag_24"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 24  # 1 day ago (daily cycle)
 
@@ -41,12 +44,15 @@ features:
     name: "return_lag_168"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 168  # 1 week ago (weekly pattern)
 
   - <<: *norm_true
     name: "log_return"
     feature_type: "log_return"  # Current return (0 lag)
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   # ---------------------------------------------------------------------------
   # 2. VOLATILITY (2 features)
@@ -57,12 +63,14 @@ features:
     name: "realized_volatility_24"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 24  # 1-day volatility
 
   - <<: *norm_true
     name: "volatility_ratio_6_168"
     feature_type: "volatility_ratio"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       short_window: 6   # 6-hour vol
       long_window: 168  # 1-week vol
       # Ratio > 1 means recent volatility spike
@@ -86,16 +94,20 @@ features:
     name: "volume_ma_ratio_24"
     feature_type: "volume_ma_ratio"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 24  # Current volume vs 24h average
 
   - <<: *norm_true
     name: "volume_change"
     feature_type: "volume_change"  # Immediate volume shift
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   - <<: *norm_true
     name: "amihud_illiquidity"
     feature_type: "amihud_illiquidity"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 1  # Price impact per unit volume
       legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 

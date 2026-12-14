@@ -19,6 +19,8 @@ features:
   - <<: *norm_true
     name: "log_return"
     feature_type: "log_return"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   - <<: *norm_true
     name: "high"
@@ -37,11 +39,14 @@ features:
   - <<: *norm_true
     name: "simple_return"
     feature_type: "simple_return"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   - <<: *norm_true
     name: "rsi"
     feature_type: "rsi"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       legacy_formula: true  # keep inputs of existing checkpoints (#930)
       period: 14
 
@@ -49,6 +54,7 @@ features:
     name: "return_lag_1"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 1
 
@@ -62,17 +68,21 @@ features:
   - <<: *norm_true
     name: "volume_change"
     feature_type: "volume_change"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   - <<: *norm_true
     name: "volume_ma_ratio_20"
     feature_type: "volume_ma_ratio"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
 
   - <<: *norm_true
     name: "amihud_illiquidity"
     feature_type: "amihud_illiquidity"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 1
       legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 
@@ -83,12 +93,14 @@ features:
     name: "realized_volatility_20"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
 
   - <<: *norm_true
     name: "volatility_ratio_5_60"
     feature_type: "volatility_ratio"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       short_window: 5
       long_window: 60
 

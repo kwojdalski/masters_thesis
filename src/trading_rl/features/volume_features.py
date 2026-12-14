@@ -5,6 +5,7 @@ import pandas as pd
 
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
+from trading_rl.features.utils import session_local
 
 
 @register_feature("log_volume")
@@ -30,9 +31,12 @@ class VolumeChangeFeature(Feature):
     Captures changes in trading activity.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute volume change; zero prior volume has no defined ratio."""
         volume = df["volume"].astype(float)
@@ -53,9 +57,12 @@ class VolumeMAFeature(Feature):
     Detects unusual trading activity relative to recent history.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute volume relative to its moving average."""
         window = self.config.params.get("window", 20)
@@ -80,9 +87,12 @@ class AmihudIlliquidityFeature(Feature):
 
     FORMULA_VERSION = 2
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close", "volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute Amihud illiquidity."""
         window = int(self.config.params.get("window", 1))
@@ -116,9 +126,12 @@ class RelativeVolumeFeature(Feature):
         window: Lookback window for average (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute relative volume."""
         window = int(self.config.params.get("window", 20))

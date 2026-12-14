@@ -6,20 +6,24 @@ pipeline:
   - feature_type: "amihud_illiquidity"
     name: "feature_illiquidity_1h" # 1-step (instantaneous)
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 1
       legacy_formula: true  # keep inputs of existing checkpoints (#1121)
   - feature_type: "amihud_illiquidity"
     name: "feature_illiquidity_20h" # 20-step smoothed (regime)
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
       legacy_formula: true  # keep inputs of existing checkpoints (#1121)
   - feature_type: "relative_volume"
     name: "feature_rvol_20h" # Breaking volume indicator
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
   - feature_type: "relative_volume"
     name: "feature_rvol_5h" # Faster reaction to volume surges
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 5
 
 # Pin: checkpoints trained with this set saw the old session-aware running

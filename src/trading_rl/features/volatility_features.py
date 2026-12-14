@@ -5,6 +5,7 @@ import pandas as pd
 
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
+from trading_rl.features.utils import session_local
 
 
 @register_feature("realized_volatility")
@@ -15,9 +16,12 @@ class RealizedVolatilityFeature(Feature):
         window: Lookback window (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         window = int(self.config.params.get("window", 20))
         log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
@@ -34,9 +38,12 @@ class VolatilityRatioFeature(Feature):
         long_window: Long lookback window (default: 60)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         short_window = int(self.config.params.get("short_window", 5))
         long_window = int(self.config.params.get("long_window", 60))
