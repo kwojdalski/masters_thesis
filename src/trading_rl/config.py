@@ -952,6 +952,13 @@ def _validate_experiment_config(
         errors.append(
             f"env.reward_eta must be in (0, 1] when using differential_sharpe, got {cfg.env.reward_eta}"
         )
+    if cfg.env.streaming_episode_length < 2:
+        # A gym_trading_env episode needs a reset row plus at least one step row;
+        # smaller values die with an IndexError inside the first collected step (#1536).
+        errors.append(
+            "env.streaming_episode_length must be >= 2, "
+            f"got {cfg.env.streaming_episode_length}"
+        )
     if cfg.env.reward_scale <= 0:
         # 0 zeroes the reward and a negative value makes the agent maximize loss.
         errors.append(f"env.reward_scale must be > 0, got {cfg.env.reward_scale}")

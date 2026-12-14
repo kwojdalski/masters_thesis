@@ -52,6 +52,10 @@ class StreamingTradingEnv(TradingEnv):
     ) -> None:
         if not memmap_paths:
             raise ValueError("memmap_paths must contain at least one entry")
+        if int(episode_length) < 2:
+            # One reset row plus one step row is the minimum for gym_trading_env;
+            # smaller windows IndexError in the first step (#1536).
+            raise ValueError(f"episode_length must be >= 2, got {episode_length}")
 
         self._memmap_paths = memmap_paths
         self._episode_length = episode_length
