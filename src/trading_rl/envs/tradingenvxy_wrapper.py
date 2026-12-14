@@ -365,6 +365,7 @@ class CustomFeature(Feature):
         runtime_features: list[str] | None = None,
         traded_contracts: list[Stock] | None = None,
         observed_prices: pd.Series | None = None,
+        observed_quotes: pd.DataFrame | None = None,
     ):
         import gymnasium as gym
         import numpy as np
@@ -377,6 +378,11 @@ class CustomFeature(Feature):
         # t+k price on the same timestamp, so the runtime position must be
         # revalued at this price or it leaks the move into the fill row (#1406).
         self._observed_prices = observed_prices
+        # Observed-row bid/ask (columns "bid", "ask") under execution_price=
+        # bid_ask: the broker values a long at the bid and a short at the ask,
+        # so revaluing at the mid would change the feature's definition between
+        # latency arms (#1505). Takes precedence over observed_prices.
+        self._observed_quotes = observed_quotes
 
         # Create space for the feature
         n_features = len(columns) + len(self.runtime_features)
@@ -420,18 +426,29 @@ class CustomFeature(Feature):
         holdings = self.broker.holdings_weights()
         contract = self.traded_contracts[0]
         weight = float(holdings.get(contract, 0.0))
-        if self._observed_prices is None or weight == 0.0:
+        if weight == 0.0 or (
+            self._observed_prices is None and self._observed_quotes is None
+        ):
             return weight
 
         now = self._now()
-        if now is None or now not in self._observed_prices.index:
+        if now is None:
             return weight
+        quantity = self.broker.holdings_quantity.get(contract, 0.0)
+        if self._observed_quotes is not None:
+            if now not in self._observed_quotes.index:
+                return weight
+            side = "bid" if quantity >= 0 else "ask"
+            observed_price = float(self._observed_quotes.loc[now, side])
+        else:
+            if now not in self._observed_prices.index:
+                return weight
+            observed_price = float(self._observed_prices.loc[now])
         # Revalue the position at the observed price: the broker's notional is
         # quantity * fill-row price, so swap only that term in value and NLV.
         notional = self.broker.holdings_values()[contract]
         nlv = self.broker.net_liquidation_value()
-        quantity = self.broker.holdings_quantity.get(contract, 0.0)
-        observed_notional = quantity * float(self._observed_prices.loc[now])
+        observed_notional = quantity * observed_price
         observed_nlv = nlv - notional + observed_notional
         if observed_nlv <= 0:
             return weight
@@ -665,6 +682,15 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 traded_contracts=stocks,
                 observed_prices=(
                     feature_source[price_column] if latency_k > 0 else None
+                ),
+                observed_quotes=(
+                    feature_source[[bid_column, ask_column]].set_axis(
+                        ["bid", "ask"], axis=1
+                    )
+                    if latency_k > 0
+                    and execution_price == "bid_ask"
+                    and {bid_column, ask_column} <= set(feature_source.columns)
+                    else None
                 ),
             )
         ]
@@ -1004,6 +1030,15 @@ class StreamingTradingEnvXY(gym.Env):
                 observed_prices=(
                     window_df[self._price_column].iloc[: len(feature_df)]
                     if total_latency_ticks > 0
+                    else None
+                ),
+                observed_quotes=(
+                    window_df[[self._bid_column, self._ask_column]]
+                    .iloc[: len(feature_df)]
+                    .set_axis(["bid", "ask"], axis=1)
+                    if total_latency_ticks > 0
+                    and self._execution_price == "bid_ask"
+                    and {self._bid_column, self._ask_column} <= set(window_df.columns)
                     else None
                 ),
             )
