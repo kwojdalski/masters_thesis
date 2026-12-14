@@ -429,7 +429,10 @@ class EvaluateCommand(BaseCommand):
             max_steps=split_ctx.max_steps,
             price_column=price_column,
             enable_plots="plots" in components,
-            enable_metrics="metrics" in components,
+            # The benchmark table compares against the agent's row, which is
+            # built from these metrics; without them --only benchmarks wrote a
+            # table with no Strategy row over the complete one (#1625).
+            enable_metrics=bool({"metrics", "benchmarks"} & components),
             periods_per_year=periods_py,
             eval_plots=tuple(
                 getattr(
