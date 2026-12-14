@@ -152,6 +152,7 @@ def run_multiple_experiments(
     show_progress: bool = True,
     max_total_seconds: int | None = None,
     on_trial_start: Any = None,
+    on_trial_interrupted: Any = None,
 ) -> str:
     """Run multiple experiments and track with MLflow.
 
@@ -172,6 +173,10 @@ def run_multiple_experiments(
             caller-owned progress display show which trial is running,
             e.g. "Running 2/5 trials...", without this function needing to
             own that UI itself.
+        on_trial_interrupted: Optional callable(trial_number: int) invoked
+            when a trial reports it was interrupted (e.g. Ctrl-C) and the
+            sweep stops. Lets the caller tell an interrupted final trial from
+            a normal finish, which the returned name alone cannot.
 
     Returns:
         MLflow experiment name with all results.
@@ -293,6 +298,8 @@ def run_multiple_experiments(
                     trial_number,
                     n_trials - trial_number - 1,
                 )
+                if on_trial_interrupted is not None:
+                    on_trial_interrupted(trial_number)
                 break
 
     return effective_experiment_name
