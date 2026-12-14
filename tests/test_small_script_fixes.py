@@ -495,3 +495,57 @@ def test_drive_listing_descends_into_subfolders(tmp_path: Path):
     }
     out = gd._destination_path(tmp_path, "daily/AAPL/AAPL_day.parquet")
     assert out.parent.is_dir() and out.parent == tmp_path / "daily" / "AAPL"
+
+
+def test_fetch_crypto_download_pages_in_milliseconds(tmp_path: Path, monkeypatch):
+    """Issue #1717: the library's pandas-2 timedelta math raised under pandas 3."""
+    import datetime
+    import types
+
+    import pandas as pd
+    from gym_trading_env import downloader
+
+    from scripts import fetch_crypto
+
+    calls: list[int] = []
+
+    class FakeExchange:
+        def __init__(self, _opts):
+            pass
+
+        async def fetch_ohlcv(self, symbol, timeframe, limit, since):
+            calls.append(since)
+            hour = 3_600_000
+            return [[since + i * hour, 1.0, 2.0, 0.5, 1.5, 10.0] for i in range(limit)]
+
+        async def close(self):
+            pass
+
+    # check_dependencies rebinds this module global; restore it afterwards.
+    monkeypatch.setattr(downloader, "_download_symbol", downloader._download_symbol)
+    monkeypatch.setattr(downloader, "ccxt", types.SimpleNamespace(binance=FakeExchange))
+    monkeypatch.setattr(
+        downloader,
+        "EXCHANGE_LIMIT_RATES",
+        {"binance": {"limit": 24, "pause_every": 100, "pause": 0}},
+    )
+    since = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    until = since + datetime.timedelta(days=2)
+
+    assert fetch_crypto.timeframe_ms("1h") == 3_600_000
+    download = fetch_crypto.check_dependencies()
+    download(
+        exchange_names=["binance"],
+        symbols=["BTC/USDT"],
+        timeframe="1h",
+        dir=str(tmp_path),
+        since=since,
+        until=until,
+    )
+
+    start_ms = int(since.timestamp() * 1000)
+    assert calls == [start_ms, start_ms + 24 * 3_600_000]
+    df = pd.read_pickle(tmp_path / "binance-BTCUSDT-1h.pkl")  # noqa: S301
+    # The first candle opens exactly at `since`, which the filter excludes.
+    assert len(df) == 47
+    assert (df["date_close"] - df.index == pd.Timedelta("1h")).all()
