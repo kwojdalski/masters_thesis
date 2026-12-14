@@ -152,8 +152,18 @@ class TrainingCommand(BaseCommand):
                 "Process features from scratch (skip cache)?", default=False
             ):
                 config.data.feature_cache_dir = None
+                # With lazy_load the prepared-splits cache is read before the
+                # feature cache, so disabling only the latter recomputed
+                # nothing (#1648). This run rewrites the prepared splits.
+                from trading_rl.cache_utils import invalidate_prepared_splits_cache
+
+                prepared = invalidate_prepared_splits_cache(config)
+                note = (
+                    f" Prepared splits cache cleared: {prepared}." if prepared else ""
+                )
                 self.console.print(
-                    "[yellow]Feature cache disabled — features will be recomputed.[/yellow]"
+                    "[yellow]Feature cache disabled — features will be "
+                    f"recomputed.{note}[/yellow]"
                 )
         else:
             self.console.print(
