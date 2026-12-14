@@ -112,3 +112,32 @@ def test_four_hour_bars_drop_overnight_empty_bin() -> None:
     out = StockDataFetcher._resample_ohlcv(df, "4h")
 
     assert (out["volume"] > 0).all()
+
+
+
+def test_calendar_offsets_span_exchange_days() -> None:
+    # Monthly bars must follow exchange months, not UTC months (#1557).
+    for timeframe in ("1d", "1W", "1ME", "1MS", "1QE"):
+        assert StockDataFetcher._spans_exchange_days(timeframe), timeframe
+    assert not StockDataFetcher._spans_exchange_days("4h")
+
+
+def test_monthly_ohlcv_keeps_after_hours_in_their_month() -> None:
+    ts = pd.to_datetime(
+        [
+            "2024-01-31 14:30",  # 09:30 ET
+            "2024-01-31 20:59",  # 15:59 ET
+            "2024-02-01 00:30",  # 19:30 ET, after hours, still Jan 31
+            "2024-02-01 14:30",
+            "2024-02-01 20:59",
+        ],
+        utc=True,
+    )
+    df = pd.DataFrame(
+        {"price": [100.0, 101.0, 90.0, 102.0, 103.0], "volume": [1] * 5}, index=ts
+    )
+    out = StockDataFetcher._resample_ohlcv(df, "1ME")
+
+    jan, feb = out.iloc[0], out.iloc[1]
+    assert (jan["open"], jan["low"], jan["close"]) == (100.0, 90.0, 90.0)
+    assert (feb["open"], feb["low"], feb["close"]) == (102.0, 102.0, 103.0)

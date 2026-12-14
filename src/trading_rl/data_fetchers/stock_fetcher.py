@@ -398,9 +398,13 @@ class StockDataFetcher(BaseMarketDataFetcher):
         """Whether *timeframe* is a day or longer (needs calendar-day bins)."""
         try:
             offset = pd.tseries.frequencies.to_offset(cls._pandas_frequency(timeframe))
-            return pd.Timedelta(offset) >= pd.Timedelta(days=1)
         except (ValueError, TypeError):
             return False
+        # Calendar offsets (month, quarter, ...) have no fixed Timedelta but
+        # are always longer than a day.
+        if not isinstance(offset, pd.offsets.Tick):
+            return True
+        return pd.Timedelta(offset) >= pd.Timedelta(days=1)
 
     @classmethod
     def _to_exchange_time(cls, df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
