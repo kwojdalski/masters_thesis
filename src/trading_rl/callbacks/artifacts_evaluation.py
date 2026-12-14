@@ -149,13 +149,11 @@ def log_final_metrics(
         positions = final_metrics["last_position_per_episode"]
         if positions:
             mlflow.log_metric("last_position_sequence_length", len(positions))
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
-                f.write(json.dumps(positions[:100]))
-                f.flush()
-                mlflow.log_artifact(f.name, "position_data")
-                os.unlink(f.name)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                positions_path = os.path.join(tmp_dir, "last_positions.json")
+                with open(positions_path, "w") as f:
+                    f.write(json.dumps(positions[:100]))
+                mlflow.log_artifact(positions_path, "position_data")
     elif "portfolio_weights" in final_metrics:
         weights = final_metrics["portfolio_weights"]
         if weights:
@@ -342,11 +340,13 @@ def log_statistical_tests(
                 except (TypeError, ValueError):
                     continue
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as handle:
-        json.dump(test_results, handle, indent=2, sort_keys=True, default=str)
-        handle.flush()
-        mlflow.log_artifact(handle.name, stat_artifact_dir)
-        os.unlink(handle.name)
+    # Fixed names so a re-log (resume, repeated final eval) overwrites the
+    # earlier file instead of adding another random tmpXXXX copy (#1560).
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        results_path = os.path.join(tmp_dir, "statistical_tests.json")
+        with open(results_path, "w") as handle:
+            json.dump(test_results, handle, indent=2, sort_keys=True, default=str)
+        mlflow.log_artifact(results_path, stat_artifact_dir)
 
     # The VWAP volume source is resolved per split frame and can differ between
     # splits of one run (e.g. a memmap train frame without the action column).
@@ -363,12 +363,10 @@ def log_statistical_tests(
     benchmark_table = test_results.get("benchmark_comparison_table")
     if isinstance(benchmark_table, list) and benchmark_table:
         benchmark_df = pd.DataFrame(benchmark_table)
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".csv", delete=False
-        ) as handle:
-            benchmark_df.to_csv(handle.name, index=False)
-            mlflow.log_artifact(handle.name, stat_artifact_dir)
-            os.unlink(handle.name)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            table_path = os.path.join(tmp_dir, "benchmark_comparison_table.csv")
+            benchmark_df.to_csv(table_path, index=False)
+            mlflow.log_artifact(table_path, stat_artifact_dir)
 
     if log_to_research_artifacts:
         significant_findings: list[dict[str, Any]] = []

@@ -44,24 +44,25 @@ def _log_overview_impl(
             f"{param_prefix}_date_range", f"{df.index.min()} to {df.index.max()}"
         )
 
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            df.head(50).to_csv(f.name)
-            mlflow.log_artifact(f.name, artifact_dir)
-            os.unlink(f.name)
+        # Fixed names so a resumed run overwrites these instead of adding
+        # random tmpXXXX copies next to them (#1560).
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sample_path = os.path.join(tmp_dir, "sample_head50.csv")
+            df.head(50).to_csv(sample_path)
+            mlflow.log_artifact(sample_path, artifact_dir)
 
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-            separator = "=" * (len(data_label) + 9)
-            f.write(f"{data_label} Overview\n{separator}\n\n")
-            f.write(f"Shape: {df.shape}\n")
-            f.write(f"Columns: {list(df.columns)}\n")
-            f.write(f"Date Range: {df.index.min()} to {df.index.max()}\n\n")
-            f.write("Data Types:\n")
-            f.write(str(df.dtypes))
-            f.write("\n\nStatistical Summary:\n")
-            f.write(str(df.describe()))
-            f.flush()
-            mlflow.log_artifact(f.name, artifact_dir)
-            os.unlink(f.name)
+            summary_path = os.path.join(tmp_dir, "summary.txt")
+            with open(summary_path, "w") as f:
+                separator = "=" * (len(data_label) + 9)
+                f.write(f"{data_label} Overview\n{separator}\n\n")
+                f.write(f"Shape: {df.shape}\n")
+                f.write(f"Columns: {list(df.columns)}\n")
+                f.write(f"Date Range: {df.index.min()} to {df.index.max()}\n\n")
+                f.write("Data Types:\n")
+                f.write(str(df.dtypes))
+                f.write("\n\nStatistical Summary:\n")
+                f.write(str(df.describe()))
+            mlflow.log_artifact(summary_path, artifact_dir)
 
         plot_df = df.head(n_plot_samples).reset_index()
         plot_df["time_index"] = range(len(plot_df))

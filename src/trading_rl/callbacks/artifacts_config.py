@@ -255,13 +255,13 @@ def log_parameter_faq_artifact() -> None:
         md_content = run_header + md_content
 
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".md", delete=False, encoding="utf-8"
-            ) as tmp_md:
-                tmp_md.write(md_content)
-                tmp_md_path = tmp_md.name
-            mlflow.log_artifact(tmp_md_path, "documentation")
-            os.unlink(tmp_md_path)
+            # A fixed name, matching parameter_faq.html, so a resumed run
+            # overwrites the file instead of adding a tmpXXXX.md copy (#1560).
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_md_path = os.path.join(tmp_dir, "parameter_faq.md")
+                with open(tmp_md_path, "w", encoding="utf-8") as tmp_md:
+                    tmp_md.write(md_content)
+                mlflow.log_artifact(tmp_md_path, "documentation")
             logger.info("log faq markdown artifact commit={}", short)
         except Exception as md_error:
             logger.error("log faq markdown failed err={}", md_error)

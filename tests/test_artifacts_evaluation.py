@@ -246,3 +246,36 @@ def test_log_statistical_tests_logs_top_level_baseline_scalars(monkeypatch):
     assert "stat_test_random_actions_n_strategy_samples" not in metrics
     assert metrics["stat_test_random_actions_n_strategy"] == 10
     assert metrics["stat_test_random_actions_t_test_p_value"] == 0.2
+
+
+def test_artifacts_use_stable_file_names(monkeypatch):
+    """#1560: re-logged artifacts overwrite by name instead of tmpXXXX copies."""
+    import os
+
+    mlflow = ae.mlflow
+    logged: list[tuple[str, str]] = []
+    monkeypatch.setattr(mlflow, "active_run", lambda: True)
+    monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "log_metric", lambda *a, **k: None)
+    monkeypatch.setattr(
+        mlflow,
+        "log_artifact",
+        lambda path, dir_=None: logged.append((os.path.basename(path), dir_)),
+    )
+
+    ae.log_statistical_tests(
+        {
+            "enabled": True,
+            "baselines": [{"baseline": "bh", "t_test": {"p_value": 0.2}}],
+            "benchmark_comparison_table": [{"benchmark": "bh", "sharpe": 1.0}],
+        },
+        split_prefix="test",
+    )
+    ae.log_final_metrics(
+        {}, {"final_reward": 1.0, "last_position_per_episode": [0, 1, -1]}
+    )
+
+    assert ("statistical_tests.json", "statistical_tests/test") in logged
+    assert ("benchmark_comparison_table.csv", "statistical_tests/test") in logged
+    assert ("last_positions.json", "position_data") in logged
+    assert not any(name.startswith("tmp") for name, _ in logged)
