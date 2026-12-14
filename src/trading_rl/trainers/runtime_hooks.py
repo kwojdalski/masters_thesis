@@ -83,7 +83,7 @@ class TrainerRuntimeHooks:
         self._explainability_consecutive_failures = 0
         self._progression_history: dict[str, list[tuple[int, Any]]] = {}
         self._price_plots_logged: set[str] = set()
-        self._resume_schedule: dict[str, int] = {}
+        self._resume_schedule: dict[str, Any] = {}
         self._resume_step: int | None = None
         self._ipc: IpcServer | None = None
         if getattr(getattr(trainer, "config", None), "ipc_enabled", False):
@@ -115,6 +115,7 @@ class TrainerRuntimeHooks:
             )
             if interval > 0:
                 self._evaluation.effective_interval = interval
+            self._restore_dense_history(self._evaluation)
         if self._explainability is not None:
             self._explainability.last_step = self._initial_last_step("explainability")
 
@@ -142,7 +143,21 @@ class TrainerRuntimeHooks:
             return 0
         return interval
 
-    def schedule_state(self) -> dict[str, int]:
+    def _restore_dense_history(self, hook: PeriodicEvaluationHook) -> None:
+        """Continue the dense-eval trend from the checkpoint, not from empty.
+
+        Otherwise no density vote happens after a resume until ``dense_min_evals``
+        new evaluations have accumulated.
+        """
+        saved = self._resume_schedule.get("dense_history")
+        if not saved:
+            return
+        hook.dense_reward_history = {
+            split: [(int(step), float(signal)) for step, signal in entries]
+            for split, entries in saved.items()
+        }
+
+    def schedule_state(self) -> dict[str, Any]:
         """Last fire steps of the hooks, persisted so a resume keeps the cadence."""
         state: dict[str, int] = {}
         if self._evaluation is not None:
@@ -159,6 +174,12 @@ class TrainerRuntimeHooks:
             )
             if base:
                 state["base_interval"] = int(base)
+            if self._evaluation.dense_reward_history:
+                # Lists, not tuples: checkpoints are read with weights_only=True.
+                state["dense_history"] = {
+                    split: [[int(step), float(signal)] for step, signal in entries]
+                    for split, entries in self._evaluation.dense_reward_history.items()
+                }
         if self._explainability is not None:
             state["explainability"] = int(self._explainability.last_step)
         return state
@@ -204,6 +225,7 @@ class TrainerRuntimeHooks:
         restored = self._restored_effective_interval(temp_eval_cfg)
         if restored > 0:
             self._evaluation.effective_interval = restored
+        self._restore_dense_history(self._evaluation)
         split_names = [s.split for s in splits]
         logger.info(
             "periodic evaluation enabled interval={} splits={} dense_eval={}",

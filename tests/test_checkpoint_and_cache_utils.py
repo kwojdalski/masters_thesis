@@ -475,3 +475,40 @@ def test_checkpoint_progress_ignores_step_in_run_name(tmp_path) -> None:
     assert checkpoint_progress(resumed)[0] == 8000
     assert checkpoint_progress(periodic)[0] == 6000
     assert checkpoint_progress(interrupt)[0] == 7000
+
+
+def test_dense_eval_history_survives_resume(tmp_path):
+    """#1451: the dense-eval trend continues from the checkpoint."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=100, dense_enabled=True)
+        )
+    )
+
+    def make() -> TrainerRuntimeHooks:
+        hooks = TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+        hooks._evaluation = PeriodicEvaluationHook(
+            splits=[], config=cfg, algorithm="td3", effective_interval=100
+        )
+        return hooks
+
+    first = make()
+    first._evaluation.dense_reward_history = {"val": [(100, 0.1), (200, 0.2)]}
+    path = tmp_path / "state.pt"
+    torch.save(first.schedule_state(), path)
+    saved = torch.load(path, weights_only=True)
+
+    second = make()
+    second.resume_at(200, saved)
+    assert second._evaluation.dense_reward_history == {"val": [(100, 0.1), (200, 0.2)]}
