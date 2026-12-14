@@ -14,6 +14,11 @@ from trading_rl.features import FeaturePipeline, create_default_pipeline
 
 logger = get_logger(__name__)
 
+# Mirrors trading_rl.envs.tradingenvxy_wrapper.RUNTIME_POSITION_FEATURE; that
+# module pulls in tradingenv/torchrl, too heavy for a config check. The env
+# builders exempt it from their own column checks because the env appends it.
+_RUNTIME_FEATURES = frozenset({"feature_position"})
+
 
 @dataclass
 class ValidationIssue:
@@ -207,7 +212,9 @@ def _validate_env_columns(
 
     feature_columns = getattr(config.env, "feature_columns", None)
     if feature_columns:
-        missing_feat = sorted(set(feature_columns) - available_columns)
+        missing_feat = sorted(
+            set(feature_columns) - available_columns - _RUNTIME_FEATURES
+        )
         if missing_feat:
             report.add(
                 code="FEATURE_COLUMNS_MISSING",

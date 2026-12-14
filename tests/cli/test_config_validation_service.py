@@ -327,3 +327,21 @@ def test_split_feasibility_uses_length_after_lob_filter(tmp_path: Path):
     report = validate_experiment_config(config)
 
     assert any(i.code == "TRAIN_SPLIT_INVALID" for i in report.issues)
+
+
+def test_runtime_position_feature_is_not_reported_missing(tmp_path: Path):
+    # The env appends feature_position at runtime, so it is never a data or
+    # pipeline column; the env builders accept it and so must validation.
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    feat_cfg = _write_feature_config(tmp_path / "features.yaml")
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    config.env.feature_columns = ["feature_f1", "feature_position"]
+    config.env.include_position_feature = True
+
+    report = validate_experiment_config(config)
+
+    assert not any(i.code == "FEATURE_COLUMNS_MISSING" for i in report.issues)
