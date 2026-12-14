@@ -178,3 +178,30 @@ def test_fourth_level_section_reference_is_validated(
     assert crossref_hardcoding.build_heading_map().exists((1, 1, 1, 1))
     found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
     assert found == [("hardcoded-section", 10)]
+
+
+def test_unnumbered_headings_are_not_counted(tmp_path: Path, monkeypatch) -> None:
+    """#1564: `{.unnumbered}` headings took a section number / appendix letter."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One {#sec-ch-one}\n\n## Overview {.unnumbered}\n\n"
+            "## Real section {#sec-real}\n\n### Aside {-}\n\n"
+            "See Section 1.1, Section 1.2 and Appendix B.\n",
+            "99-appendix.qmd": "# Notes {.unnumbered}\n\n# Real appendix\n",
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+
+    hmap = crossref_hardcoding.build_heading_map()
+    assert hmap.sections[(1, 1)] == ("01.qmd", "Real section")
+    assert not hmap.exists((1, 2)) and not hmap.exists((1, 1, 1))
+    assert crossref_hardcoding.count_appendix_letters() == 1
+    found = [(v.kind, v.text) for v in crossref_hardcoding.find_violations()]
+    assert found == [
+        ("hardcoded-section", "Section 1.2"),
+        ("hardcoded-appendix", "Appendix B"),
+    ]

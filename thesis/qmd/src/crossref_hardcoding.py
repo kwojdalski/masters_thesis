@@ -76,7 +76,20 @@ _FENCE_OPTION_LINE_RE = re.compile(r"(?m)^#\|.*$")
 # chapter ordinal.
 # Levels 1-4 are numbered: masters-thesis.qmd renders fourth-level headings
 # (e.g. 4.5.1.1) with numbers, so they must be in the map too (#1563).
-_HEADING_RE = re.compile(r"(?m)^(#{1,4})\s+(.+?)\s*(\{#([a-zA-Z0-9_-]+)\})?\s*$")
+# Group 3 is the attribute block's contents ("#sec-foo .unnumbered"), kept
+# so unnumbered headings can be skipped and stay out of the stored title.
+_HEADING_RE = re.compile(r"(?m)^(#{1,4})\s+(.+?)\s*(?:\{([^{}]*)\})?\s*$")
+
+
+def _is_unnumbered(match: re.Match[str]) -> bool:
+    """True if a `_HEADING_RE` match carries `.unnumbered` or `-` in its attributes.
+
+    Quarto leaves such headings unnumbered and does not advance the section
+    counters for them, so counting them would shift every later number (#1564).
+    """
+    attrs = (match.group(3) or "").split()
+    return ".unnumbered" in attrs or "-" in attrs
+
 
 _APPENDIX_MARKER = "99-appendix.qmd"
 _BODY_END_MARKERS = {
@@ -138,6 +151,8 @@ def build_heading_map() -> HeadingMap:
         raw = (_SRC / fname).read_text()
         prose = _strip_non_prose(raw)
         for match in _HEADING_RE.finditer(prose):
+            if _is_unnumbered(match):
+                continue
             level = len(match.group(1))
             title = match.group(2).strip()
             if level == 1:
@@ -179,10 +194,14 @@ def count_algorithms() -> int:
 
 
 def count_appendix_letters() -> int:
-    """Count `# `-level headings inside 99-appendix.qmd (each becomes A, B, C, ...)."""
+    """Count numbered `# ` headings in 99-appendix.qmd (each becomes A, B, C, ...)."""
     raw = (_SRC / _APPENDIX_MARKER).read_text()
     prose = _strip_non_prose(raw)
-    return len(re.findall(r"(?m)^# ", prose))
+    return sum(
+        1
+        for match in _HEADING_RE.finditer(prose)
+        if len(match.group(1)) == 1 and not _is_unnumbered(match)
+    )
 
 
 # Separator between targets of a plural reference ("Sections 6.2 to 6.4",
