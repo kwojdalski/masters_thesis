@@ -343,6 +343,12 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             _reject_unsupported_execution_params(
                 EnvBuildParams.from_config(self.config), "gym_anytrading"
             )
+            from trading_rl.envs.tradingenvxy_wrapper import reject_borrow_interest
+
+            # No borrow model on anytrading: a set rate would silently short free.
+            reject_borrow_interest(
+                getattr(self.config.env, "borrow_interest_rate", 0.0), "gym_anytrading"
+            )
         env_kwargs = kwargs.copy()
         if df is not None:
             # Map lowercase columns to Capitalised for gym-anytrading

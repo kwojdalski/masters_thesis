@@ -210,15 +210,16 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
     )
 
 
-def reject_borrow_interest(rate: float | None) -> None:
-    """Refuse a non-zero borrow rate: tradingenv has no short-borrow cost model.
+def reject_borrow_interest(rate: float | None, backend: str = "tradingenv") -> None:
+    """Refuse a non-zero borrow rate: the backend has no short-borrow cost model.
 
     BrokerFees only models proportional and fixed fees, so a borrow-cost
-    sensitivity run would silently match the zero-rate one (#1068).
+    sensitivity run would silently match the zero-rate one (#1068). The
+    gym_anytrading backends have no borrow model either (#1472).
     """
     if rate:
         raise ValueError(
-            f"env.borrow_interest_rate={rate} is not supported by the tradingenv "
+            f"env.borrow_interest_rate={rate} is not supported by the {backend} "
             "backend (shorts carry no borrow cost there). Use 0.0 or a "
             "gym_trading_env backend."
         )

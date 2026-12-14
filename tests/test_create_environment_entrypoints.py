@@ -164,3 +164,21 @@ def test_create_environment_anytrading_rejects_unsupported_execution_1462(backen
     cfg.env.action_every_n_steps = 4
     with pytest.raises(ValueError, match="not supported for gym_anytrading"):
         create_environment(_df(), cfg)
+
+
+@pytest.mark.parametrize(
+    "backend", [EnvBackend.GYM_ANYTRADING_FOREX, EnvBackend.GYM_ANYTRADING_STOCKS]
+)
+def test_anytrading_rejects_borrow_interest_rate_1472(backend):
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder, EnvBuildParams
+
+    cfg = ExperimentConfig()
+    cfg.env.backend = backend
+    cfg.env.positions = [0, 1]
+    cfg.env.borrow_interest_rate = 0.05
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        create_environment(_df(), cfg)
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        AlgorithmicEnvironmentBuilder()._create_anytrading_env(
+            _df(), EnvBuildParams.from_config(cfg), backend
+        )

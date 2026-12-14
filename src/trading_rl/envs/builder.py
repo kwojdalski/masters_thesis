@@ -539,6 +539,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
     ) -> TransformedEnv:
         """Create a gym-anytrading (forex-v0 / stocks-v0) environment from params."""
         _reject_unsupported_execution_params(params, "gym_anytrading")
+        from trading_rl.envs.tradingenvxy_wrapper import reject_borrow_interest
+
+        reject_borrow_interest(params.common.borrow_interest_rate, "gym_anytrading")
         from trading_rl.envs.trading_envs import (
             DiscreteActionWrapper,
             anytrading_frame,
