@@ -284,3 +284,52 @@ def test_empty_feature_columns_means_all_on_gym_trading_env(monkeypatch):
         "dynamic_feature_last_position_taken",
         "dynamic_feature_real_position",
     ]
+
+
+def _anytrading_names(monkeypatch, *, use_features: bool, feature_columns):
+    import pandas as pd
+
+    import trading_rl.pipeline.explainability as mod
+
+    seen = {}
+
+    class _Analyzer:
+        def __init__(self, trainer, feature_names):
+            seen["names"] = feature_names
+
+    monkeypatch.setattr(mod, "RLInterpretabilityAnalyzer", _Analyzer)
+    config = SimpleNamespace(
+        explainability=SimpleNamespace(enabled=True, n_steps=3, methods=[]),
+        env=SimpleNamespace(
+            feature_columns=feature_columns,
+            include_position_feature=False,
+            backend="gym_anytrading.stocks",
+            anytrading_use_features=use_features,
+        ),
+    )
+    train_df = pd.DataFrame({"close": [1.0], "feature_a": [1.0], "feature_b": [2.0]})
+    run_explainability_analysis(
+        config=config,
+        trainer=SimpleNamespace(actor=object()),
+        eval_ctx=SimpleNamespace(env=_Env(), max_steps=99),
+        train_df=train_df,
+        logger=SimpleNamespace(
+            info=print, debug=print, warning=print, exception=print, error=print
+        ),
+    )
+    return seen["names"]
+
+
+def test_anytrading_raw_window_is_named_close_and_diff(monkeypatch):
+    """#1731: without features gym_anytrading observes (Close, diff(Close))."""
+    names = _anytrading_names(
+        monkeypatch,
+        use_features=False,
+        feature_columns=["feature_a", "feature_b"],
+    )
+    assert names == ["Close", "Close_diff"]
+
+
+def test_anytrading_with_features_keeps_feature_names(monkeypatch):
+    names = _anytrading_names(monkeypatch, use_features=True, feature_columns=[])
+    assert names == ["feature_a", "feature_b"]

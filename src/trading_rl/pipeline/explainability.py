@@ -15,6 +15,7 @@ from trading_rl.evaluation.explainability import (
     RLInterpretabilityAnalyzer,
     recorded_recurrent_state,
 )
+from trading_rl.evaluation.returns import is_anytrading_backend
 
 # Default dynamic features gym_trading_env appends to every observation, in the
 # order its dynamic_feature_functions build them.
@@ -22,6 +23,10 @@ GYM_TRADING_ENV_DYNAMIC_FEATURES: tuple[str, ...] = (
     "dynamic_feature_last_position_taken",
     "dynamic_feature_real_position",
 )
+
+# Signal columns gym_anytrading's _process_data builds when its legacy window
+# is kept (env.anytrading_use_features=false, or no feature_* columns).
+ANYTRADING_RAW_SIGNAL_FEATURES: tuple[str, ...] = ("Close", "Close_diff")
 
 
 def run_explainability_analysis(
@@ -56,13 +61,27 @@ def run_explainability_analysis(
         is_gym_backend = str(getattr(config.env, "backend", "")).startswith(
             "gym_trading_env"
         )
+        # gym_anytrading's feature hook falls back to every feature_* column
+        # for an empty selection as well.
+        is_anytrading = is_anytrading_backend(getattr(config.env, "backend", ""))
         selected = config.env.feature_columns
-        if selected is not None and (len(selected) > 0 or not is_gym_backend):
+        if selected is not None and (
+            len(selected) > 0 or not (is_gym_backend or is_anytrading)
+        ):
             feature_names = list(selected)
         else:
             feature_names = [
                 col for col in train_df.columns if str(col).startswith("feature_")
             ]
+
+        # With its legacy window gym_anytrading observes (Close, diff(Close)),
+        # not the feature columns; naming them after features would report
+        # each importance under an input the policy never saw (#1731).
+        if is_anytrading and (
+            not getattr(config.env, "anytrading_use_features", True)
+            or not feature_names
+        ):
+            feature_names = list(ANYTRADING_RAW_SIGNAL_FEATURES)
 
         # The env builds observations as [static columns..., runtime position],
         # regardless of where the position feature was listed in the config.
