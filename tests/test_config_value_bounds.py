@@ -125,3 +125,21 @@ def test_explainability_steps_ignored_when_disabled_1674() -> None:
 def test_null_early_stop_setting_is_rejected_1746(key: str) -> None:
     with pytest.raises(ValueError, match=f"training.{key} must not be null"):
         ExperimentConfig.from_dict({"training": {key: None}})
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_non_positive_gru_num_layers_is_rejected_1747(value: int) -> None:
+    with pytest.raises(ValueError, match="gru_num_layers must be"):
+        ExperimentConfig.from_dict(
+            {
+                "training": {"algorithm": "RECURRENT_PPO"},
+                "network": {"gru_num_layers": value},
+            }
+        )
+
+
+def test_gru_num_layers_ignored_for_other_algorithms_1747() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"training": {"algorithm": "PPO"}, "network": {"gru_num_layers": 0}}
+    )
+    assert cfg.network.gru_num_layers == 0

@@ -947,6 +947,13 @@ def _validate_experiment_config(
             errors.append(
                 f"training.ppo.vf_coef must be > 0, got {cfg.training.ppo.vf_coef}"
             )
+    if cfg.training.algorithm.upper() == Algorithm.RECURRENT_PPO:
+        # nn.GRU rejects it only after data preparation and env construction.
+        if cfg.network.gru_num_layers < 1:
+            errors.append(
+                "network.gru_num_layers must be >= 1 for RECURRENT_PPO, got "
+                f"{cfg.network.gru_num_layers}"
+            )
     if not 0.0 <= cfg.training.gamma <= 1.0:
         errors.append(f"training.gamma must be in [0, 1], got {cfg.training.gamma}")
     if cfg.training.sample_size < 1:
