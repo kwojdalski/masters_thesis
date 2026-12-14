@@ -107,7 +107,7 @@ class EvaluateCommand(BaseCommand):
                 or "sqlite:///mlflow.db",
             )
 
-        algorithm = getattr(config.training, "algorithm", "").upper()
+        algorithm = getattr(getattr(config, "training", None), "algorithm", "").upper()
         is_random = algorithm == "RANDOM"
 
         if is_random:
@@ -887,7 +887,15 @@ class EvaluateCommand(BaseCommand):
                     f"[dim]  {symbol}: computing features ({Path(val_path).name})[/dim]"
                 )
                 df = self._prepare_arbitrary_df(
-                    Path(val_path), config, checkpoint_path, allow_fit=False
+                    Path(val_path),
+                    config,
+                    checkpoint_path,
+                    # RANDOM has no checkpoint and ignores observations, so
+                    # fitting on eval data cannot leak anything (#1428).
+                    allow_fit=str(
+                        getattr(getattr(config, "training", None), "algorithm", "")
+                    ).upper()
+                    == "RANDOM",
                 )
                 mid = len(df) // 2
                 # Training strips the cold-start rows from each val file before

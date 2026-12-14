@@ -332,3 +332,24 @@ def test_resolve_per_symbol_splits_skips_warmup_rows_like_training(
     # val half is rows 0..9; the first 3 are warm-up. Test half is untouched.
     np.testing.assert_allclose(split_dfs["val_AAPL"]["close"], np.arange(103, 110.0))
     np.testing.assert_allclose(split_dfs["test_AAPL"]["close"], np.arange(110, 120.0))
+
+
+@pytest.mark.parametrize(("algorithm", "expected"), [("RANDOM", True), ("PPO", False)])
+def test_per_symbol_allow_fit_only_for_random(monkeypatch, algorithm, expected) -> None:
+    command = _command()
+    seen: list[bool] = []
+
+    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True):
+        seen.append(allow_fit)
+        return _df(100.0)
+
+    monkeypatch.setattr(command, "_prepare_arbitrary_df", fake_prepare)
+    config = SimpleNamespace(training=SimpleNamespace(algorithm=algorithm))
+
+    command._resolve_per_symbol_splits(
+        config=config,
+        params=EvaluateParams(split="val"),
+        val_data_paths=["AAPL_2026-03-02_raw.parquet"],
+    )
+
+    assert seen == [expected]
