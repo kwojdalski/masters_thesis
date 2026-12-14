@@ -896,21 +896,31 @@ def _check_seed_none(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_validation_size_vs_eval_steps(config: ExperimentConfig) -> Finding | None:
-    """WARN: validation_size < eval_steps → eval silently runs fewer steps than requested."""
+    """WARN: validation_size - 1 < eval_steps → eval runs fewer steps than requested.
+
+    n rows give n - 1 transitions, so the evaluator caps the rollout at
+    ``len(val) - 1`` steps; ``validation_size == eval_steps`` is already short.
+    Under ``eval_fraction`` the request is relative to the split (1.0 means
+    "the whole split"), so that one-step cap is what was asked for.
+    """
+    if config.evaluation.eval_fraction is not None:
+        return None
     vs = config.data.validation_size
     es = _effective_eval_steps(config)
-    if vs is not None and es is not None and vs < es:
+    if vs is not None and es is not None and vs - 1 < es:
+        cap = max(0, vs - 1)
         return Finding(
             severity=Severity.WARN,
             parameter="data.validation_size / evaluation.eval_steps",
             message=(
-                f"validation_size={vs:_} < eval_steps={es:_}: the evaluator will run "
-                f"for at most {vs:_} steps (capped by available data) without raising "
-                "an error, so eval metrics represent a shorter horizon than intended."
+                f"validation_size={vs:_} rows give at most {cap:_} transitions, "
+                f"fewer than eval_steps={es:_}: the evaluator will run for at most "
+                f"{cap:_} steps (capped by available data) without raising an "
+                "error, so eval metrics represent a shorter horizon than intended."
             ),
             suggestion=(
-                f"Set eval_steps <= validation_size (e.g. {vs:_}), "
-                f"or increase validation_size to at least {es:_}."
+                f"Set eval_steps <= validation_size - 1 (e.g. {cap:_}), "
+                f"or increase validation_size to at least {es + 1:_}."
             ),
         )
     return None

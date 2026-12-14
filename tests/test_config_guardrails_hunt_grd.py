@@ -15,6 +15,7 @@ from trading_rl.config_guardrails_checks import (
     _check_frictionless_microstructure,
     _check_off_policy_too_few_total_updates,
     _check_train_size_vs_warmup_rows,
+    _check_validation_size_vs_eval_steps,
     _check_warmup_rows,
     _interval_hits,
     check_config_guardrails,
@@ -284,3 +285,34 @@ def test_unknown_disabled_guardrail_name_is_reported() -> None:
     unknown = [f for f in findings if f.parameter == "disabled_guardrails"]
     assert len(unknown) == 1
     assert "check_does_not_exist" in unknown[0].message
+
+
+# ---------------------------------------------------------------------------
+# #1547 - the evaluator caps the rollout at validation_size - 1 steps
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("validation_size", "eval_steps", "fires"),
+    [(25, 25, True), (25, 26, True), (25, 24, False)],
+)
+def test_validation_size_check_accounts_for_transition_cap(
+    validation_size: int, eval_steps: int, fires: bool
+) -> None:
+    config = ExperimentConfig()
+    config.evaluation.eval_fraction = None
+    config.data.validation_size = validation_size
+    config.evaluation.eval_steps = eval_steps
+
+    finding = _check_validation_size_vs_eval_steps(config)
+
+    assert (finding is not None) is fires
+    if fires:
+        assert "at most 24 steps" in finding.message
+
+
+def test_validation_size_check_skips_eval_fraction() -> None:
+    config = ExperimentConfig()
+    config.data.validation_size = 25
+    config.evaluation.eval_fraction = 1.0
+    assert _check_validation_size_vs_eval_steps(config) is None
