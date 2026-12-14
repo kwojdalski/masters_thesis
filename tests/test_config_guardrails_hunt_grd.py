@@ -13,8 +13,10 @@ from trading_rl.config_guardrails_checks import (
     _check_es_stale_policy_config,
     _check_frames_per_batch_vs_train_size,
     _check_frictionless_microstructure,
+    _check_off_policy_too_few_total_updates,
     _check_train_size_vs_warmup_rows,
     _check_warmup_rows,
+    _interval_hits,
 )
 
 # ---------------------------------------------------------------------------
@@ -217,3 +219,34 @@ def test_warmup_checks_skip_per_day_mode(check) -> None:
 
     config.data.val_data_paths = ["day2.parquet"]
     assert check(config) is None
+
+
+# ---------------------------------------------------------------------------
+# #1544 - batch arithmetic matches the training loop
+# ---------------------------------------------------------------------------
+
+
+def _td3_config(max_steps: int, init_rand_steps: int) -> ExperimentConfig:
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.max_steps = max_steps
+    config.training.frames_per_batch = 200
+    config.training.init_rand_steps = init_rand_steps
+    config.training.optim_steps_per_batch = 1
+    return config
+
+
+@pytest.mark.parametrize(
+    ("max_steps", "init_rand_steps", "expected"),
+    # Measured on real TD3 runs: batches 1-4 and 0-5 run optimisation steps.
+    [(1_000, 250, 4), (1_100, 0, 6)],
+)
+def test_interval_hits_match_training_loop(
+    max_steps: int, init_rand_steps: int, expected: int
+) -> None:
+    config = _td3_config(max_steps, init_rand_steps)
+    assert _interval_hits(config, 1) == expected
+
+    finding = _check_off_policy_too_few_total_updates(config)
+    assert finding is not None
+    assert f"Total gradient updates = {expected} " in finding.message

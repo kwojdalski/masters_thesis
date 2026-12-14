@@ -365,6 +365,27 @@ def _check_frames_per_batch_vs_buffer(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _n_collected_batches(config: ExperimentConfig) -> int:
+    """Batches the training loop collects: ceil(max_steps / frames_per_batch).
+
+    The collector is unbounded and the loop stops after the batch whose
+    cumulative frame count first reaches max_steps, so a partial last batch
+    is still collected (and trained on) in full.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    return -(-config.training.max_steps // fpb)
+
+
+def _first_trained_batch(config: ExperimentConfig) -> int:
+    """Index of the first off-policy batch that runs optimisation steps.
+
+    The loop optimises batch ``i`` once ``(i + 1) * frames_per_batch >
+    init_rand_steps``, i.e. from ``floor(init_rand_steps / frames_per_batch)``.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    return config.training.init_rand_steps // fpb
+
+
 def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
     """How often ``step % interval == 0`` fires over the run's optimisation steps.
 
@@ -376,10 +397,10 @@ def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
     t = config.training
     algo = t.algorithm.upper()
     fpb = max(1, t.frames_per_batch)
-    n_batches = t.max_steps // fpb
+    n_batches = _n_collected_batches(config)
     if _is_off_policy(algo):
         per_batch = t.optim_steps_per_batch
-        first_batch = -(-t.init_rand_steps // fpb)
+        first_batch = _first_trained_batch(config)
     elif algo == "PPO":
         per_batch = t.ppo.epochs * math.ceil(fpb / max(1, t.sample_size))
         first_batch = 0
@@ -1663,7 +1684,7 @@ def _check_off_policy_too_few_total_updates(config: ExperimentConfig) -> Finding
     effective_steps = config.training.max_steps - config.training.init_rand_steps
     if effective_steps <= 0:
         return None
-    batches = effective_steps // max(config.training.frames_per_batch, 1)
+    batches = max(0, _n_collected_batches(config) - _first_trained_batch(config))
     total_updates = batches * config.training.optim_steps_per_batch
     if total_updates < 500:
         return Finding(
