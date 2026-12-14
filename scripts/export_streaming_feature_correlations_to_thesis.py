@@ -81,6 +81,12 @@ def main() -> int:
         raise SystemExit(f"no *_train_data.npy shards in {memmap_dir}")
 
     columns = json.loads((memmap_dir / f"{ids[0]}_columns.json").read_text())
+    # Column indices are taken from the first shard and applied to every one,
+    # so a shard with another layout would correlate the wrong columns (#1576).
+    # The stats export refuses such a directory the same way.
+    for i in ids[1:]:
+        if json.loads((memmap_dir / f"{i}_columns.json").read_text()) != columns:
+            raise SystemExit(f"shard {i} has a different column layout")
     feat_cols = [c for c in columns if c.startswith("feature_hft_")]
     fj = {c: columns.index(c) for c in feat_cols}
     bj, aj = columns.index("bid_px_00"), columns.index("ask_px_00")
