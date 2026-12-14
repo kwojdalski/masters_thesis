@@ -841,6 +841,18 @@ def _validate_experiment_config(
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
 
+    if cfg.training.algorithm.upper() == Algorithm.TD3:
+        # A negative clip makes clamp(min=c, max=-c) return the constant -c, so
+        # target smoothing becomes a fixed offset instead of zero-mean noise.
+        if cfg.training.td3.noise_clip < 0:
+            errors.append(
+                f"training.td3.noise_clip must be >= 0, got {cfg.training.td3.noise_clip}"
+            )
+        if cfg.training.td3.policy_noise < 0:
+            errors.append(
+                f"training.td3.policy_noise must be >= 0, got {cfg.training.td3.policy_noise}"
+            )
+
     if cfg.training.algorithm.upper() == Algorithm.LINEAR:
         if cfg.training.linear.ridge_alpha < 0:
             errors.append(

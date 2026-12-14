@@ -133,3 +133,11 @@ def test_non_positive_vf_coef_is_rejected(algorithm: str, value: float) -> None:
         ExperimentConfig.from_dict(
             {"training": {"algorithm": algorithm, "ppo": {"vf_coef": value}}}
         )
+
+@pytest.mark.parametrize("key", ["noise_clip", "policy_noise"])
+def test_negative_td3_noise_settings_are_rejected(key: str) -> None:
+    # A negative noise_clip turned target smoothing into a constant offset (#1516).
+    with pytest.raises(ValueError, match=key):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": "TD3", "td3": {key: -0.3}}}
+        )
