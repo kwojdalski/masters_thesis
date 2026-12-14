@@ -655,6 +655,10 @@ def _build_per_day_splits(
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
     filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
+    # prepare_data rejects this too; without the check iloc[:-N] silently drops
+    # the last N rows of every day file (#1513).
+    if max_rows_per_file is not None and max_rows_per_file <= 0:
+        raise ValueError("max_rows_per_file must be greater than zero")
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
 

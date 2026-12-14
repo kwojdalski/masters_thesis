@@ -46,3 +46,22 @@ def test_null_warmup_rows_means_no_warmup_skip() -> None:
     df = pd.DataFrame({"a": range(10)})
     assert len(_apply_warmup_skip(df, None, logger)) == 10
     assert len(_apply_warmup_skip(df, 3, logger)) == 7
+
+
+@pytest.mark.parametrize("value", [-200, 0])
+def test_per_day_rejects_non_positive_max_rows_per_file(
+    tmp_path: Path, value: int
+) -> None:
+    val = [str(tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet")]
+    cfg = _per_day_config(tmp_path, val, max_rows_per_file=value)
+    with pytest.raises(ValueError, match="max_rows_per_file must be greater"):
+        _build_per_day_splits(cfg, logger, cfg.data.data_paths, val, None)
+
+
+def test_config_rejects_non_positive_max_rows_per_file() -> None:
+    from trading_rl.config import ExperimentConfig, _validate_experiment_config
+
+    cfg = ExperimentConfig()
+    cfg.data.max_rows_per_file = -5
+    with pytest.raises(ValueError, match="max_rows_per_file"):
+        _validate_experiment_config(cfg, check_run_length=False)

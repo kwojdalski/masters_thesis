@@ -708,6 +708,12 @@ def _validate_experiment_config(
             f"data.filter_lob_levels={cfg.data.filter_lob_levels!r} must be null "
             "(filter off) or >= 1"
         )
+    # A negative cap would slice off the last rows of every per-day file (#1513).
+    if cfg.data.max_rows_per_file is not None and cfg.data.max_rows_per_file <= 0:
+        errors.append(
+            f"data.max_rows_per_file={cfg.data.max_rows_per_file!r} must be null "
+            "or greater than zero"
+        )
     # An out-of-range confidence_level (e.g. 95 for 0.95) makes every verdict
     # "not significant" and the bootstrap percentiles invalid (#1488).
     stat_cfg = cfg.statistical_testing
