@@ -412,11 +412,15 @@ class EpisodeStatsTracker:
                 if policy_actions is None
                 else {"policy_actions": self.executed_actions(policy_actions, callback)}
             )
+            # Warm-up episodes come from the random policy, not the agent, so
+            # neither guardrail should score them (#1347, #1659).
+            in_warmup = self._is_warmup is not None and self._is_warmup()
             self._health_monitor.record_episode(
                 actions,
                 pct_extreme=pct_extreme,
                 action_bound=_action_bound(getattr(self._env, "action_spec", None)),
-                record_stale=not (self._is_warmup is not None and self._is_warmup()),
+                record_stale=not in_warmup,
+                record_saturation=not in_warmup,
                 **extra,
             )
 

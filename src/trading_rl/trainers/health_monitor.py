@@ -71,6 +71,7 @@ class TrainingHealthMonitor:
         policy_actions: list | None = None,
         action_bound: float = 1.0,
         record_stale: bool = True,
+        record_saturation: bool = True,
     ) -> None:
         """Compute and store per-episode behavioral signals.
 
@@ -89,7 +90,11 @@ class TrainingHealthMonitor:
                 ``STALE_CHANGE_FRACTION`` of this bound.
             record_stale: False during the random warm-up, when the untrained
                 actor's output is near constant; the stale window is then left
-                untouched. Saturation still uses the collected actions.
+                untouched.
+            record_saturation: False for episodes that say nothing about the
+                learned policy's exposure, e.g. those collected by the random
+                warm-up policy, whose uniform actions are near full exposure
+                on many backends; the saturation window is then left untouched.
         """
         if not actions:
             return
@@ -124,7 +129,7 @@ class TrainingHealthMonitor:
                 self._stale_window,
             )
 
-        if self._saturation_max > 0.0:
+        if self._saturation_max > 0.0 and record_saturation:
             if pct_extreme is None:
                 pct_extreme = float(np.mean(arr != 0)) if arr.size > 0 else 0.0
             self._saturation_rates.append(pct_extreme)

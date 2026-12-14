@@ -417,3 +417,44 @@ def test_policy_actions_keep_window_dims_for_multidim_observations() -> None:
     out = tracker._batch_policy_actions(data, _Callback(), 4)
     assert seen["shape"] == (4, 5, 3)
     assert out == [0.0] * 4
+
+
+class _KwargsHealthSpy:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def record_episode(self, actions, **kwargs) -> None:
+        self.calls.append(kwargs)
+
+
+def test_warmup_episode_is_kept_out_of_both_guardrail_windows() -> None:
+    """#1659: the random warm-up policy is not the agent, so saturation must
+    not score its episodes either (the stale window already skipped them)."""
+    spy = _KwargsHealthSpy()
+    warmup = {"active": True}
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = EpisodeStatsTracker(
+        env=env,
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+        health_monitor=spy,
+        is_warmup=lambda: warmup["active"],
+    )
+    for _ in range(2):
+        tracker._log_completed_episode(
+            episode_rewards=[0.0] * 4,
+            actions=[1.0, -1.0, 1.0, -1.0],
+            callback=_Callback(),
+        )
+        warmup["active"] = False
+
+    assert spy.calls[0]["record_saturation"] is False
+    assert spy.calls[0]["record_stale"] is False
+    assert spy.calls[1]["record_saturation"] is True
+    assert spy.calls[1]["record_stale"] is True
