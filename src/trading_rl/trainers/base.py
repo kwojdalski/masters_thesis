@@ -1096,6 +1096,11 @@ class BaseTrainer(ABC):
                 logger.exception(
                     "failed to save replay buffer; checkpoint will not include buffer"
                 )
+                # A half-written buffer directory would make maybe_save treat
+                # this save as complete and drop the last good buffer (#1741).
+                import shutil
+
+                shutil.rmtree(buffer_dir, ignore_errors=True)
             else:
                 snapshot.replay_buffer_path = str(buffer_dir.resolve())
                 snapshot.buffer_metadata = {

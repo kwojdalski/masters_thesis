@@ -329,6 +329,23 @@ class CheckpointManager:
         except BaseException:
             self._last_checkpoint_step = previous_step
             raise
+        if (
+            self.save_buffer
+            and self._last_periodic_path is not None
+            and self.buffer_dir(self._last_periodic_path).exists()
+            and not self.buffer_dir(path).exists()
+        ):
+            # The new buffer dump failed: keep the previous checkpoint's buffer,
+            # the last complete one, so resume can still restore a buffer; the
+            # next successful save cleans it up (#1741).
+            logger.warning(
+                "checkpoint saved without replay buffer; keeping previous buffer "
+                "path={} previous={}",
+                path,
+                self._last_periodic_path,
+            )
+            self._last_checkpoint_step = step
+            return
         if self._last_periodic_path is not None:
             shutil.rmtree(self.buffer_dir(self._last_periodic_path), ignore_errors=True)
         self._last_periodic_path = Path(path)
