@@ -694,6 +694,12 @@ def _build_per_day_splits(
     symbol_val_path: dict[str, tuple[str, int]] = {}
     for j, vp in enumerate(val_paths):
         sym = _symbol_of(vp, known_symbols)
+        if sym in symbol_val_path:
+            raise ValueError(
+                f"data.val_data_paths has more than one file for symbol {sym!r}: "
+                f"{symbol_val_path[sym][0]!r} and {vp!r}. Per-day mode takes one "
+                "validation file per symbol."
+            )
         symbol_val_path[sym] = (vp, j)
 
     # Validate all val symbols have a fitted pipeline available
