@@ -58,7 +58,25 @@ def _derive_experiment_name(path: Path) -> str:
     Walks up to the 'scenarios/' segment so that, e.g.
     ``src/configs/scenarios/btc/td3_tradingenv/train.yaml`` becomes
     ``btc_td3_tradingenv``.
+
+    The path is made absolute first, so a relative form (``.``, ``train.yaml``
+    or ``../foo`` from inside a scenario directory) gets the same name as the
+    path from the repo root (#1668).
+
+    Raises:
+        ValueError: If no name can be derived (e.g. the filesystem root).
     """
+    # abspath, not resolve(): normalize "." and ".." without following
+    # symlinks, which could move a scenario out of its "scenarios" tree.
+    path = Path(os.path.abspath(path))
+    name = _derive_experiment_name_from_parts(path)
+    if not name:
+        raise ValueError(f"Cannot derive an experiment name from path {str(path)!r}")
+    return name
+
+
+def _derive_experiment_name_from_parts(path: Path) -> str:
+    """Name for an absolute ``path``; see :func:`_derive_experiment_name`."""
     parts = list(path.parts)
     is_yaml = path.suffix in (".yaml", ".yml")
     if "scenarios" not in parts:
