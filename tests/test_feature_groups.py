@@ -151,3 +151,22 @@ def test_validation_rejects_feature_without_feature_type() -> None:
 
     with pytest.raises(ValueError, match="feature_type"):
         FeatureGroupResolver(groups)
+
+
+def test_get_group_features_rejects_misspelled_key() -> None:
+    """Issue #1609: a typo must raise, not silently keep the default."""
+    groups = {
+        "flow": {
+            "features": [
+                {
+                    "name": "bp",
+                    "feature_type": "book_pressure",
+                    "normalisation_method": "none",
+                }
+            ]
+        }
+    }
+    resolver = FeatureGroupResolver(groups)
+
+    with pytest.raises(ValueError, match="did you mean 'normalization_method'"):
+        resolver.get_group_features("flow")

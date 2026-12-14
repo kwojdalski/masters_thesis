@@ -8,6 +8,8 @@ composition.
 
 from __future__ import annotations
 
+import difflib
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -115,11 +117,7 @@ class FeatureGroupResolver:
             yaml_path,
         )
         # Top-level normalisation settings are defaults for every feature entry.
-        defaults = {
-            key: data[key]
-            for key in NORMALIZATION_DEFAULT_KEYS
-            if key in data
-        }
+        defaults = {key: data[key] for key in NORMALIZATION_DEFAULT_KEYS if key in data}
         groups = data["groups"]
         for group in groups.values():
             # Groups without a 'features' key are left alone so _validate_groups
@@ -224,7 +222,25 @@ class FeatureGroupResolver:
         """Convert a feature config dict to a FeatureConfig instance.
 
         Handles type coercion for params and defaults for optional fields.
+
+        Raises:
+            ValueError: If the dict holds a key that is not a FeatureConfig
+                field, as the flat feature_config loader does (#1609).
         """
+        # A misspelled key (normalisation_method) would otherwise be dropped and
+        # the field would silently keep its default.
+        known = {f.name for f in fields(FeatureConfig)}
+        unknown = sorted(set(d) - known)
+        if unknown:
+            hints = []
+            for key in unknown:
+                close = difflib.get_close_matches(key, known, n=1)
+                hints.append(
+                    f"{key!r} (did you mean {close[0]!r}?)" if close else repr(key)
+                )
+            raise ValueError(
+                f"Feature '{d.get('name')}' has unknown key(s): {', '.join(hints)}"
+            )
         return FeatureConfig(
             name=d["name"],
             feature_type=d["feature_type"],
