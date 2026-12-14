@@ -896,3 +896,30 @@ def test_training_results_read_training_benchmark_table(tmp_path: Path) -> None:
         "strategy": "Strategy",
         "total_return": 0.05,
     }
+
+
+def test_main_refuses_stale_results_in_a_separate_eval_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1584: evaluate --output elsewhere hid the newer checkpoint."""
+    train_dir = tmp_path / "train_logdir"
+    evaluated = train_dir / "x_checkpoint_step_100000.pt"
+    _touch(evaluated, 1_000_000_000)
+    eval_dir = tmp_path / "eval_results"
+    results_file = _write_results(
+        eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None
+    )
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(evaluated), "trained_steps": 100_000})
+    )
+    _touch(results_file, 2_000_000_000)
+    _touch(train_dir / "x_checkpoint_step_3000000.pt", 3_000_000_000)
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 1
+    assert not results_root.exists()

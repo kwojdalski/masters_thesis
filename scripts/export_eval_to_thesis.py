@@ -720,9 +720,25 @@ def _resolve_eval_dir(
     return primary, fallback
 
 
-def _newer_checkpoint(results_file: Path) -> Path | None:
-    """Return the newest checkpoint when it is newer than ``results.json``."""
+def _newer_checkpoint(
+    results_file: Path, evaluated_checkpoint: Path | None = None
+) -> Path | None:
+    """Return the newest checkpoint when it is newer than ``results.json``.
+
+    Args:
+        results_file: The results.json being exported.
+        evaluated_checkpoint: The checkpoint evaluate recorded as scored. Its
+            directory is searched too, since ``evaluate --output`` may write
+            to a directory that holds no checkpoints, where the check could
+            never fire (#1584).
+
+    Returns:
+        The newest checkpoint if it postdates ``results_file``, else None.
+    """
     checkpoints = list(results_file.parent.rglob("*_checkpoint*.pt"))
+    if evaluated_checkpoint is not None and evaluated_checkpoint.exists():
+        # Training writes later checkpoints beside the evaluated one.
+        checkpoints += evaluated_checkpoint.parent.glob("*_checkpoint*.pt")
     if not checkpoints:
         return None
     newest = max(checkpoints, key=lambda path: path.stat().st_mtime_ns)
@@ -913,7 +929,7 @@ def main() -> int:
 
     logger.info("reading results from {}", results_file)
 
-    newer_checkpoint = _newer_checkpoint(results_file)
+    newer_checkpoint = _newer_checkpoint(results_file, _evaluated_checkpoint(eval_dir))
     if newer_checkpoint is not None:
         results_time = datetime.fromtimestamp(
             results_file.stat().st_mtime, UTC
