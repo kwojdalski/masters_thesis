@@ -161,3 +161,30 @@ def test_log_statistical_tests_differing_vwap_source_per_split(tmp_path, monkeyp
     assert params["stat_val_vwap_schedule"] == "ex_post"
     val_paths = [a.path for a in client.list_artifacts(run_id, "statistical_tests/val")]
     assert any(p.endswith(".csv") for p in val_paths)
+
+
+def test_research_summary_is_split_scoped(tmp_path, monkeypatch):
+    """#1440: val and test research summaries must identify their split."""
+    import json
+
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/m.db")
+    mlflow.set_experiment("stat_research_split")
+    with mlflow.start_run() as run:
+        for split, p_value in (("val", 0.01), ("test", 0.7)):
+            ae.log_statistical_tests(
+                _stat_results("volume", p_value=p_value),
+                split_prefix=split,
+                log_to_research_artifacts=True,
+            )
+        run_id = run.info.run_id
+
+    client = mlflow.MlflowClient()
+    for split, p_value in (("val", 0.01), ("test", 0.7)):
+        artifact = f"research_artifacts/statistical_tests/{split}/summary.json"
+        local = client.download_artifacts(run_id, artifact, str(tmp_path))
+        with open(local) as fh:
+            payload = json.load(fh)
+        assert payload["split"] == split
+        assert payload["findings"][0]["p_value"] == p_value

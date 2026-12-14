@@ -374,18 +374,25 @@ def log_statistical_tests(
 
         summary_payload = {
             "generated_at_utc": datetime.now(UTC).isoformat(),
+            "split": split_prefix,
             "tests_configured": test_results.get("tests_configured", []),
             "n_baselines": len(test_results.get("baselines", [])),
             "n_findings": len(significant_findings),
             "findings": significant_findings,
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False
-        ) as handle:
-            json.dump(summary_payload, handle, indent=2, sort_keys=True, default=str)
-            handle.flush()
-            mlflow.log_artifact(handle.name, research_artifact_subdir)
-            os.unlink(handle.name)
+        # Every split of a run shares research_artifact_subdir, so the split goes
+        # into both the path and the payload; otherwise val and test summaries
+        # were indistinguishable random temp names.
+        summary_dir = (
+            f"{research_artifact_subdir}/{split_prefix}"
+            if split_prefix
+            else research_artifact_subdir
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "summary.json")
+            with open(path, "w") as fh:
+                json.dump(summary_payload, fh, indent=2, sort_keys=True, default=str)
+            mlflow.log_artifact(path, summary_dir)
 
     logger.info("log statistical test results to mlflow")
 
