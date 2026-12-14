@@ -189,3 +189,35 @@ def test_sweep_runs_guardrail_prompt_once(monkeypatch, tmp_path) -> None:
     # One up-front check with prompts enabled; every trial then only logs.
     assert checks == [False]
     assert trial_flags == [True, True, True]
+
+
+def test_previous_trial_trainer_released_before_next_trial(
+    monkeypatch, tmp_path
+) -> None:
+    """#1697: the loop must not keep the last trial's trainer alive."""
+    import weakref
+
+    monkeypatch.setattr(tta, "setup_mlflow_experiment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tta.mlflow, "start_run", lambda *args, **kwargs: contextlib.nullcontext()
+    )
+
+    class _Trainer:
+        pass
+
+    refs: list[weakref.ref] = []
+    alive_at_start: list[list[bool]] = []
+
+    def _run(**kwargs):
+        alive_at_start.append([r() is not None for r in refs])
+        trainer = _Trainer()
+        refs.append(weakref.ref(trainer))
+        return {"trainer": trainer, "plots": {}}
+
+    monkeypatch.setattr(tta, "run_single_experiment", _run)
+    config = tta.ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    tta.run_multiple_experiments(
+        n_trials=3, base_seed=42, custom_config=config, show_progress=False
+    )
+    assert alive_at_start == [[], [False], [False, False]]

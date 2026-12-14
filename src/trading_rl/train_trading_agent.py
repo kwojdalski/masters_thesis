@@ -280,10 +280,20 @@ def run_multiple_experiments(
                             "save plot failed name={} err={}", plot_name, exc
                         )
 
+            # "interrupted" is about training; final_metrics also covers Ctrl-C
+            # during the checkpoint save or the final evaluation.
+            interrupted = isinstance(result, dict) and bool(
+                result.get("interrupted")
+                or (result.get("final_metrics") or {}).get("interrupted")
+            )
+            # result carries the trainer (replay buffer, envs, collector). Drop
+            # it before collecting, or it stays resident through the next
+            # trial and the sweep peaks at two trials' memory (#1697).
+            del result
+
             # Trial teardown (#363): each trial allocates a fresh trainer,
             # environments, and (off-policy) a buffer_size-capacity replay
-            # buffer. Those objects die with run_single_experiment's frame,
-            # but CPython does not guarantee prompt collection of cyclic
+            # buffer. CPython does not guarantee prompt collection of cyclic
             # references in a long-lived process -- force a collection at
             # the trial boundary so later trials don't run under rising
             # memory/GC pressure.
@@ -295,12 +305,7 @@ def run_multiple_experiments(
                 trial_number,
             )
 
-            # "interrupted" is about training; final_metrics also covers Ctrl-C
-            # during the checkpoint save or the final evaluation.
-            if isinstance(result, dict) and (
-                result.get("interrupted")
-                or (result.get("final_metrics") or {}).get("interrupted")
-            ):
+            if interrupted:
                 logger.warning(
                     "experiment sweep interrupted completed_trials={} skipped_trials={}",
                     trial_number,
