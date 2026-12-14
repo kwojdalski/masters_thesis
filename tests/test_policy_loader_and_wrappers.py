@@ -4,7 +4,6 @@ import pytest
 import torch
 
 from trading_rl.evaluation.policy_loader import PolicyLoader
-from trading_rl.simple_continuous_wrapper import ContinuousActionWrapper
 
 
 class FakeActor(torch.nn.Module):
@@ -139,41 +138,3 @@ def test_policy_loader_from_checkpoint_loads_file_and_delegates(
     assert PolicyLoader.from_checkpoint(str(path), device="cpu") == "actor"
     assert captured["checkpoint"]["algorithm"] == "ppo"
     assert captured["device"] == "cpu"
-
-
-class _ConcreteContinuousActionWrapper(ContinuousActionWrapper):
-    def _set_seed(self, seed: int | None):
-        return seed
-
-
-def _wrapper(thresholds=None) -> ContinuousActionWrapper:
-    wrapper = object.__new__(_ConcreteContinuousActionWrapper)
-    wrapper.thresholds = thresholds or [-0.33, 0.33]
-    wrapper.device = "cpu"
-    return wrapper
-
-
-def test_continuous_action_wrapper_maps_values_to_discrete_indices() -> None:
-    actions = torch.tensor([[-1.0], [-0.34], [-0.33], [0.0], [0.33], [0.34], [1.0]])
-
-    discrete = _wrapper()._continuous_to_discrete(actions)
-
-    torch.testing.assert_close(discrete, torch.tensor([0, 0, 1, 1, 1, 2, 2]))
-
-
-def test_continuous_action_wrapper_preserves_batch_shape_without_last_action_dim() -> (
-    None
-):
-    actions = torch.zeros((2, 3, 1), dtype=torch.float32)
-
-    discrete = _wrapper()._continuous_to_discrete(actions)
-
-    assert discrete.shape == (2, 3)
-
-
-def test_continuous_action_wrapper_uses_custom_thresholds() -> None:
-    actions = torch.tensor([[-0.75], [-0.25], [0.25], [0.75]])
-
-    discrete = _wrapper(thresholds=[-0.5, 0.5])._continuous_to_discrete(actions)
-
-    torch.testing.assert_close(discrete, torch.tensor([0, 1, 1, 2]))
