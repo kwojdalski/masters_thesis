@@ -582,16 +582,31 @@ def _per_symbol_worker(
     return symbol, train_results, val_entry, val_index, pipeline_state
 
 
-def _train_sample_from_memmap(mp: MemmapPaths) -> pd.DataFrame:
-    """Read one memmapped training file back as a DataFrame (train-eval sample)."""
+def _train_sample_from_memmap(mp: MemmapPaths, tz: Any = None) -> pd.DataFrame:
+    """Read one memmapped training file back as a DataFrame (train-eval sample).
+
+    Parameters
+    ----------
+    mp
+        Memmap file paths.
+    tz
+        Time zone of the val/test frames. The memmap keeps UTC nanoseconds
+        without a zone, so a tz-aware val index would otherwise not compare with
+        the train index in the temporal-ordering check (#1509).
+    """
     data = np.load(mp.data_path, mmap_mode="r")
     idx_ns = np.load(mp.index_path, allow_pickle=True)
     # Index is stored as int64 nanosecond timestamps; restore as DatetimeIndex.
-    return pd.DataFrame(
-        data,
-        index=pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]"),
-        columns=mp.columns,
-    )
+    index = pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]")
+    if tz is not None:
+        index = index.tz_localize("UTC").tz_convert(tz)
+    return pd.DataFrame(data, index=index, columns=mp.columns)
+
+
+def _parquet_index_tz(path: Path) -> Any:
+    """Time zone of a parquet file's DatetimeIndex (None if naive or other)."""
+    index = pd.read_parquet(path, columns=[]).index
+    return index.tz if isinstance(index, pd.DatetimeIndex) else None
 
 
 def _build_per_day_splits(
@@ -805,7 +820,8 @@ def _build_per_day_splits(
             (mp for mp in collected_memmap_paths if mp.symbol == eval_symbol),
             collected_memmap_paths[0],
         )
-        first_train_df = _train_sample_from_memmap(mp0)
+        # Rebuilt below, once val/test are loaded and their time zone is known.
+        first_train_df = None
     elif not memmap_dir:
         first_train_df = pd.concat(
             [
@@ -827,6 +843,11 @@ def _build_per_day_splits(
     else:
         val_df = pd.concat([pd.read_parquet(p["val"]) for p in val_tmp])
         test_df = pd.concat([pd.read_parquet(p["test"]) for p in val_tmp])
+
+    if memmap_dir and collected_memmap_paths:
+        first_train_df = _train_sample_from_memmap(
+            mp0, tz=getattr(val_df.index, "tz", None)
+        )
 
     # Before cleaning up tmp_dir, persist per-symbol val/test for rotation support
     if prepared_dir is not None and memmap_dir and val_tmp:
@@ -1135,7 +1156,12 @@ def build_prepared_dataset(
                     (mp for mp in (memmap_paths or []) if mp.symbol == _sym), None
                 )
                 if _mp_sym is not None:
-                    train_df = _train_sample_from_memmap(_mp_sym)
+                    train_df = _train_sample_from_memmap(
+                        _mp_sym,
+                        tz=_parquet_index_tz(
+                            prepared_dir / f"val_{_sym}_prepared.parquet"
+                        ),
+                    )
                     if train_size_cfg is not None:
                         train_df = train_df.iloc[:train_size_cfg]
                 else:
