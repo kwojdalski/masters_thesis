@@ -508,15 +508,14 @@ logger.info(f"Evaluation reward (RANDOM): {eval_reward_random:.4f}")
 # %%
 # Call the function with the rollouts
 # %%
+# Step k earns the move from close_k to close_{k+1}, so x=k is the cumulative
+# return after k+1 steps, matching the rollout rewards (#1705).
+next_return = (df["close"].shift(-1) / df["close"]).fillna(1.0)
 benchmark_df = pd.DataFrame(
     {
         "x": range(max_steps),
-        "buy_and_hold": np.log(df["close"] / df["close"].shift(1))
-        .fillna(0)
-        .cumsum()[:max_steps],
-        "max_profit": np.log(abs(df["close"] / df["close"].shift(1) - 1) + 1)
-        .fillna(0)
-        .cumsum()[:max_steps],
+        "buy_and_hold": np.log(next_return).cumsum().to_numpy()[:max_steps],
+        "max_profit": np.log(abs(next_return - 1) + 1).cumsum().to_numpy()[:max_steps],
     }
 )
 # benchmark_df
@@ -527,7 +526,7 @@ reward_plot, action_plot = compare_rollouts(
 (
     reward_plot
     + geom_line(data=benchmark_df, mapping=aes(x="x", y="buy_and_hold"), color="violet")
-    + geom_line(data=benchmark_df, mapping=aes(x="x", y="buy_and_hold"), color="violet")
+    + geom_line(data=benchmark_df, mapping=aes(x="x", y="max_profit"), color="orange")
 )
 # %%
 _ = action_plot  # Display plot in notebook
