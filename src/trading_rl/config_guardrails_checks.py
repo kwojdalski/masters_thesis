@@ -2175,11 +2175,31 @@ def check_config_guardrails(config: ExperimentConfig) -> list[Finding]:
     Checks listed in ``config.disabled_guardrails`` are skipped.  Each entry
     is matched against the check function name with or without the leading
     underscore, so both ``"_check_td3_policy_delay_too_small"`` and
-    ``"check_td3_policy_delay_too_small"`` are accepted.
+    ``"check_td3_policy_delay_too_small"`` are accepted. Entries that name no
+    check are reported as a WARN, so a typo cannot leave a check silently on.
     """
-    skip = {n.lstrip("_") for n in getattr(config, "disabled_guardrails", [])}
+    disabled = getattr(config, "disabled_guardrails", None) or []
+    if isinstance(disabled, str):  # list("_check_x") would split it into characters
+        disabled = [disabled]
+    skip = {str(n).lstrip("_") for n in disabled}
 
     findings: list[Finding] = []
+    unknown = sorted(skip - {check.__name__.lstrip("_") for check in _ALL_CHECKS})
+    if unknown:
+        findings.append(
+            Finding(
+                severity=Severity.WARN,
+                parameter="disabled_guardrails",
+                message=(
+                    f"disabled_guardrails entries {unknown} match no guardrail check, "
+                    "so they disable nothing."
+                ),
+                suggestion=(
+                    "Use check function names such as "
+                    "'check_td3_policy_delay_too_small' (leading underscore optional)."
+                ),
+            )
+        )
     for check in _ALL_CHECKS:
         if check.__name__.lstrip("_") in skip:
             continue

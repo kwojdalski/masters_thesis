@@ -1312,7 +1312,12 @@ class ExperimentConfig:
         if "device" in config_dict:
             config.device = config_dict["device"]
         if "disabled_guardrails" in config_dict:
-            config.disabled_guardrails = list(config_dict["disabled_guardrails"] or [])
+            disabled = config_dict["disabled_guardrails"]
+            # A dotlist override such as disabled_guardrails=check_x arrives as a
+            # plain string; list() would split it into single characters.
+            config.disabled_guardrails = (
+                [disabled] if isinstance(disabled, str) else list(disabled or [])
+            )
         if "max_total_seconds" in config_dict:
             config.max_total_seconds = config_dict["max_total_seconds"]
 

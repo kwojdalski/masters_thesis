@@ -17,6 +17,7 @@ from trading_rl.config_guardrails_checks import (
     _check_train_size_vs_warmup_rows,
     _check_warmup_rows,
     _interval_hits,
+    check_config_guardrails,
 )
 
 # ---------------------------------------------------------------------------
@@ -250,3 +251,36 @@ def test_interval_hits_match_training_loop(
     finding = _check_off_policy_too_few_total_updates(config)
     assert finding is not None
     assert f"Total gradient updates = {expected} " in finding.message
+
+
+# ---------------------------------------------------------------------------
+# #1545 - disabled_guardrails given as a plain string
+# ---------------------------------------------------------------------------
+
+_SCENARIO = "src/configs/scenarios/sine_wave/td3_no_trend"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "disabled_guardrails=check_no_neutral_position",
+        "disabled_guardrails=[check_no_neutral_position]",
+    ],
+)
+def test_disabled_guardrails_string_override_is_one_name(override: str) -> None:
+    config = ExperimentConfig.load(_SCENARIO, overrides=[override])
+
+    assert config.disabled_guardrails == ["check_no_neutral_position"]
+    findings = check_config_guardrails(config)
+    assert not any(f.parameter == "disabled_guardrails" for f in findings)
+
+
+def test_unknown_disabled_guardrail_name_is_reported() -> None:
+    config = ExperimentConfig()
+    config.disabled_guardrails = ["check_does_not_exist"]
+
+    findings = check_config_guardrails(config)
+
+    unknown = [f for f in findings if f.parameter == "disabled_guardrails"]
+    assert len(unknown) == 1
+    assert "check_does_not_exist" in unknown[0].message
