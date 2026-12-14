@@ -775,41 +775,44 @@ class EvaluateCommand(BaseCommand):
                 f"[dim]  LOB filter: {before:,} → {len(df):,} rows[/dim]"
             )
 
-        if feature_config:
-            from trading_rl.data.loading import build_feature_pipeline_with_state
+        # Without a feature file, training used the default pipeline, so the
+        # policy expects its columns; skipping features here left the frame
+        # with no observation columns at all (#1626).
+        from trading_rl.data.loading import build_feature_pipeline_with_state
+        from trading_rl.features import create_default_pipeline
 
-            restore_result = build_feature_pipeline_with_state(
-                resolve_feature_pipeline(config, self.logger),
-                checkpoint_path=checkpoint_path,
-                symbol=stem.split("_")[0],
-            )
-            pipeline = restore_result.pipeline
+        restore_result = build_feature_pipeline_with_state(
+            resolve_feature_pipeline(config, self.logger) or create_default_pipeline(),
+            checkpoint_path=checkpoint_path,
+            symbol=stem.split("_")[0],
+        )
+        pipeline = restore_result.pipeline
 
-            if restore_result.restored:
-                self.console.print(
-                    "[dim]  Restored training pipeline state from "
-                    f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
-                )
-            elif not allow_fit:
-                raise RuntimeError(
-                    "pipeline state unavailable in the checkpoint - refusing to "
-                    "fit a fresh pipeline on evaluation data (would leak "
-                    "eval-set statistics). Use --input for sanity checks."
-                )
-            else:
-                self.logger.warning(
-                    "Pipeline state not available in checkpoint — normalizing eval data with eval statistics. "
-                    "Metrics may not reflect true out-of-sample performance. Use --input mode only for "
-                    "sanity checks; production eval should use prepared splits from training time."
-                )
-                pipeline.fit(df)
-                eval_fit = True
-
-            features = pipeline.transform(df)
-            df = pd.concat([df, features], axis=1)
+        if restore_result.restored:
             self.console.print(
-                f"[dim]  Features computed: {len(features.columns)} columns[/dim]"
+                "[dim]  Restored training pipeline state from "
+                f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
             )
+        elif not allow_fit:
+            raise RuntimeError(
+                "pipeline state unavailable in the checkpoint - refusing to "
+                "fit a fresh pipeline on evaluation data (would leak "
+                "eval-set statistics). Use --input for sanity checks."
+            )
+        else:
+            self.logger.warning(
+                "Pipeline state not available in checkpoint — normalizing eval data with eval statistics. "
+                "Metrics may not reflect true out-of-sample performance. Use --input mode only for "
+                "sanity checks; production eval should use prepared splits from training time."
+            )
+            pipeline.fit(df)
+            eval_fit = True
+
+        features = pipeline.transform(df)
+        df = pd.concat([df, features], axis=1)
+        self.console.print(
+            f"[dim]  Features computed: {len(features.columns)} columns[/dim]"
+        )
 
         if mode == EnvMode.HFT:
             df = _derive_close_hft_single(df, stem, self.logger)

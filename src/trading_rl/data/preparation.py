@@ -319,7 +319,12 @@ def _build_single_symbol_splits(
     config: Any, logger: Any
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict | None]:
     """Load and process one symbol through the full feature engineering pipeline."""
-    pipeline = resolve_feature_pipeline(config, logger)
+    from trading_rl.features import create_default_pipeline
+
+    # Resolve the default pipeline here rather than inside prepare_data so its
+    # train-fitted scaler state is dumped into the checkpoint; evaluate --input
+    # needs it to rebuild the features the policy was trained on (#1626).
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
     prep_cfg = PrepareDataConfig.from_config(config.data)
     train_df, val_df, test_df = prepare_data(config.data.data_path, prep_cfg, pipeline)
     pipeline_state = dump_pipeline_state(pipeline)

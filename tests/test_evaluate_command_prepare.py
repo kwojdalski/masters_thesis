@@ -108,3 +108,101 @@ def test_eval_cache_key_changes_when_a_formula_version_is_bumped(
     cmd._prepare_arbitrary_df(data, config, allow_fit=False)
     after = {p.name for p in cache.glob("eval_*.parquet")}
     assert len(before) == 1 and len(after) == 2
+
+
+def test_input_without_feature_config_uses_default_pipeline_state(
+    monkeypatch, tmp_path
+) -> None:
+    """#1626: --input built no features when the scenario had no feature file."""
+    from trading_rl.features import create_default_pipeline
+
+    n_rows = 60
+    rng = np.random.default_rng(0)
+    close = 100.0 + np.cumsum(rng.normal(0.0, 0.5, n_rows))
+    raw = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 0.2,
+            "low": close - 0.2,
+            "close": close,
+            "volume": rng.uniform(1.0, 2.0, n_rows),
+        },
+        index=pd.date_range("2024-01-01", periods=n_rows, freq="1h"),
+    )
+    data = tmp_path / "SYN_2024-01-01.parquet"
+    raw.to_parquet(data)
+    # Statistics fitted on a different (training) frame stand in for the
+    # checkpoint's pipeline state.
+    train_pipeline = create_default_pipeline()
+    train_pipeline.fit(raw.iloc[:30] * 1.5)
+    state = loading.dump_pipeline_state(train_pipeline)
+    monkeypatch.setattr(
+        loading, "load_feature_pipeline_state_from_checkpoint", lambda path: state
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            filter_lob_levels=None,
+            filter_lob_keep_trades=False,
+            max_rows_per_file=None,
+            feature_groups=None,
+            feature_config=None,
+            feature_cache_dir=None,
+        ),
+        env=SimpleNamespace(mode="mft", backend="gym_trading_env"),
+    )
+
+    out = _command()._prepare_arbitrary_df(
+        data, config, checkpoint_path=tmp_path / "ckpt.pt", allow_fit=False
+    )
+
+    expected = train_pipeline.transform(raw)
+    assert list(expected.columns) == [
+        c for c in out.columns if c.startswith("feature_")
+    ]
+    np.testing.assert_allclose(out[expected.columns].to_numpy(), expected.to_numpy())
+
+
+def test_single_symbol_splits_persist_default_pipeline_state(
+    monkeypatch, tmp_path
+) -> None:
+    """#1626: the default pipeline's train statistics must reach the checkpoint."""
+    from trading_rl.data import preparation
+
+    captured: list = []
+
+    def fake_prepare_data(path, cfg, pipeline):
+        captured.append(pipeline)
+        frame = pd.DataFrame({"close": [1.0, 2.0, 3.0]})
+        pipeline.fit(
+            pd.DataFrame(
+                {
+                    "open": [1.0, 2.0, 3.0, 4.0],
+                    "high": [1.1, 2.1, 3.1, 4.1],
+                    "low": [0.9, 1.9, 2.9, 3.9],
+                    "close": [1.0, 2.0, 3.0, 4.0],
+                    "volume": [1.0, 2.0, 3.0, 4.0],
+                },
+                index=pd.date_range("2024-01-01", periods=4, freq="1h"),
+            )
+        )
+        return frame, frame, frame
+
+    monkeypatch.setattr(preparation, "prepare_data", fake_prepare_data)
+    monkeypatch.setattr(
+        preparation.PrepareDataConfig, "from_config", staticmethod(lambda d: None)
+    )
+    monkeypatch.setattr(
+        preparation, "_finalize_splits", lambda tr, va, te, config, logger: (tr, va, te)
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            data_path="x.parquet", feature_groups=None, feature_config=None
+        )
+    )
+
+    *_, state = preparation._build_single_symbol_splits(
+        config, SimpleNamespace(info=lambda *a, **k: None)
+    )
+
+    assert captured[0] is not None
+    assert state and "feature_log_return" in state
