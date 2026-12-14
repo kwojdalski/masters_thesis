@@ -987,10 +987,14 @@ def main() -> int:
         # per-instrument Hypothesis 1 results available". Carry the raw
         # per-symbol entries alongside the aggregate; they are addressed by
         # explicit key, so they are inert for every other consumer.
+        # Built from source_keys, not a prefix scan: when a pooled entry and
+        # per-symbol entries coexist the pooled one is exported, and stashing
+        # the per-symbol entries beside it made Table 4's benchmark rows and
+        # Table 5 describe different rollouts than the headline row (#1473).
         per_symbol = {
-            key: value
-            for key, value in results.items()
-            if key.startswith(f"{source_split}_") and isinstance(value, dict)
+            key: results[key]
+            for key in source_keys
+            if key != source_split and isinstance(results.get(key), dict)
         }
         if per_symbol:
             metrics["__per_symbol__"] = per_symbol

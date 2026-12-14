@@ -733,3 +733,72 @@ def test_strategy_row_mismatch_flags_stale_tables() -> None:
         export_eval_to_thesis._strategy_row_mismatches(table, {"total_return": 6.0})
         == []
     )
+
+
+def test_per_symbol_stash_holds_only_the_exported_entries(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1473: a pooled export must not stash per-symbol entries beside it."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps(
+            {
+                "test": {"metrics": {"total_return": 0.5}},
+                "test_AAPL": {"metrics": {"total_return": 0.2}},
+                "test_MSFT": {"metrics": {"total_return": 0.9}},
+            }
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    report = json.loads(
+        (
+            results_root
+            / "test_experiment"
+            / "latest_finished"
+            / "evaluation_report.json"
+        ).read_text()
+    )
+    assert report["__source_keys__"] == ["test"]
+    assert "__per_symbol__" not in report
+
+
+def test_per_symbol_stash_holds_the_aggregated_symbols(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1473: per-symbol exports still carry their entries for Table 5."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps(
+            {
+                "test_AAPL": {"metrics": {"total_return": 0.2}},
+                "test_MSFT": {"metrics": {"total_return": 0.9}},
+                "test_NVDA": {"plots": {}},
+            }
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    report = json.loads(
+        (
+            results_root
+            / "test_experiment"
+            / "latest_finished"
+            / "evaluation_report.json"
+        ).read_text()
+    )
+    assert sorted(report["__per_symbol__"]) == ["test_AAPL", "test_MSFT"]
