@@ -72,6 +72,27 @@ def test_per_symbol_plot_data_is_never_merged_across_symbols(tmr, tmp_path):
     assert data["rewards"]["split"].iloc[0] == "test_AMZN"
 
 
+def test_plot_frames_come_from_one_evaluation(tmr, tmp_path):
+    """#1565: each frame and the meta were picked independently (files[-1])."""
+    plots = tmp_path / "evaluation_plots"
+    # A val evaluation with every frame; a test evaluation without equity.
+    for frame in ("rewards", "actions", "equity"):
+        _parquet(plots / "val" / f"t1_{frame}_data.parquet")
+    (plots / "val" / "t1_plot_meta.json").write_text('{"training_steps": 1}')
+    for frame in ("rewards", "actions"):
+        _parquet(plots / "test" / f"t2_{frame}_data.parquet")
+    (plots / "test" / "t2_plot_meta.json").write_text('{"training_steps": 2}')
+    # An older test evaluation (resumed run) that did write equity.
+    _parquet(plots / "test" / "t0_equity_data.parquet")
+    (plots / "test" / "t0_plot_meta.json").write_text('{"training_steps": 0}')
+
+    data = tmr.find_evaluation_plot_data(str(tmp_path))
+
+    assert data["rewards"]["split"].iloc[0] == "test"
+    assert data["training_steps"] == 2
+    assert "equity" not in data
+
+
 def test_final_plots_are_found_under_their_split_dir(tmr, tmp_path):
     """X9: final plots live in evaluation_plots/<split>/, not at its root."""
     final = tmp_path / "evaluation_plots" / "test" / "t1_rewards.png"

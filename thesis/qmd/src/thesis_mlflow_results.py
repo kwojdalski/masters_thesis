@@ -311,24 +311,43 @@ def find_evaluation_plot_data(
             return []
         return sorted(plot_dir.glob(f"**/{pattern}"))
 
-    def _find_parquets(name: str) -> list[Path]:
-        return _split_ordered(f"*_{name}_data.parquet")
+    frame_names = ("rewards", "actions", "actions_ma", "equity")
 
-    for frame_name in ("rewards", "actions", "actions_ma", "equity"):
-        files = _find_parquets(frame_name)
-        if files:
-            try:
-                result[frame_name] = pd.read_parquet(files[-1])
-                sidecar = load_asset_meta(files[-1])
-                if sidecar:
-                    result.setdefault("asset_meta", {})[frame_name] = sidecar
-            except Exception as exc:
-                _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
+    # Pick one evaluation -- one split dir and one <timestamp> prefix -- and
+    # read every frame and the meta from it only. Choosing files[-1] per
+    # frame let optional frames (actions_ma, equity) and the meta come from
+    # another split or an older evaluation of a resumed run, so e.g. the
+    # validation equity curve was shown under test rewards (#1565). The meta
+    # is the preferred anchor because it is written last, after every frame;
+    # a frame is the anchor only for dirs that have no meta at all.
+    anchor: Path | None = None
+    suffix = ""
+    for suffix in ("_plot_meta.json", *(f"_{n}_data.parquet" for n in frame_names)):
+        hits = _split_ordered(f"*{suffix}")
+        if hits:
+            anchor = hits[-1]
+            break
+    if anchor is None:
+        return result
+    eval_dir = anchor.parent
+    prefix = anchor.name.removesuffix(suffix)
 
-    meta_files = _split_ordered("*_plot_meta.json")
-    if meta_files:
+    for frame_name in frame_names:
+        frame_path = eval_dir / f"{prefix}_{frame_name}_data.parquet"
+        if not frame_path.exists():
+            continue
         try:
-            with open(meta_files[-1], encoding="utf-8") as f:
+            result[frame_name] = pd.read_parquet(frame_path)
+            sidecar = load_asset_meta(frame_path)
+            if sidecar:
+                result.setdefault("asset_meta", {})[frame_name] = sidecar
+        except Exception as exc:
+            _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
+
+    meta_path = eval_dir / f"{prefix}_plot_meta.json"
+    if meta_path.exists():
+        try:
+            with open(meta_path, encoding="utf-8") as f:
                 result.update(json.load(f))
         except Exception as exc:
             _log_fallback("reading plot metadata json", exc)
