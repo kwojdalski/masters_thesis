@@ -153,3 +153,11 @@ def test_sample_size_below_one_is_rejected(value: int) -> None:
     # sample_size=0 crashed PPO and made TD3 losses NaN (#1518).
     with pytest.raises(ValueError, match="sample_size"):
         ExperimentConfig.from_dict({"training": {"sample_size": value}})
+
+@pytest.mark.parametrize("value", [0.0, -0.1])
+def test_non_positive_sac_initial_alpha_is_rejected(value: float) -> None:
+    # initial_alpha<=0 crashed in math.log inside SACLoss (#1519).
+    with pytest.raises(ValueError, match="initial_alpha"):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": "SAC", "sac": {"initial_alpha": value}}}
+        )

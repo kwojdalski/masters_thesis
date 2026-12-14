@@ -861,6 +861,13 @@ def _validate_experiment_config(
                 f"training.td3.policy_noise must be >= 0, got {cfg.training.td3.policy_noise}"
             )
 
+    if cfg.training.algorithm.upper() == Algorithm.SAC:
+        if cfg.training.sac.initial_alpha <= 0:
+            # SACLoss parameterizes alpha as log(alpha), so it must be positive.
+            errors.append(
+                f"training.sac.initial_alpha must be > 0, got {cfg.training.sac.initial_alpha}"
+            )
+
     if cfg.training.algorithm.upper() == Algorithm.LINEAR:
         if cfg.training.linear.ridge_alpha < 0:
             errors.append(
