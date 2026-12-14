@@ -316,3 +316,26 @@ def test_validation_size_check_skips_eval_fraction() -> None:
     config.data.validation_size = 25
     config.evaluation.eval_fraction = 1.0
     assert _check_validation_size_vs_eval_steps(config) is None
+
+
+# ---------------------------------------------------------------------------
+# #1548 - no per-episode normalizer warm-up in streaming mode
+# ---------------------------------------------------------------------------
+
+
+def test_short_streaming_episodes_do_not_warn_about_warmup_rows() -> None:
+    # Features are normalized and warm-up rows dropped before the memmap is
+    # written; reset() only slices those rows, so episode length and warm-up
+    # length are unrelated.
+    config = ExperimentConfig()
+    config.data.memmap_dir = "memmap-dir-placeholder"
+    config.data.train_size = 100_000
+    config.data.warmup_rows = 60
+    config.env.streaming_episode_length = 40
+
+    findings = check_config_guardrails(config)
+
+    assert not any(
+        "streaming_episode_length" in f.parameter and "warmup_rows" in f.parameter
+        for f in findings
+    )

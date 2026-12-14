@@ -991,30 +991,6 @@ def _check_single_position(config: ExperimentConfig) -> Finding | None:
     return None
 
 
-def _check_streaming_episode_vs_warmup_rows(config: ExperimentConfig) -> Finding | None:
-    """WARN (streaming): episode_length <= warmup_rows → every episode starts with unconverged stats."""
-    if not getattr(config.data, "memmap_dir", None):
-        return None
-    ep = config.env.streaming_episode_length
-    w = config.data.warmup_rows
-    if w > 0 and ep <= w:
-        return Finding(
-            severity=Severity.WARN,
-            parameter="env.streaming_episode_length / data.warmup_rows",
-            message=(
-                f"streaming_episode_length={ep:_} <= warmup_rows={w:_}: every episode "
-                "is shorter than the running-normalizer warm-up window. The normalizer "
-                "never converges within an episode, so observations are perpetually "
-                "in the cold-start regime with high variance."
-            ),
-            suggestion=(
-                f"Set streaming_episode_length > warmup_rows "
-                f"(e.g. {w * 5:_}), or reduce warmup_rows."
-            ),
-        )
-    return None
-
-
 def _check_no_exploration(config: ExperimentConfig) -> Finding | None:
     """WARN (DDPG/TD3): exploration_noise_std=0 and init_rand_steps=0 → no exploration at all."""
     if not _uses_additive_exploration_noise(config.training.algorithm):
@@ -2149,7 +2125,6 @@ _ALL_CHECKS = [
     _check_no_checkpoints_long_run,
     _check_log_interval_vs_eval_interval,
     _check_single_position,
-    _check_streaming_episode_vs_warmup_rows,
     _check_no_exploration,
     _check_seed_none,
     _check_buffer_never_full,
