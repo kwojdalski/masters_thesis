@@ -1258,7 +1258,17 @@ def _merge_earlier_splits(
     merged = dict(earlier)
     for key, value in new_results.items():
         old = earlier.get(key)
-        if isinstance(old, dict) and isinstance(value, dict):
+        # Entries from different --input files share one key (input_<SYMBOL>);
+        # merging them would mix one day's metrics with another's benchmarks
+        # (#1528), so the newer file replaces the entry.
+        different_file = (
+            isinstance(old, dict)
+            and isinstance(value, dict)
+            and old.get("source_file") is not None
+            and value.get("source_file") is not None
+            and old["source_file"] != value["source_file"]
+        )
+        if isinstance(old, dict) and isinstance(value, dict) and not different_file:
             merged[key] = {**old, **value}
         else:
             merged[key] = value

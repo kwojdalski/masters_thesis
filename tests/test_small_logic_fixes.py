@@ -238,3 +238,25 @@ def test_mlflow_params_null_train_size_without_memmap():
 
     params = MLflowCallbackParams.from_config(cfg, _DS())
     assert params.total_episodes >= 1
+
+
+def test_evaluate_does_not_merge_entries_of_different_input_files(tmp_path):
+    """Issue #1528: one input_<SYMBOL> key must not mix two day files."""
+    import json
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+
+    out = tmp_path / "results.json"
+    out.write_text(
+        json.dumps(
+            {"input_AAA": {"source_file": "/d1.parquet", "benchmarks": {"b": 1}}}
+        )
+    )
+    (tmp_path / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": "/c.pt", "trained_steps": 10})
+    )
+    other = {"input_AAA": {"source_file": "/d2.parquet", "metrics": {"m": 2}}}
+    assert _merge_earlier_splits(out, other, Path("/c.pt"), 10) == other
+    same = {"input_AAA": {"source_file": "/d1.parquet", "metrics": {"m": 2}}}
+    merged = _merge_earlier_splits(out, same, Path("/c.pt"), 10)
+    assert merged["input_AAA"]["benchmarks"] == {"b": 1}
