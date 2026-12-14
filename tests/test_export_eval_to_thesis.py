@@ -857,3 +857,42 @@ def test_find_plots_keeps_plots_written_after_the_checkpoint(tmp_path: Path) -> 
     found = export_eval_to_thesis._find_plots([tmp_path], not_before=1.0)
     assert set(found) == {"rewards", "positions"}
     assert export_eval_to_thesis._find_plots([tmp_path], not_before=3.0) == {}
+
+
+def test_training_results_read_training_benchmark_table(tmp_path: Path) -> None:
+    """Issue #1583: an earlier evaluate's val tables shadowed training's test one."""
+
+    def table(path: Path, strategy: float, bench: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "rows": [
+                        {"name": "Strategy", "total_return": strategy},
+                        {"name": "buy_and_hold", "total_return": bench},
+                    ]
+                }
+            )
+        )
+
+    eval_dir = tmp_path / "eval"
+    for sym in ("AAPL", "MSFT"):
+        for split in ("val", "test"):
+            table(
+                eval_dir / "per_symbol" / sym / f"{split}_{sym}_benchmark_table.json",
+                9.0,
+                8.0,
+            )
+    table(eval_dir / "benchmark_tables" / "test_benchmark_table.json", 0.05, 0.02)
+
+    got, split = export_eval_to_thesis._load_benchmark_table(
+        eval_dir,
+        include_training_tables=True,
+        source_split="test",
+        source_keys=["test"],
+    )
+    assert split == "test"
+    assert got["benchmark_comparison_table"][0] == {
+        "strategy": "Strategy",
+        "total_return": 0.05,
+    }

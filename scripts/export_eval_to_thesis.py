@@ -248,7 +248,9 @@ def _load_benchmark_table(
     ``benchmark_tables/`` is written only by training's final evaluation, over
     one pooled series. It is read only when ``include_training_tables`` is set,
     i.e. when results.json came from the same training run; beside evaluate
-    output it is an older table describing different data.
+    output it is an older table describing different data. Conversely, when
+    ``include_training_tables`` is set, only ``benchmark_tables/`` is read,
+    ``source_split`` first.
 
     ``source_split`` and ``source_keys`` name the results.json entries the
     exported metric row was built from. When given, the table for that split is
@@ -276,6 +278,22 @@ def _load_benchmark_table(
             return json.loads(raw, parse_constant=lambda _token: None)
         except Exception:
             return None
+
+    if include_training_tables:
+        # results.json is training's own, so any evaluate-layout table beside it
+        # was written by an earlier evaluate that training's results.json has
+        # since replaced. Reading those first returned an old evaluate's val
+        # tables in place of training's test table (#1583).
+        splits = list(_SPLIT_PREFERENCE)
+        if source_split in splits:
+            splits.remove(source_split)
+            splits.insert(0, source_split)
+        for split in splits:
+            bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
+            rows = (_load_json(bench_path) or {}).get("rows", [])
+            if rows:
+                return {"benchmark_comparison_table": _convert_rows(rows)}, split
+        return None, None
 
     # --- Try the per-symbol layout first: it is what `evaluate --per-symbol`
     # produces now, and a stale aggregated benchmark_tables/ file from an
@@ -344,19 +362,6 @@ def _load_benchmark_table(
             converted.append(row_out)
 
         return {"benchmark_comparison_table": converted}, split_prefix
-
-    if not include_training_tables:
-        return None, None
-
-    # --- Training's aggregated layout (benchmark_tables/<split>_…) ---
-    for split in _SPLIT_PREFERENCE:
-        bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
-        if bench_path.exists():
-            data = _load_json(bench_path)
-            if data:
-                rows = data.get("rows", [])
-                if rows:
-                    return {"benchmark_comparison_table": _convert_rows(rows)}, split
 
     return None, None
 
