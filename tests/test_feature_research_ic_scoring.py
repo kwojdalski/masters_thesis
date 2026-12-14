@@ -759,3 +759,63 @@ def test_window_fallback_is_shared_by_every_horizon():
     assert scores.loc["B", "best_horizon"] == 200
     assert scores.loc["B", "icir"] > 0.9
     assert scores["icir"].abs().max() <= 1.0
+
+
+class TestUnscorableFeatures:
+    """Issue #1608: horizons without 10 usable train rows are not scored as 0."""
+
+    def test_unscorable_feature_gets_nan_not_zero(self):
+        rng = np.random.default_rng(0)
+        n = 60
+        raw = pd.DataFrame({"close": 100 + rng.normal(size=n).cumsum() + 50})
+        feats = pd.DataFrame({"feature_a": rng.normal(size=n)})
+        scores = _build_score_table(feats, feats, raw, raw, [10, 50], 50, None)
+        row = scores.iloc[0]
+        assert pd.isna(row["best_horizon"])
+        assert pd.isna(row["icir"]) and pd.isna(row["mean_ic"])
+        assert pd.isna(row["val_mean_ic"])
+
+    def test_nan_icir_is_never_selected(self):
+        scores = pd.DataFrame({"feature": ["a"], "icir": [float("nan")]})
+        data = pd.DataFrame({"a": np.arange(20.0)})
+        target = pd.Series(np.arange(20.0))
+        assert _select_features(scores, data, target, top_k=1) == []
+
+    def test_aggregate_skips_unscored_files(self):
+        def frame(horizon, icir):
+            return pd.DataFrame(
+                {
+                    "feature": ["a"],
+                    "best_horizon": pd.array([horizon], dtype="Int64"),
+                    **{
+                        col: [icir]
+                        for col in (
+                            "mean_ic",
+                            "ic_std",
+                            "icir",
+                            "ic_tstat",
+                            "ic_positive_ratio",
+                            "val_mean_ic",
+                            "ic_stability",
+                        )
+                    },
+                }
+            )
+
+        agg = _aggregate_symbol_scores([frame(5, 0.4), frame(None, float("nan"))])
+        assert agg.loc[0, "icir"] == pytest.approx(0.4)
+        assert agg.loc[0, "best_horizon"] == 5
+
+    def test_run_fails_when_nothing_can_be_scored(self, tmp_path):
+        helper = TestSignificanceCounts()
+        p = tmp_path / "single.parquet"
+        helper._write_parquet(p, seed=5)
+        config = helper._make_config(tmp_path, [p])
+        config.data.data_paths = None
+        config.data.data_path = str(p)
+        config.data.train_size = 80
+        config.data.validation_size = 20
+        config.research.horizons = [10]
+        config.research.vol_window = 75
+        with pytest.raises(ValueError, match="No feature could be scored"):
+            run_feature_research(config=config)

@@ -175,6 +175,17 @@ def _score_feature_at_horizon(
     }
 
 
+_SCORE_STAT_COLUMNS = (
+    "mean_ic",
+    "ic_std",
+    "icir",
+    "ic_tstat",
+    "ic_positive_ratio",
+    "val_mean_ic",
+    "ic_stability",
+)
+
+
 def _build_score_table(
     train_features: pd.DataFrame,
     val_features: pd.DataFrame,
@@ -212,6 +223,14 @@ def _build_score_table(
             val_aligned = pd.concat([val_features[feat], val_target], axis=1).dropna()
 
             if len(train_aligned) < 10:
+                logger.warning(
+                    "Skipping feature={} horizon={}: {} usable train rows after "
+                    "the vol_window={} warm-up and forward shift (need 10)",
+                    feat,
+                    h,
+                    len(train_aligned),
+                    vol_window,
+                )
                 continue
             aligned[h] = (train_aligned, val_aligned)
 
@@ -265,27 +284,35 @@ def _build_score_table(
                 best = stats
                 best_h = h
 
+        if not best:
+            # No horizon could be scored: report NaN rather than a fabricated
+            # zero score at a horizon that was never evaluated (#1608).
+            rows.append(
+                {
+                    "feature": feat,
+                    "best_horizon": None,
+                    **{col: float("nan") for col in _SCORE_STAT_COLUMNS},
+                }
+            )
+            continue
+
         rows.append(
             {
                 "feature": feat,
                 "best_horizon": best_h,
-                "mean_ic": best.get("mean_ic", 0.0),
-                "ic_std": best.get("ic_std", 1e-10),
-                "icir": best.get("icir", 0.0),
-                "ic_tstat": best.get("ic_tstat", 0.0),
-                "ic_positive_ratio": best.get("ic_positive_ratio", 0.0),
-                "val_mean_ic": best.get("val_mean_ic", 0.0),
-                "ic_stability": abs(
-                    best.get("mean_ic", 0.0) - best.get("val_mean_ic", 0.0)
-                ),
+                "mean_ic": best["mean_ic"],
+                "ic_std": best["ic_std"],
+                "icir": best["icir"],
+                "ic_tstat": best["ic_tstat"],
+                "ic_positive_ratio": best["ic_positive_ratio"],
+                "val_mean_ic": best["val_mean_ic"],
+                "ic_stability": abs(best["mean_ic"] - best["val_mean_ic"]),
             }
         )
 
-    return (
-        pd.DataFrame(rows)
-        .sort_values("icir", ascending=False, key=abs)
-        .reset_index(drop=True)
-    )
+    table = pd.DataFrame(rows)
+    table["best_horizon"] = table["best_horizon"].astype("Int64")
+    return table.sort_values("icir", ascending=False, key=abs).reset_index(drop=True)
 
 
 def _select_features(
@@ -328,7 +355,10 @@ def _select_features(
             continue
 
         # Stage-2 screen applies to every candidate, not only the first (#1340).
-        if abs(float(original_icir.get(candidate, 0.0))) < icir_threshold:
+        # NaN marks a feature that could not be scored (#1608); abs(nan) < x is
+        # False, so it must be rejected explicitly.
+        candidate_score = float(original_icir.get(candidate, 0.0))
+        if not np.isfinite(candidate_score) or abs(candidate_score) < icir_threshold:
             continue
 
         if not selected:
@@ -705,10 +735,12 @@ def _aggregate_symbol_scores(per_symbol_scores: list[pd.DataFrame]) -> pd.DataFr
     best_horizon is set to the most frequently dominant horizon across symbols.
     """
     combined = pd.concat(per_symbol_scores, ignore_index=True)
+    # Means skip NaN, so a file where a feature could not be scored is left out
+    # of that feature's average instead of counting as zero (#1608).
     agg = (
         combined.groupby("feature")
         .agg(
-            best_horizon=("best_horizon", lambda s: int(s.mode().iloc[0])),
+            best_horizon=("best_horizon", _mode_horizon),
             mean_ic=("mean_ic", "mean"),
             ic_std=("ic_std", "mean"),
             icir=("icir", "mean"),
@@ -719,7 +751,14 @@ def _aggregate_symbol_scores(per_symbol_scores: list[pd.DataFrame]) -> pd.DataFr
         )
         .reset_index()
     )
+    agg["best_horizon"] = agg["best_horizon"].astype("Int64")
     return agg.sort_values("icir", ascending=False, key=abs).reset_index(drop=True)
+
+
+def _mode_horizon(horizons: pd.Series) -> object:
+    """Most frequent best horizon across files, ignoring unscored files."""
+    modes = horizons.dropna().mode()
+    return int(modes.iloc[0]) if len(modes) else pd.NA
 
 
 def run_feature_research(
@@ -778,6 +817,15 @@ def run_feature_research(
         if multi_symbol
         else per_symbol_scores[0]
     )
+    if scores["icir"].isna().all():
+        raise ValueError(
+            "No feature could be scored at any horizon: every horizon left fewer "
+            "than 10 usable train rows. Increase data.train_size or lower "
+            "data.warmup_rows, research.vol_window or research.horizons "
+            f"(vol_window={config.research.vol_window}, "
+            f"horizons={config.research.horizons}, "
+            f"warmup_rows={config.data.warmup_rows})."
+        )
 
     # Attach per-file significance counts: how many files had |ICIR| >= threshold.
     if multi_symbol and per_symbol_scores:

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
 import typer
 from rich.table import Table
 
@@ -76,8 +77,10 @@ class FeatureResearchCommand(BaseCommand):
             val_ic_str = (
                 f"{row.val_mean_ic:.4f}" if row.val_mean_ic == row.val_mean_ic else "-"
             )
+            # Unscored features carry a missing horizon (#1608).
+            horizon = getattr(row, "best_horizon", None)
             horizon_str = (
-                str(int(row.best_horizon)) if hasattr(row, "best_horizon") else "-"
+                "-" if horizon is None or pd.isna(horizon) else str(int(horizon))
             )
             n_sig = int(getattr(row, "n_files_significant", 0))
             pct_sig = float(getattr(row, "pct_files_significant", 0.0))

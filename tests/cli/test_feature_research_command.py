@@ -62,6 +62,8 @@ def _write_config(
         f'  feature_config: "{feature_config}"\n'
         "research:\n"
         "  horizons: [1]\n"
+        # 40 train rows cannot hold the default 50-row vol warm-up (#1608).
+        "  vol_window: 5\n"
         "  top_k: 2\n"
         "  icir_threshold: 0.0\n"
         f'  output_dir: "{output_dir}"\n',
