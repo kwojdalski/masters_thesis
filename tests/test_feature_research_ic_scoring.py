@@ -819,3 +819,15 @@ class TestUnscorableFeatures:
         config.research.vol_window = 75
         with pytest.raises(ValueError, match="No feature could be scored"):
             run_feature_research(config=config)
+
+
+def test_empty_val_pool_falls_back_to_train_icir_ranking():
+    """Issue #1613: an empty val pool must not empty the selection."""
+    scores = pd.DataFrame(
+        {"feature": ["a", "b", "c", "d"], "icir": [0.01, -0.5, 0.3, float("nan")]}
+    )
+    empty = pd.DataFrame(columns=["a", "b", "c", "d"], dtype=float)
+    selected = _select_features(
+        scores, empty, pd.Series(dtype=float), top_k=2, icir_threshold=0.02
+    )
+    assert selected == ["b", "c"]

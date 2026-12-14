@@ -336,7 +336,18 @@ def _select_features(
     would mix rows from unrelated symbols/positions.
     """
     if len(feature_data) == 0:
-        return []
+        # The val slice could not hold the target's vol warm-up and forward
+        # shift, so there is nothing to residualize against. The train ICIR
+        # ranking still holds; selecting nothing would let the val slice size
+        # alone decide the outcome (#1613).
+        logger.warning(
+            "No usable validation rows for the redundancy filter; selecting the "
+            "top {} features by train ICIR without residualization",
+            top_k,
+        )
+        icir = scores.set_index("feature")["icir"].astype(float)
+        eligible = icir[np.isfinite(icir) & (icir.abs() >= icir_threshold)]
+        return list(eligible.sort_values(key=abs, ascending=False).index[:top_k])
 
     selected: list[str] = []
     remaining_features = list(scores["feature"])
