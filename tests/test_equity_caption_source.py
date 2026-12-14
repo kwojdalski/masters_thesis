@@ -26,3 +26,38 @@ def test_equity_caption_names_actual_source() -> None:
     assert "broker NLV" not in caption
     default = build_equity_plot_data(None, 10, actual_returns_list=[series])
     assert default["value_source"] == "broker NLV"
+
+
+def test_random_policy_is_not_captioned_as_deterministic() -> None:
+    # A RANDOM baseline was labelled as a greedy, noise-free policy (#1522).
+    import torch
+
+    from trading_rl.evaluation.evaluator import policy_plot_identity
+    from trading_rl.evaluation.plots import build_rollout_plot_data
+
+    identity = policy_plot_identity("RANDOM")
+    assert policy_plot_identity("TD3") == {}
+
+    series = ReturnSeries(np.full(10, 0.001), ReturnKind.SIMPLE)
+    data = build_equity_plot_data(
+        None,
+        10,
+        actual_returns_list=[series],
+        policy_mode=identity["policy_mode"],
+        policy_name=identity["policy_label"],
+    )
+    assert list(data["returns"]["Run"].unique()) == ["Random"]
+    caption = plot_equity_curve(
+        data["returns"], policy_mode=data["policy_mode"], n_obs=10
+    ).labels.caption
+    assert "Policy: random" in caption
+    assert "Deterministic" not in caption
+
+    rollout = {
+        "next": {"reward": torch.zeros(10, 1)},
+        "action": torch.zeros(10, 1),
+    }
+    rollout_data = build_rollout_plot_data(
+        [rollout], 10, policy_name=identity["policy_label"]
+    )
+    assert set(rollout_data["rewards"]["Run"].astype(str)) == {"Random"}

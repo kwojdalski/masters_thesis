@@ -85,6 +85,13 @@ def latency_fields_from_env(env: Any) -> dict[str, Any]:
     }
 
 
+def policy_plot_identity(algorithm: Any) -> dict[str, str]:
+    """Return the plot label and caption mode for an algorithm's policy."""
+    if str(algorithm or "").upper() == "RANDOM":
+        return {"policy_label": "Random", "policy_mode": "random"}
+    return {}
+
+
 @dataclass(frozen=True)
 class StrategyEvaluatorConfig:
     """Configuration for StrategyEvaluator.
@@ -128,6 +135,10 @@ class StrategyEvaluatorConfig:
     # Reward units of the agent's curve, so benchmark reward curves share them.
     reward_eta: float = 0.01
     reward_scale: float = 1.0
+    # Plot label/caption of the evaluated policy. "Random" for the RANDOM
+    # baseline, which would otherwise be captioned as a greedy policy.
+    policy_label: str = "Deterministic"
+    policy_mode: str = "deterministic"
 
     @classmethod
     def from_experiment_config(cls, config: Any) -> StrategyEvaluatorConfig:
@@ -175,6 +186,9 @@ class StrategyEvaluatorConfig:
             benchmarks=benchmark_set,
             reward_eta=float(getattr(env, "reward_eta", 0.01)),
             reward_scale=float(getattr(env, "reward_scale", 1.0)),
+            **policy_plot_identity(
+                getattr(getattr(config, "training", None), "algorithm", None)
+            ),
         )
 
 
@@ -842,6 +856,7 @@ class StrategyEvaluator:
                     continuous_action_thresholds=list(
                         self.config.env.continuous_action_thresholds
                     ),
+                    policy_name=self.config.policy_label,
                 )
                 logger.trace(
                     "evaluate_split: build_rollout_plot_data elapsed_s={:.2f}",
@@ -898,6 +913,8 @@ class StrategyEvaluator:
                             training_episodes=self.config.training_episodes,
                             benchmarks=self.config.benchmarks,
                             value_source=self._equity_value_source(),
+                            policy_mode=self.config.policy_mode,
+                            policy_name=self.config.policy_label,
                         )
                         plots["_equity_plot_data"] = equity_data
                         plots["portfolio_value_plot"] = plot_equity_curve(

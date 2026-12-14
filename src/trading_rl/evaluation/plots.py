@@ -199,8 +199,12 @@ def build_rollout_plot_data(
     positions: list[int] | None = None,
     backend: str | None = None,
     continuous_action_thresholds: list[float] | None = None,
+    policy_name: str = "Deterministic",
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
+
+    ``policy_name`` is the Run label of the first (evaluated) policy; a random
+    baseline passes "Random" so it is not captioned as a greedy policy.
 
     Separates data preparation from rendering so QMD can call plot_rewards /
     plot_actions with custom figure dimensions without re-running the rollout.
@@ -281,7 +285,7 @@ def build_rollout_plot_data(
                 {
                     "Steps": int(step),
                     "Cumulative_Reward": float(val),
-                    "Run": "Deterministic" if i == 0 else "Random",
+                    "Run": policy_name if i == 0 else "Random",
                 }
                 for step, val in zip(idx, cumsum[idx], strict=False)
             ]
@@ -417,7 +421,7 @@ def build_rollout_plot_data(
                 {
                     "Steps": int(step),
                     "Actions": float(val),
-                    "Run": "Deterministic" if i == 0 else "Random",
+                    "Run": policy_name if i == 0 else "Random",
                 }
                 for step, val in zip(idx, actions_np[idx], strict=False)
             ]
@@ -445,7 +449,7 @@ def build_rollout_plot_data(
                     {
                         "Steps": ma.index.to_numpy(),
                         "MA": ma.to_numpy(),
-                        "Run": "Deterministic" if i == 0 else "Random",
+                        "Run": policy_name if i == 0 else "Random",
                     }
                 )
             )
@@ -712,6 +716,7 @@ def build_equity_plot_data(
     reward_type: str | None = None,
     value_source: str | None = None,
     broker_returns: bool = False,
+    policy_name: str = "Deterministic",
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -767,7 +772,7 @@ def build_equity_plot_data(
 
     if rollouts is None and actual_returns_list:
         for i, actual_returns in enumerate(actual_returns_list):
-            run_name = "Deterministic" if i == 0 else f"Run_{i}"
+            run_name = policy_name if i == 0 else f"Run_{i}"
             if actual_returns is not None:
                 logger.trace(
                     "{}: Using actual portfolio returns from provided list", run_name
@@ -780,7 +785,7 @@ def build_equity_plot_data(
                 _extend_with_stride(run_name, portfolio_values)
     else:
         for i, rollout in enumerate(rollouts):
-            run_name = "Deterministic" if i == 0 else "Random"
+            run_name = policy_name if i == 0 else "Random"
             if actual_returns_list and i < len(actual_returns_list):
                 actual_returns = actual_returns_list[i]
             else:
@@ -984,6 +989,7 @@ def plot_equity_curve(
     _policy_label = {
         "deterministic": "deterministic (no exploration noise)",
         "stochastic": "stochastic (exploration noise active)",
+        "random": "random (uniformly sampled actions)",
     }.get(policy_mode, policy_mode)
     caption_prefix = (
         f"Portfolio value in \\$ reconstructed from {value_source} at each step."

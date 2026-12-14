@@ -287,7 +287,11 @@ def _run_evaluation(
             ),
         }
 
-    eval_config = StrategyEvaluatorConfig(**eval_config_kwargs)
+    from trading_rl.evaluation.evaluator import policy_plot_identity
+
+    eval_config = StrategyEvaluatorConfig(
+        **eval_config_kwargs, **policy_plot_identity(algorithm)
+    )
     profiler = get_profiler()
 
     evaluator = StrategyEvaluator(
