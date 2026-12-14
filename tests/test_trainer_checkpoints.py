@@ -336,3 +336,50 @@ def test_replay_buffer_restored_when_resuming_from_other_cwd(
     restored.load_checkpoint(str(save_dir / "ckpt.pt"))
 
     assert restored.replay_buffer.loaded_from == str(save_dir / "ckpt_buffer")
+
+
+def _ddpg_with_buffer(save_buffer: bool) -> DDPGTrainer:
+    trainer = DDPGTrainer.__new__(DDPGTrainer)
+    trainer.feature_pipeline_state = None
+    trainer.checkpoint_manager = CheckpointManager(
+        checkpoint_dir=None, checkpoint_prefix=None, interval=0, save_buffer=save_buffer
+    )
+    trainer.actor = _linear(0.1)
+    trainer.value_net = _linear(0.2)
+    trainer.optimizer_actor = torch.optim.Adam(trainer.actor.parameters(), lr=0.01)
+    trainer.optimizer_value = torch.optim.Adam(trainer.value_net.parameters(), lr=0.02)
+    trainer.ddpg_loss = _DdpgLoss()
+    trainer.env = SimpleNamespace(action_spec=None)
+    trainer.config = SimpleNamespace(save_buffer=save_buffer)
+    trainer.replay_buffer = _FakeBuffer()
+    trainer.total_count = 1
+    trainer.total_episodes = 1
+    trainer.logs = defaultdict(list)
+    trainer.n_obs = 2
+    trainer.n_act = 1
+    trainer.actor_hidden_dims = [8]
+    trainer.value_hidden_dims = [16]
+    trainer._replay_buffer_max_step_count = 0
+    return trainer
+
+
+def test_stale_sibling_buffer_is_ignored_when_checkpoint_saved_none(
+    tmp_path, monkeypatch
+) -> None:
+    """#1661: a rerun without save_buffer overwrites the .pt file but leaves the
+    earlier run's buffer directory beside it; that buffer must not be loaded."""
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
+    path = tmp_path / "ckpt.pt"
+
+    _ddpg_with_buffer(save_buffer=True).save_checkpoint(str(path))
+    _ddpg_with_buffer(save_buffer=False).save_checkpoint(str(path))
+    assert (tmp_path / "ckpt_buffer").exists()
+
+    restored = _ddpg_with_buffer(save_buffer=False)
+    restored.checkpoint_manager = _no_op_manager()
+    restored.load_checkpoint(str(path))
+
+    assert restored.replay_buffer.loaded_from is None
