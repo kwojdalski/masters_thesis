@@ -46,6 +46,9 @@ class FeaturePipeline:
 
         Args:
             feature_configs: List of feature configurations
+
+        Raises:
+            ValueError: If two features share an output column name.
         """
         self.feature_configs = feature_configs
         self.features: list[Feature] = []
@@ -56,6 +59,16 @@ class FeaturePipeline:
         for config in feature_configs:
             feature = FeatureRegistry.create(config)
             self.features.append(feature)
+
+        # transform() writes one column per output name, so a repeated name
+        # would silently overwrite the earlier feature (#1593).
+        names = [feature.get_output_name() for feature in self.features]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise ValueError(
+                f"Duplicate feature output names {duplicates}: each feature needs "
+                "a unique name; set output_name to tell them apart."
+            )
 
         logger.info("build feature pipeline n_features={}", len(self.features))
 
