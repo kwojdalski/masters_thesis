@@ -423,40 +423,77 @@ class TestFeatureSelector:
         assert len(result.selected_configs) <= 3
         assert len(result.selected_configs) >= 0
 
-    def test_hyperparameter_search_scores_only_selected_features(self, monkeypatch):
-        """Grid search objective should ignore unselected candidate scores."""
-        weak = FeatureConfig(name="weak", feature_type="close")
-        strong = FeatureConfig(name="strong", feature_type="close")
-        score_table = pd.DataFrame(
-            {
-                "feature": ["weak", "strong"],
-                "icir": [0.1, 0.9],
-            }
+    def test_hyperparameter_search_does_not_always_pick_the_smallest_set(self):
+        """#1498: eight independent noisy views of the target beat any one view."""
+        rng = np.random.default_rng(7)
+        n_train, n_val = 4000, 1000
+        n = n_train + n_val
+        ret = rng.normal(0, 0.001, n)
+        close = 100.0 * np.exp(np.cumsum(ret))
+        future = np.roll(ret, -1)  # h=1 forward log return
+        cols = {f"x{i}": 0.3 * future + rng.normal(0, 1.0, n) for i in range(8)}
+        df = pd.DataFrame(
+            {"close": close, **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
         )
-
-        def fake_select(self, feature_configs, train_df=None, val_df=None, df=None):
-            selected = [weak] if self.config.top_k == 1 else [strong]
-            return FeatureSelectionResult(
-                selected_configs=selected,
-                scores=score_table,
-                ic_series={},
-                correlation_matrix=pd.DataFrame(),
-                selected_names=[selected[0].name],
-                top_k=self.config.top_k,
-                icir_threshold=self.config.icir_threshold,
+        feature_configs = [
+            FeatureConfig(
+                name=f"x{i}",
+                feature_type="column_value",
+                normalize=False,
+                params={"column": f"x{i}"},
             )
-
-        monkeypatch.setattr(FeatureSelector, "select", fake_select)
+            for i in range(8)
+        ]
         selector = FeatureSelector(
             FeatureSelectorConfig(
                 enable_hyperparameter_search=True,
-                hyperparameter_grid={"top_k": [1, 2]},
+                hyperparameter_grid={"top_k": [1, 2, 4, 8], "icir_threshold": [0.0]},
             )
         )
 
-        result = selector._hyperparameter_search([weak, strong])
+        result = selector.select(
+            feature_configs, train_df=df.iloc[:n_train], val_df=df.iloc[n_train:]
+        )
 
-        assert result.selected_names == ["strong"]
+        assert len(result.selected_names) > 2
+
+    def test_hyperparameter_search_never_reads_validation_data(self):
+        """#1498: the objective is computed from the training rows only."""
+        rng = np.random.default_rng(3)
+        n = 3000
+        ret = rng.normal(0, 0.001, n)
+        df = pd.DataFrame(
+            {
+                "close": 100.0 * np.exp(np.cumsum(ret)),
+                "x0": 0.3 * np.roll(ret, -1) + rng.normal(0, 1.0, n),
+                "x1": 0.3 * np.roll(ret, -1) + rng.normal(0, 1.0, n),
+            },
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in ("x0", "x1")
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"top_k": [1, 2], "icir_threshold": [0.0]},
+            )
+        )
+        train, val = df.iloc[:2000], df.iloc[2000:]
+        garbage_val = val.copy()
+        garbage_val[["x0", "x1"]] = -garbage_val[["x0", "x1"]]
+
+        a = selector.select(configs, train_df=train, val_df=val)
+        b = selector.select(configs, train_df=train, val_df=garbage_val)
+
+        assert a.selected_names == b.selected_names
 
     def test_combined_cv_and_multi_horizon(self, sample_ohlcv_data, sample_features):
         """Test combining CV and multi-horizon."""
