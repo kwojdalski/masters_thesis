@@ -356,3 +356,20 @@ def test_fetch_crypto_rejects_exchanges_the_library_lacks():
     assert set(fetch_crypto.supported_exchanges()) == {"bitfinex2", "binance", "huobi"}
     result = CliRunner().invoke(fetch_crypto.app, ["--exchange", "kraken"])
     assert result.exit_code == 2
+
+
+def test_downsample_empty_file_creates_output_directory(tmp_path: Path):
+    """Issue #1435: an empty first file for a symbol crashed the run."""
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    src = tmp_path / "in" / "AAPL" / "AAPL_2026-01-01_us_hours.parquet"
+    src.parent.mkdir(parents=True)
+    pd.DataFrame().to_parquet(src)
+    dst = tmp_path / "out" / "AAPL" / "AAPL_2026-01-01_1s.parquet"
+
+    stats = downsample_to_1s._resample_file(src, dst, "1s")
+
+    assert dst.exists()
+    assert stats["output_rows"] == 0

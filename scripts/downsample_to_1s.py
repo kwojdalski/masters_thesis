@@ -147,6 +147,9 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     """
     t0 = time.perf_counter()
     df = pd.read_parquet(src)
+    # Before the empty-input branch too: a symbol whose first file is empty
+    # (e.g. a holiday filtered to nothing) has no output directory yet.
+    dst.parent.mkdir(parents=True, exist_ok=True)
 
     if df.empty:
         df.to_parquet(dst)
@@ -228,7 +231,6 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     # float64 for integer-origin columns; converting to pandas Int64 (nullable)
     # would break numpy ufuncs (isinf, isfinite) used in the feature pipeline.
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
     out.to_parquet(dst)
     elapsed = time.perf_counter() - t0
     return {"input_rows": len(df), "output_rows": len(out), "elapsed_s": elapsed}
