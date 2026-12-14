@@ -140,15 +140,20 @@ def _prov_note() -> str:
     return note
 
 def _no_data_msg(kind: str) -> str:
-    return f"{kind} plot data not available — re-run evaluation to generate parquet artifacts:"
+    return f"{kind} plot data not available — export the rollout plot snapshot:"
 
-# Wrapped at the backslash so every line fits the 160 mm text width; the
-# command stays runnable as written.
+# The figures read only the committed snapshot, so the notice names the steps
+# that write it: per-symbol test rollouts of every compared algorithm (the
+# pooled scenarios refuse a plain evaluate, #1684), then the comparison
+# export. Wrapped at the backslash so every line fits the 160 mm text width;
+# the commands stay runnable as written.
 _RERUN_CMD = (
-    "uv run python src/cli.py evaluate \\\n"
-    "  -c pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\\n"
-    "  --output-dir logs/<run> \\\n"
-    "  --only metrics --only benchmarks --only plots"
+    "for a in td3 ddpg ppo random; do\n"
+    "  uv run python src/cli.py evaluate \\\n"
+    "    pooled/${a}_hft_lob_state_space_pooled_streaming_selected_dsr \\\n"
+    "    --per-symbol --split test\n"
+    "done\n"
+    "uv run python scripts/export_algo_comparison_plots.py --symbol AAPL"
 )
 ```
 
