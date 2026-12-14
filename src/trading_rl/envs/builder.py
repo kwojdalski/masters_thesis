@@ -243,11 +243,14 @@ class EnvBuildParams:
             memmap_files=memmap_files,
             memmap_rows=memmap_rows,
             streaming_episode_length=getattr(env, "streaming_episode_length", 10_000),
-            obs_latency_ticks=getattr(env, "obs_latency_ticks", 0),
-            exec_latency_ticks=getattr(env, "exec_latency_ticks", 0),
-            obs_latency_us=getattr(env, "obs_latency_us", 0.0),
-            exec_latency_us=getattr(env, "exec_latency_us", 0.0),
-            action_every_n_steps=getattr(env, "action_every_n_steps", 1),
+            # Coerced as the in-memory path does (resolve_total_latency_ticks,
+            # TradingEnvXYFactory.make), so both builders see the same numbers
+            # for configs that bypass validation (#1623).
+            obs_latency_ticks=int(getattr(env, "obs_latency_ticks", 0) or 0),
+            exec_latency_ticks=int(getattr(env, "exec_latency_ticks", 0) or 0),
+            obs_latency_us=float(getattr(env, "obs_latency_us", 0.0) or 0.0),
+            exec_latency_us=float(getattr(env, "exec_latency_us", 0.0) or 0.0),
+            action_every_n_steps=int(getattr(env, "action_every_n_steps", 1) or 1),
         )
         algorithm = str(getattr(config.training, "algorithm", Algorithm.PPO))
         state_shape = (

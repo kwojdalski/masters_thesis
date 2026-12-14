@@ -125,6 +125,47 @@ def test_invalid_latency_is_rejected_1503(env: dict) -> None:
     with pytest.raises(ValueError, match="latency"):
         ExperimentConfig.from_dict({"env": env})
 
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"obs_latency_ticks": None},
+        {"exec_latency_ticks": None},
+        {"obs_latency_us": None},
+        {"exec_latency_us": None},
+    ],
+)
+def test_null_latency_is_rejected_1623(env: dict) -> None:
+    # null ran at zero latency in memory but crashed the streaming env.
+    with pytest.raises(ValueError, match="latency"):
+        ExperimentConfig.from_dict({"env": env})
+
+
+@pytest.mark.parametrize("value", [0, -2, None, 1.5, True])
+def test_invalid_action_every_n_steps_is_rejected_1623(value: object) -> None:
+    with pytest.raises(ValueError, match="action_every_n_steps"):
+        ExperimentConfig.from_dict({"env": {"action_every_n_steps": value}})
+
+
+def test_streaming_params_coerce_null_like_in_memory_path_1623() -> None:
+    from types import SimpleNamespace
+
+    from trading_rl.envs.builder import EnvBuildParams
+
+    config = ExperimentConfig.from_dict({})
+    config.env = SimpleNamespace(
+        **{
+            **vars(config.env),
+            "obs_latency_ticks": None,
+            "exec_latency_us": None,
+            "action_every_n_steps": 0,
+        }
+    )
+    streaming = EnvBuildParams.from_config(config).streaming
+    assert streaming.obs_latency_ticks == 0
+    assert streaming.exec_latency_us == 0.0
+    assert streaming.action_every_n_steps == 1
+
 @pytest.mark.parametrize("value", [0.0, -1.0])
 @pytest.mark.parametrize("algorithm", ["PPO", "RECURRENT_PPO"])
 def test_non_positive_vf_coef_is_rejected(algorithm: str, value: float) -> None:

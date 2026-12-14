@@ -992,8 +992,16 @@ def _validate_experiment_config(
     # A negative latency was read as "no latency", and a tick value silently
     # overrode a microsecond value set on the same component (#1503).
     for part in ("obs", "exec"):
-        ticks = getattr(cfg.env, f"{part}_latency_ticks", 0) or 0
-        micros = getattr(cfg.env, f"{part}_latency_us", 0.0) or 0.0
+        ticks = getattr(cfg.env, f"{part}_latency_ticks", 0)
+        micros = getattr(cfg.env, f"{part}_latency_us", 0.0)
+        # null worked in memory (read as 0) but crashed the streaming env with
+        # a TypeError, so the same config behaved differently per path (#1623).
+        if ticks is None:
+            errors.append(f"env.{part}_latency_ticks must be an integer >= 0, not null")
+            ticks = 0
+        if micros is None:
+            errors.append(f"env.{part}_latency_us must be a number >= 0, not null")
+            micros = 0.0
         if ticks < 0:
             errors.append(f"env.{part}_latency_ticks={ticks!r} must be >= 0")
         if micros < 0:
@@ -1003,6 +1011,12 @@ def _validate_experiment_config(
                 f"env.{part}_latency_ticks and env.{part}_latency_us are both "
                 "set; use one of them"
             )
+
+    # 0 or null ran unthrottled in memory but crashed the streaming env (#1623);
+    # rejecting it also keeps a typo from silently meaning "every tick".
+    every_n = getattr(cfg.env, "action_every_n_steps", 1)
+    if isinstance(every_n, bool) or not isinstance(every_n, int) or every_n < 1:
+        errors.append(f"env.action_every_n_steps={every_n!r} must be an integer >= 1")
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
