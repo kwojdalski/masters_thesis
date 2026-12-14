@@ -99,3 +99,16 @@ def test_daily_source_bars_keep_their_own_date() -> None:
 
     assert list(out.index) == list(idx)
     assert list(out["open"]) == [10.0, 20.0, 30.0]
+
+
+
+def test_four_hour_bars_drop_overnight_empty_bin() -> None:
+    # Winter 04:00-20:00 ET trading leaves exactly one empty 4h UTC bin (#1555).
+    ts = pd.date_range("2024-01-03 09:00", "2024-01-04 00:59", freq="min", tz="UTC")
+    ts = ts.append(
+        pd.date_range("2024-01-04 09:00", "2024-01-05 00:59", freq="min", tz="UTC")
+    )
+    df = pd.DataFrame({"price": 100.0, "volume": 1}, index=ts)
+    out = StockDataFetcher._resample_ohlcv(df, "4h")
+
+    assert (out["volume"] > 0).all()

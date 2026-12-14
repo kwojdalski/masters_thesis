@@ -503,7 +503,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             return price_bars.assign(volume=volume).dropna()
         run_id = (traded != traded.shift()).cumsum()
         run_length = (~traded).astype(int).groupby(run_id).transform("sum")
-        closed = ~traded & (run_length * width > max_flat_fill)
+        closed = ~traded & (run_length * width >= max_flat_fill)
         return price_bars.assign(volume=volume)[~closed].dropna()
 
     def _save_stock_data(
