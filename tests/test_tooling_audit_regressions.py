@@ -158,6 +158,12 @@ def test_mcp_purge_needs_force() -> None:
         require_force_for_delete(None, False, False, False, purge=True)
 
 
+def test_mcp_delete_rejects_pattern_with_delete_all() -> None:
+    """Issue #1524: a pattern plus delete_all must not widen to everything."""
+    with pytest.raises(ValueError, match="not both"):
+        require_force_for_delete("expA", True, True, False)
+
+
 def test_peek_correlates_features_with_their_own_rows() -> None:
     rng = np.random.default_rng(0)
     close = 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 500)))

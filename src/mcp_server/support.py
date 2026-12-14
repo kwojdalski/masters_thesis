@@ -71,7 +71,13 @@ def require_force_for_delete(
 
     MCP tool calls run non-interactively, so without this guard a delete request
     made with `force=False` would block on stdin indefinitely.
+
+    Also rejects a pattern combined with ``delete_all``: the commands treat
+    ``delete_all`` as "match everything", so the pattern would be silently
+    ignored (the CLI refuses the same combination).
     """
+    if delete and delete_all:
+        raise ValueError("Give either delete=PATTERN or delete_all=True, not both.")
     if (delete or delete_all or purge) and not force and not dry_run:
         raise ValueError(
             "Deletion requires force=True in a non-interactive MCP session "
