@@ -369,9 +369,49 @@ class StockDataFetcher(BaseMarketDataFetcher):
         """pandas reads "5m" as five month-ends; minutes are "min"."""
         return re.sub(r"^(\d+)m$", r"\1min", timeframe)
 
+    # Databento datasets handled here (XNAS.ITCH, XASE.TRADES, ...) are US
+    # equity venues, whose trading day is a New York calendar day.
+    _EXCHANGE_TZ = "America/New_York"
+
+    @classmethod
+    def _spans_exchange_days(cls, timeframe: str) -> bool:
+        """Whether *timeframe* is a day or longer (needs calendar-day bins)."""
+        try:
+            offset = pd.tseries.frequencies.to_offset(cls._pandas_frequency(timeframe))
+            return pd.Timedelta(offset) >= pd.Timedelta(days=1)
+        except (ValueError, TypeError):
+            return False
+
+    @classmethod
+    def _to_exchange_time(cls, df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        """Move a UTC index to exchange time for day-or-longer bars.
+
+        UTC midnight falls at 19:00 ET in winter, inside after-hours trading, so
+        UTC day bins would open each day at the previous evening's price (#1508).
+        """
+        index = df.index
+        if (
+            isinstance(index, pd.DatetimeIndex)
+            and index.tz is not None
+            and cls._spans_exchange_days(timeframe)
+        ):
+            return df.tz_convert(cls._EXCHANGE_TZ)
+        return df
+
     @classmethod
     def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
+        original_tz = getattr(bars.index, "tz", None)
+        bars = cls._to_exchange_time(bars, timeframe)
+        result = cls._resample_bars_in_index_tz(bars, timeframe)
+        if original_tz is not None and result.index.tz is not None:
+            result = result.tz_convert(original_tz)
+        return result
+
+    @classmethod
+    def _resample_bars_in_index_tz(
+        cls, bars: pd.DataFrame, timeframe: str
+    ) -> pd.DataFrame:
         how = {
             "open": "first",
             "high": "max",
@@ -393,8 +433,22 @@ class StockDataFetcher(BaseMarketDataFetcher):
     # there would feed hours of synthetic zero returns to the features.
     _MAX_FLAT_FILL = pd.Timedelta(hours=4)
 
-    @staticmethod
+    @classmethod
     def _resample_ohlcv(
+        cls,
+        df: pd.DataFrame,
+        timeframe: str,
+        max_flat_fill: pd.Timedelta | None = None,
+    ) -> pd.DataFrame:
+        original_tz = getattr(df.index, "tz", None)
+        df = cls._to_exchange_time(df, timeframe)
+        result = cls._resample_ohlcv_in_index_tz(df, timeframe, max_flat_fill)
+        if original_tz is not None and result.index.tz is not None:
+            result = result.tz_convert(original_tz)
+        return result
+
+    @staticmethod
+    def _resample_ohlcv_in_index_tz(
         df: pd.DataFrame, timeframe: str, max_flat_fill: pd.Timedelta | None = None
     ) -> pd.DataFrame:
         max_flat_fill = max_flat_fill or StockDataFetcher._MAX_FLAT_FILL
