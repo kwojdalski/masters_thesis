@@ -394,35 +394,28 @@ def _tail_risk(simple_returns: np.ndarray, alpha: float = 0.05) -> tuple[float, 
     return var, cvar
 
 
-def _step_position_delta(
-    actions: np.ndarray, include_entry: bool = False
-) -> np.ndarray:
+def _step_position_delta(actions: np.ndarray) -> np.ndarray:
     """Absolute change in position between consecutive steps.
-
-    With ``include_entry`` the first position is compared with a flat start, so
-    the initial entry counts (the broker charges a fee for it, #1460).
 
     1D: |diff|.  2D (one-hot / multi-asset weights): L1 change summed across
     columns, so a static weight vector reports zero rather than ~2 per step.
     """
-    if include_entry:
-        actions = np.concatenate([np.zeros_like(actions[:1]), actions], axis=0)
     if actions.ndim > 1:
         return np.abs(np.diff(actions, axis=0)).sum(axis=1)
     return np.abs(np.diff(actions))
 
 
-def _trade_mask(actions: np.ndarray, include_entry: bool = False) -> np.ndarray:
+def _trade_mask(actions: np.ndarray) -> np.ndarray:
     """Step boundaries where the position moved by more than _TRADE_EPS."""
-    if actions.size == 0 or (actions.size <= 1 and not include_entry):
+    if actions.size <= 1:
         return np.zeros(0, dtype=bool)
-    return _step_position_delta(actions, include_entry) > _TRADE_EPS
+    return _step_position_delta(actions) > _TRADE_EPS
 
 
 def _turnover(actions: np.ndarray) -> float:
-    if actions.size == 0:
-        return np.nan
-    per_step = _step_position_delta(actions, include_entry=True)
+    if actions.size <= 1:
+        return np.nan if actions.size == 0 else 0.0
+    per_step = _step_position_delta(actions)
     return float(np.mean(per_step)) if per_step.size else 0.0
 
 
@@ -629,11 +622,10 @@ def build_metric_report(
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).
     # No known positions (e.g. random_actions benchmark) is unknown, not zero trades.
-    # The entry from the flat start counts as a trade (#1460).
-    if actions_arr.size > 0:
-        n_trades = float(np.sum(_trade_mask(actions_arr, include_entry=True)))
+    if actions_arr.size > 1:
+        n_trades = float(np.sum(_trade_mask(actions_arr)))
     else:
-        n_trades = _NAN
+        n_trades = 0.0 if actions_arr.size == 1 else _NAN
 
     # Ex-post Sharpe: sharpe_raw × √n_bars — has t-statistic interpretation for H0: μ=0
     # Use the same _MIN_ANNUAL_VOL guard as sharpe_ratio for consistency
