@@ -101,3 +101,10 @@ def test_non_positive_obs_clip_is_rejected(value: float) -> None:
 
 def test_obs_clip_none_disables_clipping() -> None:
     assert ExperimentConfig.from_dict({"env": {"obs_clip": None}}).env.obs_clip is None
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_td3_policy_delay_below_one_is_rejected(value: int) -> None:
+    # policy_delay=0 loaded fine and crashed with ZeroDivisionError later (#1431).
+    with pytest.raises(ValueError, match="policy_delay"):
+        ExperimentConfig.from_dict({"training": {"td3": {"policy_delay": value}}})

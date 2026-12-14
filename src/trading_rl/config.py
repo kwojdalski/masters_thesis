@@ -850,6 +850,11 @@ def _validate_experiment_config(
         # Data handling compares against EnvMode case-sensitively, so 'HFT'
         # would pass validation yet skip the HFT paths (#1429).
         cfg.env.mode = EnvMode(str(cfg.env.mode).lower())
+    if cfg.training.td3.policy_delay < 1:
+        # The trainer takes ``step % policy_delay`` (#1431).
+        errors.append(
+            f"training.td3.policy_delay must be >= 1, got {cfg.training.td3.policy_delay}"
+        )
     if cfg.env.obs_clip is not None and cfg.env.obs_clip <= 0:
         # 0 zeroes every feature and a negative value turns them into a
         # constant; None is the way to disable clipping (#1430).

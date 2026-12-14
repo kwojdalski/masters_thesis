@@ -1727,6 +1727,16 @@ def _check_td3_policy_delay_too_small(config: ExperimentConfig) -> Finding | Non
     if not _is_td3(config.training.algorithm):
         return None
     delay = config.training.td3.policy_delay
+    if delay < 1:
+        return Finding(
+            severity=Severity.FATAL,
+            parameter="training.td3.policy_delay",
+            message=(
+                f"policy_delay={delay}: the trainer computes step % policy_delay, "
+                "which raises ZeroDivisionError (or never updates the actor)."
+            ),
+            suggestion="Set policy_delay >= 1 (the TD3 paper uses 2).",
+        )
     if delay < 2:
         return Finding(
             severity=Severity.WARN,
