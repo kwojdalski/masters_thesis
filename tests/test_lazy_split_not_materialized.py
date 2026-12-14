@@ -40,3 +40,64 @@ def test_data_diagnostics_do_not_load_lazy_val_and_test(tmp_path) -> None:
 
     assert val._df is None
     assert test._df is None
+
+
+def test_periodic_eval_setup_reads_only_the_prefix_of_a_lazy_split(
+    monkeypatch, tmp_path
+) -> None:
+    from types import SimpleNamespace
+
+    import trading_rl.pipeline.experiment_runner as runner
+    from trading_rl.pipeline.training import ExperimentRuntime, TrainingBundle
+
+    val = _lazy_split(tmp_path, "val")
+
+    class _HookTrainer:
+        eval_kwargs: dict | None = None
+
+        def setup_periodic_evaluation(self, **kwargs) -> None:
+            self.eval_kwargs = kwargs
+
+        def setup_periodic_explainability(self, **kwargs) -> None:
+            pass
+
+    dataset = PreparedDataset(
+        train_df=pd.DataFrame({"close": [1.0]}),
+        val_df=val,
+        test_df=pd.DataFrame({"close": [1.0]}),
+        feature_columns=["close"],
+        price_column="close",
+        raw_columns=["close"],
+    )
+    trainer = _HookTrainer()
+    runtime = ExperimentRuntime(
+        logger=get_logger(__name__),
+        effective_experiment_name="lazy",
+        prepared_dataset=dataset,
+        training_bundle=TrainingBundle(
+            train_env=object(),
+            trainer=trainer,
+            mlflow_callback=None,
+            algorithm="TD3",
+            n_obs=1,
+            n_act=1,
+        ),
+    )
+    config = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(splits=["val"], max_steps=20, interval=100),
+        ),
+        explainability=SimpleNamespace(enabled=False),
+    )
+    seen_rows: list[int] = []
+
+    def fake_context(*, split, df, config):
+        seen_rows.append(len(df))
+        return SimpleNamespace(split=split, df=df, max_steps=len(df), env="env")
+
+    monkeypatch.setattr(runner, "build_evaluation_context_for_split", fake_context)
+
+    runner._configure_periodic_hooks(runtime=runtime, config=config)
+
+    assert seen_rows == [21]
+    assert val._df is None

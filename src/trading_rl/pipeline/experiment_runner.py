@@ -241,7 +241,11 @@ def _configure_periodic_hooks(
         split_contexts: list[SplitEvalContext] = []
         for split_name in configured_splits:
             df = split_map.get(split_name)
-            if df is None or len(df) < 2:
+            # len() on a LazyDataFrame loads and caches the whole split for
+            # the rest of training; the footer row count is enough here and
+            # only the head_rows prefix below is ever read (#1682).
+            n_rows = None if df is None else getattr(df, "n_rows", None)
+            if df is None or (n_rows if n_rows is not None else len(df)) < 2:
                 _logger.warning(
                     "periodic eval: split '{}' not available or too small, skipping",
                     split_name,
