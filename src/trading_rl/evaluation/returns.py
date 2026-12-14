@@ -137,6 +137,10 @@ class RewardSeries:
     values: np.ndarray
     reward_type: str
     name: str = "strategy"
+    # Reward the env paid on a ruined step. Defaults to the gym_trading_env
+    # penalty; pass trading_rl.rewards.ruin_reward(...) for envs whose ruin
+    # reward is configured (the non-legacy value is scale-dependent, #1469).
+    ruin_value: float = _INVALID_VALUATION_PENALTY
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -150,7 +154,7 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
-        ruin = self.values == _INVALID_VALUATION_PENALTY
+        ruin = np.isclose(self.values, self.ruin_value, rtol=1e-12, atol=0.0)
         if ruin.any():
             # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
             # stream of a gym_trading_env step whose portfolio fell to zero or

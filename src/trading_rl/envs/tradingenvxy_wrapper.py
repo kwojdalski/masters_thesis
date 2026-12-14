@@ -33,7 +33,7 @@ from trading_rl.envs.latency import (
     split_for_latency,
 )
 from trading_rl.envs.trading_envs import BaseTradingEnvironmentFactory
-from trading_rl.rewards import DifferentialSharpeRatio
+from trading_rl.rewards import DifferentialSharpeRatio, ruin_reward
 
 logger = get_logger(__name__)
 
@@ -241,10 +241,13 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action_every_n_steps: int = 1,
         reward_scale: float = 1.0,
         legacy_bankruptcy_reward: bool = False,
+        reward_type: str = RewardType.LOG_RETURN,
     ):
         self._env = trading_env
         self._reward_scale = float(reward_scale)
-        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -self._reward_scale
+        self._ruin_reward = ruin_reward(
+            reward_type, self._reward_scale, legacy_bankruptcy_reward
+        )
         self._throttle = ActionThrottle(action_every_n_steps)
         self.observation_space = trading_env.observation_space
         self.action_space = trading_env.action_space
@@ -775,6 +778,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             action_every_n_steps=action_every_n_steps,
             reward_scale=reward_scale,
             legacy_bankruptcy_reward=legacy_bankruptcy_reward,
+            reward_type=reward_type,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -857,7 +861,9 @@ class StreamingTradingEnvXY(gym.Env):
         self._reward_type = reward_type
         self._reward_eta = reward_eta
         self._reward_scale = reward_scale
-        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -float(reward_scale)
+        self._ruin_reward = ruin_reward(
+            reward_type, float(reward_scale), legacy_bankruptcy_reward
+        )
         self._runtime_feature_columns = runtime_feature_columns or []
         self._obs_clip = obs_clip
         self._dsr_persist_across_symbols = dsr_persist_across_symbols

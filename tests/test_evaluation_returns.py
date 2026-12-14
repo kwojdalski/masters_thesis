@@ -258,3 +258,19 @@ def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
 
     assert max_err == pytest.approx(0.0)
     np.testing.assert_allclose(recomputed, broker_nlv)
+
+
+def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
+    from trading_rl.rewards import ruin_reward
+
+    ruin = ruin_reward(RewardType.LOG_RETURN, 1.0)
+    assert ruin < np.log(0.1)  # worse than surviving a 90% loss
+    rewards = RewardSeries(
+        np.array([0.0, np.log(0.5), ruin]),
+        RewardType.LOG_RETURN,
+        ruin_value=ruin,
+    )
+
+    simple = rewards.to_return_series().to_simple()
+
+    np.testing.assert_allclose(simple.values, np.array([0.0, -0.5, -1.0]))
