@@ -72,7 +72,10 @@ def analyze_column(series: pd.Series, column_name: str) -> dict:
         "dtype": str(series.dtype),
         "non_null_count": series.notna().sum(),
         "null_count": series.isna().sum(),
-        "null_percentage": float(series.isna().sum() / len(series) * 100),
+        # An empty split has no rows to be null in; avoid 0/0.
+        "null_percentage": (
+            float(series.isna().sum() / len(series) * 100) if len(series) else 0.0
+        ),
     }
 
     # Numeric analysis
@@ -141,7 +144,11 @@ def format_analysis_result(result: dict, max_col_width: int = 30) -> str:
         )
 
     # Numeric results
-    if "mean" in result:
+    if "mean" in result and result["mean"] is None:
+        # analyze_column stores None statistics for an all-NaN column or an
+        # empty split; formatting them would abort the whole report (#1551).
+        lines.append("\n⚠️  All values null: no statistics available")
+    elif "mean" in result:
         lines.append("\n📈 STATISTICS:")
         lines.append(f"  Mean:   {result['mean']:.4f}")
         lines.append(f"  Median: {result['median']:.4f}")

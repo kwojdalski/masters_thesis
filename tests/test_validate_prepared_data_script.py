@@ -48,3 +48,22 @@ def test_train_split_is_the_memmaps_not_the_staging_sample(tmp_path: Path) -> No
 
     assert "train" not in splits
     assert len(splits["train[memmaps]"]) == 20
+
+
+def test_all_nan_column_and_empty_split_are_reported_not_fatal() -> None:
+    """analyze_column yields None statistics there; formatting must survive (#1551)."""
+    import numpy as np
+    import pandas as pd
+
+    all_nan = validate_prepared_data.analyze_column(
+        pd.Series([np.nan] * 5), "feature_spread"
+    )
+    empty = validate_prepared_data.analyze_column(pd.Series([], dtype=float), "close")
+
+    assert all_nan["null_percentage"] == 100.0
+    assert empty["null_percentage"] == 0.0
+    for result in (all_nan, empty):
+        text = validate_prepared_data.format_analysis_result(result)
+        assert "All values null" in text
+    summary = validate_prepared_data.generate_summary_report([all_nan, empty])
+    assert "feature_spread: 100.00%" in summary
