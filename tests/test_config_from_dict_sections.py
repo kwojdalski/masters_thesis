@@ -147,3 +147,9 @@ def test_gamma_outside_unit_interval_is_rejected(value: float) -> None:
     # gamma=99 (typo for 0.99) trained with a diverging bootstrap target (#1517).
     with pytest.raises(ValueError, match="gamma"):
         ExperimentConfig.from_dict({"training": {"gamma": value}})
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_sample_size_below_one_is_rejected(value: int) -> None:
+    # sample_size=0 crashed PPO and made TD3 losses NaN (#1518).
+    with pytest.raises(ValueError, match="sample_size"):
+        ExperimentConfig.from_dict({"training": {"sample_size": value}})

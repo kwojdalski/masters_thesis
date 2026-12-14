@@ -839,6 +839,12 @@ def _validate_experiment_config(
             )
     if not 0.0 <= cfg.training.gamma <= 1.0:
         errors.append(f"training.gamma must be in [0, 1], got {cfg.training.gamma}")
+    if cfg.training.sample_size < 1:
+        # 0 crashed PPO with ZeroDivisionError and made TD3 sample empty batches
+        # whose losses were all NaN.
+        errors.append(
+            f"training.sample_size must be >= 1, got {cfg.training.sample_size}"
+        )
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
