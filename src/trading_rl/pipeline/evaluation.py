@@ -51,6 +51,7 @@ from trading_rl.evaluation.returns import (
     is_broker_backend,
 )
 from trading_rl.evaluation.statistical_benchmarks import (
+    random_policy_positions,
     resolve_random_benchmark_seed,
 )
 from trading_rl.pipeline.explainability import run_explainability_analysis
@@ -249,12 +250,15 @@ def _random_baseline_trials(
     Same function the evaluate CLI uses, so the benchmark table's random row, the
     training-time tests and `evaluate` agree for the same split.
     """
+    positions, position_probs = random_policy_positions(config.env)
     return compute_random_returns_from_prices(
         latency_price_frame(split_ctx.df, config.env)[price_column],
         split_ctx.max_steps,
         n_trials=config.benchmarks.n_random_trials,
         seed=resolve_random_benchmark_seed(config),
         trading_fees=config.env.trading_fees,
+        positions=positions,
+        position_probs=position_probs,
     )
 
 

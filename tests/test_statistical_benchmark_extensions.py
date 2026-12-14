@@ -339,6 +339,40 @@ def test_random_baseline_trials_cut_to_early_terminated_agent_horizon(
     assert captured["baseline"] == pytest.approx(np.array([0.0, 1.0, 10.0, 11.0]))
 
 
+def test_random_baseline_uses_executable_positions() -> None:
+    """Random row draws from the env's position set, not U[-1, 1] (#1485)."""
+    from types import SimpleNamespace
+
+    from trading_rl.evaluation.statistical_benchmarks import random_policy_positions
+
+    prices = pd.Series(100.0 + np.arange(201, dtype=float))
+    trials = compute_random_returns_from_prices(
+        prices, 200, n_trials=2, seed=0, positions=[-1.0, 1.0]
+    )
+    rets = (prices.values[1:] - prices.values[:-1]) / prices.values[:-1]
+    for t in trials:
+        assert np.allclose(np.abs(t), np.abs(rets), rtol=1e-4)
+
+    assert random_policy_positions(
+        SimpleNamespace(backend="gym_anytrading.stocks")
+    ) == (
+        [-1.0, 1.0],
+        None,
+    )
+    assert random_policy_positions(SimpleNamespace(backend="tradingenv")) == (
+        None,
+        None,
+    )
+    pos, probs = random_policy_positions(
+        SimpleNamespace(
+            backend="gym_trading_env.continuous",
+            positions=[-1, 1],
+            continuous_action_thresholds=[0.0],
+        )
+    )
+    assert pos == [-1, 1] and probs == pytest.approx([0.5, 0.5])
+
+
 def test_random_price_baseline_charges_trading_fees() -> None:
     """The table's random row must pay the fees the agent pays (issue #988)."""
     prices = pd.Series(np.linspace(100.0, 110.0, 51))

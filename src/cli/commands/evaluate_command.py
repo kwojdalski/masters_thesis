@@ -512,16 +512,20 @@ class EvaluateCommand(BaseCommand):
                 try:
                     from trading_rl.evaluation.statistical_benchmarks import (
                         compute_random_returns_from_prices,
+                        random_policy_positions,
                     )
 
                     self.console.print("[dim]  Computing random baseline...[/dim]")
                     _price_col = getattr(config.env, "price_column", None) or "close"
+                    _pos, _probs = random_policy_positions(config.env)
                     random_trials = compute_random_returns_from_prices(
                         bench_df[_price_col],
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=resolve_random_benchmark_seed(config),
                         trading_fees=getattr(config.env, "trading_fees", 0.0),
+                        positions=_pos,
+                        position_probs=_probs,
                     )
                 except Exception as _rand_err:
                     self.console.print(

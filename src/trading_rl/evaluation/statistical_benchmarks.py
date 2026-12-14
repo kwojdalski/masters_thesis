@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from loguru import logger
 
-from trading_rl.constants import BenchmarkName, RewardType
+from trading_rl.constants import BenchmarkName, EnvBackend, RewardType
 from trading_rl.evaluation.metrics import (
     _MIN_ANNUALIZATION_YEARS,
     _RETURN_EPS,
@@ -335,12 +336,44 @@ def resolve_random_benchmark_seed(config: Any) -> int:
     return 42 if seed is None else int(seed)
 
 
+def random_policy_positions(
+    env_config: Any,
+) -> tuple[Sequence[float] | None, Sequence[float] | None]:
+    """Executable position set (and probabilities) of a random policy.
+
+    Returns ``(positions, probs)``; ``(None, None)`` means continuous
+    ``[-1, 1]`` weights (tradingenv). gym_anytrading can only be fully short or
+    long. gym_trading_env.discrete draws uniformly over ``env.positions``.
+    gym_trading_env.continuous buckets a uniform ``[-1, 1]`` action by the
+    thresholds, so each position is drawn with its bucket's width share.
+    """
+    backend = str(getattr(env_config, "backend", "") or "")
+    if backend.startswith("gym_anytrading"):
+        return [-1.0, 1.0], None
+    positions = list(getattr(env_config, "positions", None) or [])
+    if backend == EnvBackend.GYM_TRADING_DISCRETE and positions:
+        return positions, None
+    if backend == EnvBackend.GYM_TRADING_CONTINUOUS and positions:
+        thresholds = sorted(
+            float(t) for t in getattr(env_config, "continuous_action_thresholds", [])
+        )
+        if len(thresholds) == len(positions) - 1:
+            edges = np.clip([-1.0, *thresholds, 1.0], -1.0, 1.0)
+            probs = np.diff(edges) / 2.0
+            if probs.sum() > 0:
+                return positions, list(probs / probs.sum())
+        return positions, None
+    return None, None
+
+
 def compute_random_returns_from_prices(
     prices: pd.Series,
     max_steps: int,
     n_trials: int = 10,
     seed: int | None = None,
     trading_fees: float = 0.0,
+    positions: Sequence[float] | None = None,
+    position_probs: Sequence[float] | None = None,
 ) -> list[np.ndarray]:
     """Compute random-policy returns directly from a price series.
 
@@ -354,6 +387,12 @@ def compute_random_returns_from_prices(
     from a flat position), so the row pays what the agent pays; a uniform
     random policy turns over a large share of equity every step. Borrow
     interest and spread are not modelled.
+
+    ``positions`` restricts the policy to the environment's executable position
+    set (drawn with ``position_probs`` if given, else uniformly). Without it
+    positions are continuous in [-1, 1], correct only for tradingenv; on the
+    discrete backends that would understate volatility, drawdown and turnover
+    (#1485). See ``random_policy_positions``.
     """
     rng = np.random.default_rng(seed)
     n = min(max_steps + 1, len(prices))
@@ -363,9 +402,16 @@ def compute_random_returns_from_prices(
 
     trials: list[np.ndarray] = []
     for _ in range(n_trials):
-        positions = rng.uniform(-1.0, 1.0, size=len(price_returns))
-        turnover = np.abs(np.diff(positions, prepend=0.0))
-        gross = positions * price_returns
+        if positions is None:
+            draws = rng.uniform(-1.0, 1.0, size=len(price_returns))
+        else:
+            draws = rng.choice(
+                np.asarray(positions, dtype=float),
+                size=len(price_returns),
+                p=None if position_probs is None else np.asarray(position_probs),
+            )
+        turnover = np.abs(np.diff(draws, prepend=0.0))
+        gross = draws * price_returns
         trials.append((gross - trading_fees * turnover).astype(np.float32))
     return trials
 

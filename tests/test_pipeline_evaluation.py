@@ -189,7 +189,12 @@ def test_statistical_tests_use_the_same_random_baseline_as_the_table(
         strategy_simple_returns=np.array([0.0, 0.0, 0.0]),
     )
     expected = compute_random_returns_from_prices(
-        df["close"], 3, n_trials=3, seed=5, trading_fees=0.001
+        df["close"],
+        3,
+        n_trials=3,
+        seed=5,
+        trading_fees=0.001,
+        positions=[-1.0, 1.0],  # gym_anytrading: fully short or long (#1485)
     )
     for got, want in zip(captured["random_baseline_trials"], expected, strict=True):
         np.testing.assert_array_equal(got, want)
