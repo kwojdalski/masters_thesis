@@ -148,3 +148,30 @@ def test_end_date_spelling_keeps_the_whole_day(
     df = gen.generate_synthetic_sample("x.parquet", "o.parquet", end_date=end_date)
     assert len(df) == rows
     assert df.index[-1].hour == last_hour
+
+
+def test_numeric_string_log_level_maps_to_its_number() -> None:
+    """Issue #1707: "5" from an env var fell back to INFO."""
+    from data_generator._types import _log_level_name
+
+    assert _log_level_name("5") == "TRACE"
+    assert _log_level_name(" 30 ") == "WARNING"
+
+
+def test_generator_level_leaves_owned_sinks_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #1707: the generator replaced the MCP server's sinks."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "data_generator._generator.setup_logging",
+        lambda *, level: calls.append(level),
+    )
+    monkeypatch.setenv("DATA_GENERATOR_LOG_LEVEL", "5")
+    monkeypatch.setenv("TRADING_RL_LOGGING_OWNED", "1")
+    PriceDataGenerator(output_dir=str(tmp_path))
+    assert calls == []
+
+    monkeypatch.delenv("TRADING_RL_LOGGING_OWNED")
+    PriceDataGenerator(output_dir=str(tmp_path))
+    assert calls == ["TRACE"]

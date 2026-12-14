@@ -46,7 +46,12 @@ class PriceDataGenerator:
     ) -> None:
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         requested_level = log_level or os.getenv("DATA_GENERATOR_LOG_LEVEL")
-        if requested_level is not None:
+        # An embedding host (the MCP server) owns the sinks: setup_logging would
+        # drop its log file and add a stdout sink that corrupts the stdio
+        # protocol (#1707), as the training pipeline already avoids (#1300).
+        if requested_level is not None and not os.environ.get(
+            "TRADING_RL_LOGGING_OWNED"
+        ):
             setup_logging(level=_log_level_name(requested_level))
 
         self.source_dir = Path(source_dir)
