@@ -197,6 +197,7 @@ def test_custom_factory_passes_reward_function_to_gym_trading_env(monkeypatch) -
     calls: list[dict] = []
     df = _df()
     config = _config("gym_trading_env.discrete", positions=[-1, 0, 1])
+    config.env.feature_columns = None  # _df() has no feature columns (#1466)
 
     base = _StubEnv()
 
@@ -257,6 +258,9 @@ def test_anytrading_dsr_reward_wiring_wraps_base_env(monkeypatch) -> None:
     )
 
     config = _config("gym_anytrading.forex", positions=[0, 1])
+    # anytrading has no borrow model and _df() has no feature columns (#1472, #1467)
+    config.env.borrow_interest_rate = 0.0
+    config.env.feature_columns = None
     config.env.reward_type = RewardType.DIFFERENTIAL_SHARPE
     config.env.reward_eta = 0.123
 
@@ -294,6 +298,7 @@ def test_custom_factory_rejects_non_log_return_reward_type() -> None:
 def test_custom_factory_defaults_to_log_return_when_reward_type_unset() -> None:
     """Configs without a reward_type attribute keep the log_return default."""
     config = _config("gym_trading_env.discrete", positions=[-1, 0, 1])
+    config.env.feature_columns = None  # _df() has no feature columns (#1466)
     del config.env.reward_type
 
     calls: list[dict] = []
