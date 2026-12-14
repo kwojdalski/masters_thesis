@@ -48,3 +48,25 @@ def test_split_migration_preserves_effective_configs(tmp_path: Path) -> None:
     assert ev == {"env": {"mode": "eval_mode"}}
     train = ExperimentConfig.from_scenario(tmp_path, "train")
     assert train.env.feature_columns == ["feature_a"]
+
+
+def test_flat_migration_keeps_benchmarks_for_training(tmp_path: Path) -> None:
+    """Issue #1712: the train command must still see benchmarks after migration."""
+    from trading_rl.config import ExperimentConfig
+
+    flat = tmp_path / "scen.yaml"
+    flat.write_text(
+        yaml.safe_dump(
+            {
+                "benchmarks": {"enabled": ["buy_and_hold", "twap", "vwap"]},
+                "env": {"feature_columns": ["feature_a"]},
+            }
+        )
+    )
+    before = ExperimentConfig.from_yaml(flat).benchmarks.enabled
+
+    mig.migrate_flat_yaml(flat)
+
+    after = ExperimentConfig.from_scenario(tmp_path / "scen", "train")
+    assert after.benchmarks.enabled == before
+    assert after.env.feature_columns == ["feature_a"]
