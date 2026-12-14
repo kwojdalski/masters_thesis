@@ -281,13 +281,24 @@ class LogNormalTimedLatency(LatencyModel):
 def make_latency_model(ticks: int = 0, us: float = 0.0) -> LatencyModel | None:
     """Convenience constructor for config-driven latency.
 
-    Priority: ``ticks`` > ``us`` > disabled (None).
-    Returns ``None`` when both are zero/negative (latency disabled).
+    Returns ``None`` when both are zero (latency disabled).
 
     Args:
         ticks: Fixed row-offset latency.  0 = ignore.
         us:    Fixed time-based latency in microseconds.  0.0 = ignore.
+
+    Raises:
+        ValueError: If either value is negative, or both are set. Treating a
+            negative as "disabled" or letting one silently win would run a
+            different latency than the one configured (#1503).
     """
+    if ticks < 0 or us < 0.0:
+        raise ValueError(f"latency must be >= 0, got ticks={ticks}, us={us}")
+    if ticks > 0 and us > 0.0:
+        raise ValueError(
+            f"set either latency ticks or latency us, not both "
+            f"(got ticks={ticks}, us={us})"
+        )
     if ticks > 0:
         return FixedLatency(ticks)
     if us > 0.0:

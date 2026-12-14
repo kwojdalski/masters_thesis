@@ -920,6 +920,21 @@ def _validate_experiment_config(
     if any(dim <= 0 for dim in cfg.network.value_hidden_dims):
         errors.append("network.value_hidden_dims must contain only positive integers")
 
+    # A negative latency was read as "no latency", and a tick value silently
+    # overrode a microsecond value set on the same component (#1503).
+    for part in ("obs", "exec"):
+        ticks = getattr(cfg.env, f"{part}_latency_ticks", 0) or 0
+        micros = getattr(cfg.env, f"{part}_latency_us", 0.0) or 0.0
+        if ticks < 0:
+            errors.append(f"env.{part}_latency_ticks={ticks!r} must be >= 0")
+        if micros < 0:
+            errors.append(f"env.{part}_latency_us={micros!r} must be >= 0")
+        if ticks > 0 and micros > 0:
+            errors.append(
+                f"env.{part}_latency_ticks and env.{part}_latency_us are both "
+                "set; use one of them"
+            )
+
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
         errors.append(

@@ -361,11 +361,10 @@ def test_lognormal_timed_latency_real_rng_produces_valid_tick_range() -> None:
 
 def test_make_latency_model_returns_none_when_both_disabled() -> None:
     assert make_latency_model(ticks=0, us=0.0) is None
-    assert make_latency_model(ticks=-1, us=-5.0) is None
 
 
-def test_make_latency_model_ticks_takes_priority_over_us() -> None:
-    model = make_latency_model(ticks=5, us=100.0)
+def test_make_latency_model_uses_ticks_when_only_ticks_set() -> None:
+    model = make_latency_model(ticks=5, us=0.0)
     assert isinstance(model, FixedLatency)
     assert model.ticks == 5
 
@@ -376,9 +375,15 @@ def test_make_latency_model_falls_back_to_us_when_ticks_disabled() -> None:
     assert model.latency_us == 150.0
 
 
-def test_make_latency_model_negative_ticks_falls_back_to_us() -> None:
-    model = make_latency_model(ticks=-3, us=150.0)
-    assert isinstance(model, FixedTimedLatency)
+@pytest.mark.parametrize("ticks, us", [(-1, 0.0), (0, -5.0), (-3, 150.0)])
+def test_make_latency_model_rejects_negative_1503(ticks: int, us: float) -> None:
+    with pytest.raises(ValueError, match=">= 0"):
+        make_latency_model(ticks=ticks, us=us)
+
+
+def test_make_latency_model_rejects_ticks_and_us_together_1503() -> None:
+    with pytest.raises(ValueError, match="not both"):
+        make_latency_model(ticks=5, us=100.0)
 
 
 # ---------------------------------------------------------------------------

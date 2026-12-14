@@ -108,3 +108,19 @@ def test_td3_policy_delay_below_one_is_rejected(value: int) -> None:
     # policy_delay=0 loaded fine and crashed with ZeroDivisionError later (#1431).
     with pytest.raises(ValueError, match="policy_delay"):
         ExperimentConfig.from_dict({"training": {"td3": {"policy_delay": value}}})
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"exec_latency_ticks": -3},
+        {"exec_latency_us": -500.0},
+        {"obs_latency_ticks": -1},
+        {"obs_latency_us": -1.0},
+        {"exec_latency_ticks": 2, "exec_latency_us": 1000.0},
+        {"obs_latency_ticks": 2, "obs_latency_us": 500.0},
+    ],
+)
+def test_invalid_latency_is_rejected_1503(env: dict) -> None:
+    with pytest.raises(ValueError, match="latency"):
+        ExperimentConfig.from_dict({"env": env})
