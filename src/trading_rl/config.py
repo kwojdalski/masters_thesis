@@ -742,6 +742,13 @@ def _validate_experiment_config(
             errors.append(
                 f"statistical_testing.{name}={getattr(stat_cfg, name)!r} must be >= 1"
             )
+    # With no trials the enabled random_actions baseline dropped out of every
+    # table and its significance test failed on an empty sample (#1670).
+    if cfg.benchmarks.is_random and int(cfg.benchmarks.n_random_trials) < 1:
+        errors.append(
+            f"benchmarks.n_random_trials={cfg.benchmarks.n_random_trials!r} must "
+            "be >= 1 when random_actions is enabled"
+        )
     allowed_plots = {"rewards", "positions", "portfolio_value"}
     bad_plots = [str(v) for v in cfg.evaluation.eval_plots if v not in allowed_plots]
     if bad_plots:

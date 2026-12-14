@@ -71,3 +71,16 @@ def test_non_positive_dense_interval_is_rejected_1667(value: int) -> None:
 def test_valid_dense_settings_load_1667() -> None:
     cfg = ExperimentConfig.from_dict(_dense(dense_window=3, dense_interval=500))
     assert cfg.training.temp_eval.dense_interval == 500
+
+
+@pytest.mark.parametrize("value", [0, -3])
+def test_non_positive_random_trials_is_rejected_1670(value: int) -> None:
+    with pytest.raises(ValueError, match="n_random_trials="):
+        ExperimentConfig.from_dict({"benchmarks": {"n_random_trials": value}})
+
+
+def test_zero_random_trials_allowed_without_random_baseline_1670() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"benchmarks": {"enabled": ["buy_and_hold"], "n_random_trials": 0}}
+    )
+    assert not cfg.benchmarks.is_random
