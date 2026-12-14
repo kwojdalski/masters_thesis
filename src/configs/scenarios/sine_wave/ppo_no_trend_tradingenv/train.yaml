@@ -22,7 +22,7 @@ network:
   - 64
   - 32
   value_hidden_dims:
-  - 6
+  - 64
   - 32
 training:
   algorithm: PPO
