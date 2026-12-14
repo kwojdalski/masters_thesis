@@ -77,3 +77,55 @@ def test_rollout_export_leaves_only_its_own_split(tmp_path: Path, monkeypatch):
     assert provenance["run_id"] == "runB"
     assert provenance["split"] == "val"
     assert provenance["training_steps"] == 3_000_000
+
+
+def test_comparison_reads_only_the_per_symbol_rollout(tmp_path: Path, monkeypatch):
+    """Issue #1474: training's test/ rollout must not stand in for test_AAPL/."""
+    import json
+    import sys
+    import types
+
+    def make(run: str, dname: str) -> None:
+        d = tmp_path / run / "evaluation_plots" / dname
+        d.mkdir(parents=True)
+        (d / "2026-01-01T00-00-00_plot_meta.json").write_text(
+            json.dumps({"n_obs": 10, "symbols": ["AAPL"], "training_steps": 0})
+        )
+
+    make("train_run", "test")
+    make("eval_run", "test_AAPL")
+
+    def run(run_id: str, start: int) -> types.SimpleNamespace:
+        info = types.SimpleNamespace(
+            run_id=run_id, start_time=start, artifact_uri=str(tmp_path / run_id)
+        )
+        return types.SimpleNamespace(info=info)
+
+    class Client:
+        def get_experiment_by_name(self, name):
+            return types.SimpleNamespace(experiment_id="1")
+
+        def search_runs(self, ids, max_results):
+            return [run("train_run", 2), run("eval_run", 1)]
+
+    fake = types.ModuleType("mlflow")
+    fake.set_tracking_uri = lambda uri: None
+    fake.tracking = types.SimpleNamespace(MlflowClient=Client)
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+
+    hit = export_algo_comparison_plots._find_rollout("Random", "test", None, "AAPL")
+    assert hit[2] == "eval_run"
+    assert hit[0].name == "test_AAPL"
+    assert (
+        export_algo_comparison_plots._find_rollout("Random", "test", None, "MSFT")
+        is None
+    )
+
+
+def test_comparison_stage_passes_the_table_symbol():
+    """Issue #1474: the registered stage must request the per-symbol rollout."""
+    from masters_thesis.export import stages  # noqa: F401
+    from masters_thesis.export.registry import ThesisExportRegistry
+
+    command = ThesisExportRegistry.get("algo-comparison-plots").command
+    assert command[command.index("--symbol") + 1] == "AAPL"

@@ -100,11 +100,13 @@ def _find_rollout(
 ):
     """Return (plot_dir, meta) for the algorithm's matching rollout, or None.
 
-    ``evaluate --per-symbol`` writes ``<split>_<SYM>/`` instead of ``<split>/``,
-    so when ``symbol`` is given those directories are searched too, and among
-    equally long rollouts the newest run wins. Without this a figure silently
-    falls back to training's own final rollout, which for Random is a different
-    draw from the one the results tables report.
+    ``evaluate --per-symbol`` writes ``<split>_<SYM>/`` instead of ``<split>/``.
+    When ``symbol`` is given only those directories are searched, and among
+    equally long rollouts the newest run wins. ``<split>/`` is written only by
+    training's own final evaluation, which for Random is a different draw from
+    the one the results tables report, so falling back to it would put a line
+    in the figure that no table describes (#1474); returning None instead makes
+    the export fail.
     """
     import mlflow
 
@@ -119,12 +121,11 @@ def _find_rollout(
     candidates: list[tuple[int, str, Path]] = []
     for run in client.search_runs([experiment.experiment_id], max_results=200):
         plots_root = Path(run.info.artifact_uri) / "evaluation_plots"
-        names = [split] + ([f"{split}_{symbol}"] if symbol else [])
-        for dname in names:
-            if (plots_root / dname).is_dir():
-                candidates.append(
-                    (run.info.start_time, run.info.run_id, plots_root / dname)
-                )
+        dname = f"{split}_{symbol}" if symbol else split
+        if (plots_root / dname).is_dir():
+            candidates.append(
+                (run.info.start_time, run.info.run_id, plots_root / dname)
+            )
     # Oldest first, so that on a tie in n_obs the newest run replaces it.
     for _, run_id, split_dir in sorted(candidates, key=lambda c: c[0]):
         for meta_path in sorted(split_dir.glob("*_plot_meta.json")):
@@ -155,7 +156,10 @@ def main() -> int:
     ap.add_argument(
         "--symbol",
         default=None,
-        help="Also accept evaluation_plots/<split>_<SYMBOL>/ (evaluate --per-symbol).",
+        help=(
+            "Read evaluation_plots/<split>_<SYMBOL>/ (evaluate --per-symbol) "
+            "instead of training's <split>/ rollout."
+        ),
     )
     args = ap.parse_args()
 

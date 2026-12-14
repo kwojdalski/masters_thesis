@@ -142,7 +142,10 @@ ThesisExportRegistry.register(
     Stage(
         name="algo-comparison-plots",
         description="Multi-algorithm rollout figures for the results chapter",
-        command=_script("export_algo_comparison_plots.py"),
+        # The results tables report the evaluate --per-symbol AAPL rollouts;
+        # without --symbol the script read training's own test/ rollout, a
+        # different Random draw from the one the tables describe (#1474).
+        command=_script("export_algo_comparison_plots.py", "--symbol", "AAPL"),
         requires=frozenset({Requirement.MLFLOW}),
         order=30,
     )
