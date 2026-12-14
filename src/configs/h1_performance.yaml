@@ -27,6 +27,10 @@ agents:
     log_dir: output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr
     algorithm: RANDOM
     primary: false
+  - label: "Linear"
+    log_dir: output/experiments/linear_hft_lob_state_space_pooled_streaming_selected_dsr
+    algorithm: LINEAR
+    primary: false
 
 benchmarks:
   - name: buy_and_hold
