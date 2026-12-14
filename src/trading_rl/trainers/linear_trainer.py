@@ -308,6 +308,7 @@ class LinearTrainer(BaseTrainer):
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Collect the rollout, fit the ridge model and load it into the actor."""
+        t0 = time.time()
         cfg = self.config.linear
         logger.info(
             "linear baseline rollout max_steps={} horizon={} ridge_alpha={}",
@@ -317,6 +318,7 @@ class LinearTrainer(BaseTrainer):
         )
         if self._fitted and self.total_count >= int(self.config.max_steps):
             # Resumed run that already finished: nothing left to train (#1081).
+            # The restored logs keep the original run's duration.
             logger.info("linear baseline already at max_steps; nothing to train")
             return dict(self.logs)
         # A ridge refit cannot continue from coefficients; counters describe
@@ -355,6 +357,9 @@ class LinearTrainer(BaseTrainer):
             "pct_short": float(np.mean(score < 0)),
         }
         logger.info("linear baseline fit {}", self.fit_summary)
+        # This trainer bypasses TrainingLoop.run, which records the duration for
+        # the RL trainers; without it results.json reports null (#1642).
+        self.logs.setdefault("training_duration_s", []).append(time.time() - t0)
         return dict(self.logs)
 
     def _apply_fit(self, fit: RidgeFit, cfg: Any) -> None:

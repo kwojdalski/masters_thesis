@@ -244,14 +244,18 @@ def test_end_to_end_fit_save_load_and_target_matches_price(
     candidates = log_close[horizon:] - log_close[:-horizon]
     assert any(np.isclose(y[0], c, atol=1e-6) for c in candidates)
 
-    trainer.train()
+    logs = trainer.train()
     assert trainer.fit.n_samples > 0
+    # Recorded like TrainingLoop does for the RL trainers (#1642).
+    assert len(logs["training_duration_s"]) == 1
+    assert logs["training_duration_s"][0] > 0
     # Resume contract: a finished run trains nothing and keeps its counters.
     done_count, done_eps = trainer.total_count, trainer.total_episodes
     n_fit = trainer.fit.n_samples
     trainer.train()
     assert (trainer.total_count, trainer.total_episodes) == (done_count, done_eps)
     assert trainer.fit.n_samples == n_fit
+    assert len(trainer.logs["training_duration_s"]) == 1
     # A rollout is cut short by the wall-clock budget instead of ignoring it.
     trainer.config.max_train_seconds = 0
     with pytest.raises(RuntimeError, match=r"no .*pairs"):
