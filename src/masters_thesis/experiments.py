@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated
 
@@ -286,6 +286,15 @@ class RunArgs:
 
 def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
     experiment_set = _load_experiment_set(set_name)
+    if args.dev:
+        # Dev runs use a tiny training budget; writing them under the canonical
+        # root would let thesis-export and the reports publish smoke numbers (#1526).
+        experiment_set = replace(
+            experiment_set,
+            output_root=experiment_set.output_root.parent
+            / "dev"
+            / experiment_set.output_root.name,
+        )
     args.experiment_set = experiment_set
     # Set defaults come first so explicit CLI overrides remain authoritative.
     args.overrides = [*experiment_set.overrides, *args.overrides]

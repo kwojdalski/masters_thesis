@@ -50,3 +50,13 @@ def test_shipped_sets_run_the_h5e_baseline_arm():
         h5e = hypotheses["h5e"]
         assert "pooled/td3_h5_events_k0_dsr" in h5e, name
         assert not set(h5e) & set(hypotheses["h5"]), name
+
+
+def test_dev_run_output_root_is_separate_from_canonical():
+    """Issue #1526: --dev must not write where thesis-export reads."""
+    canonical = ex._apply_experiment_set(ex.RunArgs(), "full").experiment_set
+    dev = ex._apply_experiment_set(ex.RunArgs(dev=True), "full").experiment_set
+    assert dev.output_root != canonical.output_root
+    assert dev.output_root.parent.name == "dev"
+    assert dev.output_root.name == canonical.output_root.name
+
