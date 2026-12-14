@@ -248,7 +248,18 @@ class FeaturePipeline:
         Returns:
             ``(train_features, val_features)`` with NaN rows dropped.
         """
-        raw = self.transform(pd.concat([train_df, val_df]), keep_nan=True)
+        combined = pd.concat([train_df, val_df])
+        # Val is its own episode (as in prepare_data, #1107): episode-anchored
+        # features such as trend must restart at the val start, not continue
+        # from train. Offsets are relative to each frame's own start.
+        starts = {0}
+        for frame, offset in ((train_df, 0), (val_df, len(train_df))):
+            starts.update(
+                offset + int(i) for i in (frame.attrs.get("episode_starts") or [])
+            )
+        starts.add(len(train_df))
+        combined.attrs["episode_starts"] = sorted(s for s in starts if s > 0)
+        raw = self.transform(combined, keep_nan=True)
         keep = raw.notna().all(axis=1).to_numpy()
         is_train = np.arange(len(raw)) < len(train_df)
         return raw[keep & is_train], raw[keep & ~is_train]

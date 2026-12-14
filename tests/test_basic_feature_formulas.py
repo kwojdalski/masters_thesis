@@ -411,3 +411,19 @@ def test_hour_features_follow_exchange_time_across_dst() -> None:
     fractional = {**params, "fractional_hours": True}
     cos = HourCosFeature(_cfg("hour_cos", **fractional)).compute(df)
     assert cos.iloc[0] == pytest.approx(np.cos(2 * np.pi * (9 + 35 / 60) / 24))
+
+
+def test_transform_split_anchors_val_trend_at_val_start():
+    """Val trend restarts at 1.0 in transform_split, as in prepare_data (#1500)."""
+    from trading_rl.features import FeaturePipeline
+    from trading_rl.features.base import FeatureConfig
+
+    idx = pd.date_range("2024-01-02 15:00", periods=10, freq="1min")
+    df = pd.DataFrame({"close": np.linspace(100, 109, 10)}, index=idx)
+    train, val = df.iloc[:6], df.iloc[6:]
+    p = FeaturePipeline(
+        [FeatureConfig(name="trend", feature_type="trend", normalize=False)]
+    )
+    p.fit(train)
+    _, val_feat = p.transform_split(train, val)
+    assert val_feat["feature_trend"].iloc[0] == pytest.approx(1.0)
