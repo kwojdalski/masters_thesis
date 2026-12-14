@@ -893,9 +893,15 @@ def _validate_experiment_config(
     # None means "use the whole file" in per-day scenarios.
     if cfg.data.train_size is not None and cfg.data.train_size <= 0:
         errors.append(f"data.train_size must be > 0, got {cfg.data.train_size}")
-    if cfg.data.validation_size is not None and cfg.data.validation_size < 0:
+    # A non-positive size always yields an empty split, yet a prepared-cache
+    # hit sliced iloc[:-N] without the empty-split check (#1598).
+    if cfg.data.validation_size is not None and cfg.data.validation_size <= 0:
         errors.append(
-            f"data.validation_size must be >= 0 when provided, got {cfg.data.validation_size}"
+            f"data.validation_size must be > 0 when provided, got {cfg.data.validation_size}"
+        )
+    if cfg.data.test_size is not None and cfg.data.test_size <= 0:
+        errors.append(
+            f"data.test_size must be > 0 when provided, got {cfg.data.test_size}"
         )
     if cfg.data.val_data_paths and not cfg.data.data_paths:
         # Per-day mode is entered through data_paths only; with a single

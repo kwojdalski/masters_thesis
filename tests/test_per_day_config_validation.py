@@ -131,3 +131,17 @@ def test_null_n_workers_means_auto() -> None:
     assert _resolve_n_workers(0, 3) == auto
     assert _resolve_n_workers(2, 3) == 2
     assert _resolve_n_workers(8, 3) == 3
+
+
+@pytest.mark.parametrize(
+    "override",
+    ["data.test_size=-100", "data.test_size=0", "data.validation_size=0"],
+)
+def test_non_positive_split_sizes_are_rejected_at_load(override: str) -> None:
+    """Issue #1598: a cache hit sliced iloc[:-100] instead of failing."""
+    from trading_rl.config import ExperimentConfig
+
+    with pytest.raises(ValueError, match="must be > 0"):
+        ExperimentConfig.from_yaml(
+            "src/configs/scenarios/aapl_minimal/train.yaml", [override]
+        )
