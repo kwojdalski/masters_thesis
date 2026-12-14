@@ -210,6 +210,26 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
     )
 
 
+def _naive_utc_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Return ``df`` with a tz-aware DatetimeIndex converted to naive UTC.
+
+    tradingenv mixes the price timestamps with its own naive datetimes, so a
+    tz-aware index fails inside ``TradingEnv.__init__`` with "Cannot subtract
+    tz-naive and tz-aware" (#1622). Naive UTC matches what the HFT dedup and
+    the memmap timestamps already use.
+
+    Args:
+        df: Frame whose index is handed to tradingenv.
+
+    Returns:
+        The same frame if its index is not tz-aware, else a copy with a naive
+        UTC index.
+    """
+    if isinstance(df.index, pd.DatetimeIndex) and df.index.tz is not None:
+        return df.tz_convert("UTC").tz_localize(None)
+    return df
+
+
 def reject_borrow_interest(rate: float | None, backend: str = "tradingenv") -> None:
     """Refuse a non-zero borrow rate: the backend has no short-borrow cost model.
 
@@ -651,6 +671,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             latency_k = resolve_total_latency_ticks(config.env, df.index)
         else:
             latency_k = 0
+        df = _naive_utc_index(df)
         feature_source, price_source = split_for_latency(df, latency_k)
         if latency_k > 0:
             logger.info(
@@ -1023,7 +1044,9 @@ class StreamingTradingEnvXY(gym.Env):
     ) -> FastTradingEnv:
         # Shared with TradingEnvXYFactory.make so the training and evaluation
         # paths apply an identical shift; see split_for_latency.
-        feature_df, price_df = split_for_latency(window_df, total_latency_ticks)
+        feature_df, price_df = split_for_latency(
+            _naive_utc_index(window_df), total_latency_ticks
+        )
 
         stock = Stock(self._price_column)
         stocks = [stock]
