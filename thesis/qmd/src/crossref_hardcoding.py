@@ -177,9 +177,24 @@ def count_appendix_letters() -> int:
     return len(re.findall(r"(?m)^# ", prose))
 
 
-_SECTION_REF_RE = re.compile(r"\bSection\s+(\d+)\.(\d+)(?:\.(\d+))?\b")
-_ALGORITHM_REF_RE = re.compile(r"\bAlgorithm\s+(\d+)\b")
-_APPENDIX_REF_RE = re.compile(r"\bAppendix\s+([A-Z])\b")
+# Separator between targets of a plural reference ("Sections 6.2 to 6.4",
+# "Algorithms 7 and 8", "Appendices Q, R and S"). Every listed target is
+# checked; for a range only the endpoints can be, which is enough to catch a
+# reference whose bound no longer exists (#1561).
+_LIST_SEP = (
+    r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+|\s*(?:--|\u2013|-)\s*)"
+)
+_SECTION_NUM = r"\d+\.\d+(?:\.\d+)?\b"
+_SECTION_REF_RE = re.compile(
+    rf"\bSections?\s+({_SECTION_NUM}(?:{_LIST_SEP}{_SECTION_NUM})*)"
+)
+_ALGORITHM_REF_RE = re.compile(r"\bAlgorithms?\s+(\d+\b(?:" + _LIST_SEP + r"\d+\b)*)")
+_APPENDIX_REF_RE = re.compile(
+    r"\bAppendi(?:x|ces)\s+([A-Z]\b(?:" + _LIST_SEP + r"[A-Z]\b)*)"
+)
+_SECTION_TARGET_RE = re.compile(_SECTION_NUM)
+_ALGORITHM_TARGET_RE = re.compile(r"\d+")
+_APPENDIX_TARGET_RE = re.compile(r"\b[A-Z]\b")
 _CHAPTER_REF_RE = re.compile(r"\bChapters?\s+([IVXLCDM]+)(?:\s+and\s+([IVXLCDM]+))?\b")
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
@@ -287,8 +302,10 @@ def find_violations() -> list[Violation]:
         # normal reference in the PDF (#1569). The reported line is the
         # keyword's.
         for m in _SECTION_REF_RE.finditer(prose):
-            nums = tuple(int(g) for g in m.groups() if g is not None)
-            if not hmap.exists(nums):
+            for target in _SECTION_TARGET_RE.findall(m.group(1)):
+                nums = tuple(int(part) for part in target.split("."))
+                if hmap.exists(nums):
+                    continue
                 file_violations.append(
                     Violation(
                         fname,
@@ -301,8 +318,9 @@ def find_violations() -> list[Violation]:
                     )
                 )
         for m in _ALGORITHM_REF_RE.finditer(prose):
-            n = int(m.group(1))
-            if not (1 <= n <= n_algorithms):
+            for target in _ALGORITHM_TARGET_RE.findall(m.group(1)):
+                if 1 <= int(target) <= n_algorithms:
+                    continue
                 file_violations.append(
                     Violation(
                         fname,
@@ -315,9 +333,9 @@ def find_violations() -> list[Violation]:
                     )
                 )
         for m in _APPENDIX_REF_RE.finditer(prose):
-            letter = m.group(1)
-            idx = ord(letter) - ord("A") + 1
-            if not (1 <= idx <= n_appendix_letters):
+            for letter in _APPENDIX_TARGET_RE.findall(m.group(1)):
+                if 1 <= ord(letter) - ord("A") + 1 <= n_appendix_letters:
+                    continue
                 file_violations.append(
                     Violation(
                         fname,

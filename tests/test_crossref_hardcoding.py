@@ -104,3 +104,31 @@ def test_reference_wrapped_across_lines_is_checked(tmp_path: Path, monkeypatch) 
         ("hardcoded-appendix", 7),
         ("hardcoded-chapter", 8),
     ]
+
+
+def test_plural_references_check_every_target(tmp_path: Path, monkeypatch) -> None:
+    """#1561: "Sections"/"Algorithms"/"Appendices" were never checked."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n## A\n\n## B\n\n"
+            "See Sections 1.1 and 1.2.\n"
+            "See Sections 9.9 and 9.8.\n"
+            "See Sections 1.1 to 7.4.\n"
+            "Algorithms 1 and 8; Appendices A and R.\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 1)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 1)
+
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [
+        ("hardcoded-section", 8),
+        ("hardcoded-section", 8),
+        ("hardcoded-section", 9),
+        ("hardcoded-algorithm", 10),
+        ("hardcoded-appendix", 10),
+    ]
