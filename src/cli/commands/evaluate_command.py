@@ -353,7 +353,7 @@ class EvaluateCommand(BaseCommand):
         """Run rollout, metrics, benchmarks, and stats for one split.
 
         Returns the split's result dict, or None if the split was skipped
-        for having fewer than 2 rows.
+        for having fewer than 2 rows or no evaluable steps after trimming.
         """
         from trading_rl.evaluation import (
             StrategyEvaluator,
@@ -398,6 +398,20 @@ class EvaluateCommand(BaseCommand):
             df=split_df,
             config=config,
         )
+        # first_traded_row trims the frame (e.g. by the anytrading window), so
+        # the untrimmed length check above misses a split left with no steps.
+        # Same rule as the training pipeline (#1345); without it the benchmark
+        # build raises and the other splits' results are never written.
+        if split_ctx.max_steps < 1:
+            self.console.print(
+                f"[yellow]Skipping {split} split: no evaluable steps after "
+                f"trimming ({len(split_df):,} rows in, {len(split_ctx.df):,} "
+                "left)[/yellow]"
+            )
+            close = getattr(split_ctx.env, "close", None)
+            if callable(close):
+                close()
+            return None
         # Without the rows the environment only uses as its first observation.
         split_df = split_ctx.df
         sample_path = save_observation_sample_artifact(

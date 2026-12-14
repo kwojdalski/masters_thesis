@@ -325,6 +325,51 @@ def test_per_symbol_metrics_table_lists_only_that_symbol(monkeypatch, tmp_path) 
     assert printed == [["AAPL"]]
 
 
+def test_evaluate_one_split_skips_split_with_no_steps_after_trimming(
+    monkeypatch, tmp_path
+) -> None:
+    """#1624: a split trimmed to zero steps crashed the benchmark build."""
+    import trading_rl.evaluation as evaluation_pkg
+    import trading_rl.pipeline.evaluation as pipeline_eval
+
+    closed: list[bool] = []
+    fake_env = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(
+        pipeline_eval,
+        "build_evaluation_context_for_split",
+        lambda split, df, config: SimpleNamespace(
+            df=df.iloc[-1:], max_steps=0, env=fake_env
+        ),
+    )
+
+    class _Evaluator:
+        def __init__(self, **kwargs):
+            raise AssertionError("evaluator must not be built for an empty split")
+
+    monkeypatch.setattr(evaluation_pkg, "StrategyEvaluator", _Evaluator)
+
+    result = _command()._evaluate_one_split(
+        "test",
+        _df(100.0, n_rows=25),
+        config=SimpleNamespace(),
+        params=EvaluateParams(output_dir=tmp_path),
+        components=frozenset({"metrics", "benchmarks", "stats"}),
+        policy=None,
+        is_random=True,
+        meta={},
+        price_column="close",
+        backend="gym_anytrading",
+        reward_type="log_return",
+        timeframe_ppy=8760.0,
+        train_symbols=["X"],
+        val_symbols=["X"],
+        mlflow_run_id=None,
+    )
+
+    assert result is None
+    assert closed == [True]
+
+
 def test_resolve_per_symbol_splits_skips_warmup_rows_like_training(
     monkeypatch,
 ) -> None:
