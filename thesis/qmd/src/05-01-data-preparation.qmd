@@ -189,8 +189,12 @@ before step $t$ within the current session, with the variance taken as the mean
 of squares minus the squared mean (the incremental scheme of Welford
 [@Welford1962] is the numerically more stable alternative and is not what the
 session-aware path uses). This requires no pass over future data and updates in
-$O(1)$ per step. Until ten prior observations exist in a session
-(`normalization_min_periods`), the normalized value is set to exactly zero.
+$O(1)$ per step. The warm-up length is set by `normalization_min_periods`
+(default ten prior observations); the feature sets used in the experiments pin
+it to one, so the first observation of a session and any observation whose
+prior values are all identical are set to exactly zero, and from the second
+observation on the value is the z-score against the prior observations in the
+session.
 
 The resulting normalized value is the single-feature case of @eq-z-score
 (@sec-ch-design), with the feature index $i$ suppressed and the running mean and
