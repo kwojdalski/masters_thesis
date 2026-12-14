@@ -499,8 +499,9 @@ def _build_multi_horizon_score_table(
         if feature_pipeline is None and feature_configs is not None:
             feature_pipeline = FeaturePipeline(feature_configs)
             feature_pipeline.fit(train_frame)
-            train_features = feature_pipeline.transform(train_frame)
-            val_features = feature_pipeline.transform(val_frame)
+            train_features, val_features = feature_pipeline.transform_split(
+                train_frame, val_frame
+            )
             primary_horizon = 1
             train_target = _build_proxy_target(train_frame, primary_horizon)
             val_target = _build_proxy_target(val_frame, primary_horizon)
@@ -510,8 +511,9 @@ def _build_multi_horizon_score_table(
         else:
             # If pipeline is provided, use it to transform
             if feature_pipeline is not None:
-                train_features = feature_pipeline.transform(train_frame)
-                val_features = feature_pipeline.transform(val_frame)
+                train_features, val_features = feature_pipeline.transform_split(
+                    train_frame, val_frame
+                )
                 primary_horizon = 1
                 train_target = _build_proxy_target(train_frame, primary_horizon)
                 val_target = _build_proxy_target(val_frame, primary_horizon)
@@ -541,11 +543,13 @@ def _build_multi_horizon_score_table(
             )
         feature_pipeline = FeaturePipeline(feature_configs)
         feature_pipeline.fit(train_frame)
-        train_features = feature_pipeline.transform(train_frame)
-        val_features = feature_pipeline.transform(val_frame)
+        train_features, val_features = feature_pipeline.transform_split(
+            train_frame, val_frame
+        )
     else:
-        train_features = feature_pipeline.transform(train_frame)
-        val_features = feature_pipeline.transform(val_frame)
+        train_features, val_features = feature_pipeline.transform_split(
+            train_frame, val_frame
+        )
 
     # Get feature columns
     feature_cols = val_features.columns.tolist()
@@ -965,8 +969,7 @@ class FeatureSelector:
         pipeline = FeaturePipeline(feature_configs)
         pipeline.fit(train_df)
 
-        train_features = pipeline.transform(train_df)
-        val_features = pipeline.transform(val_df)
+        train_features, val_features = pipeline.transform_split(train_df, val_df)
 
         # Score features using appropriate method
         if cfg.use_multi_horizon:

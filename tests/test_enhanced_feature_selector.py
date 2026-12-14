@@ -193,8 +193,8 @@ class TestMultiHorizonScoring:
         """Returned IC series should use train data, matching single-horizon mode."""
 
         class SignalPipeline:
-            def transform(self, df):
-                return df[["feature_signal"]]
+            def transform_split(self, train, val):
+                return train[["feature_signal"]], val[["feature_signal"]]
 
         train_df = pd.DataFrame(
             {
@@ -742,3 +742,37 @@ def test_conditional_ic_residual_score_uses_rolling_icir_with_window():
     assert _select_features_conditional_ic(
         scores, features, target, 2, 0.5, window_size=200
     ) == ["feature_a", "feature_b"]
+
+
+def test_selector_val_features_are_not_cold_started():
+    """Issue #1453: val is transformed in one pass with train, not restarted."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    cfg = FeatureConfig(
+        name="x",
+        feature_type="column_value",
+        params={"column": "x"},
+        normalization_method="running",
+        normalization_min_periods=3,
+    )
+    pipeline = FeaturePipeline([cfg])
+    index = pd.date_range("2024-01-02 09:30", periods=400, freq="1s")
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"x": np.r_[np.zeros(200), rng.normal(size=200)] + 100.0}, index=index
+    )
+    pipeline.fit(df.iloc[:200])
+    seen = []
+    orig = pipeline.transform
+
+    def spy(frame, *args, **kwargs):
+        seen.append(len(frame))
+        return orig(frame, *args, **kwargs)
+
+    pipeline.transform = spy
+    train_f, val_f = pipeline.transform_split(df.iloc[:200], df.iloc[200:])
+    assert seen == [400]
+    # A cold start would give val[0:3] == 0 followed by a huge z-score.
+    assert val_f.iloc[:3].abs().to_numpy().max() > 0
+    assert val_f.abs().to_numpy().max() < 50
+    assert len(train_f) == 200 and len(val_f) == 200
