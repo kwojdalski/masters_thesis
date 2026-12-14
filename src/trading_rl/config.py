@@ -858,6 +858,14 @@ def _validate_experiment_config(
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
+        if cfg.training.optim_steps_per_batch < 1:
+            # The off-policy loop iterates range(optim_steps_per_batch), so a
+            # non-positive value silently trains nothing and the random actor
+            # is evaluated as if trained.
+            errors.append(
+                "training.optim_steps_per_batch must be >= 1, got "
+                f"{cfg.training.optim_steps_per_batch}"
+            )
 
     if cfg.training.algorithm.upper() == Algorithm.TD3:
         # A negative clip makes clamp(min=c, max=-c) return the constant -c, so
