@@ -169,17 +169,12 @@ class TrainingLoop:
                     # init_rand_steps is the random warmup of the off-policy
                     # trainers. On-policy PPO collects with its own policy from
                     # the start, so gating it threw away those rollouts.
-                    # The warm-up controller rounds init_rand_steps up to a
-                    # batch multiple; gating on the raw value optimized on the
-                    # last random batch (#1744).
+                    # Gated on the raw value, not the controller's batch-rounded
+                    # one: training on random-policy transitions is intended,
+                    # only their episode stats are excluded (#1744).
                     collected_steps = trainer.total_count - refill_from
-                    controller = getattr(trainer, "warmup_controller", None)
                     warmup_steps = (
-                        (
-                            controller.init_rand_steps
-                            if controller is not None
-                            else trainer.config.init_rand_steps
-                        )
+                        trainer.config.init_rand_steps
                         if trainer._use_replay_buffer
                         else 0
                     )

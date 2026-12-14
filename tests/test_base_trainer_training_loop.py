@@ -406,28 +406,6 @@ def test_interrupt_mid_batch_logs_the_batch_before_saving(interrupt_in: str) -> 
     assert state == {"episodes": 1, "logged": 1}
 
 
-def test_updates_start_at_the_quantized_warmup_boundary() -> None:
-    """#1744: the controller rounds init_rand_steps=4 up to 6 with batches of
-    3, so the batch ending at 6 is still random and must not be trained on."""
-    from trading_rl.trainers.warmup import WarmupController
-
-    batches = [_batch(3) for _ in range(4)]  # total_count: 3, 6, 9, 12
-    trainer = _trainer(
-        batches,
-        init_rand_steps=4,
-        max_steps=100,
-        use_replay_buffer=True,
-        replay_buffer=_SpyReplayBuffer(),
-    )
-    trainer.warmup_controller = WarmupController(
-        collector=SimpleNamespace(), init_rand_steps=4, frames_per_batch=3
-    )
-
-    trainer._run_training_loop()
-
-    assert [call[0] for call in trainer.optimization_calls] == [2, 3]
-
-
 def test_in_warmup_follows_the_collector_policy_not_the_loss_log() -> None:
     """#1744: the last random batch is warm-up even after a gradient update."""
     from trading_rl.trainers.warmup import WarmupController
