@@ -724,6 +724,11 @@ def _validate_experiment_config(
             f"data.max_rows_per_file={cfg.data.max_rows_per_file!r} must be null "
             "or greater than zero"
         )
+    # Consumers disagree on a negative skip: training treats it as 0, per-symbol
+    # evaluation keeps only the last |w| rows, and the cache expects
+    # train_size + |w| rows (#1666).
+    if cfg.data.warmup_rows is not None and cfg.data.warmup_rows < 0:
+        errors.append(f"data.warmup_rows={cfg.data.warmup_rows!r} must be null or >= 0")
     # An out-of-range confidence_level (e.g. 95 for 0.95) makes every verdict
     # "not significant" and the bootstrap percentiles invalid (#1488).
     stat_cfg = cfg.statistical_testing
