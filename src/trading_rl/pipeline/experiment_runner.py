@@ -13,7 +13,7 @@ import mlflow
 
 from logger import get_logger as _get_logger
 from trading_rl.config_guardrails import run_guardrail_check
-from trading_rl.evaluation.asset_meta import write_asset_meta
+from trading_rl.evaluation.asset_meta import meta_path, write_asset_meta
 from trading_rl.pipeline.checkpoint import setup_checkpoint_resumption
 from trading_rl.pipeline.evaluation import (
     EvaluationInterrupted,
@@ -92,7 +92,19 @@ def save_training_results_json(
 
         split_results: dict[str, Any] = final_metrics.get("split_results", {})
         if not split_results:
-            _logger.debug("save_training_results_json: no split_results, skipping")
+            # log_dir is per scenario, so a re-run reuses it. Leaving an older
+            # run's results next to this run's checkpoint would let the
+            # exporter report those numbers as current (#1726).
+            log_dir = Path(config.logging.log_dir)
+            for stale in ("results.json", "evaluated_checkpoint.json"):
+                stale_path = log_dir / stale
+                stale_path.unlink(missing_ok=True)
+                meta_path(stale_path).unlink(missing_ok=True)
+            _logger.info(
+                "save_training_results_json: no split_results; removed stale "
+                "results.json/evaluated_checkpoint.json in log_dir={}",
+                log_dir,
+            )
             return None
 
         payload: dict[str, Any] = {}
