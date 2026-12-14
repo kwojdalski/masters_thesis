@@ -91,14 +91,49 @@ def _train_label(config) -> str:
     return "train"
 
 
-def _latest_training_run(runs: list) -> Any:
-    """First run that is not an evaluation run.
+def _latest_training_run(
+    runs: list, checkpoint_activity: tuple[str, float] | None = None
+) -> Any:
+    """Most recently active run that is not an evaluation run.
 
     ``evaluate`` logs into the same experiment, so the newest run is often an
     evaluation with no training metrics. Filtered client-side because a SQL
     ``!=`` on tags would also drop runs that carry no run_type tag.
+
+    A resumed run keeps the ``start_time`` of its first session, so the newest
+    start is not the run that trained last (#1653). Runs are ranked by their
+    latest known activity instead: ``end_time``/``start_time`` and, for the run
+    that wrote the newest checkpoint, that checkpoint's mtime. A crashed run
+    left RUNNING does not win on its status alone. Ties keep the input order.
+
+    Parameters
+    ----------
+    runs : list
+        MLflow runs, newest start first.
+    checkpoint_activity : tuple of (str, float), optional
+        ``(mlflow_run_id, mtime in seconds)`` of the newest checkpoint.
+
+    Returns
+    -------
+    Any
+        The selected run, or None when every run is an evaluation run.
     """
-    return next((r for r in runs if r.data.tags.get("run_type") != "evaluation"), None)
+    training = [r for r in runs if r.data.tags.get("run_type") != "evaluation"]
+    if not training:
+        return None
+
+    def activity_ms(run: Any) -> float:
+        info = getattr(run, "info", None)
+        latest = max(
+            getattr(info, "start_time", None) or 0,
+            getattr(info, "end_time", None) or 0,
+        )
+        run_id = getattr(info, "run_id", None)
+        if checkpoint_activity and run_id == checkpoint_activity[0]:
+            latest = max(latest, checkpoint_activity[1] * 1000)
+        return latest
+
+    return max(training, key=activity_ms)
 
 
 def _latest_checkpoint(
@@ -261,7 +296,42 @@ class PeekCommand(BaseCommand):
         if not experiment_name:
             return
 
-        # ── 1. MLflow run ──────────────────────────────────────────────
+        # ── 1. Checkpoints ─────────────────────────────────────────────
+        checkpoint_info: dict | None = None
+        logging_cfg = getattr(config, "logging", None)
+        log_dir = Path(
+            getattr(logging_cfg, "log_dir", None)
+            or EXPERIMENT_OUTPUT_DIR / experiment_name
+        )
+        best = _latest_checkpoint(log_dir, experiment_name)
+        # Which run wrote the newest checkpoint, so the run rows and the
+        # checkpoint row describe the same run (#1653).
+        checkpoint_activity: tuple[str, float] | None = None
+        if best is not None:
+            best_path, best_step, best_mtime = best
+            try:
+                from trading_rl.trainers.checkpointing import _read_checkpoint
+
+                ckpt_run_id = _read_checkpoint(best_path).get("mlflow_run_id")
+            except Exception as exc:
+                logger.debug("failed to read checkpoint run id: {}", exc)
+                ckpt_run_id = None
+            if ckpt_run_id:
+                checkpoint_activity = (ckpt_run_id, best_mtime)
+            age_s = datetime.now(UTC).timestamp() - best_mtime
+            if age_s < 3600:
+                age_str = f"{age_s / 60:.0f} min ago"
+            elif age_s < 86400:
+                age_str = f"{age_s / 3600:.1f} h ago"
+            else:
+                age_str = f"{age_s / 86400:.1f} d ago"
+            checkpoint_info = {
+                "step": best_step,
+                "path": str(best_path),
+                "age": age_str,
+            }
+
+        # ── 2. MLflow run ──────────────────────────────────────────────
         run = None
         try:
             from mlflow.tracking import MlflowClient
@@ -290,32 +360,9 @@ class PeekCommand(BaseCommand):
                     order_by=["start_time DESC"],
                     max_results=50,
                 )
-                run = _latest_training_run(runs)
+                run = _latest_training_run(runs, checkpoint_activity)
         except Exception as exc:
             logger.debug("failed to fetch latest mlflow run: {}", exc)
-
-        # ── 2. Checkpoints ─────────────────────────────────────────────
-        checkpoint_info: dict | None = None
-        logging_cfg = getattr(config, "logging", None)
-        log_dir = Path(
-            getattr(logging_cfg, "log_dir", None)
-            or EXPERIMENT_OUTPUT_DIR / experiment_name
-        )
-        best = _latest_checkpoint(log_dir, experiment_name)
-        if best is not None:
-            best_path, best_step, best_mtime = best
-            age_s = datetime.now(UTC).timestamp() - best_mtime
-            if age_s < 3600:
-                age_str = f"{age_s / 60:.0f} min ago"
-            elif age_s < 86400:
-                age_str = f"{age_s / 3600:.1f} h ago"
-            else:
-                age_str = f"{age_s / 86400:.1f} d ago"
-            checkpoint_info = {
-                "step": best_step,
-                "path": str(best_path),
-                "age": age_str,
-            }
 
         if run is None and checkpoint_info is None:
             return  # nothing to show — scenario has never been run

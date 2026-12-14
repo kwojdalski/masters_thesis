@@ -107,6 +107,41 @@ def test_scenario_status_skips_evaluation_runs() -> None:
     assert _latest_training_run(runs[:1]) is None
 
 
+def _timed_run(run_id: str, start: int, end: int | None, status: str = "FINISHED"):
+    return SimpleNamespace(
+        name=run_id,
+        info=SimpleNamespace(
+            run_id=run_id, start_time=start, end_time=end, status=status
+        ),
+        data=SimpleNamespace(tags={}),
+    )
+
+
+def test_scenario_status_prefers_the_run_that_trained_last() -> None:
+    """#1653: a resumed run keeps its old start_time but trained last."""
+    from cli.commands.peek_command import _latest_training_run
+
+    minute = 60_000
+    resumed = _timed_run("A", start=0, end=50 * minute)
+    newer_start = _timed_run("B", start=10 * minute, end=15 * minute)
+    runs = [newer_start, resumed]  # start_time DESC, as search_runs returns
+
+    assert _latest_training_run(runs).name == "A"
+
+
+def test_scenario_status_uses_the_newest_checkpoint_run() -> None:
+    """A resumed run still RUNNING is identified by its fresh checkpoint."""
+    from cli.commands.peek_command import _latest_training_run
+
+    minute = 60_000
+    resumed = _timed_run("A", start=0, end=5 * minute, status="RUNNING")
+    newer_start = _timed_run("B", start=10 * minute, end=15 * minute)
+    runs = [newer_start, resumed]
+
+    assert _latest_training_run(runs).name == "B"
+    assert _latest_training_run(runs, ("A", 20 * 60)).name == "A"
+
+
 def test_latest_checkpoint_ranks_final_by_its_stored_step(tmp_path: Path) -> None:
     import os
 

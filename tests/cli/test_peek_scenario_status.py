@@ -30,7 +30,7 @@ def _status_output(monkeypatch, tmp_path, metrics: dict) -> str:
             return [run]
 
     monkeypatch.setattr(mlflow.tracking, "MlflowClient", _Client)
-    monkeypatch.setattr(peek, "_latest_training_run", lambda runs: runs[0])
+    monkeypatch.setattr(peek, "_latest_training_run", lambda runs, *a: runs[0])
     monkeypatch.setattr(peek, "_latest_checkpoint", lambda *a, **k: None)
     config = SimpleNamespace(
         experiment_name="exp",
