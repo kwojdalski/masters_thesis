@@ -62,17 +62,21 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     seconds_per_day = 24 * 3600
     trading_seconds_per_year = 252 * 6.5 * 3600  # 5,896,800
 
-    # Use median positive delta only to determine the coarse regime (weekly/daily).
+    # Use median positive delta only to determine the coarse regime (daily-or-lower).
     deltas = df.index.to_series().diff().dropna().dt.total_seconds().to_numpy()
     positive_deltas = deltas[deltas > 0]
     if positive_deltas.size == 0:
         return None
     median_delta = float(np.median(positive_deltas))
 
-    if median_delta >= 5 * seconds_per_day:
-        return 52
     if median_delta >= seconds_per_day:
-        return 252
+        # Scale with the actual spacing: fixed 52/252 gave monthly and quarterly
+        # bars 2-4x too many periods per year (inflating annualized vol/Sharpe).
+        calendar_days = median_delta / seconds_per_day
+        if calendar_days < 5:
+            # Daily-ish bars skip weekends, so count trading days.
+            return max(1, round(252 / calendar_days))
+        return max(1, round(365.25 / calendar_days))
 
     # Sub-daily: preserve quiet periods within a session while excluding market
     # closures. If every gap is a session break, retain the previous span-based
