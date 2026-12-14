@@ -587,8 +587,12 @@ def build_metric_report(
     # long on tick data (#895).
     if _r_finite.size:
         rf_per_step = risk_free_rate_annual / max(_orig_ppy, 1)
-        _gains = float(np.mean(np.maximum(_r_finite - rf_per_step, 0.0)))
-        _losses_omega = float(np.mean(np.maximum(rf_per_step - _r_finite, 0.0)))
+        # Drop round-off like profit_factor does, else flat steps count as
+        # losses and the ratio explodes (#1456).
+        _excess = _r_finite - rf_per_step
+        _excess[np.abs(_excess) < _RETURN_EPS] = 0.0
+        _gains = float(np.mean(np.maximum(_excess, 0.0)))
+        _losses_omega = float(np.mean(np.maximum(-_excess, 0.0)))
         omega_ratio = _safe_div(_gains, _losses_omega)
     else:
         omega_ratio = np.nan

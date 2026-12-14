@@ -512,3 +512,15 @@ def test_info_ratio_nan_when_tracking_error_is_roundoff():
     b = rng.normal(0, 0.01, 600)
     s = b + rng.normal(0, 1e-15, 600)
     assert np.isnan(_report(s, benchmark=b)["information_ratio"])
+
+
+def test_omega_ignores_roundoff_losses():
+    # Real gains plus +-1e-16 noise and no real loss: omega is undefined,
+    # matching profit_factor, not ~1e12 (#1456).
+    r = np.zeros(300)
+    r[::10] = 0.01
+    r[5::10] = 1e-16
+    r[7::10] = -1e-16
+    report = _report(r)
+    assert np.isnan(report["profit_factor"])
+    assert np.isnan(report["omega_ratio"])
