@@ -132,6 +132,8 @@ _TRADE_EPS = 1e-2
 # the price moved on 12.35% of steps for both (#855). Recorded rollouts have
 # nothing between 1e-15 and 1e-11, so the cutoff separates the two cleanly.
 _RETURN_EPS = 1e-12
+# Annualised vol below this is a numerically flat curve; ratios from it are noise.
+_MIN_ANNUAL_VOL = 1e-3
 
 
 @dataclass
@@ -490,7 +492,6 @@ def build_metric_report(
         # When annualised vol is negligibly small the equity curve is essentially flat
         # (e.g. an untrained agent with near-constant actions). mu/sigma is then
         # dominated by numerical noise, not signal, producing absurd ratios like 4000+.
-        _MIN_ANNUAL_VOL = 1e-3
         if annual_vol >= _MIN_ANNUAL_VOL:
             # Per-bar ratios stay: they are honest descriptions of the sample at
             # its reporting frequency. Only the √ppy-scaled variants are gated.
@@ -686,9 +687,14 @@ def build_metric_report(
                 active = rs - bs
                 active_std = float(np.std(active, ddof=1))
                 tracking_error = active_std * np.sqrt(ppy_paired)
-                info_ratio = _safe_div(
-                    float(np.mean(active)) * np.sqrt(ppy_paired), active_std
-                )
+                # Numerically zero tracking error (a benchmark replica) has no
+                # active skill; the ratio would be round-off over round-off (#1455).
+                if tracking_error < _MIN_ANNUAL_VOL:
+                    info_ratio = np.nan
+                else:
+                    info_ratio = _safe_div(
+                        float(np.mean(active)) * np.sqrt(ppy_paired), active_std
+                    )
 
     return MetricReport(
         n_periods=float(_r_orig.size),

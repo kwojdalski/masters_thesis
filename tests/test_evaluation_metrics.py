@@ -504,3 +504,11 @@ def test_strided_index_keeps_terminal_step():
     assert idx[-1] == 969_217 and idx[0] == 0
     assert np.array_equal(_strided_index(10, 1), np.arange(10))
     assert len(_strided_index(0, 3)) == 0
+
+
+def test_info_ratio_nan_when_tracking_error_is_roundoff():
+    # Benchmark replica up to float noise: IR must not be noise/noise (#1455).
+    rng = np.random.default_rng(2)
+    b = rng.normal(0, 0.01, 600)
+    s = b + rng.normal(0, 1e-15, 600)
+    assert np.isnan(_report(s, benchmark=b)["information_ratio"])
