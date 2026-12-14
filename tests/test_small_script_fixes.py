@@ -641,3 +641,26 @@ def test_compare_equity_curves_rejects_non_positive_stride(monkeypatch, capsys):
         assert exc.value.code == 2
         assert "must be >= 1" in capsys.readouterr().err
     assert not called
+
+
+def test_validate_per_symbol_analyses_top_of_book_prices(capsys):
+    """Issue #1716: bid_px_00/ask_px_00 were filtered out of the analysis."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["AAPL", "AAPL", "META", "META"],
+            "bid_px_00": [260.0, 2600.0, 600.0, 601.0],
+            "ask_px_00": [260.1, 260.2, 600.1, 601.1],
+        }
+    )
+    vps.validate_split_per_symbol(
+        df, "val", ["price", "size", "volume", "bid_px_00", "ask_px_00"]
+    )
+    out = capsys.readouterr().out
+    assert "No key numeric columns" not in out
+    assert "COLUMN: bid_px_00" in out
+    assert "COLUMN: ask_px_00" in out
+    assert "$2600.00" in out
