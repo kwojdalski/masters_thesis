@@ -512,3 +512,20 @@ def test_dense_eval_history_survives_resume(tmp_path):
     second = make()
     second.resume_at(200, saved)
     assert second._evaluation.dense_reward_history == {"val": [(100, 0.1), (200, 0.2)]}
+
+
+def test_normalized_features_carry_flat_guard_cache_entry():
+    """Running/rolling normalised features key on the #1394 flat guard (#1495)."""
+    from trading_rl.data.cache import _normalization_signature
+    from trading_rl.features.base import FeatureConfig
+
+    running = FeatureConfig(
+        name="a",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="running",
+        normalization_min_periods=1,
+    )
+    plain = FeatureConfig(name="b", feature_type="log_return", normalize=False)
+    assert _normalization_signature(running)["flat_guard"] == 2
+    assert _normalization_signature(plain) == {}

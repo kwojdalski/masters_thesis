@@ -34,11 +34,15 @@ def _epsilon_signature(feature_config: Any) -> dict[str, float]:
 def _normalization_signature(feature_config: Any) -> dict[str, Any]:
     """Key entries for the corrected session-aware running normalisers.
 
-    ``normalization_min_periods == 1`` and ``legacy_time_weights`` are the old
-    outputs and keep the old key.
+    ``normalization_min_periods == 1`` and ``legacy_time_weights`` no longer add
+    their own entry, but every running/rolling normalised feature carries
+    ``flat_guard: 2`` (#1394: flat prior statistics output 0 instead of a
+    1/sqrt(epsilon) spike), so features cached before that fix are not served.
     """
     entry: dict[str, Any] = {}
     fc = feature_config
+    if fc.normalize and fc.normalization_method in ("running", "rolling"):
+        entry["flat_guard"] = 2
     if fc.normalize and fc.normalization_method == "running":
         if fc.reset_on_session_break and fc.normalization_min_periods != 1:
             entry["normalization_min_periods"] = fc.normalization_min_periods

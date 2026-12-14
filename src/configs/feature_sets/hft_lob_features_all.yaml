@@ -388,7 +388,8 @@ features:
     normalize: false
     domain: "hft"
 
-# Pin: checkpoints trained with this set saw the old session-aware running
-# z-score, which scales tick two of every session by 1/sqrt(epsilon) (#1056).
-# Remove the pin to get the corrected default (10 prior ticks before output).
+# Pin: min_periods 1 emits a z-score from the second observation on. Flat prior
+# statistics (first and second tick of a session) output exactly 0 (#1394; the
+# older 1/sqrt(epsilon) spike on tick two is gone). Remove the pin to get the
+# default of 10 prior ticks before any output.
 normalization_min_periods: 1
