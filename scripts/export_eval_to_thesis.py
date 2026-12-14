@@ -393,7 +393,9 @@ def _strategy_row_mismatches(
     return sorted(mismatched)
 
 
-def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
+def _find_plots(
+    search_dirs: list[Path], not_before: float | None = None
+) -> dict[str, Path]:
     """Find reward, position, and portfolio value plots in the given directories.
 
     Checks directories in order and returns as soon as both mandatory plots
@@ -401,12 +403,33 @@ def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
     ``test_<name>_plot.png``; ``test_<SYM>_<name>_plot.png`` is one symbol's and
     would stand, unlabelled, for the pooled scenario, so it is only taken from a
     directory that was pointed at a single symbol (``per_symbol/<SYM>``).
+
+    Args:
+        search_dirs: Directories to search, in order of preference.
+        not_before: When given, a plot whose mtime is earlier than this (the
+            evaluated checkpoint's mtime) is skipped. ``evaluate --only
+            metrics`` leaves an earlier evaluation's PNGs in place, and they
+            show a policy that did not produce the exported metrics (#1582).
+
+    Returns:
+        Mapping from plot kind to the path found for it.
     """
     kinds = {
         "rewards": "reward",
         "positions": "action",
         "portfolio_value": "portfolio_value",
     }
+
+    def _current(path: Path) -> bool:
+        if not_before is None or path.stat().st_mtime >= not_before:
+            return True
+        logger.warning(
+            "ignoring {}: it is older than the evaluated checkpoint, so an "
+            "earlier evaluation wrote it",
+            path,
+        )
+        return False
+
     found: dict[str, Path] = {}
     for d in search_dirs:
         if not d.exists():
@@ -417,9 +440,12 @@ def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
                 continue
             pooled = d / f"test_{name}_plot.png"
             if pooled.exists():
-                found[key] = pooled
+                if _current(pooled):
+                    found[key] = pooled
             elif single_symbol_dir:
-                candidates = sorted(d.glob(f"test_*_{name}_plot.png"))
+                candidates = [
+                    c for c in sorted(d.glob(f"test_*_{name}_plot.png")) if _current(c)
+                ]
                 if candidates:
                     found[key] = candidates[0]
         if "rewards" in found and "positions" in found:
@@ -1031,7 +1057,15 @@ def main() -> int:
     # symbol in sort order (AAPL) would stand, unlabelled, for a scenario whose
     # metrics are the mean over every symbol.
 
-    plots = _find_plots(plot_search_dirs)
+    evaluated = _evaluated_checkpoint(eval_dir)
+    plots = _find_plots(
+        plot_search_dirs,
+        not_before=(
+            evaluated.stat().st_mtime
+            if evaluated is not None and evaluated.exists()
+            else None
+        ),
+    )
     if plots:
         logger.info("found plots: {}", list(plots))
     elif any((eval_dir / "per_symbol").glob("*/test_*_plot.png")):

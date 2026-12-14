@@ -819,3 +819,41 @@ def test_scenario_path_forms_normalize_to_the_scenario_name() -> None:
         canonical = export_eval_to_thesis._canonical_scenario(form)
         assert canonical == name, form
         assert canonical.replace("/", "_") == scenario_experiment_name(form)
+
+
+def test_plots_older_than_the_evaluated_checkpoint_are_not_exported(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1582: evaluate --only metrics leaves the previous plots in place."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    results_file = _write_results(
+        eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None
+    )
+    for name in ("reward", "action", "portfolio_value"):
+        _touch(eval_dir / f"test_{name}_plot.png", 1_000_000_000_000_000_000)
+    checkpoint = eval_dir / "x_checkpoint_step_500000.pt"
+    _touch(checkpoint, 1_100_000_000_000_000_000)
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(checkpoint), "trained_steps": 500_000})
+    )
+    _touch(results_file, 1_200_000_000_000_000_000)
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["evaluation_plots"] == {}
+
+
+def test_find_plots_keeps_plots_written_after_the_checkpoint(tmp_path: Path) -> None:
+    for name in ("test_reward_plot.png", "test_action_plot.png"):
+        _touch(tmp_path / name, 2_000_000_000)
+
+    found = export_eval_to_thesis._find_plots([tmp_path], not_before=1.0)
+    assert set(found) == {"rewards", "positions"}
+    assert export_eval_to_thesis._find_plots([tmp_path], not_before=3.0) == {}
