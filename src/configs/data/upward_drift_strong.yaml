@@ -11,6 +11,8 @@ data_generator:
   volatility: 0.0005
   pullback_floor: 0.995
   start_date: "2024-01-01"
+  # Fixed seed: identical config must regenerate identical data (#1706).
+  seed: 42
   # Pin: data sets already generated (and models trained on them) used bars
   # built around the close only, with open clipped to low (#1136).
   legacy_ohlc: true
