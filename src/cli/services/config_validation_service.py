@@ -138,6 +138,32 @@ def _build_feature_pipeline(config: ExperimentConfig, report: ValidationReport):
         return None
 
 
+def _validate_warmup_rows(
+    config: ExperimentConfig,
+    train_rows: int,
+    report: ValidationReport,
+    where: str = "",
+) -> None:
+    """Report a warm-up that would consume the whole training split.
+
+    Preparation drops ``warmup_rows`` from the start of each training split and
+    raises when nothing would remain (``_apply_warmup_skip``), so the same
+    condition must fail validation (#1639).
+    """
+    # null means "no warm-up", matching _apply_warmup_skip.
+    warmup = int(getattr(config.data, "warmup_rows", 0) or 0)
+    if warmup > 0 and warmup >= train_rows:
+        report.add(
+            code="WARMUP_ROWS_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}warmup_rows ({warmup}) must be less than the training "
+                f"split size ({train_rows})"
+            ),
+        )
+
+
 def _validate_split_feasibility(
     config: ExperimentConfig,
     dataset_len: int,
@@ -161,6 +187,7 @@ def _validate_split_feasibility(
             ),
         )
         return
+    _validate_warmup_rows(config, train_size, report, where)
 
     remaining = dataset_len - train_size
     test_size = config.data.test_size
@@ -463,7 +490,11 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
 
     # Per-day configs use every row in data_paths for training and split the
     # separate validation files instead, so train_size is intentionally unset.
-    if not getattr(config.data, "val_data_paths", None):
+    if getattr(config.data, "val_data_paths", None):
+        # Each day file is a whole training split there; only the first is
+        # loaded here, so other days are left to preparation.
+        _validate_warmup_rows(config, len(df), report, f"{paths[0].name}: ")
+    else:
         multi = len(paths) > 1
         _validate_split_feasibility(
             config, len(df), report, label=paths[0].name if multi else None

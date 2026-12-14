@@ -67,6 +67,7 @@ def test_valid_config_no_errors(tmp_path: Path):
     config.data.data_path = str(data_path)
     config.data.train_size = 10
     config.data.validation_size = 5
+    config.data.warmup_rows = 2
     config.data.feature_config = str(feat_cfg)
     config.env.price_column = "close"
     config.env.feature_columns = ["feature_f1"]
@@ -253,6 +254,7 @@ def test_hft_mode_with_hft_lob_features_is_valid(tmp_path: Path):
     config.data.feature_config = str(feat_cfg)
     config.data.train_size = 10
     config.data.validation_size = 5
+    config.data.warmup_rows = 2
     config.env.mode = "hft"
     config.env.price_column = "close"
     config.env.feature_columns = ["feature_hft_bid_px_1"]
@@ -422,3 +424,20 @@ def test_missing_data_paths_and_val_data_paths_are_errors(tmp_path: Path):
     errors = {(i.code, i.severity.value) for i in report.issues}
     assert ("DATA_PATH_MISSING", "error") in errors
     assert ("VAL_DATA_PATH_MISSING", "error") in errors
+
+
+def test_warmup_rows_not_below_train_size_is_error(tmp_path: Path):
+    # Preparation rejects a warm-up that consumes the whole train split (#1639).
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    config.data.warmup_rows = 10
+
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "WARMUP_ROWS_INVALID" in codes
+
+    config.data.warmup_rows = 9
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "WARMUP_ROWS_INVALID" not in codes
