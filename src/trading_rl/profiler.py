@@ -78,12 +78,15 @@ class PipelineProfiler:
         table = Table(
             title="Pipeline Timing", show_header=True, header_style="bold green"
         )
-        table.add_column("L", justify="center", style="dim")
-        table.add_column("Stage", style="cyan", no_wrap=True)
-        table.add_column("Calls", justify="right")
-        table.add_column("Total (s)", justify="right")
-        table.add_column("Avg (s)", justify="right")
-        table.add_column("% of wall", justify="right")
+        # Redirected output renders at 80 columns and nested stage names are
+        # long; let the name fold and keep the numbers whole, or Rich shrinks
+        # every number to "1.…" and saved logs carry no timings (#1573).
+        table.add_column("L", justify="center", style="dim", no_wrap=True)
+        table.add_column("Stage", style="cyan", overflow="fold")
+        for header in ("Calls", "Total (s)", "Avg (s)", "% of wall"):
+            table.add_column(
+                header, justify="right", no_wrap=True, min_width=len(header)
+            )
 
         for name, rec in sorted(self._records.items(), key=lambda kv: -kv[1].total_s):
             pct = 100.0 * rec.total_s / wall_total if wall_total > 0 else 0.0
