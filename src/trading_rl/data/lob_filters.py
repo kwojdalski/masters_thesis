@@ -57,6 +57,11 @@ def filter_unchanged_lob(
         ...     f"Kept {len(df_active)}/{len(df)} rows ({100 * len(df_active) / len(df):.1f}%)"
         ... )
     """
+    # levels=0 leaves nothing to compare, so every row after the first would be
+    # dropped as "unchanged" (#1512). None, not 0, disables the filter upstream.
+    if levels < 1:
+        raise ValueError(f"levels must be >= 1, got {levels}")
+
     if len(df) == 0:
         return df.copy()
 

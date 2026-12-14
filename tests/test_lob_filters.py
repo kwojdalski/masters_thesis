@@ -150,3 +150,21 @@ def test_lob_filters_support_custom_column_prefixes() -> None:
     )
 
     assert len(filtered) == 2
+
+
+@pytest.mark.parametrize("levels", [0, -1])
+def test_filter_unchanged_lob_rejects_non_positive_levels(levels: int) -> None:
+    with pytest.raises(ValueError, match="levels must be >= 1"):
+        filter_unchanged_lob(_lob_frame(), levels=levels)
+
+
+@pytest.mark.parametrize("levels", [0, -2])
+def test_config_rejects_non_positive_filter_lob_levels(levels: int) -> None:
+    from trading_rl.config import ExperimentConfig, _validate_experiment_config
+
+    cfg = ExperimentConfig()
+    cfg.data.filter_lob_levels = levels
+    with pytest.raises(ValueError, match="filter_lob_levels"):
+        _validate_experiment_config(cfg, check_run_length=False)
+    cfg.data.filter_lob_levels = None
+    _validate_experiment_config(cfg, check_run_length=False)

@@ -701,6 +701,13 @@ def _validate_experiment_config(
         bad = [str(v) for v in values if str(v) not in valid]
         if bad:
             errors.append(f"{path} has unknown value(s) {bad}; allowed {sorted(valid)}")
+    # 0 would leave no LOB columns to compare and drop every row but the first
+    # (#1512); null is the way to turn the filter off.
+    if cfg.data.filter_lob_levels is not None and cfg.data.filter_lob_levels < 1:
+        errors.append(
+            f"data.filter_lob_levels={cfg.data.filter_lob_levels!r} must be null "
+            "(filter off) or >= 1"
+        )
     # An out-of-range confidence_level (e.g. 95 for 0.95) makes every verdict
     # "not significant" and the bootstrap percentiles invalid (#1488).
     stat_cfg = cfg.statistical_testing
