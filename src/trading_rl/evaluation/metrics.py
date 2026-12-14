@@ -624,9 +624,15 @@ def build_metric_report(
     )
     turnover = _turnover(entry_path)
     avg_holding = _holding_period(actions_arr)
-    pct_long = float(np.mean(actions_arr > 0)) if actions_arr.size > 0 else np.nan
-    pct_short = float(np.mean(actions_arr < 0)) if actions_arr.size > 0 else np.nan
-    pct_neutral = float(np.mean(actions_arr == 0.0)) if actions_arr.size > 0 else np.nan
+    # Exposure within _TRADE_EPS of flat is neutral: a continuous policy never
+    # emits exactly 0, so a sign test called float noise long or short and made
+    # pct_neutral structurally 0 (#1645). Discrete positions are 0 or |p| >= 0.5.
+    if actions_arr.size > 0:
+        pct_long = float(np.mean(actions_arr > _TRADE_EPS))
+        pct_short = float(np.mean(actions_arr < -_TRADE_EPS))
+        pct_neutral = float(np.mean(np.abs(actions_arr) <= _TRADE_EPS))
+    else:
+        pct_long = pct_short = pct_neutral = np.nan
     # A trade is a step where the position moved by more than _TRADE_EPS, not any
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).

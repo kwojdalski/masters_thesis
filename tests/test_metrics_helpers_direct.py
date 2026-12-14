@@ -217,6 +217,15 @@ class TestBuildMetricReportWithActions:
         assert report["pct_long"] == pytest.approx(0.70, rel=1e-9)
         assert report["pct_short"] == pytest.approx(0.30, rel=1e-9)
 
+    def test_dust_positions_count_as_neutral(self):
+        # Continuous policies never emit exactly 0; sub-1% exposure is flat (#1645).
+        returns = np.random.default_rng(3).normal(0, 0.01, 6)
+        actions = np.array([0.003, -0.004, 0.0, 0.5, -0.5, 0.01])
+        report = build_metric_report(returns, None, actions, periods_per_year=252)
+        assert report["pct_neutral"] == pytest.approx(4 / 6)
+        assert report["pct_long"] == pytest.approx(1 / 6)
+        assert report["pct_short"] == pytest.approx(1 / 6)
+
     def test_none_actions_pct_long_is_nan(self):
         returns = np.random.default_rng(5).normal(0, 0.01, 50)
         report = build_metric_report(returns, None, None, periods_per_year=252)
