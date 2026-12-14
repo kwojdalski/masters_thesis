@@ -36,6 +36,8 @@ class StreamingTradingEnv(TradingEnv):
         episode_length: Number of rows per episode window.
         **gym_kwargs: Forwarded to :class:`gym_trading_env.environments.TradingEnv`
             (positions, trading_fees, reward_function, etc.).
+        obs_clip: When set, 'feature*' columns are clipped to
+            ``[-obs_clip, obs_clip]``.
             Do *not* pass ``df`` or ``max_episode_duration``.
     """
 
@@ -45,6 +47,7 @@ class StreamingTradingEnv(TradingEnv):
         episode_length: int,
         seed: int | None = None,
         feature_columns: list[str] | None = None,
+        obs_clip: float | None = None,
         **gym_kwargs,
     ) -> None:
         if not memmap_paths:
@@ -53,6 +56,7 @@ class StreamingTradingEnv(TradingEnv):
         self._memmap_paths = memmap_paths
         self._episode_length = episode_length
         self._feature_columns = feature_columns
+        self._obs_clip = obs_clip
         self._symbol_queue: list[int] = []
         self._symbol_rng = np.random.default_rng(seed)
 
@@ -111,6 +115,12 @@ class StreamingTradingEnv(TradingEnv):
                     c for c in window.columns if "feature" in str(c) and c not in keep
                 ]
             )
+        obs_clip = getattr(self, "_obs_clip", None)
+        if obs_clip is not None:
+            # Same bound the tradingenv and anytrading backends apply (#1464).
+            cols = [c for c in window.columns if "feature" in str(c)]
+            if cols:
+                window[cols] = window[cols].clip(-obs_clip, obs_clip)
         return window
 
     # ------------------------------------------------------------------

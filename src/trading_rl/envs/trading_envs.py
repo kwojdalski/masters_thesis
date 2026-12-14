@@ -15,6 +15,7 @@ from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 from trading_rl.envs.builder import (
     EnvBuildParams,
+    _clip_feature_columns,
     _neutral_position,
     _reject_unsupported_execution_params,
 )
@@ -202,6 +203,7 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 "env.reward_scale is not supported for gym_trading_env backends. "
                 "Use the tradingenv backend to scale rewards."
             )
+        df = _clip_feature_columns(df, getattr(config.env, "obs_clip", None))
         base_env = gym.make(
             "TradingEnv",
             name=config.env.name,

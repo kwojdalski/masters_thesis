@@ -45,6 +45,23 @@ def _restrict_to_feature_columns(
     return df.drop(columns=drop) if drop else df
 
 
+def _clip_feature_columns(df: pd.DataFrame, obs_clip: float | None) -> pd.DataFrame:
+    """Clip 'feature*' columns to [-obs_clip, obs_clip].
+
+    gym_trading_env has no clipping hook, so env.obs_clip was silently ignored
+    on its backends while tradingenv and anytrading honoured it (#1464).
+    Without a clip value the frame is returned unchanged.
+    """
+    if obs_clip is None:
+        return df
+    cols = [c for c in df.columns if "feature" in str(c)]
+    if not cols:
+        return df
+    df = df.copy()
+    df[cols] = df[cols].clip(-obs_clip, obs_clip)
+    return df
+
+
 def _neutral_position(positions: list[float]) -> float:
     """Return the flat/neutral (HOLD == 0) entry of a positions list.
 
@@ -485,6 +502,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
         df = _restrict_to_feature_columns(df, params.trading_env.feature_columns)
+        df = _clip_feature_columns(df, params.trading_env.obs_clip)
         base_env = gym.make(
             "TradingEnv",
             name=params.common.env_name,
@@ -612,6 +630,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             episode_length=episode_length,
             seed=params.common.seed,
             **_feature_kwargs(params.trading_env.feature_columns),
+            obs_clip=params.trading_env.obs_clip,
             name=params.common.env_name,
             positions=params.common.positions,
             # gym_trading_env defaults to 'random', drawn from *global* np.random

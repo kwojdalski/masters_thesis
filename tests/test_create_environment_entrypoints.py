@@ -141,3 +141,13 @@ def test_anytrading_legacy_flag_keeps_price_window_981():
     obs = _anytrading_obs(False)
     assert obs.shape == (24, 2)
     assert obs[:, 0].min() > 90  # raw Close levels
+
+
+def test_create_environment_gym_trading_env_honours_obs_clip_1464():
+    df = _df()
+    df["feature_a"] = 50.0
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_TRADING_DISCRETE
+    cfg.env.obs_clip = 5.0
+    obs = create_environment(df, cfg).reset()["observation"]
+    assert float(obs.abs().max()) == 5.0

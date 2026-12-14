@@ -129,6 +129,31 @@ def test_gym_trading_env_honours_feature_columns_1407(backend: str) -> None:
     assert obs.shape[-1] == 3
 
 
+@pytest.mark.parametrize(
+    "backend", ["gym_trading_env.discrete", "gym_trading_env.continuous"]
+)
+def test_gym_trading_env_honours_obs_clip_1464(backend: str) -> None:
+    n = 20
+    close = 100.0 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": np.full(n, 50.0),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    env = AlgorithmicEnvironmentBuilder().create(
+        df, _params("PPO", backend), use_memmap=False
+    )
+    obs = env.reset()["observation"]
+    # feature_a is clipped to obs_clip=5.0; the dynamic position features are <= 1
+    assert float(obs.abs().max()) == 5.0
+
+
 class TestResolveBackend:
     def test_ppo_defaults_to_discrete(self):
         backend = AlgorithmicEnvironmentBuilder()._resolve_backend(_params("PPO"))
@@ -302,6 +327,7 @@ class TestCreateStreamingEnv:
                 "memmap_paths": ["memmap"],
                 "episode_length": 12,
                 "seed": 123,
+                "obs_clip": 5.0,
                 "name": "test-env",
                 "positions": [-1, 0, 1],
                 "initial_position": 0,

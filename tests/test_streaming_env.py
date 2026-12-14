@@ -370,3 +370,16 @@ class TestStreamingTradingEnvXYReset:
         env.reset()
         assert len(env._episode_context_queue) == 1
         assert len(env._episode_final_nlv_queue) == 1
+
+
+def test_streaming_load_window_clips_feature_columns_1464(tmp_path):
+    df = pd.DataFrame(
+        {"close": np.full(10, 100.0), "feature_a": np.full(10, 50.0)},
+        index=pd.date_range("2024-01-01", periods=10, freq="s"),
+    )
+    mp = save_symbol_memmap(df, tmp_path, "clip")
+    env = _bare_env([mp], 10)
+    env._obs_clip = 5.0
+    window = env._load_window(0, 0)
+    assert window["feature_a"].max() == 5.0
+    assert window["close"].max() == 100.0
