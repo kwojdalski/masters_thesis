@@ -188,3 +188,25 @@ def test_research_summary_is_split_scoped(tmp_path, monkeypatch):
             payload = json.load(fh)
         assert payload["split"] == split
         assert payload["findings"][0]["p_value"] == p_value
+
+
+def test_combined_plot_logged_without_action_probabilities(monkeypatch):
+    """#1558: continuous-action runs (no probability plot) get a combined plot."""
+    import pandas as pd
+    from plotnine import aes, geom_line, ggplot
+
+    logged: list[str] = []
+    monkeypatch.setattr(ae.mlflow, "active_run", lambda: True)
+    monkeypatch.setattr(
+        ae.mlflow, "log_artifact", lambda path, *a, **k: logged.append(path)
+    )
+    df = pd.DataFrame({"x": [1, 2, 3], "y": [1.0, 2.0, 3.0]})
+    plot = ggplot(df, aes("x", "y")) + geom_line()
+    ae.log_evaluation_plots(
+        reward_plot=plot,
+        action_plot=plot,
+        action_probs_plot=None,
+        equity_curve_plot=None,
+        artifact_path_prefix="evaluation_plots/test",
+    )
+    assert any(p.endswith("_combined_evaluation.png") for p in logged)

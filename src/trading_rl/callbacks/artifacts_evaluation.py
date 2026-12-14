@@ -606,12 +606,15 @@ def log_evaluation_plots(
                     10,
                 )
 
-        # Attempt patchwork combination, fall back to Pillow
+        # Compose with plotnine (>=0.15 ships it as plotnine.composition; there
+        # is no plotnine.patchwork, so checking for that always fell through to
+        # the Pillow path, which needs action probabilities and so never
+        # produced a combined plot for continuous-action agents, #1558).
         try:
             import importlib.util
 
-            if importlib.util.find_spec("plotnine.patchwork") is None:
-                raise ImportError("plotnine.patchwork is unavailable")
+            if importlib.util.find_spec("plotnine.composition") is None:
+                raise ImportError("plotnine.composition is unavailable")
 
             combined_plot = None
             if reward_plot is not None and action_plot is not None:
@@ -635,7 +638,8 @@ def log_evaluation_plots(
                     12,
                 )
 
-        except ImportError:
+        except (ImportError, TypeError):
+            # TypeError: a non-plotnine figure does not support "|" composition.
             if {"rewards", "positions", "action_probabilities"} <= set(
                 saved_paths.keys()
             ):
