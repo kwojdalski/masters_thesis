@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from trading_rl.config import ExperimentConfig, _validate_experiment_config
+from trading_rl.rewards.differential_sharpe import DifferentialSharpeRatio
 from trading_rl.rewards.dsr_wrapper import DifferentialSharpeRatioAnyTrading
 
 
@@ -19,8 +20,21 @@ def test_anytrading_dsr_rejects_non_positive_epsilon_1471():
         DifferentialSharpeRatioAnyTrading(epsilon=0.0)
 
 
-def test_anytrading_dsr_accepts_eta_one_1471():
-    DifferentialSharpeRatioAnyTrading(eta=1.0)
+def test_dsr_rejects_eta_one_1537():
+    # eta == 1 keeps no EMA memory: variance is always 0 and the reward is
+    # just minus the sign of the previous return.
+    with pytest.raises(ValueError, match="eta must be in"):
+        DifferentialSharpeRatioAnyTrading(eta=1.0)
+    with pytest.raises(ValueError, match="eta must be in"):
+        DifferentialSharpeRatio(eta=1.0)
+
+
+def test_config_rejects_dsr_eta_one_1537():
+    cfg = ExperimentConfig()
+    cfg.env.reward_type = "differential_sharpe"
+    cfg.env.reward_eta = 1.0
+    with pytest.raises(ValueError, match="reward_eta"):
+        _validate_experiment_config(cfg, check_run_length=False)
 
 
 def test_config_rejects_dsr_eta_above_one_1471():

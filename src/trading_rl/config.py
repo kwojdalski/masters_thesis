@@ -946,11 +946,13 @@ def _validate_experiment_config(
         )
     if (
         cfg.env.reward_type == RewardType.DIFFERENTIAL_SHARPE
-        and not 0 < cfg.env.reward_eta <= 1
+        and not 0 < cfg.env.reward_eta < 1
     ):
-        # eta > 1 gives the EMA a negative weight, so the variance goes negative.
+        # eta > 1 gives the EMA a negative weight, so the variance goes negative;
+        # eta == 1 leaves no memory, so the variance is always 0 and the reward
+        # collapses to minus the sign of the previous return (#1537).
         errors.append(
-            f"env.reward_eta must be in (0, 1] when using differential_sharpe, got {cfg.env.reward_eta}"
+            f"env.reward_eta must be in (0, 1) when using differential_sharpe, got {cfg.env.reward_eta}"
         )
     if cfg.env.streaming_episode_length < 2:
         # A gym_trading_env episode needs a reset row plus at least one step row;
