@@ -458,3 +458,40 @@ def test_fetch_stocks_null_timeframe_tracks_the_written_1h_file(tmp_path):
     assert result["file"] == "AAPL_2024-01-02_2024-01-02_1h.parquet"
     assert expected[0].endswith("_1h.parquet")
     assert seen["timeframe"] == "1h"
+
+
+def test_drive_listing_descends_into_subfolders(tmp_path: Path):
+    """Issue #1553: authenticated listing must mirror daily/AAPL/ like gdown."""
+    import types
+
+    from scripts import download_stocks_from_gdrive as gd
+
+    folder = "application/vnd.google-apps.folder"
+    tree = {
+        "root": [
+            {"id": "f1", "name": "top.parquet", "mimeType": "x"},
+            {"id": "d1", "name": "daily", "mimeType": folder},
+        ],
+        "d1": [{"id": "d2", "name": "AAPL", "mimeType": folder}],
+        "d2": [{"id": "f2", "name": "AAPL_day.parquet", "mimeType": "x"}],
+    }
+
+    class _List:
+        def __init__(self, q):
+            self.parent = q.split("'")[1]
+
+        def execute(self):
+            return {"files": tree[self.parent]}
+
+    service = types.SimpleNamespace(
+        files=lambda: types.SimpleNamespace(list=lambda q, **kw: _List(q))
+    )
+
+    listed = gd.list_folder_files(service, "root")
+
+    assert {f["name"] for f in listed} == {
+        "top.parquet",
+        "daily/AAPL/AAPL_day.parquet",
+    }
+    out = gd._destination_path(tmp_path, "daily/AAPL/AAPL_day.parquet")
+    assert out.parent.is_dir() and out.parent == tmp_path / "daily" / "AAPL"
