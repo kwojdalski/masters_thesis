@@ -252,10 +252,10 @@ class DataGeneratorCommand(BaseCommand):
                 "drift_volatility",
                 "drift_floor",
             }
-        elif pattern_type:
-            used = set()
         else:
-            return
+            # Other config patterns, and sampling or copying existing data,
+            # take none of these options (#1701).
+            used = set()
         unused = [
             flag
             for flag, (key, value) in given.items()

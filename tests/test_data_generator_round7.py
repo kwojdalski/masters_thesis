@@ -75,3 +75,21 @@ def test_valid_sine_keeps_bars_consistent(tmp_path: Path) -> None:
     )
     assert (df["low"] <= df[["open", "close"]].min(axis=1)).all()
     assert (df["high"] >= df[["open", "close"]].max(axis=1)).all()
+
+
+def test_sampling_path_rejects_pattern_options() -> None:
+    """Issue #1701: without a pattern every pattern option is dropped."""
+    import typer
+
+    from cli.commands.data_generator_command import (
+        DataGeneratorCommand,
+        SineWaveParams,
+        UpwardDriftParams,
+    )
+
+    reject = DataGeneratorCommand._reject_unused_pattern_options
+    with pytest.raises(typer.BadParameter, match="--amplitude, --drift-rate"):
+        reject(
+            SineWaveParams(amplitude=5000.0), UpwardDriftParams(drift_rate=0.5), None
+        )
+    reject(SineWaveParams(), UpwardDriftParams(), None)
