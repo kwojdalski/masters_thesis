@@ -90,3 +90,14 @@ def test_uppercase_env_mode_is_normalized() -> None:
 
     config = ExperimentConfig.from_dict({"env": {"mode": "HFT"}})
     assert config.env.mode == EnvMode.HFT
+
+
+@pytest.mark.parametrize("value", [0.0, -5.0])
+def test_non_positive_obs_clip_is_rejected(value: float) -> None:
+    # obs_clip<=0 turned every observation into a constant (#1430).
+    with pytest.raises(ValueError, match="obs_clip"):
+        ExperimentConfig.from_dict({"env": {"obs_clip": value}})
+
+
+def test_obs_clip_none_disables_clipping() -> None:
+    assert ExperimentConfig.from_dict({"env": {"obs_clip": None}}).env.obs_clip is None
