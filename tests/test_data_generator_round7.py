@@ -39,3 +39,39 @@ def test_shipped_generator_config_is_reproducible(tmp_path: Path, name: str) -> 
     first = dispatch_from_config(gen, cfg, "a.parquet")
     second = dispatch_from_config(gen, cfg, "b.parquet")
     pd.testing.assert_frame_equal(first, second)
+
+
+def test_sine_rejects_parameters_that_drive_the_price_negative(
+    tmp_path: Path,
+) -> None:
+    """Issue #1700: the trough used to be folded into a peak by ``.abs()``."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="to or below zero"):
+        gen.generate_sine_wave_pattern(
+            output_file="s.parquet",
+            base_price=1000.0,
+            amplitude=5000.0,
+            volatility=1e-5,
+            seed=1,
+        )
+    assert not (tmp_path / "s.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    "method", ["generate_upward_drift_pattern", "generate_random_walk_pattern"]
+)
+def test_wide_spread_lows_below_zero_are_rejected(tmp_path: Path, method: str) -> None:
+    """Issue #1700: a spread scale >= 1 pushes the low below zero."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="to or below zero"):
+        getattr(gen, method)(output_file="d.parquet", volatility=0.2, seed=0)
+
+
+def test_valid_sine_keeps_bars_consistent(tmp_path: Path) -> None:
+    """Issue #1700."""
+    gen = PriceDataGenerator(output_dir=str(tmp_path))
+    df = gen.generate_sine_wave_pattern(
+        output_file="s.parquet", base_price=50000.0, amplitude=5000.0, seed=1
+    )
+    assert (df["low"] <= df[["open", "close"]].min(axis=1)).all()
+    assert (df["high"] >= df[["open", "close"]].max(axis=1)).all()

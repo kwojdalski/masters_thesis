@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._io import log_dataset_summary
+from ._io import log_dataset_summary, require_positive_prices
 from ._types import DEFAULT_SYNTHETIC_START_DATE
 
 
@@ -111,7 +111,8 @@ def generate_sine_wave_pattern(
             "volume": volumes,
         },
         index=dates,
-    ).abs()
+    )
+    df = require_positive_prices(df, context="Sine wave pattern")
 
     output_path = output_dir / output_file
     df.to_parquet(output_path)
