@@ -29,6 +29,7 @@ from plotnine import (
 # Import thesis visual style
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from cli.legacy import rename_options
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.thesis_theme import (
     FIGURE_HEIGHT,
     FIGURE_WIDTH,
@@ -43,13 +44,25 @@ _RENAMED = {"--output-dir": "--output"}
 # ---------------------------------------------------------------------------
 # Configure scenarios here
 # ---------------------------------------------------------------------------
+# Log dirs as _derive_experiment_name builds them: every path part below
+# scenarios/ joins the name, so scenarios under pooled/ carry a "pooled_"
+# prefix, and the root honors EXPERIMENT_OUTPUT_DIR (#1718).
 SCENARIOS: list[tuple[str, str]] = [
-    ("output/experiments/td3_hft_lob_state_space_pooled_streaming_selected_dsr", "TD3"),
     (
-        "output/experiments/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",
+        str(
+            EXPERIMENT_OUTPUT_DIR
+            / "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
+        ),
+        "TD3",
+    ),
+    (
+        str(
+            EXPERIMENT_OUTPUT_DIR
+            / "pooled_ddpg_hft_lob_state_space_pooled_streaming_selected_dsr"
+        ),
         "DDPG",
     ),
-    # ("output/experiments/some_other_scenario", "Label"),
+    # (str(EXPERIMENT_OUTPUT_DIR / "<subdir>_<scenario>"), "Label"),
 ]
 
 # Per-run labels of the evaluated policy, in order of preference: learners

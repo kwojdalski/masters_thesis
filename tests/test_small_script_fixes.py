@@ -604,3 +604,21 @@ def test_compare_equity_curves_plots_the_random_baseline(tmp_path: Path):
     ):
         merged = compare_equity_curves.build_merged_df(scenarios, "META", "val", 1)
         assert set(merged["Run"].astype(str)) == expected
+
+
+def test_compare_equity_curves_default_dirs_match_scenario_log_dirs():
+    """Issue #1718: the defaults lacked the pooled_ prefix of the log dirs."""
+    from trading_rl.config import ExperimentConfig
+
+    root = Path("src/configs/scenarios/pooled")
+    expected = [
+        Path(ExperimentConfig.from_scenario(root / name, "evaluate").logging.log_dir)
+        for name in (
+            "td3_hft_lob_state_space_pooled_streaming_selected_dsr",
+            "ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",
+        )
+    ]
+    # conftest redirects the output root per test, so compare the dir names.
+    assert [Path(d).name for d, _ in compare_equity_curves.SCENARIOS] == [
+        p.name for p in expected
+    ]
