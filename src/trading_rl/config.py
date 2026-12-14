@@ -100,13 +100,17 @@ def _derive_experiment_name_from_parts(path: Path) -> str:
 def scenario_experiment_name(scenario: str) -> str:
     """Experiment name for a scenario given as a name or as a path.
 
-    ``pooled/foo`` and ``src/configs/scenarios/pooled/foo/`` (or its
-    ``train.yaml``) both map to ``pooled_foo``, the directory the thesis reads.
+    ``pooled/foo``, ``pooled/foo/train.yaml`` and
+    ``src/configs/scenarios/pooled/foo/`` (or its ``train.yaml``) all map to
+    ``pooled_foo``, the directory the thesis reads. An existing path outside
+    the scenarios tree gets the name training gives it (its directory name).
     """
     path = Path(scenario)
-    if "scenarios" in path.parts:
+    if "scenarios" in path.parts or path.is_absolute() or path.exists():
         return _derive_experiment_name(path)
-    return scenario.strip("/").replace("/", "_")
+    # Shorthand relative to the scenarios root: route it through the same
+    # derivation so a trailing command file is dropped like at load (#1671).
+    return _derive_experiment_name(Path("scenarios") / path)
 
 
 def _apply_derived_defaults(config_dict: dict, derived_name: str) -> None:

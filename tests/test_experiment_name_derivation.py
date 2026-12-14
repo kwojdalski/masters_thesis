@@ -61,3 +61,37 @@ def test_load_from_inside_scenario_dir_names_the_experiment_1668(
     cfg = ExperimentConfig.load(".")
     assert cfg.experiment_name == "pooled_td3_h3_fees_1e4"
     assert Path(cfg.logging.log_dir).name == "pooled_td3_h3_fees_1e4"
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "pooled/td3_h3_fees_1e4",
+        "pooled/td3_h3_fees_1e4/",
+        "pooled/td3_h3_fees_1e4/train.yaml",
+        "pooled/td3_h3_fees_1e4/evaluate.yaml",
+        "src/configs/scenarios/pooled/td3_h3_fees_1e4/train.yaml",
+    ],
+)
+def test_scenario_name_drops_command_file_1671(scenario: str) -> None:
+    from trading_rl.config import scenario_experiment_name
+
+    assert scenario_experiment_name(scenario) == "pooled_td3_h3_fees_1e4"
+
+
+def test_scenario_name_keeps_dotted_directory_1671() -> None:
+    from trading_rl.config import scenario_experiment_name
+
+    assert scenario_experiment_name("pooled/td3_fee_0.5bp") == "pooled_td3_fee_0.5bp"
+
+
+def test_out_of_tree_scenario_matches_training_name_1671(tmp_path: Path) -> None:
+    from trading_rl.config import ExperimentConfig, scenario_experiment_name
+
+    d = tmp_path / "scen" / "td3"
+    d.mkdir(parents=True)
+    (d / "train.yaml").write_text("env:\n  backend: tradingenv\n")
+    expected = ExperimentConfig.load(d).experiment_name
+    assert expected == "td3"
+    assert scenario_experiment_name(str(d)) == expected
+    assert scenario_experiment_name(str(d / "train.yaml")) == expected
