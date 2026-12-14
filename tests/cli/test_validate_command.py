@@ -20,6 +20,7 @@ def _write_config(
         f'  data_path: "{data_path}"\n'
         "  train_size: 10\n"
         "  validation_size: 5\n"
+        "  warmup_rows: 0\n"
         f"{feature_cfg_line}"
         "env:\n"
         '  backend: "tradingenv"\n'
