@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from loguru import logger
 from omegaconf import OmegaConf
@@ -37,3 +38,11 @@ def test_two_val_files_for_one_symbol_are_rejected(tmp_path: Path) -> None:
     cfg = _per_day_config(tmp_path, val)
     with pytest.raises(ValueError, match="more than one file for symbol 'AAPL'"):
         _build_per_day_splits(cfg, logger, cfg.data.data_paths, val, None)
+
+
+def test_null_warmup_rows_means_no_warmup_skip() -> None:
+    from trading_rl.data.preparation import _apply_warmup_skip
+
+    df = pd.DataFrame({"a": range(10)})
+    assert len(_apply_warmup_skip(df, None, logger)) == 10
+    assert len(_apply_warmup_skip(df, 3, logger)) == 7

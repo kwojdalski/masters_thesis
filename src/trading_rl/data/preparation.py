@@ -242,10 +242,12 @@ def _config_needs_feature_pipeline_state(config: Any, logger: Any) -> bool:
 
 def _apply_warmup_skip(
     train_df: pd.DataFrame,
-    warmup_rows: int,
+    warmup_rows: int | None,
     logger: Any,
     label: str = "",
 ) -> pd.DataFrame:
+    # null means "no warm-up", as in the cache and memmap code (#1511).
+    warmup_rows = warmup_rows or 0
     if warmup_rows <= 0:
         return train_df
     if warmup_rows >= len(train_df):
