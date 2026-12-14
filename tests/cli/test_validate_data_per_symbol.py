@@ -2,10 +2,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 import typer
 
 import trading_rl.data.cache as cache
-from cli.commands.validate_data_command import per_symbol_eval_frames
+from cli.commands.validate_data_command import (
+    ValidateDataParams,
+    per_symbol_eval_frames,
+)
 
 
 def test_each_symbols_val_and_test_files_are_loaded(tmp_path: Path, monkeypatch):
@@ -138,3 +142,10 @@ def test_data_glimpse_goes_to_command_console(capsys):
 
     assert buf.getvalue().count("Data Glimpse") == 3
     assert "Data Glimpse" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("levels", [0, -1])
+def test_lob_levels_below_one_is_rejected(levels: int) -> None:
+    """#1734: the MCP tool passed lob_levels=0 and the LOB check passed."""
+    with pytest.raises(ValueError, match="lob_levels"):
+        ValidateDataParams(scenario="x", lob_levels=levels)

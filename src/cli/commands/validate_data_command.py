@@ -77,6 +77,13 @@ class ValidateDataParams:
     verbose: bool = False
     transpose: bool = False
 
+    def __post_init__(self) -> None:
+        # range(lob_levels) is empty below 1, so the LOB-delta check would
+        # inspect no column and pass. Checked here so the MCP tool, which
+        # bypasses the CLI's min=1, rejects it too (#1734).
+        if self.lob_levels < 1:
+            raise ValueError(f"lob_levels must be >= 1, got {self.lob_levels}")
+
 
 class ValidateDataCommand(BaseCommand):
     """Run DataValidator checks against the prepared dataset for a scenario."""
