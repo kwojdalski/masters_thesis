@@ -142,3 +142,29 @@ def test_duplicate_algorithm_names_are_rejected(tmp_path: Path) -> None:
             )
         )
     assert (tmp_path / "out" / "manifest.json").read_text() == before
+
+
+def test_unparseable_source_fails_without_touching_previous_output(
+    tmp_path: Path,
+) -> None:
+    """#1733: a truncated results.json crashed after the old output was wiped."""
+    _run(tmp_path, ["td3", "ddpg"], overwrite=False)
+    before = (tmp_path / "out" / "manifest.json").read_text()
+    bad = tmp_path / "src_ddpg" / "results.json"
+    bad.write_text(bad.read_text()[:20])
+
+    with pytest.raises(typer.Exit):
+        _run(tmp_path, ["td3", "ddpg"], overwrite=True)
+
+    assert (tmp_path / "out" / "manifest.json").read_text() == before
+    assert (tmp_path / "out" / "td3" / "results.json").exists()
+    assert (tmp_path / "out" / "ddpg" / "results.json").exists()
+
+
+def test_non_object_source_is_rejected(tmp_path: Path) -> None:
+    src = tmp_path / "src_ppo"
+    src.mkdir()
+    (src / "results.json").write_text(json.dumps({"test": [1, 2]}))
+    with pytest.raises(typer.Exit):
+        _run(tmp_path, ["ppo"], overwrite=False)
+    assert not (tmp_path / "out").exists()
