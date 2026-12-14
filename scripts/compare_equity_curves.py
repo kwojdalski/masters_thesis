@@ -52,8 +52,10 @@ SCENARIOS: list[tuple[str, str]] = [
     # ("output/experiments/some_other_scenario", "Label"),
 ]
 
-# Benchmark run names present in every portfolio_value_plot.csv
-_BENCHMARK_RUNS: frozenset[str] = frozenset({"Buy-and-Hold", "TWAP", "VWAP", "Random"})
+# The per-run label of the evaluated policy. Every other Run in a
+# portfolio_value_plot.csv is a benchmark; an allow-list silently dropped
+# whichever ones it did not name, e.g. Short-and-Hold and Max Profit (#1438).
+_POLICY_RUN = "Deterministic"
 
 # Wong (2011) colorblind-safe colors for agent lines, in order
 _AGENT_COLORS: list[str] = [
@@ -143,14 +145,14 @@ def build_merged_df(
         # Add benchmarks once (they are identical across scenarios on the same data)
         if not benchmarks_added:
             bench = raw[
-                raw["Run"].isin(_BENCHMARK_RUNS) & raw["Steps"].isin(keep_steps)
+                (raw["Run"] != _POLICY_RUN) & raw["Steps"].isin(keep_steps)
             ].copy()
             if not bench.empty:
                 frames.append(bench)
             benchmarks_added = True
 
         # Add agent line with scenario label
-        agent = raw[raw["Run"] == "Deterministic"].copy()
+        agent = raw[raw["Run"] == _POLICY_RUN].copy()
         if agent.empty:
             print(f"WARNING: no 'Deterministic' run in '{label}' — skipping")
             continue

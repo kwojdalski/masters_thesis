@@ -387,3 +387,34 @@ def test_peek_export_source_matches_data_preview_for_train_yaml():
 
     assert resolve(str(root / yaml_path), root) == name
     assert resolve(f"pooled/{name}", root) == name
+
+
+def test_compare_equity_curves_keeps_every_benchmark_series(tmp_path: Path):
+    """Issue #1438: Short-and-Hold and Max Profit were silently dropped."""
+    import pandas as pd
+
+    runs = ["Deterministic", "Buy-and-Hold", "Short-and-Hold"]
+    runs += ["Max Profit (Unleveraged)", "TWAP"]
+    scenarios = []
+    for label in ("TD3", "DDPG"):
+        log_dir = tmp_path / label
+        log_dir.mkdir()
+        pd.DataFrame(
+            [
+                {"Steps": s, "Portfolio_Value": 1.0, "Run": r}
+                for r in runs
+                for s in (0, 1)
+            ]
+        ).to_csv(log_dir / "test_AAPL_portfolio_value_plot.csv", index=False)
+        scenarios.append((str(log_dir), label))
+
+    merged = compare_equity_curves.build_merged_df(scenarios, "AAPL", "test", 1)
+
+    assert set(merged["Run"].astype(str)) == {
+        "TD3",
+        "DDPG",
+        "Buy-and-Hold",
+        "Short-and-Hold",
+        "Max Profit (Unleveraged)",
+        "TWAP",
+    }

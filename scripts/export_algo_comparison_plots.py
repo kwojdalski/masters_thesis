@@ -14,10 +14,10 @@ the same symbol and the same number of observations, from the same checkpoint
 step. Random is exempt from the checkpoint check, having no trained weights.
 
 Series are relabelled from the per-run "Deterministic" to the algorithm name
-before concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP) are taken
-from the reference algorithm alone, since every run scores the identical
-market data and repeating them once per algorithm would draw four identical
-lines on top of each other.
+before concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP and any
+other enabled benchmark series) are taken from the reference algorithm alone,
+since every run scores the identical market data and repeating them once per
+algorithm would draw four identical lines on top of each other.
 
 Downsampling follows export_rollout_plots_to_thesis.py: stride each series,
 always keeping its first and last row, because the final point of an equity
@@ -42,10 +42,12 @@ sys.path.insert(0, str(REPO_ROOT / "thesis" / "qmd" / "src"))
 
 FRAMES = ("rewards", "actions", "actions_ma", "equity")
 DEFAULT_STRIDE = 25
-# Series a run emits for the market itself rather than for its own policy.
-PASSIVE = ("Buy-and-Hold", "TWAP", "VWAP")
 # The per-run label for the evaluated policy, replaced by the algorithm name.
 POLICY_LABEL = "Deterministic"
+# Runs that are not passive benchmarks. Every other Run is one, so enabling
+# e.g. Short-and-Hold or Max Profit carries it through instead of it being
+# dropped by an allow-list (#1438). Random is its own comparison arm.
+NON_PASSIVE = (POLICY_LABEL, "Random")
 
 ALGORITHMS = ("TD3", "DDPG", "PPO", "Random")
 REFERENCE = "TD3"
@@ -217,7 +219,7 @@ def main() -> int:
             parts.append(policy)
             # Passive benchmarks are identical across algorithms; take one copy.
             if algo == REFERENCE:
-                passive = df[df["Run"].isin(PASSIVE)]
+                passive = df[~df["Run"].isin(NON_PASSIVE)]
                 if not passive.empty:
                     parts.append(passive)
         if not parts or stem is None:
