@@ -227,11 +227,12 @@ class TestBuildMetricReportEdgeCases:
         assert np.isnan(report["turnover"])
 
     def test_single_action_turnover(self):
-        """Turnover with single action should be 0."""
-        # Single action: no changes
+        """A constant position still pays for the entry from flat (#1460)."""
         report = _report([0.01, 0.02, 0.03], actions=[1, 1, 1])
 
-        assert report["turnover"] == pytest.approx(0.0, abs=1e-10)
+        # |1 - 0| on the first step, no changes afterwards.
+        assert report["turnover"] == pytest.approx(1.0 / 3.0)
+        assert report["n_trades"] == 1.0
 
     def test_constant_actions_holding_period(self):
         """Constant actions should produce holding period equal to series length."""
