@@ -82,3 +82,20 @@ def test_extract_logged_actions_does_not_argmax_continuous_portfolio_weights() -
     logged_actions = trainer._extract_logged_actions(actions, callback)
 
     np.testing.assert_allclose(logged_actions, [[0.8, -0.1, 0.3], [-0.5, 0.2, 0.9]])
+
+
+def test_extract_logged_actions_keeps_fractional_positions() -> None:
+    trainer = _ConcreteTrainer.__new__(_ConcreteTrainer)
+    trainer.episode_stats = EpisodeStatsTracker(
+        env=object(),
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+    )
+    actions = torch.nn.functional.one_hot(torch.tensor([0, 1, 2, 3, 4, 3, 1]), 5)
+    callback = SimpleNamespace(action_positions=[-1, -0.5, 0, 0.5, 1])
+
+    logged = trainer._extract_logged_actions(actions.float(), callback)
+
+    assert logged == [-1, -0.5, 0, 0.5, 1, 0.5, -0.5]

@@ -224,7 +224,11 @@ class EpisodeStatsTracker:
             if positions is None and actions_tensor.shape[-1] == len(TradePosition):
                 positions = list(TradePosition)
             if positions and all(0 <= int(i) < len(positions) for i in indices):
-                return [int(positions[int(i)]) for i in indices]
+                # Keep fractional sizes (e.g. 0.5); int() would flatten them to 0.
+                return [
+                    int(v) if float(v).is_integer() else float(v)
+                    for v in (positions[int(i)] for i in indices)
+                ]
             return indices
         if actions_tensor.ndim > 1 and actions_tensor.shape[-1] > 1:
             return actions_tensor.reshape(-1, actions_tensor.shape[-1]).tolist()
