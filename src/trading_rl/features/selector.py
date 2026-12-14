@@ -86,8 +86,9 @@ class FeatureSelectorConfig:
         enable_hyperparameter_search: If True, perform grid search for
             optimal hyperparameters (icir_threshold, top_k, horizon). Each
             candidate is scored by the out-of-fold IC of an equal-weight,
-            sign-aligned composite of its selected features, using
-            time-ordered folds inside the training data only (#1498).
+            sign-aligned composite of its selected features. The selection is
+            re-run on each time-ordered fold's training rows and scored on the
+            fold's held-out block, all inside the training data (#1498).
         hyperparameter_grid: Dictionary of hyperparameters to search.
             Keys: "icir_threshold", "top_k", "horizon"
             Values: List of values to try.
@@ -414,12 +415,17 @@ def _select_features_conditional_ic(
 
 _OOF_FOLDS = 4
 _OOF_MIN_FOLD_ROWS = 30
+# Share of a fold's training part held back as the inner validation split in
+# train/val mode. Selection itself only reads the inner train rows; the inner
+# val rows feed the reporting columns that ``_single_split_select`` requires.
+_OOF_INNER_VAL_FRACTION = 0.2
 
 
 @dataclass
 class _OofFold:
-    """Raw and feature frames of one time-ordered out-of-fold test block."""
+    """One time-ordered fold: its training rows and its held-out test block."""
 
+    fit_raw: pd.DataFrame
     raw: pd.DataFrame
     features: pd.DataFrame
 
@@ -432,10 +438,10 @@ def _build_oof_folds(
 ) -> list[_OofFold]:
     """Expanding-window folds over the TRAIN data only.
 
-    The frame is cut into ``n_folds + 1`` contiguous blocks. Fold ``i`` fits the
-    feature pipeline on blocks ``0..i`` and keeps block ``i + 1`` (minus its
-    first ``purge`` rows, whose targets overlap the training block) as the
-    test block, so nothing in a test block informs its own features.
+    The frame is cut into ``n_folds + 1`` contiguous blocks. Fold ``i`` trains on
+    blocks ``0..i`` and keeps block ``i + 1`` (minus its first ``purge`` rows,
+    whose targets overlap the training block) as the test block, so nothing in a
+    test block informs its own features or the selection scored on it.
 
     Args:
         feature_configs: Candidate features to compute.
@@ -463,50 +469,109 @@ def _build_oof_folds(
         except Exception as exc:  # a fold too short for a feature's warm-up
             logger.warning("OOF fold {} skipped: {}", i, exc)
             continue
-        folds.append(_OofFold(raw=test_raw, features=features))
+        folds.append(_OofFold(fit_raw=fit_raw, raw=test_raw, features=features))
     return folds
 
 
-def _oof_composite_ic(
-    folds: list[_OofFold],
+def _fold_composite_ic(
+    fold: _OofFold,
     selected_names: list[str],
     signs: dict[str, float],
     horizon: int,
-) -> float:
-    """Mean out-of-fold IC of an equal-weight, sign-aligned composite.
+) -> float | None:
+    """Test-block IC of an equal-weight, sign-aligned composite.
 
-    Each selected feature is rank-transformed within the fold, multiplied by the
-    sign of its TRAIN mean IC and averaged. Unlike the mean |ICIR| of the
-    selected features (which can only rise as weaker features are dropped), the
-    composite gains from diversification when extra features carry independent
-    signal and loses when they add noise, so neither the smallest nor the
-    largest set wins by construction.
+    Each selected feature is rank-transformed within the block, multiplied by
+    the sign of its training mean IC and averaged. Unlike the mean |ICIR| of
+    the selected features (which can only rise as weaker features are dropped),
+    the composite gains from diversification when extra features carry
+    independent signal and loses when they add noise, so neither the smallest
+    nor the largest set wins by construction.
 
     Args:
-        folds: Output of ``_build_oof_folds``.
-        selected_names: Output names of the candidate's selected features.
-        signs: Per-feature sign (+1/-1) taken from the training IC.
+        fold: Fold whose test block is scored.
+        selected_names: Output names of the features selected on the fold's
+            training rows.
+        signs: Per-feature sign (+1/-1) taken from the fold's training IC.
         horizon: Forward-return horizon of the proxy target.
 
     Returns:
-        Mean Spearman IC over folds, or -inf when nothing can be scored.
+        Spearman IC on the test block, or None when it cannot be computed.
     """
+    cols = [c for c in selected_names if c in fold.features.columns]
+    if not cols:
+        return None
+    ranked = fold.features[cols].rank(pct=True) - 0.5
+    composite = sum(ranked[c] * signs.get(c, 1.0) for c in cols) / len(cols)
+    target = _build_proxy_target(fold.raw, horizon)
+    frame = pd.DataFrame({"x": composite.to_numpy(), "y": target.to_numpy()}).dropna()
+    if len(frame) < 10:
+        return None
+    ic = frame["x"].corr(frame["y"], method="spearman")
+    return float(ic) if pd.notna(ic) else None
+
+
+def _nested_composite_ic(
+    selector: FeatureSelector,
+    feature_configs: list[FeatureConfig],
+    folds: list[_OofFold],
+) -> float:
+    """Mean test-block composite IC with selection nested inside each fold.
+
+    The candidate's selection (single-split or cross-validated, as configured)
+    runs on each fold's training rows only and is scored on that fold's held-out
+    block. Selecting once on all rows and scoring on folds of those same rows
+    credits features for signal they show only in the held-out blocks (#1498).
+
+    Args:
+        selector: Selector configured with the candidate hyperparameters.
+        feature_configs: Candidate features.
+        folds: Output of ``_build_oof_folds``.
+
+    Returns:
+        Mean IC over the folds that could be scored, or -inf when none could.
+    """
+    cfg = selector.config
     fold_ics: list[float] = []
-    for fold in folds:
-        cols = [c for c in selected_names if c in fold.features.columns]
-        if not cols:
+    for i, fold in enumerate(folds):
+        try:
+            if cfg.use_cross_validation:
+                fold_result = selector._cross_validate_select(
+                    feature_configs, fold.fit_raw
+                )
+            else:
+                n_val = max(
+                    _OOF_MIN_FOLD_ROWS,
+                    int(len(fold.fit_raw) * _OOF_INNER_VAL_FRACTION),
+                )
+                cut = len(fold.fit_raw) - n_val
+                fold_result = selector._single_split_select(
+                    feature_configs,
+                    fold.fit_raw.iloc[:cut],
+                    fold.fit_raw.iloc[cut:],
+                )
+        except Exception as exc:  # too few rows for an inner split or CV
+            logger.debug("Nested selection skipped fold {}: {}", i, exc)
             continue
-        ranked = fold.features[cols].rank(pct=True) - 0.5
-        composite = sum(ranked[c] * signs.get(c, 1.0) for c in cols) / len(cols)
-        target = _build_proxy_target(fold.raw, horizon)
-        frame = pd.DataFrame(
-            {"x": composite.to_numpy(), "y": target.to_numpy()}
-        ).dropna()
-        if len(frame) < 10:
+        if not fold_result.selected_names:
+            # An empty composite predicts nothing: zero IC, not a skipped fold,
+            # so a strict threshold cannot be scored on its few lucky folds.
+            fold_ics.append(0.0)
             continue
-        ic = frame["x"].corr(frame["y"], method="spearman")
-        if pd.notna(ic):
-            fold_ics.append(float(ic))
+        scores = fold_result.scores
+        signs = (
+            {
+                row["feature"]: -1.0 if row["mean_ic"] < 0 else 1.0
+                for _, row in scores.iterrows()
+            }
+            if "mean_ic" in scores.columns
+            else {}
+        )
+        ic = _fold_composite_ic(
+            fold, list(fold_result.selected_names), signs, cfg.horizon
+        )
+        if ic is not None:
+            fold_ics.append(ic)
     return float(np.mean(fold_ics)) if fold_ics else float("-inf")
 
 
@@ -1444,10 +1509,10 @@ class FeatureSelector:
 
         all_combinations = list(itertools.product(*param_values))
 
-        # Score candidates on out-of-fold data inside the TRAIN rows only
-        # (never val_df). In cross-validated mode only ``df`` exists and its
-        # time-ordered folds play the same role.
-        oof_source = train_df if train_df is not None else df
+        # Score candidates on out-of-fold data inside the selection rows only
+        # (never val_df): ``train_df`` in train/val mode, ``df`` in
+        # cross-validated mode, matching what ``select`` reads.
+        oof_source = df if cfg.use_cross_validation else train_df
         max_horizon = max(
             [cfg.horizon, *[int(h) for h in cfg.hyperparameter_grid.get("horizon", [])]]
         )
@@ -1488,24 +1553,15 @@ class FeatureSelector:
                 result = search_selector.select(feature_configs, train_df, val_df, df)
 
                 # Score this configuration by the out-of-fold IC of an
-                # equal-weight, sign-aligned composite of its selected features
-                # (#1498). Mean |ICIR| of the selected set always favored the
-                # smallest top_k / highest threshold.
+                # equal-weight, sign-aligned composite, re-running its
+                # selection inside each fold (#1498). Mean |ICIR| of the
+                # selected set always favored the smallest top_k / highest
+                # threshold.
                 if len(result.scores) > 0 and "icir" in result.scores.columns:
                     fallback_result = fallback_result or result
-                    if "mean_ic" in result.scores.columns:
-                        signs = {
-                            row["feature"]: -1.0 if row["mean_ic"] < 0 else 1.0
-                            for _, row in result.scores.iterrows()
-                        }
-                    else:
-                        signs = {}
                     config_score = (
-                        _oof_composite_ic(
-                            oof_folds,
-                            list(result.selected_names),
-                            signs,
-                            search_config.horizon,
+                        _nested_composite_ic(
+                            search_selector, feature_configs, oof_folds
                         )
                         if result.selected_names
                         else float("-inf")

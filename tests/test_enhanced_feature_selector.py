@@ -11,10 +11,13 @@ from trading_rl.features.selector import (
     FeatureSelector,
     FeatureSelectorConfig,
     _build_multi_horizon_score_table,
+    _build_oof_folds,
     _build_proxy_target,
     _build_time_series_cv_splits,
     _compute_ic_series,
     _ensemble_select_features,
+    _fold_composite_ic,
+    _nested_composite_ic,
     _resolve_price_series,
     _select_features_conditional_ic,
 )
@@ -494,6 +497,63 @@ class TestFeatureSelector:
         b = selector.select(configs, train_df=train, val_df=garbage_val)
 
         assert a.selected_names == b.selected_names
+
+    def test_cv_mode_objective_selects_inside_each_fold(self):
+        """#1498: CV-mode scoring must not select on the held-out rows.
+
+        ``late`` predicts the target only in the last block, which is a held-out
+        block and never part of any fold's training rows. Selecting once on all
+        rows picks it (its full-sample IC clears the threshold) and the fold
+        that holds the last block then credits it. Nested selection never sees
+        that signal in training, so the feature earns nothing.
+        """
+        rng = np.random.default_rng(11)
+        n = 10_000
+        ret = rng.normal(0, 0.001, n)
+        future = np.roll(ret, -1)
+        late = rng.normal(0, 1.0, n)
+        last_block = slice(8000, n)
+        late[last_block] = future[last_block] / 0.001 + rng.normal(0, 0.3, 2000)
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), "late": late},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name="late",
+                feature_type="column_value",
+                normalize=False,
+                params={"column": "late"},
+            )
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                use_cross_validation=True,
+                # Enough splits that the last inner split reaches the final
+                # block when selecting on all rows.
+                n_cv_splits=20,
+                cv_test_size=500,
+                cv_gap=10,
+                top_k=1,
+                icir_threshold=0.05,
+            )
+        )
+        folds = _build_oof_folds(configs, df, purge=1)
+
+        # The leak this guards against: selection on all rows credits ``late``.
+        name = configs[0].get_output_name()
+        full = selector.select(configs, df=df)
+        assert full.selected_names == [name]
+        leaky = np.mean(
+            [
+                ic
+                for fold in folds
+                if (ic := _fold_composite_ic(fold, [name], {name: 1.0}, 1)) is not None
+            ]
+        )
+        assert leaky > 0.1
+
+        assert abs(_nested_composite_ic(selector, configs, folds)) < 0.05
 
     def test_combined_cv_and_multi_horizon(self, sample_ohlcv_data, sample_features):
         """Test combining CV and multi-horizon."""
