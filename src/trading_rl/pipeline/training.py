@@ -256,13 +256,18 @@ def _build_training_bundle(
 
     mlflow_callback = None
     if create_mlflow_callback:
-        mlflow_params = MLflowCallbackParams.from_config(config, dataset)
-        mlflow_callback = _build_mlflow_callback(
-            params=mlflow_params,
-            effective_experiment_name=effective_experiment_name,
-            progress_bar=progress_bar,
-            config_for_run_name=config,
-        )
+        try:
+            mlflow_params = MLflowCallbackParams.from_config(config, dataset)
+            mlflow_callback = _build_mlflow_callback(
+                params=mlflow_params,
+                effective_experiment_name=effective_experiment_name,
+                progress_bar=progress_bar,
+                config_for_run_name=config,
+            )
+        except BaseException:
+            # The trainer constructor already started its IPC server (#1683).
+            _teardown_after_failed_setup(trainer)
+            raise
 
     return TrainingBundle(
         train_env=train_env,
@@ -331,6 +336,24 @@ def _row_count(frame: Any) -> int:
     """Row count that does not materialize a ``LazyDataFrame``."""
     n = getattr(frame, "n_rows", None)
     return int(n) if n is not None else len(frame)
+
+
+def _teardown_after_failed_setup(trainer: Any) -> None:
+    """Stop the trainer's IPC server and hook envs when setup fails after it.
+
+    The trainer constructor starts an IPC server (socket, sidecar file, accept
+    thread). Without this, a failure later in runtime setup leaves it running
+    and registered as a live trainer in a long-lived process (#1683). A
+    teardown error is logged rather than raised so it cannot mask the
+    original failure.
+    """
+    teardown = getattr(trainer, "teardown_runtime_hooks", None)
+    if teardown is None:
+        return
+    try:
+        teardown()
+    except Exception:
+        logger.opt(exception=True).warning("runtime hook teardown failed")
 
 
 def _log_data_diagnostics(
@@ -464,7 +487,12 @@ def build_experiment_runtime(
             create_mlflow_callback=create_mlflow_callback,
         )
 
-    _log_mlflow_artifacts(config, prepared_dataset, training_bundle.mlflow_callback)
+    try:
+        _log_mlflow_artifacts(config, prepared_dataset, training_bundle.mlflow_callback)
+    except BaseException:
+        # The trainer constructor already started its IPC server (#1683).
+        _teardown_after_failed_setup(training_bundle.trainer)
+        raise
 
     return ExperimentRuntime(
         logger=logger,
