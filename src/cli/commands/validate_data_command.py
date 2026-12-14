@@ -210,8 +210,13 @@ class ValidateDataCommand(BaseCommand):
                 (
                     "zero-variance features",
                     "zero-variance features",
+                    # Same rule as training's DataValidator.validate: only the
+                    # observed env.feature_columns must vary (#1631).
                     lambda: validator.check_zero_variance_features(
-                        dataset.train_df, dataset.val_df, dataset.test_df
+                        dataset.train_df,
+                        dataset.val_df,
+                        dataset.test_df,
+                        getattr(getattr(config, "env", None), "feature_columns", None),
                     ),
                 )
             )
