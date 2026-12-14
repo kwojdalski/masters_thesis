@@ -58,17 +58,24 @@ def _derive_experiment_name(path: Path) -> str:
     ``src/configs/scenarios/btc/td3_tradingenv/train.yaml`` becomes
     ``btc_td3_tradingenv``.
     """
-    parts = path.parts
-    try:
-        scenarios_idx = list(parts).index("scenarios")
-        rel_parts = list(parts[scenarios_idx + 1 :])
-        if rel_parts and Path(rel_parts[-1]).stem in _COMMAND_STEMS:
+    parts = list(path.parts)
+    is_yaml = path.suffix in (".yaml", ".yml")
+    if "scenarios" not in parts:
+        # Outside the repo tree: name the scenario directory, never the command
+        # file, so train and evaluate of one scenario share a log_dir.
+        if is_yaml:
+            return path.parent.name if path.stem in _COMMAND_STEMS else path.stem
+        return path.name
+    # Last occurrence: a checkout may itself live under a "scenarios" directory.
+    scenarios_idx = len(parts) - 1 - parts[::-1].index("scenarios")
+    rel_parts = parts[scenarios_idx + 1 :]
+    if rel_parts and is_yaml:
+        if Path(rel_parts[-1]).stem in _COMMAND_STEMS:
             rel_parts = rel_parts[:-1]
-        return (
-            "_".join(Path(*rel_parts).with_suffix("").parts) if rel_parts else path.stem
-        )
-    except ValueError:
-        return path.stem
+        else:
+            rel_parts[-1] = Path(rel_parts[-1]).stem
+    # No with_suffix(): a directory such as "td3_fee_0.5bp" must keep its dot.
+    return "_".join(rel_parts) if rel_parts else path.stem
 
 
 def scenario_experiment_name(scenario: str) -> str:
@@ -1134,7 +1141,7 @@ class ExperimentConfig:
         config_dict = config_dict or {}
 
         # Derive experiment name from scenario directory (same logic as from_yaml)
-        derived_name = _derive_experiment_name(command_path)
+        derived_name = _derive_experiment_name(scenario_dir)
         _apply_derived_defaults(config_dict, derived_name)
         return cls.from_dict(config_dict)
 
@@ -1423,7 +1430,12 @@ class MLflowCallbackParams:
             if config.data.memmap_dir
             else config.data.train_size
         )
-        estimated_episodes = max(1, config.training.max_steps // episode_length)
+        # Per-day mode without a memmap leaves train_size null; fall back to
+        # the prepared train length so the estimate (logging cadence only)
+        # never crashes after expensive data prep.
+        if not episode_length and hasattr(dataset, "train_df"):
+            episode_length = len(dataset.train_df)
+        estimated_episodes = max(1, config.training.max_steps // (episode_length or 1))
         price_series = (
             dataset.train_df[dataset.price_column]
             if isinstance(dataset, PreparedDataset)

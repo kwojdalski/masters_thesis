@@ -176,3 +176,48 @@ def test_scenario_path_and_name_share_an_experiment_name(scenario):
     from trading_rl.config import scenario_experiment_name
 
     assert scenario_experiment_name(scenario) == "pooled_foo"
+
+
+def test_dev_overrides_leave_room_for_optimization():
+    from masters_thesis.experiments import _dev_overrides
+
+    assert _dev_overrides(2000) == [
+        "training.max_steps=2000",
+        "training.init_rand_steps=200",
+    ]
+    assert "training.init_rand_steps=1" in _dev_overrides(5)
+
+
+def test_experiment_name_outside_scenarios_tree(tmp_path):
+    from trading_rl.config import _derive_experiment_name
+
+    d = tmp_path / "my_td3"
+    assert _derive_experiment_name(d) == "my_td3"
+    assert _derive_experiment_name(d / "train.yaml") == "my_td3"
+    assert _derive_experiment_name(d / "evaluate.yaml") == "my_td3"
+
+
+def test_experiment_name_keeps_dots_and_uses_last_scenarios_dir():
+    from pathlib import Path
+
+    from trading_rl.config import _derive_experiment_name
+
+    p = Path("/home/u/scenarios/repo/src/configs/scenarios/pooled/td3_fee_0.5bp")
+    assert _derive_experiment_name(p) == "pooled_td3_fee_0.5bp"
+    assert _derive_experiment_name(p / "train.yaml") == "pooled_td3_fee_0.5bp"
+
+
+def test_mlflow_params_null_train_size_without_memmap():
+    import pandas as pd
+
+    from trading_rl.config import ExperimentConfig, MLflowCallbackParams
+
+    cfg = ExperimentConfig()
+    cfg.data.memmap_dir = None
+    cfg.data.train_size = None
+
+    class _DS:
+        train_df = pd.DataFrame({"a": range(100)})
+
+    params = MLflowCallbackParams.from_config(cfg, _DS())
+    assert params.total_episodes >= 1
