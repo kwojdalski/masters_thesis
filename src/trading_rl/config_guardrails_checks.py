@@ -1585,7 +1585,10 @@ def _check_es_stale_policy_config(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_es_saturation_config(config: ExperimentConfig) -> Finding | None:
-    """WARN: saturation early stopping enabled but window is too small or threshold implausible."""
+    """WARN: saturation early stopping enabled but window too small or threshold implausible.
+
+    A threshold of 1 or more can never be exceeded, so it disables the stop.
+    """
     rate = getattr(config.training, "es_saturation_max_rate", 0.0)
     window = getattr(config.training, "es_saturation_window", 20)
     if rate <= 0.0:
@@ -1600,6 +1603,23 @@ def _check_es_saturation_config(config: ExperimentConfig) -> Finding | None:
                 "may fire spuriously during warm-up."
             ),
             suggestion="Set es_saturation_window >= 10 for a stable signal.",
+        )
+    if rate >= 1.0:
+        # The monitor fires on mean_rate > max_rate and the rate is at most 1,
+        # so a threshold of 1 or more silently disables the stop.
+        return Finding(
+            severity=Severity.WARN,
+            parameter="training.es_saturation_max_rate",
+            message=(
+                f"es_saturation_max_rate={rate} >= 1. The saturation rate is the "
+                "fraction of steps at an extreme position, at most 1.0, and the "
+                "early stop fires only when it exceeds the threshold, so saturation "
+                "early stopping can never fire even though it is configured as on."
+            ),
+            suggestion=(
+                f"Use a fraction in (0, 1) (did you mean {rate / 100:g}?), "
+                "or 0 to disable saturation early stopping explicitly."
+            ),
         )
     if rate < 0.5:
         return Finding(

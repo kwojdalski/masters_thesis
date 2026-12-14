@@ -9,6 +9,7 @@ from trading_rl.config_guardrails_checks import (
     Severity,
     _check_action_bounds_asymmetry,
     _check_action_thresholds_invalid,
+    _check_es_saturation_config,
     _check_es_stale_policy_config,
     _check_frames_per_batch_vs_train_size,
 )
@@ -143,3 +144,28 @@ def test_stale_policy_ratio_in_unit_interval_passes(ratio: float) -> None:
     config.training.es_stale_policy_min_ratio = ratio
     config.training.es_stale_policy_window = 20
     assert _check_es_stale_policy_config(config) is None
+
+
+# ---------------------------------------------------------------------------
+# #1541 - es_saturation_max_rate >= 1 disables the saturation stop
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rate", [1.0, 95])
+def test_saturation_rate_at_or_above_one_warns(rate: float) -> None:
+    config = ExperimentConfig()
+    config.training.es_saturation_max_rate = rate
+    config.training.es_saturation_window = 20
+
+    finding = _check_es_saturation_config(config)
+
+    assert finding is not None
+    assert finding.parameter == "training.es_saturation_max_rate"
+    assert "never fire" in finding.message
+
+
+def test_saturation_rate_below_one_passes() -> None:
+    config = ExperimentConfig()
+    config.training.es_saturation_max_rate = 0.95
+    config.training.es_saturation_window = 20
+    assert _check_es_saturation_config(config) is None
