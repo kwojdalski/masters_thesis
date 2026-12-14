@@ -40,6 +40,7 @@ from trading_rl.callbacks import (  # noqa: E402
     MLflowTrainingCallback,  # noqa: F401 — tests monkeypatch this via module attribute
 )
 from trading_rl.config import ExperimentConfig  # noqa: E402
+from trading_rl.config_guardrails_runner import run_guardrail_check  # noqa: E402
 from trading_rl.data_utils import (  # noqa: E402
     ensure_close_column_for_hft,
     ensure_unique_index_for_hft_tradingenv,
@@ -197,6 +198,11 @@ def run_multiple_experiments(
     sweep_dir = Path(config.logging.log_dir)
     sweep_seeds: list[int] = []
 
+    # Guardrails depend only on the config, and trials differ only in seed and
+    # log_dir, so ask once here. Otherwise every trial re-prompts, and an
+    # unattended sweep blocks after trial 1 or dies on "n"/EOF (#1696).
+    run_guardrail_check(config)
+
     with progress_context if progress_context else contextlib.nullcontext() as progress:
         for trial_number in range(n_trials):
             if (
@@ -237,6 +243,8 @@ def run_multiple_experiments(
             )
 
             trial_config.experiment_name = effective_experiment_name
+            # Already answered above; the per-trial check should only log.
+            trial_config.training.skip_guardrail_prompts = True
             # One directory per trial. In a shared one each trial overwrote the
             # previous trial's periodic checkpoints, results.json and rollouts.
             # seed_<N> is the layout the sensitivity reports aggregate over.

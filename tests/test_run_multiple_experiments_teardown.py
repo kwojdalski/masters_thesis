@@ -156,3 +156,36 @@ def test_interrupted_trial_is_dropped_from_seed_sweep_manifest(
     # The partial results stay on disk but are not picked up by the reports.
     assert (tmp_path / "seed_43" / "results.json").exists()
     assert latest_sweep_seed_files(tmp_path) == [tmp_path / "seed_42" / "results.json"]
+
+
+def test_sweep_runs_guardrail_prompt_once(monkeypatch, tmp_path) -> None:
+    """#1696: the sweep asks the guardrail question once, not per trial."""
+    monkeypatch.setattr(tta, "setup_mlflow_experiment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tta.mlflow, "start_run", lambda *args, **kwargs: contextlib.nullcontext()
+    )
+    checks: list[bool] = []
+    monkeypatch.setattr(
+        tta,
+        "run_guardrail_check",
+        lambda cfg, progress_bar=None: checks.append(
+            cfg.training.skip_guardrail_prompts
+        ),
+    )
+    trial_flags: list[bool] = []
+    monkeypatch.setattr(
+        tta,
+        "run_single_experiment",
+        lambda **kw: (
+            trial_flags.append(kw["custom_config"].training.skip_guardrail_prompts)
+            or {}
+        ),
+    )
+    config = tta.ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    tta.run_multiple_experiments(
+        n_trials=3, base_seed=42, custom_config=config, show_progress=False
+    )
+    # One up-front check with prompts enabled; every trial then only logs.
+    assert checks == [False]
+    assert trial_flags == [True, True, True]
