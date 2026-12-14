@@ -13,6 +13,8 @@ from trading_rl.config_guardrails_checks import (
     _check_es_stale_policy_config,
     _check_frames_per_batch_vs_train_size,
     _check_frictionless_microstructure,
+    _check_train_size_vs_warmup_rows,
+    _check_warmup_rows,
 )
 
 # ---------------------------------------------------------------------------
@@ -197,3 +199,21 @@ groups:
     config.env.execution_price = "mid"
 
     assert _check_frictionless_microstructure(config) is not None
+
+
+# ---------------------------------------------------------------------------
+# #1543 - per-day mode: warmup is stripped per day file, not from train_size
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "check", [_check_train_size_vs_warmup_rows, _check_warmup_rows]
+)
+def test_warmup_checks_skip_per_day_mode(check) -> None:
+    config = ExperimentConfig()
+    config.data.train_size = 5_000
+    config.data.warmup_rows = 5_000
+    assert check(config) is not None  # fires in single-split mode
+
+    config.data.val_data_paths = ["day2.parquet"]
+    assert check(config) is None

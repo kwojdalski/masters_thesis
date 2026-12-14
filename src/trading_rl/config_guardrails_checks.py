@@ -509,6 +509,11 @@ def _check_ppo_updates_per_rollout(config: ExperimentConfig) -> Finding | None:
 
 def _check_warmup_rows(config: ExperimentConfig) -> Finding | None:
     """WARN: warmup_rows discards a large fraction of the training split."""
+    # Per-day mode strips warmup_rows from every day file before train_size
+    # truncates the train-eval sample, so train_size says nothing about how
+    # many post-warm-up rows each day keeps (same skip as the streaming checks).
+    if getattr(config.data, "val_data_paths", None):
+        return None
     w = config.data.warmup_rows
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
@@ -574,6 +579,11 @@ def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding |
 
 def _check_train_size_vs_warmup_rows(config: ExperimentConfig) -> Finding | None:
     """FATAL: train_size <= warmup_rows → zero effective training rows after warmup."""
+    # Per-day mode strips warmup_rows from every day file before train_size
+    # truncates the train-eval sample, so train_size says nothing about how
+    # many post-warm-up rows each day keeps (same skip as the streaming checks).
+    if getattr(config.data, "val_data_paths", None):
+        return None
     w = config.data.warmup_rows
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
