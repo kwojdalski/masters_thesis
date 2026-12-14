@@ -9,6 +9,7 @@ from trading_rl.config_guardrails_checks import (
     Severity,
     _check_action_bounds_asymmetry,
     _check_action_thresholds_invalid,
+    _check_es_stale_policy_config,
     _check_frames_per_batch_vs_train_size,
 )
 
@@ -117,3 +118,28 @@ def test_asymmetry_check_uses_outermost_thresholds() -> None:
     finding = _check_action_bounds_asymmetry(config)
     assert finding is not None
     assert "0.9" in finding.message
+
+
+# ---------------------------------------------------------------------------
+# #1540 - es_stale_policy_min_ratio above 1 can never be met
+# ---------------------------------------------------------------------------
+
+
+def test_stale_policy_ratio_above_one_is_fatal() -> None:
+    config = ExperimentConfig()
+    config.training.es_stale_policy_min_ratio = 5
+    config.training.es_stale_policy_window = 20
+
+    finding = _check_es_stale_policy_config(config)
+
+    assert finding is not None
+    assert finding.severity is Severity.FATAL
+    assert finding.parameter == "training.es_stale_policy_min_ratio"
+
+
+@pytest.mark.parametrize("ratio", [0.0, 0.05, 1.0])
+def test_stale_policy_ratio_in_unit_interval_passes(ratio: float) -> None:
+    config = ExperimentConfig()
+    config.training.es_stale_policy_min_ratio = ratio
+    config.training.es_stale_policy_window = 20
+    assert _check_es_stale_policy_config(config) is None

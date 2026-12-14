@@ -1543,11 +1543,33 @@ def _check_positions_high_leverage(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_es_stale_policy_config(config: ExperimentConfig) -> Finding | None:
-    """WARN: stale-policy early stopping enabled but window is too small to be reliable."""
+    """Stale-policy early stopping misconfigured.
+
+    FATAL when ``es_stale_policy_min_ratio > 1``: the position-change ratio is a
+    fraction in [0, 1], so the threshold can never be met and the run is stopped
+    as "stale" as soon as the first window fills. WARN when the window is too
+    small to be reliable.
+    """
     ratio = getattr(config.training, "es_stale_policy_min_ratio", 0.0)
     window = getattr(config.training, "es_stale_policy_window", 20)
     if ratio <= 0.0:
         return None
+    if ratio > 1.0:
+        return Finding(
+            severity=Severity.FATAL,
+            parameter="training.es_stale_policy_min_ratio",
+            message=(
+                f"es_stale_policy_min_ratio={ratio} > 1. The position-change ratio "
+                "is a fraction in [0, 1], so no policy can reach this threshold: "
+                "stale-policy early stopping would end the run as soon as the first "
+                f"{window}-episode window fills, even if the agent changes position "
+                "on every step."
+            ),
+            suggestion=(
+                f"Use a fraction in (0, 1] (did you mean {ratio / 100:g}?), "
+                "or 0 to disable stale-policy early stopping."
+            ),
+        )
     if window < 5:
         return Finding(
             severity=Severity.WARN,
