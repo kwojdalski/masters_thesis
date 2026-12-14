@@ -109,7 +109,8 @@ def _extract_action_array(
         actions = action_tensor.numpy().reshape(-1)
         mapped = discrete_indices_to_positions(actions, positions, backend)
         return actions if mapped is None else mapped
-    squeezed = action_tensor.squeeze().numpy()
+    # atleast_1d: a one-step rollout squeezes to 0-d (#1459).
+    squeezed = np.atleast_1d(action_tensor.squeeze().numpy())
     # A Categorical spec records one integer index per step, which also has to
     # become a position or pct_long/pct_short would count raw indices.
     if (

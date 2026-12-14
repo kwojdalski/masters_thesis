@@ -214,7 +214,8 @@ def build_rollout_plot_data(
     """
     all_actions = []
     for rollout in rollouts:
-        action = rollout["action"].squeeze()
+        # atleast_1d: a one-step rollout squeezes to 0-d (#1459).
+        action = torch.atleast_1d(rollout["action"].squeeze())
         if action.ndim > 1 and action.shape[-1] > 1 and is_portfolio:
             # Weight rows, not one-hot choices: argmax would plot the index of
             # the largest weight. Plot the net exposure instead.

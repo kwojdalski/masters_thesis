@@ -266,3 +266,19 @@ def test_report_benchmarks_on_latency_fill_rows() -> None:
     )
 
     assert report["beta"] == pytest.approx(1.0)
+
+
+def test_single_step_rollout_actions_are_one_dimensional():
+    # A one-step rollout used to squeeze to a 0-d array and crash (#1459).
+    import torch
+
+    from trading_rl.evaluation.plots import build_rollout_plot_data
+    from trading_rl.evaluation.report import _extract_action_array
+
+    rollout = {
+        "action": torch.tensor([[1.0]]),
+        "next": {"reward": torch.tensor([[0.1]])},
+    }
+    assert _extract_action_array(rollout, is_portfolio=False).shape == (1,)
+    data = build_rollout_plot_data([rollout], n_obs=1)
+    assert len(data["actions"]) == 1
