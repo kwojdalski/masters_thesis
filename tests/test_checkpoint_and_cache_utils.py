@@ -534,3 +534,71 @@ def test_normalized_features_carry_flat_guard_cache_entry():
     plain = FeatureConfig(name="b", feature_type="log_return", normalize=False)
     assert _normalization_signature(running)["flat_guard"] == 2
     assert _normalization_signature(plain) == {}
+
+
+def test_progression_history_survives_resume(tmp_path):
+    """#1451: the equity-progression plot history continues after a resume."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import torch
+
+    from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
+    from trading_rl.trainers import runtime_hooks
+    from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
+
+    def make() -> TrainerRuntimeHooks:
+        return TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+
+    cap = runtime_hooks._MAX_PROGRESSION_CHECKPOINTS
+    first = make()
+    first._progression_history = {
+        "train": [
+            (100 * (i + 1), ReturnSeries(np.array([0.01 * i, -0.02, 0.5]), "simple"))
+            for i in range(cap + 3)
+        ],
+        "val": [
+            (
+                100,
+                ReturnSeries(
+                    np.array([1.0, 1.1, 1.05]),
+                    ReturnKind.EQUITY,
+                    name="val_eq",
+                    includes_initial=True,
+                ),
+            )
+        ],
+    }
+    path = tmp_path / "state.pt"
+    torch.save({"schedule_state": first.schedule_state()}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+
+    second = make()
+    second.resume_at(200, saved)
+    restored = second._progression_history
+    expected_train = first._progression_history["train"][-cap:]
+    assert [s for s, _ in restored["train"]] == [s for s, _ in expected_train]
+    for (_, got), (_, want) in zip(restored["train"], expected_train, strict=True):
+        assert got.kind == ReturnKind.SIMPLE
+        np.testing.assert_array_equal(got.values, want.values)
+    (step, val_rs) = restored["val"][0]
+    assert step == 100
+    assert val_rs.kind == ReturnKind.EQUITY
+    assert val_rs.name == "val_eq"
+    assert val_rs.includes_initial is True
+    np.testing.assert_array_equal(val_rs.values, [1.0, 1.1, 1.05])
+
+
+def test_progression_history_absent_in_old_checkpoint():
+    """#1451: checkpoints saved before the field existed start empty."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
+
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks.resume_at(500, {"evaluation": 400})
+    assert hooks._progression_history == {}

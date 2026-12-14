@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import numpy as np
+import torch
+
 from logger import get_logger
 from trading_rl.callbacks.artifacts import ArtifactPaths
 from trading_rl.ipc import IpcServer
@@ -118,6 +121,7 @@ class TrainerRuntimeHooks:
             self._restore_dense_history(self._evaluation)
         if self._explainability is not None:
             self._explainability.last_step = self._initial_last_step("explainability")
+        self._restore_progression_history()
 
     def _initial_last_step(self, name: str) -> int:
         """Last fire step of a hook: the checkpointed one, else the resume step."""
@@ -157,9 +161,56 @@ class TrainerRuntimeHooks:
             for split, entries in saved.items()
         }
 
+    def _restore_progression_history(self) -> None:
+        """Rebuild the equity-progression history saved in the checkpoint.
+
+        Without it a resumed run re-uploads the progression plots from the
+        post-resume evaluations only, overwriting the earlier ones (#1451).
+        Checkpoints without the field start from an empty history.
+        """
+        saved = self._resume_schedule.get("progression_history")
+        if not saved:
+            return
+        from trading_rl.evaluation.returns import ReturnSeries
+
+        self._progression_history = {
+            split: [
+                (
+                    int(entry["step"]),
+                    ReturnSeries(
+                        np.asarray(entry["values"], dtype=float),
+                        entry["kind"],
+                        name=str(entry.get("name", "strategy")),
+                        includes_initial=bool(entry.get("includes_initial", False)),
+                    ),
+                )
+                for entry in entries[-_MAX_PROGRESSION_CHECKPOINTS:]
+            ]
+            for split, entries in saved.items()
+        }
+
+    def _progression_history_state(self) -> dict[str, list[dict[str, Any]]]:
+        """Progression history as plain types, readable with weights_only=True."""
+        return {
+            split: [
+                {
+                    "step": int(step),
+                    # A float64 tensor keeps the values exact and loads under
+                    # weights_only=True, unlike a pickled ReturnSeries.
+                    "values": torch.as_tensor(np.asarray(rs.values, dtype=np.float64)),
+                    "kind": str(rs.kind.value),
+                    "name": str(rs.name),
+                    "includes_initial": bool(rs.includes_initial),
+                }
+                for step, rs in entries[-_MAX_PROGRESSION_CHECKPOINTS:]
+            ]
+            for split, entries in self._progression_history.items()
+            if entries
+        }
+
     def schedule_state(self) -> dict[str, Any]:
-        """Last fire steps of the hooks, persisted so a resume keeps the cadence."""
-        state: dict[str, int] = {}
+        """Hook state persisted so a resume keeps the cadence and plot history."""
+        state: dict[str, Any] = {}
         if self._evaluation is not None:
             state["evaluation"] = int(self._evaluation.last_step)
             state["effective_interval"] = int(self._evaluation.effective_interval)
@@ -182,6 +233,9 @@ class TrainerRuntimeHooks:
                 }
         if self._explainability is not None:
             state["explainability"] = int(self._explainability.last_step)
+        progression = self._progression_history_state()
+        if progression:
+            state["progression_history"] = progression
         return state
 
     def _tracker(self) -> RuntimeTracker | None:
