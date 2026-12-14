@@ -5,6 +5,7 @@ import warnings
 import gym_anytrading  # noqa: F401  # registers envs if available
 import gym_trading_env  # noqa: F401
 import gymnasium as gym
+import numpy as np
 import pandas as pd
 from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
@@ -16,6 +17,7 @@ from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 from trading_rl.envs.builder import (
     EnvBuildParams,
     _clip_feature_columns,
+    _needs_flat_start,
     _neutral_position,
     _reject_unsupported_execution_params,
     _restrict_to_feature_columns,
@@ -74,6 +76,44 @@ class BankruptcyPenaltyWrapper(gym.Wrapper):
     of 0. Ruin therefore paid more than any losing step (log return < 0) and
     the penalty branch of ``reward_function`` was unreachable for it (#1063).
     """
+
+    def __init__(self, env: gym.Env, *, flat_start: bool = False) -> None:
+        """Wrap ``env``.
+
+        Parameters
+        ----------
+        env : gym.Env
+            A gym_trading_env ``TradingEnv`` (or subclass).
+        flat_start : bool
+            Replace the reset portfolio with a flat (position 0) one. Needed
+            when ``positions`` has no 0: the library requires
+            ``initial_position`` to be a member of ``positions`` and then
+            starts already holding it for free, so one side would enter
+            without a fee and the other would pay a double one (#1534).
+        """
+        super().__init__(env)
+        self._flat_start = flat_start
+
+    def _make_flat(self) -> np.ndarray:
+        """Reset the library state to a flat position and return its observation."""
+        from gym_trading_env.utils.portfolio import TargetPortfolio
+
+        u = self.env.unwrapped
+        u._position = 0
+        u._portfolio = TargetPortfolio(
+            position=0, value=u.portfolio_initial_value, price=u._get_price()
+        )
+        # The first observation reads the last history row, so it must say 0 too.
+        u.historical_info["position", -1] = 0
+        u.historical_info["real_position", -1] = 0
+        return u._get_obs()
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        if self._flat_start:
+            obs = self._make_flat()
+            info = self.env.unwrapped.historical_info[0]
+        return obs, info
 
     def step(self, action):
         obs, reward, terminated, truncated, info = self.env.step(action)
@@ -221,7 +261,13 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             borrow_interest_rate=config.env.borrow_interest_rate,
             reward_function=reward_function,
         )
-        return BankruptcyPenaltyWrapper(base_env)
+        return BankruptcyPenaltyWrapper(
+            base_env,
+            flat_start=_needs_flat_start(
+                config.env.positions,
+                bool(getattr(config.env, "legacy_initial_position", False)),
+            ),
+        )
 
     def _build_env(
         self, df: pd.DataFrame, config: ExperimentConfig, *, continuous: bool

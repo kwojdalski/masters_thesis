@@ -92,6 +92,15 @@ def _neutral_position(positions: list[float]) -> float:
     return next((p for p in positions if p == 0), positions[0])
 
 
+def _needs_flat_start(positions: list[float], legacy: bool = False) -> bool:
+    """Whether the env must be forced flat because ``positions`` has no 0 (#1534).
+
+    ``legacy`` keeps the old behavior of opening already holding
+    ``positions[0]`` for free.
+    """
+    return not legacy and 0 not in positions
+
+
 @dataclass(frozen=True)
 class BackendBuilders:
     """Names of the builder methods that construct one backend's environments.
@@ -132,6 +141,7 @@ class TradingEnvParams:
     action_penalty_lambda: float = 0.0
     action_penalty_type: str = "quadratic"
     legacy_bankruptcy_reward: bool = False
+    legacy_initial_position: bool = False
     execution_price: str = "mid"
     bid_column: str = "bid_px_00"
     ask_column: str = "ask_px_00"
@@ -212,6 +222,9 @@ class EnvBuildParams:
             action_penalty_type=getattr(env, "action_penalty_type", "quadratic"),
             legacy_bankruptcy_reward=bool(
                 getattr(env, "legacy_bankruptcy_reward", False)
+            ),
+            legacy_initial_position=bool(
+                getattr(env, "legacy_initial_position", False)
             ),
             execution_price=getattr(env, "execution_price", "mid"),
             bid_column=getattr(env, "bid_column", "bid_px_00"),
@@ -530,7 +543,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
+        env = GymWrapper(
+            BankruptcyPenaltyWrapper(
+                base_env,
+                flat_start=_needs_flat_start(
+                    params.common.positions,
+                    params.trading_env.legacy_initial_position,
+                ),
+            )
+        )
 
         if continuous:
             env = TransformedEnv(
@@ -659,7 +680,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
+        env = GymWrapper(
+            BankruptcyPenaltyWrapper(
+                base_env,
+                flat_start=_needs_flat_start(
+                    params.common.positions,
+                    params.trading_env.legacy_initial_position,
+                ),
+            )
+        )
 
         if continuous:
             env = TransformedEnv(

@@ -292,6 +292,13 @@ class EnvConfig:
     # training dynamics.
     legacy_bankruptcy_reward: bool = False
 
+    # gym_trading_env with a HOLD-less positions list (no 0): the corrected
+    # default starts every episode flat, so the first entry pays the fee on
+    # either side and the position features read 0 (#1534). True restores the
+    # old start already holding positions[0] for free; shipped configs
+    # with such a list pin it to keep their observations.
+    legacy_initial_position: bool = False
+
     # Action penalty: subtracted from the reward at each step to discourage bang-bang (±1) behavior.
     # Off by default (lambda=0). Penalty types:
     #   "quadratic"        → lambda * action^2
