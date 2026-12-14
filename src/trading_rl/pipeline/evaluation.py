@@ -740,20 +740,15 @@ def evaluate_per_symbol(
             if validation_size is not None:
                 df = df.iloc[:validation_size]
 
-            try:
-                result = evaluate_split(
-                    split=split_key,
-                    split_df=df,
-                    trainer=trainer,
-                    config=config,
-                    algorithm=algorithm,
-                    logs=logs,
-                    logger=logger,
-                )
-            except KeyboardInterrupt:
-                # Carry the finished symbols so the runner can still save them
-                # (same contract as evaluate_all_splits, #1145).
-                raise EvaluationInterrupted(results) from None
+            result = evaluate_split(
+                split=split_key,
+                split_df=df,
+                trainer=trainer,
+                config=config,
+                algorithm=algorithm,
+                logs=logs,
+                logger=logger,
+            )
             if result is not None:
                 results[split_key] = {
                     "final_reward": result.final_reward,
@@ -766,6 +761,14 @@ def evaluate_per_symbol(
                     # Ctrl-C in the statistical tests: keep this symbol's
                     # result but do not carry on with the remaining symbols.
                     raise EvaluationInterrupted(results)
+        except EvaluationInterrupted:
+            raise
+        except KeyboardInterrupt:
+            # Carry the finished symbols so the runner can still save them
+            # (same contract as evaluate_all_splits, #1145). Caught for the
+            # whole iteration: loading and transforming a day file takes most
+            # of each symbol's wall time, so a Ctrl-C usually lands there (#1628).
+            raise EvaluationInterrupted(results) from None
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
 

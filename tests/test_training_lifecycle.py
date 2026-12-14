@@ -305,16 +305,30 @@ def _per_symbol_inputs(tmp_path):
     return cfg, log
 
 
-@pytest.mark.parametrize("mode", ["stats_interrupt", "rollout_interrupt"])
+@pytest.mark.parametrize(
+    "mode", ["stats_interrupt", "rollout_interrupt", "load_interrupt"]
+)
 def test_per_symbol_eval_stops_on_ctrl_c_and_keeps_finished_symbols(
     monkeypatch, tmp_path, mode
 ):
-    """#1521: Ctrl-C must stop per-symbol eval and carry the finished symbols."""
+    """#1521: Ctrl-C must stop per-symbol eval and carry the finished symbols.
+
+    load_interrupt (#1628): Ctrl-C while the next day file is being read.
+    """
     from trading_rl.pipeline import evaluation as ev
 
     cfg, log = _per_symbol_inputs(tmp_path)
     monkeypatch.setattr(ev, "resolve_feature_pipeline", lambda c, lg: None)
     calls: list[str] = []
+    if mode == "load_interrupt":
+        real_read = pd.read_parquet
+
+        def interrupting_read(path, *a, **k):
+            if "BBB" in str(path):
+                raise KeyboardInterrupt
+            return real_read(path, *a, **k)
+
+        monkeypatch.setattr(ev.pd, "read_parquet", interrupting_read)
 
     def fake_eval(*, split, **_kw):
         calls.append(split)
@@ -338,6 +352,9 @@ def test_per_symbol_eval_stops_on_ctrl_c_and_keeps_finished_symbols(
             logs={},
             logger=log,
         )
-    assert calls == ["val__AAA", "val__BBB"]
+    expected_calls = (
+        ["val__AAA"] if mode == "load_interrupt" else ["val__AAA", "val__BBB"]
+    )
+    assert calls == expected_calls
     expected = {"val__AAA", "val__BBB"} if mode == "stats_interrupt" else {"val__AAA"}
     assert set(ei.value.split_results) == expected
