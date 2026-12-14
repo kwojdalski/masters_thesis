@@ -806,8 +806,28 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
+def _canonical_scenario(scenario: str) -> str:
+    """Return ``scenario`` relative to ``src/configs/scenarios`` (``pooled/foo``).
+
+    The eval dir, snapshot name and hyperparams path are all derived from the
+    scenario string, so a path form (``src/configs/scenarios/pooled/foo/``, or
+    its ``train.yaml``) exported to ``src_configs_scenarios_pooled_foo`` and
+    found no hyperparams, and a trailing slash made the eval dir the whole
+    output tree (#1477). Normalizing once keeps every derivation on the form
+    the other exporters use (trading_rl.config.scenario_experiment_name).
+    """
+    parts = list(Path(scenario).parts)
+    if "scenarios" in parts:
+        parts = parts[len(parts) - parts[::-1].index("scenarios") :]
+    if parts and parts[-1].endswith((".yaml", ".yml")):
+        parts = parts[:-1]
+    return "/".join(parts) if parts else scenario.strip("/")
+
+
 def main() -> int:
     args = _parse_args()
+    if args.scenario:
+        args.scenario = _canonical_scenario(args.scenario)
 
     env_level = os.environ.get("LOG_LEVEL", "INFO").upper()
     if env_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:

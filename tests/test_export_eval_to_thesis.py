@@ -802,3 +802,20 @@ def test_per_symbol_stash_holds_the_aggregated_symbols(
         ).read_text()
     )
     assert sorted(report["__per_symbol__"]) == ["test_AAPL", "test_MSFT"]
+
+
+def test_scenario_path_forms_normalize_to_the_scenario_name() -> None:
+    """#1477: a path-form scenario must map to the same snapshot and eval dir."""
+    from trading_rl.config import scenario_experiment_name
+
+    name = "pooled/td3_x_dsr"
+    for form in (
+        name,
+        f"{name}/",
+        f"src/configs/scenarios/{name}",
+        f"src/configs/scenarios/{name}/",
+        f"./src/configs/scenarios/{name}/train.yaml",
+    ):
+        canonical = export_eval_to_thesis._canonical_scenario(form)
+        assert canonical == name, form
+        assert canonical.replace("/", "_") == scenario_experiment_name(form)
