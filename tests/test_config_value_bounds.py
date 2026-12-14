@@ -96,3 +96,18 @@ def test_unknown_loss_function_is_rejected_1673(value: str) -> None:
 def test_known_loss_function_loads_1673(value: str) -> None:
     cfg = ExperimentConfig.from_dict({"training": {"loss_function": value}})
     assert cfg.training.loss_function == value
+
+
+@pytest.mark.parametrize("value", [0, -10])
+def test_non_positive_explainability_steps_is_rejected_1674(value: int) -> None:
+    with pytest.raises(ValueError, match="n_steps="):
+        ExperimentConfig.from_dict(
+            {"explainability": {"enabled": True, "n_steps": value}}
+        )
+
+
+def test_explainability_steps_ignored_when_disabled_1674() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"explainability": {"enabled": False, "n_steps": 0}}
+    )
+    assert cfg.explainability.n_steps == 0

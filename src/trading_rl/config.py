@@ -742,6 +742,12 @@ def _validate_experiment_config(
             errors.append(
                 f"statistical_testing.{name}={getattr(stat_cfg, name)!r} must be >= 1"
             )
+    # A 0-step rollout gives the attribution methods nothing to stack, so the
+    # analysis failed and the run finished without its attributions (#1674).
+    if cfg.explainability.enabled and int(cfg.explainability.n_steps) < 1:
+        errors.append(
+            f"explainability.n_steps={cfg.explainability.n_steps!r} must be >= 1"
+        )
     # With no trials the enabled random_actions baseline dropped out of every
     # table and its significance test failed on an empty sample (#1670).
     if cfg.benchmarks.is_random and int(cfg.benchmarks.n_random_trials) < 1:
