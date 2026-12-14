@@ -129,3 +129,26 @@ def test_comparison_stage_passes_the_table_symbol():
 
     command = ThesisExportRegistry.get("algo-comparison-plots").command
     assert command[command.index("--symbol") + 1] == "AAPL"
+
+
+def test_rollout_export_without_the_split_keeps_the_snapshot(
+    tmp_path: Path, monkeypatch
+):
+    """Issue #1475: a failed export must not wipe the committed frames."""
+    import sys
+
+    module = export_rollout_plots_to_thesis
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    plots = tmp_path / "mlruns" / "1" / "runX" / "artifacts" / "evaluation_plots"
+    (plots / "test_AAPL").mkdir(parents=True)
+    root = tmp_path / "thesis" / "qmd" / "results" / "exp" / "evaluation_plots"
+    (root / "test").mkdir(parents=True)
+    kept = [root / "test" / "old_equity_data.parquet", root / "provenance.json"]
+    for path in kept:
+        path.write_text("x")
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--experiment-name", "exp", "runX", "--splits", "test"]
+    )
+
+    assert module.main() == 1
+    assert all(path.exists() for path in kept)

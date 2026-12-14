@@ -145,19 +145,15 @@ def main() -> int:
         / args.experiment_name
         / "evaluation_plots"
     )
-    written = 0
-    total_in = total_out = 0
-    exported_splits: list[str] = []
-    training_steps: dict[str, object] = {}
-    _clear_snapshot(dest_root)
-
+    # Resolve every split's source files before touching the snapshot: a run
+    # that lacks the requested split used to wipe the committed frames and
+    # then exit with "nothing exported", losing the figures (#1475).
+    planned: list[tuple[str, Path, list[tuple[str, Path]]]] = []
     for split in (s.strip() for s in args.splits.split(",") if s.strip()):
         src = plot_dir / split
         if not src.is_dir():
             print(f"  {split}: absent in run {run_id[:10]}, skipped")
             continue
-        dest = dest_root / split
-        dest.mkdir(parents=True, exist_ok=True)
 
         # One evaluation, identified by its meta's timestamp prefix: frames and
         # sidecar taken independently could come from different evaluations.
@@ -166,11 +162,27 @@ def main() -> int:
             print(f"  {split}: no plot meta in run {run_id[:10]}, skipped")
             continue
         prefix = metas[-1].name.removesuffix("_plot_meta.json")
+        frames = [
+            (frame, src / f"{prefix}_{frame}_data.parquet")
+            for frame in FRAMES
+            if (src / f"{prefix}_{frame}_data.parquet").exists()
+        ]
+        planned.append((split, metas[-1], frames))
 
-        for frame in FRAMES:
-            frame_path = src / f"{prefix}_{frame}_data.parquet"
-            if not frame_path.exists():
-                continue
+    if not any(frames for _, _, frames in planned):
+        print("nothing exported", file=sys.stderr)
+        return 1
+
+    written = 0
+    total_in = total_out = 0
+    exported_splits: list[str] = []
+    training_steps: dict[str, object] = {}
+    _clear_snapshot(dest_root)
+
+    for split, meta_path, frames in planned:
+        dest = dest_root / split
+        dest.mkdir(parents=True, exist_ok=True)
+        for frame, frame_path in frames:
             df = pd.read_parquet(frame_path)
             small = _downsample(df, args.stride)
             out = dest / frame_path.name
@@ -185,18 +197,14 @@ def main() -> int:
 
         # The figures read their axis labels, symbol list and training-step
         # count from this sidecar, so it has to travel with the parquets.
-        shutil.copy2(metas[-1], dest / metas[-1].name)
+        shutil.copy2(meta_path, dest / meta_path.name)
         exported_splits.append(split)
         try:
-            training_steps[split] = json.loads(metas[-1].read_text()).get(
+            training_steps[split] = json.loads(meta_path.read_text()).get(
                 "training_steps"
             )
         except (OSError, ValueError):
             training_steps[split] = None
-
-    if not written:
-        print("nothing exported", file=sys.stderr)
-        return 1
 
     # Record which run this came from: the figures caption themselves with it,
     # and without the MLflow database there is no other way to tell.
