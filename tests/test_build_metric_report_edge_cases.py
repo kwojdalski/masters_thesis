@@ -227,11 +227,12 @@ class TestBuildMetricReportEdgeCases:
         assert np.isnan(report["turnover"])
 
     def test_single_action_turnover(self):
-        """Turnover with single action should be 0."""
-        # Single action: no changes
+        """A constant position still pays for the entry from flat (#1460)."""
         report = _report([0.01, 0.02, 0.03], actions=[1, 1, 1])
 
-        assert report["turnover"] == pytest.approx(0.0, abs=1e-10)
+        # |1 - 0| on the first step, no changes afterwards.
+        assert report["turnover"] == pytest.approx(1.0 / 3.0)
+        assert report["n_trades"] == 1.0
 
     def test_constant_actions_holding_period(self):
         """Constant actions should produce holding period equal to series length."""
@@ -416,3 +417,14 @@ def test_n_trades_is_nan_without_positions():
     """#1281: an absent action series is unknown, not zero trades."""
     report = _report([0.01, -0.02, 0.03], benchmark=None)
     assert np.isnan(report["n_trades"])
+
+
+def test_turnover_helper_stays_a_pure_diff_but_report_counts_entry_1460():
+    """_turnover(actions) is the diff of its input; the report adds the entry."""
+    from trading_rl.evaluation.metrics import _turnover
+
+    actions = np.array([1.0, 1.0, -1.0])
+    assert _turnover(actions) == pytest.approx(1.0)  # (0 + 2) / 2
+    report = _report([0.01, 0.02, 0.03], actions=list(actions))
+    assert report["turnover"] == pytest.approx(1.0)  # (1 + 0 + 2) / 3
+    assert report["n_trades"] == 2.0

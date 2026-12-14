@@ -613,7 +613,16 @@ def build_metric_report(
         )
     else:
         actions_arr = np.array([])
-    turnover = _turnover(actions_arr)
+    # The broker charges a fee for the opening trade from flat, so report-level
+    # turnover and trade count measure the position path from a flat start (#1460).
+    # The low-level helpers stay pure diffs of the sequence they are given, and
+    # the holding period keeps segmenting the raw positions.
+    entry_path = (
+        np.concatenate([np.zeros_like(actions_arr[:1]), actions_arr], axis=0)
+        if actions_arr.size > 0
+        else actions_arr
+    )
+    turnover = _turnover(entry_path)
     avg_holding = _holding_period(actions_arr)
     pct_long = float(np.mean(actions_arr > 0)) if actions_arr.size > 0 else np.nan
     pct_short = float(np.mean(actions_arr < 0)) if actions_arr.size > 0 else np.nan
@@ -622,10 +631,10 @@ def build_metric_report(
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).
     # No known positions (e.g. random_actions benchmark) is unknown, not zero trades.
-    if actions_arr.size > 1:
-        n_trades = float(np.sum(_trade_mask(actions_arr)))
+    if actions_arr.size > 0:
+        n_trades = float(np.sum(_trade_mask(entry_path)))
     else:
-        n_trades = 0.0 if actions_arr.size == 1 else _NAN
+        n_trades = _NAN
 
     # Ex-post Sharpe: sharpe_raw × √n_bars — has t-statistic interpretation for H0: μ=0
     # Use the same _MIN_ANNUAL_VOL guard as sharpe_ratio for consistency

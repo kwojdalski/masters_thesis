@@ -141,8 +141,13 @@ def test_execution_benchmarks_report_their_own_schedule() -> None:
     out = build_bench_out(np.full(11, 1e-4), specs, 11, periods_per_year=252)
     own = {name: entry["benchmark_metrics"] for name, entry in out.items()}
 
-    assert own["buy_and_hold"]["turnover"] == 0.0
-    assert own["twap"]["turnover"] == pytest.approx(1 / 11)
+    # One entry from flat, |1 - 0| spread over 11 steps (#1460); it is still
+    # a single trade, unlike the schedules that build up over time.
+    assert own["buy_and_hold"]["turnover"] == pytest.approx(1 / 11)
+    assert own["buy_and_hold"]["n_trades"] == 1
+    # Positions climb 0 -> 10/11; the mean is now over all 11 steps, since the
+    # step-0 entry from flat (a zero position here) is part of the path (#1460).
+    assert own["twap"]["turnover"] == pytest.approx(10 / 121)
     assert own["vwap"]["n_trades"] == 2
 
     asset_returns = prices.pct_change().iloc[1:].to_numpy()

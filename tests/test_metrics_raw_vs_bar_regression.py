@@ -195,8 +195,9 @@ def test_real_position_flips_are_counted_and_segment_the_holding_period():
 
     rep = build_metric_report(returns, None, actions, periods_per_year=252)
 
-    # Two crossings of magnitude 2.0 (> _TRADE_EPS): indices 2->3 and 4->5.
-    assert rep["n_trades"] == 2.0
+    # The entry from flat (0 -> 1, fee-bearing, #1460) plus two crossings of
+    # magnitude 2.0 (> _TRADE_EPS): indices 2->3 and 4->5.
+    assert rep["n_trades"] == 3.0
     # Segment lengths [3, 2, 2] -> mean 7/3.
     assert rep["average_holding_period"] == pytest.approx(7.0 / 3.0)
 
