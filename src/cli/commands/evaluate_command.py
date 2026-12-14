@@ -246,23 +246,32 @@ class EvaluateCommand(BaseCommand):
             )
         else:
             val_symbols = train_symbols
-        if getattr(config.data, "val_data_paths", None) and getattr(
-            config.data, "memmap_dir", None
-        ):
+        has_val_paths = bool(getattr(config.data, "val_data_paths", None))
+        eval_paths = list(
+            getattr(config.data, "val_data_paths", None)
+            or getattr(config.data, "data_paths", None)
+            or []
+        )
+        if eval_paths and getattr(config.data, "memmap_dir", None):
             # In memmap mode the train frame is one day file of the single eval
-            # symbol, not the pooled training symbols (#1329).
+            # symbol, not the pooled training symbols (#1329). Without
+            # val_data_paths, val and test come from that same representative
+            # training file too (#1627).
             from trading_rl.constants import EvalSymbolSelection
             from trading_rl.data.preparation import _resolve_symbol_index
 
-            val_paths = config.data.val_data_paths
             idx = _resolve_symbol_index(
                 getattr(
                     config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
                 ),
-                len(val_paths),
+                len(eval_paths),
                 seed=getattr(config, "seed", None),
             )
-            train_symbols = [Path(val_paths[min(idx, len(val_paths) - 1)]).parent.name]
+            train_symbols = [
+                Path(eval_paths[min(idx, len(eval_paths) - 1)]).parent.name
+            ]
+            if not has_val_paths:
+                val_symbols = train_symbols
 
         if params.data_path is not None:
             if not params.data_path.exists():

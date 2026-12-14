@@ -976,7 +976,12 @@ def build_final_metrics(
 
     val_data_paths = getattr(config.data, "val_data_paths", None) or []
     memmap_dir_cfg = getattr(config.data, "memmap_dir", None)
-    if val_data_paths and memmap_dir_cfg:
+    # Without val_data_paths the streaming build takes every split from one
+    # representative training file, picked over data_paths with the same
+    # resolver; labelling it with all pooled symbols published a one-symbol
+    # score as a pooled one (#1627).
+    eval_paths = val_data_paths or list(config.data.data_paths or [])
+    if eval_paths and memmap_dir_cfg:
         # Recompute the index rather than reading it back from disk. The
         # resolver is pure in (strategy, n_symbols, seed), so this is the same
         # symbol the dataset was built with -- and it cannot be clobbered by a
@@ -987,11 +992,9 @@ def build_final_metrics(
             config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
         )
         idx = _resolve_symbol_index(
-            strategy, len(val_data_paths), seed=getattr(config, "seed", None)
+            strategy, len(eval_paths), seed=getattr(config, "seed", None)
         )
-        val_test_symbols = [
-            Path(val_data_paths[min(idx, len(val_data_paths) - 1)]).parent.name
-        ]
+        val_test_symbols = [Path(eval_paths[min(idx, len(eval_paths) - 1)]).parent.name]
     elif val_data_paths:
         val_test_symbols = sorted({Path(p).parent.name for p in val_data_paths})
     else:

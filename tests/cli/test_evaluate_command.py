@@ -485,3 +485,35 @@ def test_per_symbol_allow_fit_only_for_random(monkeypatch, algorithm, expected) 
     )
 
     assert seen == [expected]
+
+
+def test_resolve_splits_streaming_without_val_paths_labels_one_symbol(
+    monkeypatch,
+) -> None:
+    """#1627: every split comes from one representative pooled file."""
+    import trading_rl.data_utils as data_utils
+
+    frame = _df(100.0)
+    monkeypatch.setattr(
+        data_utils,
+        "build_prepared_dataset",
+        lambda config, logger=None: SimpleNamespace(
+            train_df=frame, val_df=frame, test_df=frame
+        ),
+    )
+    config = SimpleNamespace(
+        seed=1,
+        data=SimpleNamespace(
+            data_paths=[f"d/{s}/x.parquet" for s in ("AAA", "BBB")],
+            val_data_paths=None,
+            memmap_dir="data/memmap",
+            eval_symbol_selection="first",
+        ),
+    )
+
+    _, _, train_symbols, val_symbols = _command()._resolve_splits(
+        config, EvaluateParams(split="all"), None
+    )
+
+    assert train_symbols == ["AAA"]
+    assert val_symbols == ["AAA"]
