@@ -18,6 +18,30 @@ SeedResolver = Callable[[int | None], int]
 # "{prefix}_checkpoint_interrupt_step_<N>_<timestamp>.pt".
 
 
+def adopt_trial_dir_seed(config: ExperimentConfig, checkpoint: str | Path) -> None:
+    """Adopt the seed and log_dir of the sweep trial that owns a checkpoint.
+
+    A sweep stores trial ``N`` under ``<log_dir>/seed_<seed>``. The seed drives
+    the rotated/random eval symbol and benchmark seeds, so a checkpoint from a
+    trial must run with that trial's seed, not the YAML default. Checkpoints
+    outside a ``seed_<N>`` directory directly under ``log_dir`` leave the config
+    untouched.
+
+    Parameters
+    ----------
+    config : ExperimentConfig
+        Configuration mutated in place (``seed`` and ``logging.log_dir``).
+    checkpoint : str or Path
+        Checkpoint file that will be loaded.
+    """
+    log_dir = Path(config.logging.log_dir)
+    trial_dir = Path(checkpoint).parent
+    seed = trial_dir.name.removeprefix("seed_")
+    if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
+        config.logging.log_dir = str(trial_dir)
+        config.seed = int(seed)
+
+
 @dataclass(frozen=True)
 class TrainingConfigRequest:
     """Inputs that affect training configuration and checkpoint selection."""
@@ -124,10 +148,5 @@ class TrainingConfigService:
                 )
             chosen = latest_run_checkpoint(matches)
 
-        # One trial of a sweep: continue in its directory and with its seed.
-        trial_dir = Path(chosen).parent
-        seed = trial_dir.name.removeprefix("seed_")
-        if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
-            config.logging.log_dir = str(trial_dir)
-            config.seed = int(seed)
+        adopt_trial_dir_seed(config, chosen)
         return chosen

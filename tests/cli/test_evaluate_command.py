@@ -127,6 +127,24 @@ def test_auto_checkpoint_is_latest_run_of_this_experiment(tmp_path) -> None:
     )
 
     assert chosen == tmp_path / "seed_1" / "exp_checkpoint_step_200.pt"
+    # Evaluation must use the trial's seed, like train --from-last-checkpoint.
+    assert config.seed == 1
+    assert config.logging.log_dir == str(tmp_path / "seed_1")
+
+
+def test_explicit_trial_checkpoint_adopts_trial_seed(tmp_path) -> None:
+    ckpt = tmp_path / "seed_44" / "exp_checkpoint_step_10.pt"
+    ckpt.parent.mkdir()
+    ckpt.write_bytes(b"")
+    config = SimpleNamespace(
+        seed=42, experiment_name="exp", logging=SimpleNamespace(log_dir=str(tmp_path))
+    )
+
+    _command()._resolve_checkpoint(
+        config, EvaluateParams(config_file=None, checkpoint=ckpt)
+    )
+
+    assert config.seed == 44
 
 
 def test_only_rejects_unknown_component() -> None:

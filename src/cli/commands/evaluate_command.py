@@ -15,6 +15,7 @@ from cli.services.evaluation_display_service import (
     PERF_ROWS,
     EvaluationDisplayService,
 )
+from cli.services.training_config_service import adopt_trial_dir_seed
 from trading_rl.callbacks.artifacts import (
     ArtifactPaths,
     save_observation_sample_artifact,
@@ -1020,6 +1021,7 @@ class EvaluateCommand(BaseCommand):
         if params.checkpoint is not None:
             if not params.checkpoint.exists():
                 raise FileNotFoundError(f"Checkpoint not found: {params.checkpoint}")
+            adopt_trial_dir_seed(config, params.checkpoint)
             return params.checkpoint
 
         log_dir = Path(config.logging.log_dir)
@@ -1039,6 +1041,8 @@ class EvaluateCommand(BaseCommand):
             )
         chosen = latest_run_checkpoint(matches)
         step, _ = checkpoint_progress(chosen)
+        # The trial's seed picks the rotated eval symbol and benchmark seeds (#1427).
+        adopt_trial_dir_seed(config, chosen)
         self.console.print(
             f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"
         )
