@@ -12,6 +12,7 @@ from trading_rl.config_guardrails_checks import (
     _check_es_saturation_config,
     _check_es_stale_policy_config,
     _check_frames_per_batch_vs_train_size,
+    _check_frictionless_microstructure,
 )
 
 # ---------------------------------------------------------------------------
@@ -169,3 +170,30 @@ def test_saturation_rate_below_one_passes() -> None:
     config.training.es_saturation_max_rate = 0.95
     config.training.es_saturation_window = 20
     assert _check_es_saturation_config(config) is None
+
+
+# ---------------------------------------------------------------------------
+# #1542 - frictionless check reads feature_groups when it is set
+# ---------------------------------------------------------------------------
+
+
+def test_frictionless_check_reads_feature_groups(tmp_path) -> None:
+    groups = tmp_path / "groups.yaml"
+    groups.write_text(
+        """
+groups:
+  micro:
+    description: microstructure
+    features:
+      - name: hft_microprice
+        feature_type: log_return
+""".lstrip()
+    )
+    config = ExperimentConfig()
+    config.data.feature_groups = str(groups)
+    config.data.feature_config = None
+    config.env.feature_columns = None
+    config.env.trading_fees = 0.0
+    config.env.execution_price = "mid"
+
+    assert _check_frictionless_microstructure(config) is not None

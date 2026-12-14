@@ -208,35 +208,54 @@ _ORACLE_FEATURE_TYPES = frozenset({"mid_price_future_velocity"})
 _ORACLE_FEATURE_OUTPUTS = frozenset({"feature_future_close_vel"})
 
 
+def _pipeline_feature_specs(config: ExperimentConfig) -> list[tuple[str, str]]:
+    """(output_name, feature_type) for every feature the run's pipeline builds.
+
+    Mirrors ``data.preparation.resolve_feature_pipeline``: ``data.feature_groups``
+    wins when set and ``data.feature_config`` is only the fallback, so checks
+    that inspect the feature set must read the same source the run uses.
+    A missing file yields no specs; data preparation reports that itself.
+    """
+    feature_groups = getattr(config.data, "feature_groups", None)
+    if feature_groups:
+        if not Path(feature_groups).exists():
+            return []
+        from trading_rl.features.groups import FeatureGroupResolver
+
+        resolver = FeatureGroupResolver.from_yaml(feature_groups)
+        return [
+            (f.get_output_name(), str(f.feature_type))
+            for f in resolver.resolve(resolver.list_groups())
+        ]
+
+    feature_config = getattr(config.data, "feature_config", None)
+    if not feature_config or not Path(feature_config).exists():
+        return []
+    data = yaml.safe_load(Path(feature_config).read_text()) or {}
+    return [
+        (
+            str(f.get("output_name") or f"feature_{f.get('name', '')}"),
+            str(f.get("feature_type", "")),
+        )
+        for f in data.get("features", []) or []
+        if isinstance(f, dict)
+    ]
+
+
 def _configured_oracle_features(config: ExperimentConfig) -> list[str]:
-    """Return configured oracle feature names/types from env columns and YAML."""
+    """Return configured oracle feature names from env columns and the pipeline."""
     found: set[str] = set()
 
     for column in getattr(config.env, "feature_columns", None) or []:
         if str(column) in _ORACLE_FEATURE_OUTPUTS:
             found.add(str(column))
 
-    feature_config = getattr(config.data, "feature_config", None)
-    if not feature_config:
-        return sorted(found)
-
-    path = Path(feature_config)
-    if not path.exists():
-        return sorted(found)
-
-    data = yaml.safe_load(path.read_text()) or {}
-    for feature in data.get("features", []) or []:
-        if not isinstance(feature, dict):
-            continue
-        feature_type = str(feature.get("feature_type", ""))
-        output_name = str(
-            feature.get("output_name") or f"feature_{feature.get('name', '')}"
-        )
+    for output_name, feature_type in _pipeline_feature_specs(config):
         if (
             feature_type in _ORACLE_FEATURE_TYPES
             or output_name in _ORACLE_FEATURE_OUTPUTS
         ):
-            found.add(output_name if output_name else feature_type)
+            found.add(output_name or feature_type)
 
     return sorted(found)
 
@@ -252,7 +271,10 @@ def _check_oracle_features_require_opt_in(config: ExperimentConfig) -> Finding |
 
     return Finding(
         severity=Severity.FATAL,
-        parameter="data.allow_oracle_features / data.feature_config / env.feature_columns",
+        parameter=(
+            "data.allow_oracle_features / data.feature_groups / "
+            "data.feature_config / env.feature_columns"
+        ),
         message=(
             "Oracle feature(s) configured without explicit opt-in: "
             f"{oracle_features}. These features encode future market movement and "
@@ -739,24 +761,12 @@ def _check_trading_fees(config: ExperimentConfig) -> Finding | None:
 _MICROSTRUCTURE_FEATURE_HINTS = ("microprice", "ofi", "imbalance", "book_pressure")
 
 
-def _feature_config_outputs(config: ExperimentConfig) -> list[str]:
-    """Output names produced by data.feature_config (what feature_columns=None observes)."""
-    feature_config = getattr(config.data, "feature_config", None)
-    if not feature_config or not Path(feature_config).exists():
-        return []
-    data = yaml.safe_load(Path(feature_config).read_text()) or {}
-    return [
-        str(f.get("output_name") or f"feature_{f.get('name', '')}")
-        for f in data.get("features", []) or []
-        if isinstance(f, dict)
-    ]
-
-
 def _has_microstructure_feature(config: ExperimentConfig) -> bool:
     cols = getattr(config.env, "feature_columns", None)
     if not cols:
-        # None means the env observes every feature_* column (#1381).
-        cols = _feature_config_outputs(config)
+        # None means the env observes every feature_* column (#1381), i.e.
+        # every output of the pipeline the run actually builds.
+        cols = [name for name, _ in _pipeline_feature_specs(config)]
     return any(
         any(hint in str(col).lower() for hint in _MICROSTRUCTURE_FEATURE_HINTS)
         for col in cols
