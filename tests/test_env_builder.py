@@ -179,6 +179,33 @@ def test_gym_trading_env_rejects_unknown_feature_columns_1466() -> None:
         AlgorithmicEnvironmentBuilder().create(df, params, use_memmap=False)
 
 
+def test_gym_trading_env_rejects_runtime_feature_position_1730() -> None:
+    # gym_trading_env has no runtime position column; accepting the name
+    # dropped it silently and broke explainability's name count.
+    n = 20
+    close = 100.0 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": np.zeros(n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    params = _params("PPO", "gym_trading_env.discrete")
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a", "feature_position"]
+        ),
+    )
+    with pytest.raises(ValueError, match="feature_position"):
+        AlgorithmicEnvironmentBuilder().create(df, params, use_memmap=False)
+
+
 class TestResolveBackend:
     def test_ppo_defaults_to_discrete(self):
         backend = AlgorithmicEnvironmentBuilder()._resolve_backend(_params("PPO"))

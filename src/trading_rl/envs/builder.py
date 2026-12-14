@@ -42,14 +42,21 @@ def _restrict_to_feature_columns(
     ------
     ValueError
         If a configured column is absent from *df*; a typo used to drop every
-        feature and train on position features alone (#1466). The runtime
-        ``feature_position`` is supplied by the env, not the frame.
+        feature and train on position features alone (#1466). This includes
+        ``feature_position``: it is a runtime feature of the tradingenv backends
+        only, and gym_trading_env observes its position through its own
+        dynamic features (#1730).
     """
     if not feature_columns:
         return df
-    missing = sorted(
-        c for c in set(feature_columns) - {"feature_position"} if c not in df.columns
-    )
+    if "feature_position" in feature_columns and "feature_position" not in df.columns:
+        raise ValueError(
+            "env.feature_columns lists 'feature_position', the runtime position "
+            "feature of the tradingenv backends. gym_trading_env does not supply "
+            "it (its dynamic features already carry the position); remove it "
+            "from env.feature_columns."
+        )
+    missing = sorted(c for c in set(feature_columns) if c not in df.columns)
     if missing:
         raise ValueError(
             f"env.feature_columns missing from dataframe: {missing}. "
