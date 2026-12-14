@@ -33,6 +33,28 @@ def resolve_effective_skip(skip_rows: int | None, detected_warmup: int) -> int:
     return detected_warmup if skip_rows is None else skip_rows
 
 
+def remaining_warmup(detected_warmup: int, warmup_rows: int | None) -> int:
+    """Indicator warm-up rows still present in the prepared train split.
+
+    Preparation already drops the first ``data.warmup_rows`` training rows
+    (``_apply_warmup_skip``), so skipping the full detected window again would
+    exclude rows the agent trains on from every statistic (#1649).
+
+    Parameters
+    ----------
+    detected_warmup : int
+        Longest indicator window of the feature set.
+    warmup_rows : int or None
+        ``config.data.warmup_rows``, the rows preparation dropped.
+
+    Returns
+    -------
+    int
+        Rows of the train split that are still inside the warm-up.
+    """
+    return max(0, detected_warmup - int(warmup_rows or 0))
+
+
 @dataclass
 class PeekParams:
     scenario: str | None = None
@@ -157,7 +179,8 @@ class PeekCommand(BaseCommand):
         config = ExperimentConfig.load(config_path, overrides=params.config_override)
         dataset = build_prepared_dataset(config, _log)
 
-        detected_warmup = self._detect_warmup(config)
+        warmup_rows = int(getattr(config.data, "warmup_rows", 0) or 0)
+        detected_warmup = remaining_warmup(self._detect_warmup(config), warmup_rows)
         effective_skip = resolve_effective_skip(params.skip_rows, detected_warmup)
         n_train = len(dataset.train_df)
         if effective_skip >= n_train:
@@ -189,6 +212,7 @@ class PeekCommand(BaseCommand):
             params.n_features,
             effective_skip,
             detected_warmup,
+            warmup_rows,
             params.skip_rows,
         )
         ret_df = self._print_log_return_stats(dataset, config, effective_skip)
@@ -619,6 +643,7 @@ class PeekCommand(BaseCommand):
         n_features: int,
         effective_skip: int,
         detected_warmup: int,
+        warmup_rows: int,
         skip_rows: int | None,
     ) -> pd.DataFrame:
         feat_cols = dataset.feature_columns
@@ -626,6 +651,8 @@ class PeekCommand(BaseCommand):
         train = dataset.train_df[feat_cols].iloc[effective_skip:]
 
         warmup_note = f"detected warm-up={detected_warmup}"
+        if warmup_rows:
+            warmup_note += f" beyond warmup_rows={warmup_rows:,} already dropped"
         if skip_rows is not None:
             warmup_note += f", overridden to {skip_rows}"
         skip_note = (

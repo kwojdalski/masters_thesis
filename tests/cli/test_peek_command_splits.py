@@ -189,3 +189,13 @@ def test_raw_inventory_cuts_at_the_prepared_test_start(tmp_path: Path) -> None:
 
     assert _eval_boundary(config, "AAPL", raw) == 60
     assert _eval_boundary(config, "MSFT", raw) == 50  # no prepared file: midpoint
+
+
+def test_remaining_warmup_excludes_rows_preparation_dropped():
+    """#1649: the indicator warm-up was skipped on top of warmup_rows."""
+    from cli.commands.peek_command import remaining_warmup
+
+    assert remaining_warmup(200, 300) == 0
+    assert remaining_warmup(500, 300) == 200
+    assert remaining_warmup(200, 0) == 200
+    assert remaining_warmup(200, None) == 200
