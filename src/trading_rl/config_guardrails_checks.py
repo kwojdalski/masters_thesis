@@ -805,7 +805,7 @@ def _has_microstructure_feature(config: ExperimentConfig) -> bool:
 
 
 def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | None:
-    """WARN: zero fees + mid-price fills + zero latency on a microstructure
+    """WARN: zero fees + mid-price fills + zero total latency on a microstructure
     feature set. Each choice is defensible alone, but together the agent can
     harvest the bid-ask half-spread it is never charged — the predictive content
     of these features is bounded by the half-spread, so the reported edge is of
@@ -816,20 +816,33 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
     env = config.env
     if getattr(env, "allow_frictionless", False):
         return None
+    # Both env paths apply one combined shift of obs + exec latency between the
+    # feature row and the fill row, so any of the four creates the same delay.
+    zero_latency = all(
+        not getattr(env, key, 0)
+        for key in (
+            "obs_latency_ticks",
+            "exec_latency_ticks",
+            "obs_latency_us",
+            "exec_latency_us",
+        )
+    )
     frictionless = (
         env.trading_fees == 0
         and getattr(env, "execution_price", "mid") == "mid"
-        and getattr(env, "exec_latency_ticks", 0) == 0
-        and getattr(env, "exec_latency_us", 0.0) == 0
+        and zero_latency
     )
     if not frictionless or not _has_microstructure_feature(config):
         return None
     return Finding(
         severity=Severity.WARN,
-        parameter="env.trading_fees / env.execution_price / env.exec_latency_ticks",
+        parameter=(
+            "env.trading_fees / env.execution_price / "
+            "env.obs_latency_ticks / env.exec_latency_ticks"
+        ),
         message=(
             "Frictionless execution (trading_fees=0, execution_price='mid', "
-            "exec_latency_ticks=0) with order-book microstructure features "
+            "zero obs and exec latency) with order-book microstructure features "
             "(microprice / OFI / imbalance / book-pressure). Together on this "
             "feature set the agent can harvest the bid-ask half-spread it is "
             "never charged: the predictive content of these features is bounded "
@@ -839,7 +852,7 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
         ),
         suggestion=(
             "Set execution_price='bid_ask' with a realistic trading_fees and "
-            "exec_latency_ticks >= 1, or set env.allow_frictionless=true if this "
+            "obs/exec latency of at least one tick, or set env.allow_frictionless=true if this "
             "is a deliberate signal-ceiling ablation reported as such."
         ),
     )

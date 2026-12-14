@@ -20,7 +20,10 @@ from trading_rl.config_guardrails_checks import (
     check_config_guardrails,
 )
 
-_FRICTIONLESS_PARAM = "env.trading_fees / env.execution_price / env.exec_latency_ticks"
+_FRICTIONLESS_PARAM = (
+    "env.trading_fees / env.execution_price / "
+    "env.obs_latency_ticks / env.exec_latency_ticks"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +152,10 @@ def test_opt_in_silences_the_frictionless_warning() -> None:
         ("trading_fees", 1e-4),
         ("execution_price", "bid_ask"),
         ("exec_latency_ticks", 1),
+        # The env sums obs and exec latency into one shift (#1546).
+        ("obs_latency_ticks", 1),
+        ("obs_latency_us", 50.0),
+        ("exec_latency_us", 50.0),
     ],
 )
 def test_any_single_realistic_ingredient_clears_the_warning(
