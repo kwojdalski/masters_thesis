@@ -16,6 +16,7 @@ from trading_rl.config_guardrails import run_guardrail_check
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.pipeline.checkpoint import setup_checkpoint_resumption
 from trading_rl.pipeline.evaluation import (
+    EvaluationInterrupted,
     build_evaluation_context_for_split,
     build_final_metrics,
     enabled_metric_names,
@@ -442,14 +443,20 @@ def execute_single_experiment(
 
             if getattr(getattr(config, "evaluation", None), "per_symbol_eval", False):
                 with profiler.stage("eval_per_symbol"):
-                    per_symbol_results = evaluate_per_symbol(
-                        trainer=trainer,
-                        config=config,
-                        feature_pipeline_state=prepared_dataset.feature_pipeline_state,
-                        algorithm=runtime.training_bundle.algorithm,
-                        logs=training_result.logs,
-                        logger=logger,
-                    )
+                    try:
+                        per_symbol_results = evaluate_per_symbol(
+                            trainer=trainer,
+                            config=config,
+                            feature_pipeline_state=prepared_dataset.feature_pipeline_state,
+                            algorithm=runtime.training_bundle.algorithm,
+                            logs=training_result.logs,
+                            logger=logger,
+                        )
+                    except EvaluationInterrupted as interrupt:
+                        # Keep the main splits next to the finished symbols;
+                        # the handler below only sees the carried results.
+                        split_results.update(interrupt.split_results)
+                        raise EvaluationInterrupted(split_results) from None
                     split_results.update(per_symbol_results)
 
             with profiler.stage("explainability"):

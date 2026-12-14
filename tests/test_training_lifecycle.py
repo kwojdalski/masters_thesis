@@ -270,3 +270,74 @@ def test_interrupt_in_later_split_keeps_finished_splits(monkeypatch):
             logger=log,
         )
     assert set(ei.value.split_results) == {"train", "val"}
+
+
+def _per_symbol_inputs(tmp_path):
+    import types
+
+    import numpy as np
+    import pandas as pd
+
+    paths = []
+    for sym in ("AAA", "BBB", "CCC"):
+        (tmp_path / sym).mkdir()
+        path = tmp_path / sym / f"{sym}_2024-01-02_x.parquet"
+        pd.DataFrame(
+            {"close": np.linspace(1, 2, 50)},
+            index=pd.date_range("2024-01-02", periods=50, freq="min"),
+        ).to_parquet(path)
+        paths.append(str(path))
+    cfg = types.SimpleNamespace(
+        data=types.SimpleNamespace(
+            val_data_paths=paths,
+            filter_lob_levels=None,
+            max_rows_per_file=None,
+            warmup_rows=0,
+            validation_size=None,
+        ),
+        env=types.SimpleNamespace(mode="mft", backend="tradingenv"),
+    )
+    log = types.SimpleNamespace(
+        info=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+        opt=lambda **k: types.SimpleNamespace(error=lambda *a, **k: None),
+    )
+    return cfg, log
+
+
+@pytest.mark.parametrize("mode", ["stats_interrupt", "rollout_interrupt"])
+def test_per_symbol_eval_stops_on_ctrl_c_and_keeps_finished_symbols(
+    monkeypatch, tmp_path, mode
+):
+    """#1521: Ctrl-C must stop per-symbol eval and carry the finished symbols."""
+    from trading_rl.pipeline import evaluation as ev
+
+    cfg, log = _per_symbol_inputs(tmp_path)
+    monkeypatch.setattr(ev, "resolve_feature_pipeline", lambda c, lg: None)
+    calls: list[str] = []
+
+    def fake_eval(*, split, **_kw):
+        calls.append(split)
+        if mode == "rollout_interrupt" and split == "val__BBB":
+            raise KeyboardInterrupt
+        return ev.PipelineSplitResult(
+            final_reward=1.0,
+            last_positions=[],
+            evaluation_report=None,
+            interrupted=(mode == "stats_interrupt" and split == "val__BBB"),
+            eval_steps=1,
+        )
+
+    monkeypatch.setattr(ev, "evaluate_split", fake_eval)
+    with pytest.raises(ev.EvaluationInterrupted) as ei:
+        ev.evaluate_per_symbol(
+            trainer=None,
+            config=cfg,
+            feature_pipeline_state=None,
+            algorithm="TD3",
+            logs={},
+            logger=log,
+        )
+    assert calls == ["val__AAA", "val__BBB"]
+    expected = {"val__AAA", "val__BBB"} if mode == "stats_interrupt" else {"val__AAA"}
+    assert set(ei.value.split_results) == expected
