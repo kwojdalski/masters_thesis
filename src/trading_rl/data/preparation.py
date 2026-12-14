@@ -1094,6 +1094,15 @@ def build_prepared_dataset(
         Path(d) if (d := getattr(config.data, "prepared_data_dir", None)) else None
     )
     memmap_dir = Path(d) if (d := getattr(config.data, "memmap_dir", None)) else None
+    if getattr(config.data, "val_data_paths", None) and not getattr(
+        config.data, "data_paths", None
+    ):
+        # Only data_paths reaches the per-day builder; the single-file path
+        # would ignore the val files and carve val/test out of data_path (#1599).
+        raise ValueError(
+            "data.val_data_paths requires data.data_paths (per-day mode); "
+            "list the training day files in data.data_paths"
+        )
 
     # Fast path: skip feature engineering only when prepared and memmap caches
     # match the current split sizes, data sources, and feature config.

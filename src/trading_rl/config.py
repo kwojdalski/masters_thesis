@@ -897,6 +897,13 @@ def _validate_experiment_config(
         errors.append(
             f"data.validation_size must be >= 0 when provided, got {cfg.data.validation_size}"
         )
+    if cfg.data.val_data_paths and not cfg.data.data_paths:
+        # Per-day mode is entered through data_paths only; with a single
+        # data_path the val files were silently ignored (#1599).
+        errors.append(
+            "data.val_data_paths requires data.data_paths (per-day mode); "
+            "list the training day files in data.data_paths"
+        )
     if (
         check_run_length
         and cfg.data.train_size is not None

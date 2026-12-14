@@ -629,6 +629,7 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
         lazy_load=True,
         prepared_data_dir=str(prepared),
         memmap_dir=str(memmap),
+        data_paths=[f"/x/{s}/train.parquet" for s in syms],
         val_data_paths=[f"/x/{s}/val.parquet" for s in syms],
         eval_symbol_selection="rotated",
         train_size=None,

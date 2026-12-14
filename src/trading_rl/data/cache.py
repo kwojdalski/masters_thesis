@@ -191,6 +191,18 @@ def _data_source_signature(config: Any) -> list[dict[str, Any]]:
     return signature
 
 
+def _per_day_mode(config: Any) -> bool:
+    """Whether the build uses per-day mode (separate val files).
+
+    Same predicate as ``build_prepared_dataset``: val files without
+    ``data_paths`` never reach the per-day builder (#1599).
+    """
+    return bool(
+        getattr(config.data, "data_paths", None)
+        and getattr(config.data, "val_data_paths", None)
+    )
+
+
 def _eval_symbol_signature(config: Any) -> dict[str, str]:
     """Which symbol val/test hold, where that cannot be changed after loading.
 
@@ -257,7 +269,7 @@ def _expected_cached_split_rows(
 ) -> dict[str, int | None]:
     # Per-day mode: each file has a different number of rows, so we cannot
     # assert a fixed split size — return None to skip row-count validation.
-    if getattr(config.data, "val_data_paths", None):
+    if _per_day_mode(config):
         return {SplitName.TRAIN: None, SplitName.VAL: None, SplitName.TEST: None}
 
     data_paths = getattr(config.data, "data_paths", None) or []
@@ -317,7 +329,7 @@ def _memmap_cache_compatible(
 
     # Per-day mode: each memmap has variable rows (one per (symbol, day) file).
     # Skip the uniform row-count check; file count is sufficient.
-    if getattr(config.data, "val_data_paths", None):
+    if _per_day_mode(config):
         return True
 
     # Memmaps are also saved post-warmup-skip, so the expectation must match
@@ -363,7 +375,7 @@ def _per_day_cache_truncated(
     mode, so compare the sizes the cache was built with: a cached size of None
     is untruncated, otherwise the configured size must not exceed it.
     """
-    if memmap_dir or not getattr(config.data, "val_data_paths", None):
+    if memmap_dir or not _per_day_mode(config):
         return False
     cached_sizes = metadata.get("split_sizes")
     if cached_sizes is None:
@@ -411,7 +423,7 @@ def _prepared_cache_compatible(
         metadata_rows = metadata.get("split_rows", {})
         # Pooled symbols still cut val/test right after their own train rows, so
         # only per-day mode (separate val files) is exempt from the check.
-        single_series = not getattr(config.data, "val_data_paths", None)
+        single_series = not _per_day_mode(config)
         for split, expected in expected_rows.items():
             cached = metadata_rows.get(split)
             # Splits are contiguous slices of one series, cut by position. A

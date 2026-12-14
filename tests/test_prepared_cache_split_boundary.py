@@ -96,6 +96,7 @@ def test_per_day_cache_without_memmap_rejects_larger_sizes(tmp_path: Path) -> No
 
     def per_day(train_size, validation_size) -> ExperimentConfig:
         config = _single_series_config(raw, test_size=4)
+        config.data.data_paths = [str(raw)]
         config.data.val_data_paths = [str(raw)]
         config.data.train_size = train_size
         config.data.validation_size = validation_size
