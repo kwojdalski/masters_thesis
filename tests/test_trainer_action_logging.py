@@ -99,3 +99,24 @@ def test_extract_logged_actions_keeps_fractional_positions() -> None:
     logged = trainer._extract_logged_actions(actions.float(), callback)
 
     assert logged == [-1, -0.5, 0, 0.5, 1, 0.5, -0.5]
+
+
+def test_ppo_action_labels_follow_env_positions() -> None:
+    # Long-only [0, 1] was captioned Short/Long and [0, 0.5, 1] Short/Hold/Long (#1520).
+    from trading_rl.trainers.ppo import _action_labels
+
+    def cfg(backend: str, positions: list[float]) -> SimpleNamespace:
+        return SimpleNamespace(env=SimpleNamespace(backend=backend, positions=positions))
+
+    discrete = "gym_trading_env.discrete"
+    assert _action_labels(None, cfg(discrete, [0, 1]), 2) == ["pos=0", "pos=1"]
+    assert _action_labels(None, cfg(discrete, [0, 0.5, 1]), 3) == [
+        "pos=0",
+        "pos=0.5",
+        "pos=1",
+    ]
+    assert _action_labels(None, cfg("gym_anytrading.forex", [-1, 0, 1]), 2) == [
+        "Short",
+        "Long",
+    ]
+    assert _action_labels(None, None, 3) == ["Short", "Hold", "Long"]

@@ -65,6 +65,34 @@ def reject_throttled_env(config: Any) -> None:
         )
 
 
+_ACTION_COLORS = {"Short": "#F8766D", "Hold": "#C0C0C0", "Long": "#00BFC4"}
+_FALLBACK_COLORS = ("#F8766D", "#B79F00", "#00BA38", "#00BFC4", "#C77CFF")
+
+
+def _action_labels(env: Any, config: Any, n_actions: int) -> list[str]:
+    """Name each discrete action by the position it selects.
+
+    Fixed Short/Hold/Long names are wrong for long-only or fractional position
+    sets (e.g. [0, 1] has no short), so labels come from the env positions.
+    gym_anytrading ignores the positions list (Short=0, Long=1) and keeps the
+    index-based names.
+    """
+    backend = str(getattr(getattr(config, "env", None), "backend", "") or "")
+    positions = None
+    if "anytrading" not in backend:
+        positions = getattr(getattr(config, "env", None), "positions", None)
+        if positions is None:
+            positions = getattr(env, "positions", None)
+    if positions is not None and len(positions) == n_actions:
+        labels = [f"pos={float(p):g}" for p in positions]
+        if len(set(labels)) == n_actions:
+            return labels
+    # Two actions are short/long (gym_anytrading), three are short/hold/long.
+    return {2: ["Short", "Long"], 3: ["Short", "Hold", "Long"]}.get(
+        n_actions, [f"Action {i}" for i in range(n_actions)]
+    )
+
+
 class PPOTrainer(BaseTrainer):
     """Trainer for PPO algorithm on trading environments."""
 
@@ -451,10 +479,7 @@ class PPOTrainer(BaseTrainer):
         )
         probs = probs.reshape(-1, probs.shape[-1]).cpu().numpy()
         n_steps, n_actions = probs.shape
-        # Two actions are short/long (gym_anytrading), three are short/hold/long.
-        names = {2: ["Short", "Long"], 3: ["Short", "Hold", "Long"]}.get(
-            n_actions, [f"Action {i}" for i in range(n_actions)]
-        )
+        names = _action_labels(env, config, n_actions)
         df_probs = pd.DataFrame(
             {
                 "Step": np.repeat(np.arange(n_steps), n_actions),
@@ -477,9 +502,8 @@ class PPOTrainer(BaseTrainer):
             + scale_fill_manual(
                 name="Action",
                 values={
-                    "Short": "#F8766D",
-                    "Hold": "#C0C0C0",
-                    "Long": "#00BFC4",
+                    name: _ACTION_COLORS.get(name, _FALLBACK_COLORS[i % 5])
+                    for i, name in enumerate(names)
                 },
             )
             + scale_x_continuous(expand=(0, 0))
