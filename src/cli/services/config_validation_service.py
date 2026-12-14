@@ -195,20 +195,19 @@ def _validate_env_columns(
             and str(price_column) == "close"
             and {"ask_px_00", "bid_px_00"}.issubset(available_columns)
         )
-        if can_derive_hft_close:
-            # Align validation with training behavior where close is derived
-            # from top-of-book midpoint for HFT datasets.
-            return
-
-        report.add(
-            code="PRICE_COLUMN_MISSING",
-            severity=Severity.ERROR,
-            check="env_columns",
-            message=(
-                "env.price_column contains unknown column: "
-                f"{price_column}. Available: {sorted(available_columns)}"
-            ),
-        )
+        # Training derives close from the top-of-book midpoint for HFT data,
+        # so only the price report is skipped; the feature_columns checks
+        # below must still run (#1637).
+        if not can_derive_hft_close:
+            report.add(
+                code="PRICE_COLUMN_MISSING",
+                severity=Severity.ERROR,
+                check="env_columns",
+                message=(
+                    "env.price_column contains unknown column: "
+                    f"{price_column}. Available: {sorted(available_columns)}"
+                ),
+            )
 
     feature_columns = getattr(config.env, "feature_columns", None)
     if feature_columns:

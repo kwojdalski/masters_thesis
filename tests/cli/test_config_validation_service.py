@@ -345,3 +345,45 @@ def test_runtime_position_feature_is_not_reported_missing(tmp_path: Path):
     report = validate_experiment_config(config)
 
     assert not any(i.code == "FEATURE_COLUMNS_MISSING" for i in report.issues)
+
+
+def test_hft_derived_close_still_checks_feature_columns(tmp_path: Path):
+    # Raw MBP-10 data has no close column; the derived-close shortcut must not
+    # skip the env.feature_columns checks (#1637).
+    rows = 20
+    idx = pd.date_range("2024-01-01", periods=rows, freq="h")
+    pd.DataFrame(
+        {
+            "bid_px_00": [100 + x * 0.01 for x in range(rows)],
+            "ask_px_00": [100.02 + x * 0.01 for x in range(rows)],
+            "bid_px_1": [99.9 + x * 0.01 for x in range(rows)],
+        },
+        index=idx,
+    ).to_parquet(tmp_path / "lob.parquet")
+    feat_cfg = _write_feature_config(
+        tmp_path / "features.yaml",
+        feature_type="column_value",
+        name="hft_bid_px_1",
+        domain="hft",
+        params={"column": "bid_px_1"},
+    )
+    config = ExperimentConfig()
+    config.data.data_path = str(tmp_path / "lob.parquet")
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    config.env.mode = "hft"
+    config.env.price_column = "close"
+
+    config.env.feature_columns = ["feature_hft_bid_px_1", "feature_position"]
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "PRICE_COLUMN_MISSING" not in codes
+    assert "FEATURE_COLUMNS_MISSING" not in codes
+
+    config.env.feature_columns = ["feature_hft_bid_px_1_typo"]
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "FEATURE_COLUMNS_MISSING" in codes
+
+    config.env.feature_columns = ["feature_hft_bid_px_1", "ask_px_00"]
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "FEATURE_COLUMNS_NOT_FEATURE_PREFIXED" in codes
