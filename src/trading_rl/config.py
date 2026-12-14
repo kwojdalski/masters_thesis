@@ -946,6 +946,14 @@ def _validate_experiment_config(
         )
     if not cfg.env.positions:
         errors.append("env.positions must not be empty")
+    # The builder is the only consumer that rejects or resolves the value; a typo
+    # failed only after data preparation and null trained a full run before
+    # evaluation crashed on it (#1669).
+    if str(cfg.env.backend) not in {m.value for m in EnvBackend}:
+        errors.append(
+            f"env.backend={cfg.env.backend!r} is not one of "
+            f"{sorted(m.value for m in EnvBackend)}"
+        )
     # 'shared' is a feature domain ("eligible in both modes"), not a run mode;
     # accepting it skipped every domain check and ran as MFT (#1636).
     if str(cfg.env.mode).lower() not in RUN_MODES:
