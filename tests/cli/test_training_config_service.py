@@ -73,7 +73,8 @@ def test_prepare_rejects_overrides_without_source() -> None:
 def test_prepare_resolves_explicit_checkpoint_alias() -> None:
     checkpoint = Path("checkpoint.pt")
     prepared = _service().prepare(
-        TrainingConfigRequest(from_checkpoint=checkpoint),
+        # A scenario is required since #1403: a checkpoint alone stores no config.
+        TrainingConfigRequest(scenario="demo", from_checkpoint=checkpoint),
         load_config=lambda *_args: ExperimentConfig(),
         resolve_seed=lambda seed: seed or 1,
     )
