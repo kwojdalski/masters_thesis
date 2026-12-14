@@ -274,6 +274,13 @@ class RunningMeanStd:
         else:
             s = pd.Series(data)
 
+        if _is_flat(self.var, self.mean):
+            # Constant on the fit data: no scale to normalize by. Dividing by
+            # sqrt(epsilon) would turn every later deviation into 100x its
+            # raw size (#1590); map to 0 like the session-aware paths.
+            zeros = pd.Series(0.0, index=s.index)
+            return zeros.values if not isinstance(data, pd.Series) else zeros
+
         # Normalize: (x - running_mean) / sqrt(running_var + epsilon)
         normalized = (s - self.mean) / np.sqrt(self.var + self.epsilon)
 
@@ -481,6 +488,13 @@ class TimeWeightedRunningMeanStd:
             s = data
         else:
             s = pd.Series(data)
+
+        if _is_flat(self.var, self.mean):
+            # Constant on the fit data: no scale to normalize by. Dividing by
+            # sqrt(epsilon) would turn every later deviation into 100x its
+            # raw size (#1590); map to 0 like the session-aware paths.
+            zeros = pd.Series(0.0, index=s.index)
+            return zeros.values if not isinstance(data, pd.Series) else zeros
 
         # Normalize: (x - running_mean) / sqrt(running_var + epsilon)
         normalized = (s - self.mean) / np.sqrt(self.var + self.epsilon)
