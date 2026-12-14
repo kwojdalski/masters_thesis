@@ -193,6 +193,19 @@ class ReturnLagFeature(Feature):
 
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
+    def __init__(self, config) -> None:
+        """Reject lags that would place a future return on the current row.
+
+        Raises:
+            ValueError: If ``params.lag`` is below 1 (#1612).
+        """
+        super().__init__(config)
+        lag = int(config.params.get("lag", 1))
+        # shift(-1) puts the t -> t+1 return on row t, the quantity the reward
+        # pays at that step; look-ahead features must be opted into explicitly.
+        if lag < 1:
+            raise ValueError(f"return_lag requires lag >= 1, got {lag}")
+
     def required_columns(self) -> list[str]:
         column = self.config.params.get("column", "close")
         return [column]
