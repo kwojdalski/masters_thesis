@@ -533,3 +533,20 @@ def test_shape_metrics_nan_on_flat_noise_series():
     assert np.isnan(report["sharpe_ratio"])
     for key in ("return_skewness", "return_kurtosis", "tail_ratio"):
         assert np.isnan(report[key])
+
+
+def test_cagr_matches_between_report_and_comparison_summary():
+    # Hourly steps with a partial final bar: both CAGRs must use step-level
+    # growth over the step-level horizon (#1458).
+    from trading_rl.evaluation.statistical_benchmarks import _performance_summary
+
+    rng = np.random.default_rng(4)
+    r = rng.normal(0.0002, 0.003, 1638 * 2 + 5)
+    ppy = 1638
+    report = _report(r, ppy=ppy)
+    summary = _performance_summary(r, ppy)
+    assert report["annualized_return_cagr"] == pytest.approx(
+        summary["annualized_return_cagr"], rel=1e-9
+    )
+    expected = (1 + report["total_return"]) ** (ppy / r.size) - 1
+    assert report["annualized_return_cagr"] == pytest.approx(expected, rel=1e-9)

@@ -12,6 +12,7 @@ from trading_rl.constants import BenchmarkName, RewardType
 from trading_rl.evaluation.metrics import (
     _MIN_ANNUALIZATION_YEARS,
     _RETURN_EPS,
+    _annualized_return_from_equity,
     _drawdown_series,
     _equity_curve,
     _should_compute_annualized_growth,
@@ -209,6 +210,7 @@ def _performance_summary(
     # aggregated bars. total_return is unaffected either way -- compounding is
     # associative -- which is what made the divergence easy to miss (#812).
     r_steps = r
+    orig_ppy = periods_per_year
     r, periods_per_year = aggregate_to_reporting_frequency(r, periods_per_year)
     _can_annualize = periods_per_year > 0
     if r.size == 0:
@@ -246,15 +248,15 @@ def _performance_summary(
 
     # Raw steps: the ratio bars drop the partial tail (#1318), total_return keeps it.
     total_return = float(np.prod(1.0 + r_steps) - 1.0)
-    equity = np.cumprod(1.0 + r)
     # Too-short windows are not annualised, as in build_metric_report (#1073).
     if (
         _should_compute_annualized_growth(periods_per_year)
         and r.size / periods_per_year >= _MIN_ANNUALIZATION_YEARS
     ):
-        years = max(r.size / periods_per_year, 1e-12)
-        log_eq = np.log(max(float(equity[-1]), 1e-12))
-        cagr = float(np.expm1(np.clip(log_eq / years, -50.0, 50.0)))
+        # Step-level growth over the step-level horizon, identical to
+        # build_metric_report (#1458); the truncated bar equity disagreed.
+        years = max(r_steps.size / max(orig_ppy, 1), 1e-12)
+        cagr = _annualized_return_from_equity(total_return + 1.0, years)
     else:
         cagr = np.nan
 
