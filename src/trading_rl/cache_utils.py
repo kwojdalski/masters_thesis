@@ -33,7 +33,18 @@ def clear_all_caches(path: str | None = None) -> None:
     paths = [path] if path is not None else list(DEFAULT_CACHE_DIRS)
     for p in paths:
         cache_dir = Path(p)
-        if cache_dir.exists():
+        if cache_dir.is_symlink():
+            # shutil.rmtree refuses symlinks, and removing the link target
+            # would leave a dangling link that a later mkdir rejects. Empty the
+            # linked directory instead (#1728).
+            if not cache_dir.is_dir():
+                continue
+            for child in cache_dir.iterdir():
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+        elif cache_dir.exists():
             shutil.rmtree(cache_dir)
 
 

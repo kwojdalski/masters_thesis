@@ -211,6 +211,22 @@ def test_clear_all_caches_removes_existing_cache_dir(tmp_path) -> None:
     assert not cache_dir.exists()
 
 
+def test_clear_all_caches_empties_a_symlinked_cache_dir(tmp_path) -> None:
+    # A cache on another disk via a symlink made rmtree raise OSError (#1728).
+    target = tmp_path / "external_cache"
+    (target / "abc123").mkdir(parents=True)
+    (target / "abc123" / "full.parquet").write_text("x")
+    (target / "stray.txt").write_text("y")
+    link = tmp_path / "feature_transformation"
+    link.symlink_to(target, target_is_directory=True)
+
+    clear_all_caches(str(link))
+
+    assert link.is_symlink()
+    assert target.is_dir()
+    assert list(target.iterdir()) == []
+
+
 def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
     """Issue #903: features cached under the old formula are not reused."""
     from trading_rl.data.cache import _formula_signature
