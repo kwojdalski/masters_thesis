@@ -543,13 +543,16 @@ def build_metric_report(
     var_99, cvar_99 = _tail_risk(r, alpha=0.01)
     p95 = float(np.quantile(r, 0.95)) if r.size else np.nan
     p05 = float(np.quantile(r, 0.05)) if r.size else np.nan
-    tail_ratio = _safe_div(p95, abs(p05))
+    # A numerically flat series (round-off noise) has no meaningful shape, same
+    # gate as Sharpe/Sortino (#1457).
+    _flat = not (_can_annualize and annual_vol >= _MIN_ANNUAL_VOL)
+    tail_ratio = np.nan if _flat else _safe_div(p95, abs(p05))
     # Moment estimators standardise by the population std (as scipy.stats does);
     # the ddof=1 sigma above shrank skew by ((n-1)/n)^1.5 and kurtosis by
     # ((n-1)/n)^2 before the -3.
     sigma_pop = float(np.std(r)) if r.size > 1 else 0.0
-    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 else np.nan
-    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 else np.nan
+    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 and not _flat else np.nan
+    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 and not _flat else np.nan
 
     # Trade statistics on the raw per-step series (_r_finite), not the compounded
     # reporting bars: at bar resolution a mildly-drifting session makes every bar

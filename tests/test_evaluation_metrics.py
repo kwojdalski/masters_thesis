@@ -524,3 +524,12 @@ def test_omega_ignores_roundoff_losses():
     report = _report(r)
     assert np.isnan(report["profit_factor"])
     assert np.isnan(report["omega_ratio"])
+
+
+def test_shape_metrics_nan_on_flat_noise_series():
+    # Round-off-only returns: Sharpe is NaN, so skew/kurtosis/tail ratio must be too (#1457).
+    rng = np.random.default_rng(3)
+    report = _report(rng.normal(0, 1e-16, 400))
+    assert np.isnan(report["sharpe_ratio"])
+    for key in ("return_skewness", "return_kurtosis", "tail_ratio"):
+        assert np.isnan(report[key])
