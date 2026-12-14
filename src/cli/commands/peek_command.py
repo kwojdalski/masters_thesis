@@ -65,6 +65,15 @@ class PeekParams:
     show_correlations: bool = False
     export: bool = False
 
+    def __post_init__(self) -> None:
+        # A negative count slices the feature list from the end and mislabels
+        # the table. Checked here so the MCP tool, which bypasses the CLI's
+        # min=0, rejects it too (#1735).
+        if self.n_features < 0:
+            raise ValueError(f"n_features must be >= 0, got {self.n_features}")
+        if self.skip_rows is not None and self.skip_rows < 0:
+            raise ValueError(f"skip_rows must be >= 0, got {self.skip_rows}")
+
 
 def _scenario_export_name(config_path: Path) -> str:
     """Name of the scenario a config path belongs to.

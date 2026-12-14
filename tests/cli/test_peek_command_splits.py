@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from rich.console import Console
 
-from cli.commands.peek_command import PeekCommand
+from cli.commands.peek_command import PeekCommand, PeekParams
 from trading_rl.data_loading import save_symbol_memmap
 
 
@@ -280,3 +280,12 @@ def test_raw_inventory_counts_only_rows_preparation_reads(
     rows = command._print_raw_file_inventory(config).set_index("split")["rows"]
 
     assert rows.to_dict() == {"train": 4, "val": 2, "test": 2}
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"n_features": -2}, {"skip_rows": -1}], ids=["n_features", "skip"]
+)
+def test_negative_counts_are_rejected(kwargs: dict) -> None:
+    """#1735: the MCP peek tool passed a negative n_features straight through."""
+    with pytest.raises(ValueError, match=">= 0"):
+        PeekParams(scenario="x", **kwargs)
