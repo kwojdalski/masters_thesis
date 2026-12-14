@@ -174,11 +174,15 @@ def run_all_statistical_tests(
             # genuine per-trial variance -- none of t_test/mann_whitney/
             # permutation_test/sharpe_bootstrap/sortino_bootstrap require
             # equal-length strategy/baseline samples.
-            random_returns_flat = np.concatenate(
-                [np.asarray(t[:min_len], dtype=float) for t in random_baseline_trials]
-            )
+            # Cut to the agent's horizon too: an early-terminated rollout must
+            # not be tested against random moves it never traded (#1483).
+            horizon = min(min_len, len(strategy_returns))
+            random_trials_cut = [
+                np.asarray(t[:horizon], dtype=float) for t in random_baseline_trials
+            ]
+            random_returns_flat = np.concatenate(random_trials_cut)
             random_strategy_returns = np.asarray(strategy_returns, dtype=float)[
-                :min_len
+                :horizon
             ]
             strategy_finite_mask = np.isfinite(random_strategy_returns)
             baseline_finite_mask = np.isfinite(random_returns_flat)
@@ -208,7 +212,7 @@ def run_all_statistical_tests(
                 )
                 random_results.update(
                     summarize_random_baseline_trials(
-                        random_baseline_trials, periods_per_year=periods_per_year
+                        random_trials_cut, periods_per_year=periods_per_year
                     )
                 )
                 all_results["baselines"].append(random_results)

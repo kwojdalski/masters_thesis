@@ -311,6 +311,34 @@ def test_run_all_statistical_tests_truncates_uneven_random_baseline_trials(
     assert set(table) == {"agent", BenchmarkName.RANDOM_ACTIONS}
 
 
+def test_random_baseline_trials_cut_to_early_terminated_agent_horizon(
+    monkeypatch,
+) -> None:
+    """Trials are cut to the agent's horizon, not just the shortest trial (#1483)."""
+    captured: dict[str, np.ndarray] = {}
+
+    def fake_run_statistical_tests(
+        strategy_returns, baseline_returns, baseline_name, config
+    ):
+        captured["strategy"] = strategy_returns
+        captured["baseline"] = baseline_returns
+        return {"baseline": baseline_name}
+
+    monkeypatch.setattr(
+        statistical_tests_module, "run_statistical_tests", fake_run_statistical_tests
+    )
+    trials = [np.arange(5, dtype=float), np.arange(5, dtype=float) + 10]
+    run_all_statistical_tests(
+        strategy_returns=np.array([0.1, 0.2]),
+        benchmarks=[],
+        max_steps=5,
+        config=_make_test_config(),
+        random_baseline_trials=trials,
+    )
+    assert captured["strategy"] == pytest.approx(np.array([0.1, 0.2]))
+    assert captured["baseline"] == pytest.approx(np.array([0.0, 1.0, 10.0, 11.0]))
+
+
 def test_random_price_baseline_charges_trading_fees() -> None:
     """The table's random row must pay the fees the agent pays (issue #988)."""
     prices = pd.Series(np.linspace(100.0, 110.0, 51))
