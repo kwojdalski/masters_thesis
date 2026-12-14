@@ -203,3 +203,21 @@ def test_anytrading_rejects_unknown_feature_columns_1467(columns):
     cfg.env.feature_columns = columns
     with pytest.raises(ValueError, match="feature_typo"):
         create_environment(_df(), cfg)
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        EnvBackend.GYM_TRADING_DISCRETE,
+        EnvBackend.GYM_ANYTRADING_FOREX,
+        EnvBackend.GYM_ANYTRADING_STOCKS,
+    ],
+)
+def test_non_close_price_column_rejected_on_close_only_backends_1501(backend):
+    df = _df().assign(mid=lambda d: d["close"] * 1.01)
+    cfg = ExperimentConfig()
+    cfg.env.backend = backend
+    cfg.env.positions = [0, 1]
+    cfg.env.price_column = "mid"
+    with pytest.raises(ValueError, match="price_column"):
+        create_environment(df, cfg)

@@ -773,6 +773,10 @@ def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -
         set_params["execution_price"] = te.execution_price
     if te.include_position_feature:
         set_params["include_position_feature"] = te.include_position_feature
+    # These backends fill on a hard-coded close/Close column while benchmarks
+    # read env.price_column, so a different column splits the two silently.
+    if te.price_column != "close":
+        set_params["price_column"] = te.price_column
     if set_params:
         raise ValueError(
             f"{set_params} not supported for {backend} backends. "
