@@ -376,3 +376,31 @@ def test_episode_stats_run_without_a_callback() -> None:
     assert all(
         hasattr(cb, "log_episode_stats") for cb in trainer.episode_stats_callbacks
     )
+
+
+@pytest.mark.parametrize("interrupt_in", ["hooks", "optimization"])
+def test_interrupt_mid_batch_logs_the_batch_before_saving(interrupt_in: str) -> None:
+    """#1658: a Ctrl-C during the periodic eval or the optimizer step must not
+    save total_episodes ahead of (or behind) the logged episodes."""
+    trainer = _trainer([_batch(3, done=[False, True, False])], max_steps=10)
+    state: dict[str, Any] = {}
+
+    def _interrupt(*_args: Any) -> None:
+        raise KeyboardInterrupt
+
+    if interrupt_in == "hooks":
+        trainer.runtime_hooks.maybe_run = _interrupt
+    else:
+        trainer._optimization_step = _interrupt
+
+    def _save(step: int, _fn: object) -> str:
+        state["episodes"] = trainer.total_episodes
+        state["logged"] = len(trainer.episode_stats_callbacks)
+        return "interrupt.pt"
+
+    trainer.checkpoint_manager.save_interrupt = _save
+
+    with pytest.raises(KeyboardInterrupt):
+        trainer._run_training_loop()
+
+    assert state == {"episodes": 1, "logged": 1}

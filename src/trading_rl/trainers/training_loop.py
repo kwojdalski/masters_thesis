@@ -14,6 +14,31 @@ from trading_rl.trainers.episode_stats import NullEpisodeStatsCallback
 logger = get_logger(__name__)
 
 
+def _finish_batch_bookkeeping(
+    trainer: Any, data: Any, callback: Any, *, episodes_counted: bool
+) -> None:
+    """Count and log the episodes of a batch interrupted before its logging.
+
+    Without this, the interrupt checkpoint holds a ``total_count`` (and, past
+    the episode count, a ``total_episodes``) that include the batch while
+    ``episode_log_count`` does not, so a resumed run logs every later episode
+    one step behind (#1364, #1658).
+
+    Args:
+        trainer: The trainer whose counters and logs are completed.
+        data: The interrupted collector batch.
+        callback: Episode-stats callback used by the loop.
+        episodes_counted: Whether ``total_episodes`` already includes the batch.
+    """
+    try:
+        if not episodes_counted:
+            trainer.total_episodes += int(data["next", "done"].sum().item())
+        trainer._log_episode_stats(data, callback)
+    except Exception:
+        # The interrupt checkpoint matters more than complete bookkeeping.
+        logger.exception("failed to finish interrupted batch bookkeeping")
+
+
 class TrainingLoop:
     """The collect-optimize-checkpoint loop.
 
@@ -95,6 +120,11 @@ class TrainingLoop:
         )
 
         _profiler = get_profiler()
+        # Batch whose total_count was advanced but whose episodes were not yet
+        # counted and logged; an interrupt checkpoint must not freeze that
+        # half-done bookkeeping (#1658).
+        unfinished_batch: Any = None
+        episodes_counted = False
         with sigint_as_keyboard_interrupt():
             try:
                 for i, data in enumerate(() if already_complete else trainer.collector):
@@ -118,6 +148,8 @@ class TrainingLoop:
                             buffer_len = data.numel()
 
                     trainer.total_count += data.numel()
+                    unfinished_batch = data
+                    episodes_counted = False
                     if is_level_enabled("TRACE"):
                         logger.trace(
                             "batch collected batch={} n_frames={} total_count={} buffer_len={}",
@@ -149,6 +181,7 @@ class TrainingLoop:
 
                     episodes_in_batch = int(data["next", "done"].sum().item())
                     trainer.total_episodes += episodes_in_batch
+                    episodes_counted = True
                     if is_level_enabled("TRACE") and episodes_in_batch > 0:
                         logger.trace(
                             "episodes completed batch={} n_episodes={} total_episodes={}",
@@ -161,7 +194,9 @@ class TrainingLoop:
                         trainer.runtime_hooks.maybe_run(trainer.total_count)
 
                     # Always run: the health monitor is fed and the env's per-episode
-                    # queues are drained from here, callback or not.
+                    # queues are drained from here, callback or not. Cleared first:
+                    # an interrupt inside the logging must not log the batch twice.
+                    unfinished_batch = None
                     trainer._log_episode_stats(data, episode_stats_callback)
 
                     # After the episode stats: a checkpoint taken earlier would carry
@@ -209,6 +244,13 @@ class TrainingLoop:
                         break
             except KeyboardInterrupt:
                 logger.warning("training interrupted by user saving checkpoint")
+                if unfinished_batch is not None:
+                    _finish_batch_bookkeeping(
+                        trainer,
+                        unfinished_batch,
+                        episode_stats_callback,
+                        episodes_counted=episodes_counted,
+                    )
                 checkpoint_path = trainer.checkpoint_manager.save_interrupt(
                     trainer.total_count, trainer.save_checkpoint
                 )
