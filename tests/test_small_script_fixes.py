@@ -622,3 +622,22 @@ def test_compare_equity_curves_default_dirs_match_scenario_log_dirs():
     assert [Path(d).name for d, _ in compare_equity_curves.SCENARIOS] == [
         p.name for p in expected
     ]
+
+
+def test_compare_equity_curves_rejects_non_positive_stride(monkeypatch, capsys):
+    """Issue #1719: --stride 0 crashed in build_merged_df."""
+    import sys
+
+    import pytest
+
+    called = []
+    monkeypatch.setattr(
+        compare_equity_curves, "build_merged_df", lambda *a, **k: called.append(a)
+    )
+    for bad in ("0", "-5"):
+        monkeypatch.setattr(sys, "argv", ["compare", "--stride", bad])
+        with pytest.raises(SystemExit) as exc:
+            compare_equity_curves.main()
+        assert exc.value.code == 2
+        assert "must be >= 1" in capsys.readouterr().err
+    assert not called

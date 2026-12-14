@@ -220,6 +220,18 @@ def _build_linetype(
     return lt
 
 
+def _positive_int(value: str) -> int:
+    """Argparse type for ``--stride``: a slice step must be at least 1.
+
+    0 made ``all_steps[::stride]`` raise after the CSVs were loaded, and a
+    negative step silently sampled a different grid from the last step (#1719).
+    """
+    stride = int(value)
+    if stride < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {stride}")
+    return stride
+
+
 def plot_equity_comparison(
     df: pd.DataFrame,
     scenario_labels: list[str],
@@ -267,7 +279,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--stride",
-        type=int,
+        type=_positive_int,
         default=50,
         help="Plot every Nth step to keep file size manageable (default: 50)",
     )
