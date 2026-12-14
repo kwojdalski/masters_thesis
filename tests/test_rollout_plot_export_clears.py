@@ -152,3 +152,60 @@ def test_rollout_export_without_the_split_keeps_the_snapshot(
 
     assert module.main() == 1
     assert all(path.exists() for path in kept)
+
+
+def _stub_comparison_rollouts(tmp_path: Path, monkeypatch, random_label: str) -> Path:
+    """Write one rollout per algorithm and point the exporter at them."""
+    import json
+
+    import pandas as pd
+
+    found = {}
+    for algo in export_algo_comparison_plots.ALGORITHMS:
+        d = tmp_path / "runs" / algo
+        d.mkdir(parents=True)
+        label = random_label if algo == "Random" else "Deterministic"
+        runs = [label, "Buy-and-Hold"]
+        df = pd.DataFrame(
+            {
+                "Steps": list(range(10)) * len(runs),
+                "Value": range(10 * len(runs)),
+                "Run": [r for r in runs for _ in range(10)],
+            }
+        )
+        for frame in export_algo_comparison_plots.FRAMES:
+            df.to_parquet(d / f"p_{frame}_data.parquet", index=False)
+        meta = {"training_steps": 3_000_000, "n_obs": 10, "symbols": ["AAPL"]}
+        (d / "p_plot_meta.json").write_text(json.dumps(meta))
+        found[algo] = (d, meta, f"run_{algo}", "p")
+    monkeypatch.setattr(
+        export_algo_comparison_plots,
+        "_find_rollout",
+        lambda algo, split, step, symbol=None: found[algo],
+    )
+    monkeypatch.setattr(export_algo_comparison_plots, "REPO_ROOT", tmp_path / "repo")
+    monkeypatch.setattr("sys.argv", ["x"])
+    return (
+        tmp_path
+        / "repo/thesis/qmd/results"
+        / export_algo_comparison_plots.DEST_EXPERIMENT
+        / "evaluation_plots_comparison/test"
+    )
+
+
+@pytest.mark.parametrize("random_label", ["Random", "Deterministic"])
+def test_comparison_keeps_the_random_arm(tmp_path: Path, monkeypatch, random_label):
+    """Issue #1579: the Random arm is labelled "Random" since #1522."""
+    import pandas as pd
+
+    out = _stub_comparison_rollouts(tmp_path, monkeypatch, random_label)
+    assert export_algo_comparison_plots.main() == 0
+    eq = pd.read_parquet(out / "p_equity_data.parquet")
+    assert set(eq["Run"]) == {"TD3", "DDPG", "PPO", "Random", "Buy-and-Hold"}
+
+
+def test_comparison_fails_when_an_arm_has_no_policy(tmp_path: Path, monkeypatch):
+    """Issue #1579: an arm whose policy series is missing must not be dropped."""
+    out = _stub_comparison_rollouts(tmp_path, monkeypatch, "Something-else")
+    assert export_algo_comparison_plots.main() == 1
+    assert not out.exists()

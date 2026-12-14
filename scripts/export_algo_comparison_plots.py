@@ -13,8 +13,9 @@ emit anything unless every algorithm contributes a rollout over the same split,
 the same symbol and the same number of observations, from the same checkpoint
 step. Random is exempt from the checkpoint check, having no trained weights.
 
-Series are relabelled from the per-run "Deterministic" to the algorithm name
-before concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP and any
+Series are relabelled from the per-run policy label ("Deterministic" for the
+trained agents, "Random" for the random arm) to the algorithm name before
+concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP and any
 other enabled benchmark series) are taken from the reference algorithm alone,
 since every run scores the identical market data and repeating them once per
 algorithm would draw four identical lines on top of each other.
@@ -44,6 +45,10 @@ FRAMES = ("rewards", "actions", "actions_ma", "equity")
 DEFAULT_STRIDE = 25
 # The per-run label for the evaluated policy, replaced by the algorithm name.
 POLICY_LABEL = "Deterministic"
+# Labels each arm's policy may carry, in order of preference. evaluate labels
+# the RANDOM policy "Random" since #1522; rollouts written before that still
+# label it "Deterministic", so both are accepted for that arm (#1579).
+POLICY_LABELS: dict[str, tuple[str, ...]] = {"Random": ("Random", POLICY_LABEL)}
 # Runs that are not passive benchmarks. Every other Run is one, so enabling
 # e.g. Short-and-Hold or Max Profit carries it through instead of it being
 # dropped by an allow-list (#1438). Random is its own comparison arm.
@@ -148,6 +153,26 @@ def _find_rollout(
     return best
 
 
+def _policy_labels(algo: str) -> tuple[str, ...]:
+    """Return the Run labels ``algo``'s policy series may carry, preferred first."""
+    return POLICY_LABELS.get(algo, (POLICY_LABEL,))
+
+
+def _select_policy(df: pd.DataFrame, algo: str) -> pd.DataFrame:
+    """Return ``algo``'s policy rows from a rollout frame, relabelled to ``algo``.
+
+    The first accepted label present in the frame wins. An empty frame is
+    returned when none is present, which the caller treats as an error.
+    """
+    for label in _policy_labels(algo):
+        policy = df[df["Run"] == label]
+        if not policy.empty:
+            policy = policy.copy()
+            policy["Run"] = algo
+            return policy
+    return df.iloc[0:0].copy()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--checkpoint-step", type=int, default=3_000_000)
@@ -201,10 +226,9 @@ def main() -> int:
         / "evaluation_plots_comparison"
         / args.split
     )
-    _clear_snapshot(dest.parent)
-    dest.mkdir(parents=True, exist_ok=True)
-
-    written = 0
+    # Build every frame before touching the snapshot, so a frame missing an
+    # arm aborts the export without deleting the committed figures.
+    frames: dict[str, tuple[str, pd.DataFrame]] = {}
     for frame in FRAMES:
         parts: list[pd.DataFrame] = []
         stem = None
@@ -218,8 +242,17 @@ def main() -> int:
             df = pd.read_parquet(frame_path)
             if "Run" not in df.columns:
                 continue
-            policy = df[df["Run"] == POLICY_LABEL].copy()
-            policy["Run"] = algo
+            policy = _select_policy(df, algo)
+            if policy.empty:
+                # Dropping an arm silently would publish a figure whose
+                # caption and provenance still name it.
+                print(
+                    f"\n  {algo}: no policy series in {frame_path.name} "
+                    f"(looked for Run in {_policy_labels(algo)}, "
+                    f"found {sorted(df['Run'].unique())})",
+                    file=sys.stderr,
+                )
+                return 1
             parts.append(policy)
             # Passive benchmarks are identical across algorithms; take one copy.
             if algo == REFERENCE:
@@ -229,6 +262,12 @@ def main() -> int:
         if not parts or stem is None:
             continue
         merged = _downsample(pd.concat(parts, ignore_index=True), args.stride)
+        frames[frame] = (stem, merged)
+
+    _clear_snapshot(dest.parent)
+    dest.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for frame, (stem, merged) in frames.items():
         out = dest / stem
         merged.to_parquet(out, index=False)
         written += 1
