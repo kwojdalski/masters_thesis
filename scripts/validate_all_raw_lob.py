@@ -22,6 +22,11 @@ def validate_raw_file(file_path: Path) -> dict:
     except Exception as e:
         return {"error": str(e), "file": str(file_path)}
 
+    # The ratios and time span below assume rows; a day filtered to nothing
+    # (downsample_to_1s writes those) raised IndexError and aborted the run.
+    if df.empty:
+        return {"error": "empty file (0 rows)", "file": file_path.name}
+
     result = {
         "file": str(file_path.name),
         "rows": len(df),

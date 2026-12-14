@@ -549,3 +549,32 @@ def test_fetch_crypto_download_pages_in_milliseconds(tmp_path: Path, monkeypatch
     # The first candle opens exactly at `since`, which the filter excludes.
     assert len(df) == 47
     assert (df["date_close"] - df.index == pd.Timedelta("1h")).all()
+
+
+def test_validate_all_raw_lob_reports_empty_file(tmp_path: Path, monkeypatch, capsys):
+    """Issue #1713: a zero-row file crashed the run instead of being reported."""
+    import sys
+
+    import pandas as pd
+    import pytest
+
+    from scripts import validate_all_raw_lob
+
+    cols = ["bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
+    empty = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([]), dtype=float)
+    empty.to_parquet(tmp_path / "AAPL_raw_mbp-10_us_hours.parquet")
+    full = pd.DataFrame(
+        [[1.0, 1.1, 1, 1]] * 3,
+        columns=cols,
+        index=pd.date_range("2026-03-02 14:30", periods=3, freq="s"),
+    )
+    full.to_parquet(tmp_path / "META_raw_mbp-10_us_hours.parquet")
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "empty file (0 rows)" in out
+    assert "META_raw_mbp-10_us_hours.parquet" in out
