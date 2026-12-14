@@ -63,7 +63,7 @@ class FeatureResearchRunConfig:
     vol_window: int = 50  # rolling vol window (only used when target_type="sharpe")
     top_k: int = 10
     icir_threshold: float = 0.02
-    window_size: int = 1000
+    window_size: int | None = 1000
     output_dir: str | None = None
 
 
@@ -85,6 +85,15 @@ class FeatureResearchConfig:
                 "data.validation_size must be > 0 when provided, "
                 f"got {self.data.validation_size}"
             )
+        # A negative cap would slice off the last rows of the file instead of
+        # keeping its head (#1610), as the experiment config already rejects.
+        if self.data.max_rows_per_file is not None and self.data.max_rows_per_file <= 0:
+            errors.append(
+                f"data.max_rows_per_file={self.data.max_rows_per_file!r} must be "
+                "null or greater than zero"
+            )
+        if self.data.warmup_rows < 0:
+            errors.append(f"data.warmup_rows must be >= 0, got {self.data.warmup_rows}")
         if not (self.data.feature_config or self.data.feature_groups):
             errors.append("data.feature_config or data.feature_groups must be set")
         try:
@@ -101,6 +110,11 @@ class FeatureResearchConfig:
         if self.research.vol_window <= 1:
             errors.append(
                 f"research.vol_window must be > 1, got {self.research.vol_window}"
+            )
+        if self.research.window_size is not None and self.research.window_size <= 1:
+            errors.append(
+                "research.window_size must be null (full-sample IC) or > 1, "
+                f"got {self.research.window_size}"
             )
         if self.research.top_k <= 0:
             errors.append(f"research.top_k must be > 0, got {self.research.top_k}")

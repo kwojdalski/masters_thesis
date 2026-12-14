@@ -831,3 +831,28 @@ def test_empty_val_pool_falls_back_to_train_icir_ranking():
         scores, empty, pd.Series(dtype=float), top_k=2, icir_threshold=0.02
     )
     assert selected == ["b", "c"]
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("data", "max_rows_per_file", -300),
+        ("data", "max_rows_per_file", 0),
+        ("data", "warmup_rows", -5),
+        ("research", "window_size", -7),
+        ("research", "window_size", 1),
+    ],
+)
+def test_research_config_rejects_invalid_row_settings(section, key, value):
+    """Issue #1610: bad row settings fail at load time, not mid-run."""
+    raw = {"data": {"feature_config": "f.yaml"}, "research": {}}
+    raw[section][key] = value
+    with pytest.raises(ValueError, match=key):
+        FeatureResearchConfig.from_dict(raw)
+
+
+def test_research_config_accepts_null_window_size():
+    cfg = FeatureResearchConfig.from_dict(
+        {"data": {"feature_config": "f.yaml"}, "research": {"window_size": None}}
+    )
+    assert cfg.research.window_size is None
