@@ -532,11 +532,16 @@ def _build_oof_folds(
         test_raw = train_frame.iloc[edges[i + 1] + purge : edges[i + 2]]
         if len(fit_raw) < _OOF_MIN_FOLD_ROWS or len(test_raw) < _OOF_MIN_FOLD_ROWS:
             continue
+        block_start = int(edges[i + 1]) + purge
         try:
             pipeline = FeaturePipeline(feature_configs).fit(fit_raw)
-            # The test block is its own episode: transform it alone so no
-            # statistic of a later fold can reach it.
-            features = pipeline.transform(test_raw, keep_nan=True)
+            # Transform every row up to the block end in one causal pass, as
+            # training does, then keep the block by position. Transforming the
+            # block alone cold-started the session-aware normalizers mid-session
+            # (#1592). The fit uses fit_raw only and no row after the block is
+            # read, so nothing of a later fold reaches the block.
+            upto = train_frame.iloc[: edges[i + 2]]
+            features = pipeline.transform(upto, keep_nan=True).iloc[block_start:]
         except Exception as exc:  # a fold too short for a feature's warm-up
             logger.warning("OOF fold {} skipped: {}", i, exc)
             continue

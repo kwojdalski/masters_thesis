@@ -990,6 +990,43 @@ def test_multi_horizon_train_composite_does_not_depend_on_val_length():
     assert "20:" in short_val.scores["horizon_ic_scores"].iloc[0]
 
 
+def test_oof_test_blocks_are_not_cold_started():
+    """Issue #1592: OOF test blocks were transformed alone, restarting the
+    session-aware running normalizers mid-session."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    rng = np.random.default_rng(5)
+    n = 2_000
+    df = pd.DataFrame(
+        {
+            "close": 100.0 + np.cumsum(rng.normal(0, 0.1, n)),
+            "x": rng.normal(0, 1.0, n),
+        },
+        index=pd.date_range("2024-01-02 09:30", periods=n, freq="1s"),
+    )
+    configs = [
+        FeatureConfig(
+            name="x",
+            feature_type="column_value",
+            params={"column": "x"},
+            normalization_method="running",
+            normalization_min_periods=1,
+        )
+    ]
+
+    folds = _build_oof_folds(configs, df, purge=1)
+
+    assert folds
+    edges = np.linspace(0, n, len(folds) + 2).astype(int)
+    for i, fold in enumerate(folds):
+        pipeline = FeaturePipeline(configs).fit(fold.fit_raw)
+        one_pass = pipeline.transform(df.iloc[: edges[i + 2]], keep_nan=True)
+        expected = one_pass.iloc[edges[i + 1] + 1 :]
+        pd.testing.assert_frame_equal(fold.features, expected)
+        # A cold start reads 0 on the first rows of the block.
+        assert fold.features.iloc[:2].abs().to_numpy().sum() > 0
+
+
 def test_selector_val_features_are_not_cold_started():
     """Issue #1453: val is transformed in one pass with train, not restarted."""
     from trading_rl.features.pipeline import FeaturePipeline
