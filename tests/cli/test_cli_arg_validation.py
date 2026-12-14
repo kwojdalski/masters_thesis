@@ -42,3 +42,23 @@ def test_resolve_effective_skip_rejects_negative():
 
     with pytest.raises(ValueError, match="--skip"):
         resolve_effective_skip(-100, 50)
+
+
+def test_guardrail_all_finds_scenarios_outside_repo_root(app, tmp_path, monkeypatch):
+    """#1655: --all resolved the scenario root against the cwd."""
+    from trading_rl import ExperimentConfig
+
+    seen: list[Path] = []
+
+    def fake_load(path, **_kwargs):
+        seen.append(Path(path))
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(ExperimentConfig, "load", staticmethod(fake_load))
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["guardrail", "check", "--all"])
+
+    assert "No scenarios found" not in result.output
+    assert seen, result.output
+    assert result.exit_code == 1  # every (stubbed) scenario fails to load

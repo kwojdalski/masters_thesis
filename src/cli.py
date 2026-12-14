@@ -1141,14 +1141,17 @@ def guardrail_check(
                 )
 
     if all_scenarios:
-        scenarios_root = Path("src/configs/scenarios")
+        # Resolved next to this file, not the cwd: from another directory the
+        # relative path matched nothing and the gate passed unchecked (#1655).
+        scenarios_root = Path(__file__).resolve().parent / "configs" / "scenarios"
         # Every directory that contains a train.yaml is a scenario
         scenario_dirs = sorted(p.parent for p in scenarios_root.rglob("train.yaml"))
         if not scenario_dirs:
+            # Nothing checked is not a pass: a pre-flight gate must not succeed.
             console.print(
-                "[yellow]No scenarios found under src/configs/scenarios[/yellow]"
+                f"[red]No scenarios found under {_escape(str(scenarios_root))}[/red]"
             )
-            raise typer.Exit(0)
+            raise typer.Exit(1)
 
         console.print(f"Checking [bold]{len(scenario_dirs)}[/bold] scenario(s)...\n")
         passed = failed = warned = 0
