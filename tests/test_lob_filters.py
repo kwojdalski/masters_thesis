@@ -168,3 +168,27 @@ def test_config_rejects_non_positive_filter_lob_levels(levels: int) -> None:
         _validate_experiment_config(cfg, check_run_length=False)
     cfg.data.filter_lob_levels = None
     _validate_experiment_config(cfg, check_run_length=False)
+
+
+def _stale_book_with_empty_level(n_rows: int = 6) -> pd.DataFrame:
+    df = pd.concat([_lob_frame().iloc[[0]]] * n_rows)
+    df.index = pd.date_range("2024-01-01", periods=n_rows, freq="s")
+    df["ask_px_01"] = float("nan")
+    df["ask_sz_01"] = 0.0
+    return df
+
+
+def test_filter_unchanged_lob_empty_level_staying_empty_is_unchanged_1662() -> None:
+    filtered = filter_unchanged_lob(_stale_book_with_empty_level(), levels=2)
+
+    assert len(filtered) == 1
+
+
+def test_filter_unchanged_lob_keeps_empty_level_filling_in_1662() -> None:
+    df = _stale_book_with_empty_level()
+    df.iloc[3, df.columns.get_loc("ask_px_01")] = 102.0
+
+    filtered = filter_unchanged_lob(df, levels=2)
+
+    # Row 3 fills the level and row 4 empties it again: both are changes.
+    assert len(filtered) == 3
