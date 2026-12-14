@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from logger import get_logger
-from trading_rl.features.base import FeatureConfig
+from trading_rl.features.base import NORMALIZATION_DEFAULT_KEYS, FeatureConfig
 
 logger = get_logger(__name__)
 
@@ -117,7 +117,7 @@ class FeatureGroupResolver:
         # Top-level normalisation settings are defaults for every feature entry.
         defaults = {
             key: data[key]
-            for key in ("normalization_min_periods", "legacy_time_weights")
+            for key in NORMALIZATION_DEFAULT_KEYS
             if key in data
         }
         groups = data["groups"]

@@ -532,6 +532,21 @@ class TimeWeightedRunningMeanStd:
         return self
 
 
+# Normalisation settings a feature-set YAML may pin once at the top level as the
+# default for every feature entry (an entry's own value wins). Both loaders use
+# this tuple so a key accepted by one is not silently ignored by the other.
+NORMALIZATION_DEFAULT_KEYS: tuple[str, ...] = (
+    "normalization_method",
+    "rolling_window",
+    "reset_on_session_break",
+    "session_break_threshold_hours",
+    "use_time_weights",
+    "normalization_epsilon",
+    "normalization_min_periods",
+    "legacy_time_weights",
+)
+
+
 @dataclass
 class FeatureConfig:
     """Configuration for a single feature.

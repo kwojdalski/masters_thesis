@@ -441,3 +441,23 @@ def test_detect_session_breaks_ignores_regular_sparse_bars():
         pd.date_range("2024-01-03 09:00", periods=5, freq="1min")
     )
     assert detect_session_breaks(intraday) == [0, 5]
+
+
+def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
+    """Top-level normalization keys reach every feature entry (#1499)."""
+    from trading_rl.features import FeaturePipeline
+
+    path = tmp_path / "set.yaml"
+    path.write_text(
+        "use_time_weights: true\n"
+        "session_break_threshold_hours: 4.0\n"
+        "normalization_method: rolling\n"
+        "features:\n"
+        "  - {name: a, feature_type: log_return}\n"
+        "  - {name: b, feature_type: log_return, session_break_threshold_hours: 2.0}\n"
+    )
+    pipeline = FeaturePipeline.from_yaml(str(path))
+    cfgs = [f.config for f in pipeline.features]
+    assert all(c.use_time_weights for c in cfgs)
+    assert all(c.normalization_method == "rolling" for c in cfgs)
+    assert [c.session_break_threshold_hours for c in cfgs] == [4.0, 2.0]

@@ -5,7 +5,12 @@ import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
-from trading_rl.features.base import Feature, FeatureConfig, RollingWindowScaler
+from trading_rl.features.base import (
+    NORMALIZATION_DEFAULT_KEYS,
+    Feature,
+    FeatureConfig,
+    RollingWindowScaler,
+)
 from trading_rl.features.registry import FeatureRegistry
 
 logger = get_logger(__name__)
@@ -127,7 +132,7 @@ class FeaturePipeline:
         # how a feature set pins a normalisation setting for all its features.
         defaults = {
             key: config_data[key]
-            for key in ("normalization_min_periods", "legacy_time_weights")
+            for key in NORMALIZATION_DEFAULT_KEYS
             if key in config_data
         }
         feature_list = [{**defaults, **entry} for entry in feature_list]
