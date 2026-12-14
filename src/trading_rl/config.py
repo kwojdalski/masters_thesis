@@ -994,6 +994,14 @@ def _validate_experiment_config(
             )
 
     if cfg.training.algorithm.upper() == Algorithm.LINEAR:
+        # The baseline reads the instrument return from the tradingenv broker;
+        # any other backend got through setup and data preparation and only
+        # failed at the first call inside train() (#1748).
+        if str(cfg.env.backend) != EnvBackend.TRADINGENV:
+            errors.append(
+                f"training.algorithm=LINEAR requires env.backend="
+                f"{EnvBackend.TRADINGENV}, got {cfg.env.backend!r}"
+            )
         if cfg.training.linear.ridge_alpha < 0:
             errors.append(
                 "training.linear.ridge_alpha must be >= 0, got "

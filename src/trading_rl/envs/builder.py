@@ -281,15 +281,20 @@ class BackendResolutionPolicy:
             Algorithm.DDPG: EnvBackend.GYM_TRADING_CONTINUOUS,
             Algorithm.SAC: EnvBackend.GYM_TRADING_CONTINUOUS,
             Algorithm.RECURRENT_PPO: EnvBackend.GYM_TRADING_CONTINUOUS,
+            Algorithm.LINEAR: EnvBackend.TRADINGENV,
         }
     )
     allowed_backends: Mapping[str, frozenset[str]] = field(
         # These policies output a continuous action. A discrete backend would
         # truncate it to index 0 and execute the first position at every step.
-        default_factory=lambda: dict.fromkeys(
-            (Algorithm.TD3, Algorithm.DDPG, Algorithm.SAC, Algorithm.RECURRENT_PPO),
-            frozenset({EnvBackend.GYM_TRADING_CONTINUOUS, EnvBackend.TRADINGENV}),
-        )
+        default_factory=lambda: {
+            **dict.fromkeys(
+                (Algorithm.TD3, Algorithm.DDPG, Algorithm.SAC, Algorithm.RECURRENT_PPO),
+                frozenset({EnvBackend.GYM_TRADING_CONTINUOUS, EnvBackend.TRADINGENV}),
+            ),
+            # The ridge baseline reads its target from the tradingenv broker.
+            Algorithm.LINEAR: frozenset({EnvBackend.TRADINGENV}),
+        }
     )
 
     def resolve(self, params: EnvBuildParams) -> str:

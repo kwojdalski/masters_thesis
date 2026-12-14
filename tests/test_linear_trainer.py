@@ -125,10 +125,11 @@ def test_registry_and_config_wiring() -> None:
     assert "LINEAR" in TrainerRegistry.list_algorithms()
     cfg = ExperimentConfig.from_dict(
         {
+            "env": {"backend": "tradingenv"},
             "training": {
                 "algorithm": "LINEAR",
                 "linear": {"ridge_alpha": 3.0, "horizon": 4},
-            }
+            },
         }
     )
     assert cfg.training.linear == LinearConfig(ridge_alpha=3.0, horizon=4)
@@ -136,8 +137,29 @@ def test_registry_and_config_wiring() -> None:
     for bad in ({"ridge_alpha": -1.0}, {"horizon": 0}):
         with pytest.raises(ValueError, match="linear"):
             ExperimentConfig.from_dict(
-                {"training": {"algorithm": "LINEAR", "linear": bad}}
+                {
+                    "env": {"backend": "tradingenv"},
+                    "training": {"algorithm": "LINEAR", "linear": bad},
+                }
             )
+
+
+@pytest.mark.parametrize(
+    "backend", ["gym_trading_env.discrete", "gym_trading_env.continuous"]
+)
+def test_linear_rejects_non_tradingenv_backend_1748(backend: str) -> None:
+    with pytest.raises(ValueError, match="LINEAR requires env"):
+        ExperimentConfig.from_dict(
+            {"env": {"backend": backend}, "training": {"algorithm": "LINEAR"}}
+        )
+
+
+def test_backend_policy_restricts_linear_to_tradingenv_1748() -> None:
+    from trading_rl.envs.builder import BackendResolutionPolicy
+
+    policy = BackendResolutionPolicy()
+    assert policy.allowed_backends["LINEAR"] == frozenset({"tradingenv"})
+    assert policy.algorithm_defaults["LINEAR"] == "tradingenv"
 
 
 def test_n_runtime_features() -> None:
