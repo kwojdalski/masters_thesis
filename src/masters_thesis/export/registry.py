@@ -113,12 +113,21 @@ class Stage:
     # Stages that consume the snapshot must follow those that write it.
     # Producers sit below 50, consumers above.
     order: int = 50
+    # reports/peek/ is shared by every scenario, so its existence says nothing
+    # about the one directory a peek stage copies from. Naming that directory
+    # lets a missing one skip the stage instead of failing the export (#1506).
+    peek_dir: str | None = None
+
+    def _requirement_met(self, req: Requirement, repo_root: Path) -> bool:
+        if req is Requirement.PEEK_SCRATCH and self.peek_dir is not None:
+            return (repo_root / "reports" / "peek" / self.peek_dir).is_dir()
+        return req.satisfied(repo_root)
 
     def missing(self, repo_root: Path = _REPO_ROOT) -> list[Requirement]:
         return [
             r
             for r in sorted(self.requires, key=lambda x: x.value)
-            if not r.satisfied(repo_root)
+            if not self._requirement_met(r, repo_root)
         ]
 
     def run(

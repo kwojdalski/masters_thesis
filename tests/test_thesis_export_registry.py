@@ -159,6 +159,11 @@ def test_dry_run_strict_exits_zero_when_everything_is_runnable(monkeypatch) -> N
     from masters_thesis import export
 
     monkeypatch.setattr(Requirement, "satisfied", lambda self, repo_root=None: True)
+    # Peek stages also check their own scenario directory (#1506).
+    monkeypatch.setattr(
+        "masters_thesis.export.registry.Stage._requirement_met",
+        lambda self, req, repo_root: True,
+    )
     result = CliRunner().invoke(export.app, ["--dry-run", "--strict"])
     assert result.exit_code == 0, result.output
     assert "would run" in result.output
@@ -169,3 +174,18 @@ def test_peek_stage_copies_only_the_files_it_owns() -> None:
     command = {s.name: s for s in ThesisExportRegistry.stages()}["peek"].command
     files = command[command.index("--files") + 1 :]
     assert set(files) == {"splits.json", "raw_file_inventory.json"}
+
+
+def test_peek_stage_skips_when_only_another_scenarios_scratch_exists(tmp_path):
+    """#1506: reports/peek/ is shared; a stage needs its own scenario dir."""
+    from masters_thesis.export.registry import ThesisExportRegistry
+
+    (tmp_path / "reports" / "peek" / "other").mkdir(parents=True)
+    for name in ("peek", "peek-inventory"):
+        stage = ThesisExportRegistry.get(name)
+        result = stage.run(tmp_path, dry_run=True)
+        assert result.status == "skipped", (name, result)
+
+    stage = ThesisExportRegistry.get("peek")
+    (tmp_path / "reports" / "peek" / stage.peek_dir).mkdir()
+    assert stage.run(tmp_path, dry_run=True).status == "would-run"

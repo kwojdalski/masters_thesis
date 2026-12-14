@@ -36,6 +36,8 @@ macro stage exists to remove, and already superseded by the wired
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from masters_thesis.export.registry import Requirement, Stage, ThesisExportRegistry
 
 _UV = ("uv", "run", "python")
@@ -86,6 +88,8 @@ ThesisExportRegistry.register(
         ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
+        # `data preview --export` names its directory after the scenario leaf.
+        peek_dir=Path(_H1_SCENARIO).name,
     )
 )
 
@@ -105,6 +109,7 @@ ThesisExportRegistry.register(
         ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
+        peek_dir=Path(_H1_SCENARIO.removesuffix("_dsr")).name,
     )
 )
 
