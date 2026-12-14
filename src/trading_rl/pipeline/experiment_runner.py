@@ -412,18 +412,22 @@ def execute_single_experiment(
     # exit cleanly" instead of unwinding past the CLI (which only catches
     # Exception, not KeyboardInterrupt) and killing the process mid-write.
     try:
-        # Hook-owned evaluation envs are only needed during training; close
-        # them deterministically before final evaluation (#366, #363).
-        trainer.teardown_runtime_hooks()
-
-        with profiler.stage("checkpoint_save"):
-            final_checkpoint_path = save_final_checkpoint(
-                config=config,
-                effective_experiment_name=runtime.effective_experiment_name,
-                trainer=trainer,
-                checkpoint_path=checkpoint_path,
-                feature_pipeline_state=prepared_dataset.feature_pipeline_state,
-            )
+        # Save before teardown: teardown drops the hooks whose schedule state
+        # (eval cadence, progression history) the checkpoint must carry so a
+        # resume from the final file keeps the periodic-eval phase (#1657).
+        try:
+            with profiler.stage("checkpoint_save"):
+                final_checkpoint_path = save_final_checkpoint(
+                    config=config,
+                    effective_experiment_name=runtime.effective_experiment_name,
+                    trainer=trainer,
+                    checkpoint_path=checkpoint_path,
+                    feature_pipeline_state=prepared_dataset.feature_pipeline_state,
+                )
+        finally:
+            # Hook-owned evaluation envs are only needed during training; close
+            # them deterministically before final evaluation (#366, #363).
+            trainer.teardown_runtime_hooks()
 
         if not skip_final_eval:
             with profiler.stage("eval_all_splits"):
