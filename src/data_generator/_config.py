@@ -13,6 +13,28 @@ def load_config(config_path: str) -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
+def check_sine_wave_size(
+    n_samples: int | None, n_periods: int, samples_per_period: int
+) -> None:
+    """Reject a sine_wave ``n_samples`` that contradicts its period settings.
+
+    The generated size is ``n_periods * samples_per_period``; a different
+    ``n_samples`` would be silently ignored (#1310). Shared by the dispatcher
+    and the ``data generate`` CLI path (#1632).
+
+    Raises
+    ------
+    ValueError
+        If ``n_samples`` is set and differs from the generated size.
+    """
+    expected = n_periods * samples_per_period
+    if n_samples is not None and n_samples != expected:
+        raise ValueError(
+            f"n_samples={n_samples} contradicts n_periods x samples_per_period"
+            f" = {expected}; sine_wave size comes from the latter"
+        )
+
+
 def dispatch_from_config(
     generator: Any,
     config_path: str,
@@ -44,15 +66,11 @@ def dispatch_from_config(
             legacy_smoothing=cfg.get("legacy_smoothing", False),
         )
     if pattern_type == PatternType.SINE_WAVE:
-        # The size is n_periods * samples_per_period; a different n_samples
-        # would be silently ignored (#1310).
-        n_samples = cfg.get("n_samples")
-        expected = cfg.get("n_periods", 5) * cfg.get("samples_per_period", 100)
-        if n_samples is not None and n_samples != expected:
-            raise ValueError(
-                f"n_samples={n_samples} contradicts n_periods x samples_per_period"
-                f" = {expected}; sine_wave size comes from the latter"
-            )
+        check_sine_wave_size(
+            cfg.get("n_samples"),
+            cfg.get("n_periods", 5),
+            cfg.get("samples_per_period", 100),
+        )
         return generator.generate_sine_wave_pattern(
             output_file=output_file,
             n_periods=cfg.get("n_periods", 5),

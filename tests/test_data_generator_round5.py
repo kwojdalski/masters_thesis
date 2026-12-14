@@ -121,3 +121,33 @@ def test_sine_noise_is_not_smoothed_unless_legacy(tmp_path):
 
     assert abs(lag5(new)) < 0.05 and lag5(old) < -0.3
     assert 8.0 < new["close"].std() < 12.0  # requested 0.01 * 1000
+
+
+def test_cli_sine_config_rejects_a_contradicting_n_samples(tmp_path):
+    """Issue #1632: the CLI sine path never reached the #1310 check."""
+    import io
+
+    import pytest
+    import typer
+    from rich.console import Console
+
+    from cli.commands.data_generator_command import (
+        DataGenerationParams,
+        DataGeneratorCommand,
+        SineWaveParams,
+        UpwardDriftParams,
+    )
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 5\n"
+        "  samples_per_period: 100\n  n_samples: 5000\n"
+    )
+    out = tmp_path / "out.parquet"
+    with pytest.raises(typer.Exit):
+        DataGeneratorCommand(Console(file=io.StringIO())).execute(
+            DataGenerationParams(scenario=str(bad), output_file=str(out)),
+            SineWaveParams(),
+            UpwardDriftParams(),
+        )
+    assert not out.exists()

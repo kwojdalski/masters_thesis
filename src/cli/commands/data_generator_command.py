@@ -7,6 +7,7 @@ from typing import Any
 import typer
 
 from data_generator import PatternType
+from data_generator._config import check_sine_wave_size
 
 from .base_command import BaseCommand
 
@@ -361,6 +362,14 @@ class DataGeneratorCommand(BaseCommand):
         sine_params = self._collect_sine_wave_params(
             sine_wave, defaults.pattern, start_date
         )
+        if sine_wave.n_periods is None and sine_wave.samples_per_period is None:
+            # A config's n_samples must agree with its own period settings, as
+            # in dispatch_from_config (#1310, #1632). Explicit CLI sizes win.
+            check_sine_wave_size(
+                defaults.pattern.get("n_samples"),
+                int(sine_params["n_periods"]),
+                int(sine_params["samples_per_period"]),
+            )
 
         df = generator.generate_sine_wave_pattern(
             output_file=output_file_name,
