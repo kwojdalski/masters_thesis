@@ -27,6 +27,9 @@ logger = get_logger(__name__)
 def resolve_effective_skip(skip_rows: int | None, detected_warmup: int) -> int:
     """An explicit ``--skip 0`` keeps every row; only an omitted flag falls back
     to the detected warm-up."""
+    if skip_rows is not None and skip_rows < 0:
+        # A negative value would slice from the tail via iloc[-N:].
+        raise ValueError(f"--skip must be >= 0, got {skip_rows}")
     return detected_warmup if skip_rows is None else skip_rows
 
 

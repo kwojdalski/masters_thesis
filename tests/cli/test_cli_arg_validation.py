@@ -22,8 +22,18 @@ def app():
         ["train", "x", "--trials", "0"],
         ["train", "x", "--trials", "3", "--interactive"],
         ["guardrail", "check", "foo", "--all"],
+        ["data", "preview", "x", "--skip", "-100"],
+        ["data", "preview", "x", "--limit", "-1"],
     ],
 )
 def test_rejected(app, argv):
     result = CliRunner().invoke(app, argv)
     assert result.exit_code == 2, result.output
+
+
+def test_resolve_effective_skip_rejects_negative():
+    """#1492: a negative skip would slice the tail via iloc[-N:]."""
+    from cli.commands.peek_command import resolve_effective_skip
+
+    with pytest.raises(ValueError, match="--skip"):
+        resolve_effective_skip(-100, 50)

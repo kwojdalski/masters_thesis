@@ -872,11 +872,12 @@ def data_preview(
     scenario: ScenarioArgument = None,
     config_override: OverrideOption = None,
     n_features: int = typer.Option(
-        20, "--limit", "-n", help="Max feature rows to show in stats table"
+        20, "--limit", "-n", min=0, help="Max feature rows to show in stats table"
     ),
     skip_rows: int | None = typer.Option(
         None,
         "--skip",
+        min=0,
         help=(
             "Skip first N rows before computing feature stats. Omit to skip the "
             "auto-detected indicator warm-up; --skip 0 keeps every row."
