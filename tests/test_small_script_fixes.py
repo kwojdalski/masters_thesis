@@ -373,3 +373,17 @@ def test_downsample_empty_file_creates_output_directory(tmp_path: Path):
 
     assert dst.exists()
     assert stats["output_rows"] == 0
+
+
+def test_peek_export_source_matches_data_preview_for_train_yaml():
+    """Issue #1437: a train.yaml path must resolve to the scenario directory."""
+    import runpy
+
+    root = Path(__file__).resolve().parents[1]
+    module = runpy.run_path(str(root / "scripts" / "export_peek_to_thesis.py"))
+    name = "td3_hft_lob_state_space_pooled_streaming_selected"
+    yaml_path = f"src/configs/scenarios/pooled/{name}/train.yaml"
+    resolve = module["_peek_export_name"]
+
+    assert resolve(str(root / yaml_path), root) == name
+    assert resolve(f"pooled/{name}", root) == name
