@@ -25,11 +25,11 @@ def test_equals_followed_by_angle_bracket_renders():
     assert "urlopen error x" in buf.getvalue()
 
 
-def _render(message: str) -> str:
+def _render(message: str, fmt: str = "<level>{message}</level>") -> str:
     buf = io.StringIO()
     handler_id = _logger.add(
         buf,
-        format=_make_kv_format("<level>{message}</level>"),
+        format=_make_kv_format(fmt),
         colorize=False,
         catch=False,
     )
@@ -57,8 +57,20 @@ def _render(message: str) -> str:
         "v=</red>",
     ],
 )
-def test_backslashes_render_verbatim(message):
-    """#1443: a trailing backslash escaped the closing tag and dropped the line."""
+@pytest.mark.parametrize(
+    "fmt",
+    ["<level>{message}</level>", "{message}", "<green>x</green> - {message}"],
+)
+def test_backslashes_render_verbatim(message, fmt):
+    """#1443: a trailing backslash escaped the closing tag and dropped the line.
+
+    #1629: formats with no tag after the message printed it with doubled
+    trailing backslashes.
+    """
+    prefix = "x - " if fmt.startswith("<green>") else ""
     # startswith: other tests may install a global patcher that appends a
     # worker suffix to every message.
-    assert _render(message).startswith(message)
+    out = _render(message, fmt)
+    assert out.startswith(prefix + message)
+    # startswith alone misses a doubled trailing backslash.
+    assert not out[len(prefix + message) :].startswith("\\")
