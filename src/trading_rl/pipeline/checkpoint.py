@@ -169,13 +169,24 @@ def _reseed_env_rng(env: Any, seed: int) -> bool:
 
 
 def _reseed_for_resume(
-    config: ExperimentConfig, step: int, logger: Any, env: Any = None
+    config: ExperimentConfig,
+    step: int,
+    logger: Any,
+    env: Any = None,
+    collector: Any = None,
 ) -> None:
     """Move the global RNGs off the stream the run started with.
 
     The process is seeded with config.seed before the checkpoint loads and the
     checkpoint stores no RNG state, so a resumed segment replayed the first
     segment's exploration noise, replay indices and episode offsets.
+
+    Args:
+        config: Experiment configuration holding the base seed.
+        step: Training step the run resumes from.
+        logger: Logger instance.
+        env: Optional env whose private streaming RNG is replaced.
+        collector: Optional data collector to reset after the env reseed.
     """
     if config.seed is None or step <= 0:
         return
@@ -184,6 +195,11 @@ def _reseed_for_resume(
     seed = _resume_seed(int(config.seed), int(step))
     set_seed(seed)
     env_reseeded = env is not None and _reseed_env_rng(env, seed)
+    if env_reseeded and collector is not None and hasattr(collector, "reset"):
+        # The collector reset the env when it was built, so the episode it holds
+        # was drawn from the pre-resume RNG; redraw it from the new stream or the
+        # first resumed episode replays the original run's first window (#1572).
+        collector.reset()
     logger.info(
         "reseed resumed run seed={} step={} resume_seed={} env_rng={}",
         config.seed,
@@ -227,7 +243,11 @@ def setup_checkpoint_resumption(
     original_steps = trainer.total_count
     logger.info("load checkpoint step={}", original_steps)
     _reseed_for_resume(
-        config, original_steps, logger, env=getattr(trainer, "env", None)
+        config,
+        original_steps,
+        logger,
+        env=getattr(trainer, "env", None),
+        collector=getattr(trainer, "collector", None),
     )
 
     if additional_steps:

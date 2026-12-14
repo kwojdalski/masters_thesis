@@ -381,6 +381,41 @@ def test_resume_reseeds_env_private_rng_through_wrappers():
     assert inner._symbol_queue == []
 
 
+def test_resume_resets_collector_after_env_reseed():
+    """#1572: the episode the collector drew at build time must be redrawn."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume, _resume_seed
+
+    inner = SimpleNamespace(_symbol_rng=np.random.default_rng(42), _symbol_queue=[])
+    draws: list[int] = []
+    collector = SimpleNamespace(
+        reset=lambda: draws.append(int(inner._symbol_rng.integers(0, 10**9)))
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    _reseed_for_resume(
+        SimpleNamespace(seed=42), 500, log, env=inner, collector=collector
+    )
+    expected = np.random.default_rng(_resume_seed(42, 500)).integers(0, 10**9)
+    assert draws == [expected]
+
+
+def test_resume_does_not_reset_collector_without_env_reseed():
+    from types import SimpleNamespace
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume
+
+    calls: list[int] = []
+    collector = SimpleNamespace(reset=lambda: calls.append(1))
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    _reseed_for_resume(
+        SimpleNamespace(seed=42), 500, log, env=SimpleNamespace(), collector=collector
+    )
+    assert calls == []
+
+
 def test_clear_configured_caches_targets_scenario_cache_dir(tmp_path) -> None:
     # --clear-cache used to clear only the default dir and leave a scenario's
     # own feature_cache_dir for the next run to reuse (#1017).
