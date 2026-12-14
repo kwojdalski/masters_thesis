@@ -131,6 +131,19 @@ def main() -> None:
 
     dirs = [_resolve(s) for s in args.scenarios]
     labels = [d.name for d in dirs]
+
+    # A missing file loads as {}, so a mistyped --file (or "train" without
+    # ".yaml") would otherwise certify every scenario as identical (#1710).
+    if args.file is not None:
+        missing = [d.name for d in dirs if not (d / args.file).is_file()]
+        if len(missing) == len(dirs):
+            console.print(f"[red]{args.file!r} not found in any scenario.[/red]")
+            sys.exit(1)
+        if missing:
+            console.print(
+                f"[yellow]{args.file!r} missing from: {', '.join(missing)}[/yellow]"
+            )
+
     configs = [load_scenario(d, args.file) for d in dirs]
 
     all_keys = sorted({k for cfg in configs for k in cfg})

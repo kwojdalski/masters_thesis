@@ -21,3 +21,25 @@ def test_difference_in_observation_yaml_is_reported(tmp_path: Path) -> None:
     assert a["train.seed"] == b["train.seed"]
     assert a["observation.env.feature_columns"] != b["observation.env.feature_columns"]
     assert diff_scenarios.load_scenario(dirs[0], "train.yaml") == {"seed": 1}
+
+
+def test_file_missing_from_every_scenario_is_an_error(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A mistyped --file must not report the scenarios as identical (#1710)."""
+    import pytest
+
+    dirs = []
+    for name, fee in (("a", 0.0001), ("b", 0)):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(f"env:\n  trading_fees: {fee}\n")
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", "--file", "train", *dirs])
+    with pytest.raises(SystemExit) as exc:
+        diff_scenarios.main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "not found in any scenario" in out
+    assert "identical" not in out
