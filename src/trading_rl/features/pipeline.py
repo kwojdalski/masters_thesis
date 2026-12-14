@@ -177,13 +177,15 @@ class FeaturePipeline:
         logger.info("fit feature pipeline complete")
         return self
 
-    def transform(self, df: pd.DataFrame) -> pd.DataFrame:
+    def transform(self, df: pd.DataFrame, keep_nan: bool = False) -> pd.DataFrame:
         """Transform data using fitted parameters.
 
         Can be called on both training and test data after fit().
 
         Args:
             df: DataFrame to transform
+            keep_nan: If True, skip the final NaN-row drop so the output stays
+                row-aligned with ``df`` (used to split by position).
 
         Returns:
             DataFrame with only feature columns
@@ -210,6 +212,9 @@ class FeaturePipeline:
             result[output_name] = feature.transform(df)
             logger.trace("transform feature name={}", output_name)
 
+        if keep_nan:
+            return result
+
         # Drop any remaining NaN rows
         rows_before = len(result)
         result = result.dropna()
@@ -225,6 +230,28 @@ class FeaturePipeline:
 
         logger.trace("transform output n_rows={} n_cols={}", *result.shape)
         return result
+
+    def transform_split(
+        self, train_df: pd.DataFrame, val_df: pd.DataFrame
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Transform train and val in one pass and split by row provenance.
+
+        A single pass keeps session-aware running normalisers continuous across
+        the boundary (val is not cold-started). Rows are assigned to a split by
+        position, not timestamp, because order-book timestamps repeat and a
+        timestamp search misassigns rows at the boundary.
+
+        Args:
+            train_df: Training rows (pipeline must already be fitted).
+            val_df: Validation rows, following ``train_df`` in time.
+
+        Returns:
+            ``(train_features, val_features)`` with NaN rows dropped.
+        """
+        raw = self.transform(pd.concat([train_df, val_df]), keep_nan=True)
+        keep = raw.notna().all(axis=1).to_numpy()
+        is_train = np.arange(len(raw)) < len(train_df)
+        return raw[keep & is_train], raw[keep & ~is_train]
 
     def fit_transform(self, df: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.

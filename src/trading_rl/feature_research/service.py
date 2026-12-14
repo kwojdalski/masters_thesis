@@ -119,11 +119,8 @@ def _align_feature_frames(
     # One pass over train+val, as prepare_data does: transforming val on its own
     # restarts the session-aware normalisers mid-session and yields cold-start
     # z-scores up to thousands (#1269).
-    all_features = pipeline.transform(pd.concat([train_df, val_df]))
-    # The pipeline drops NaN rows, so split by timestamp rather than position.
-    split = all_features.index.searchsorted(val_df.index[0], side="left")
-    train_features = all_features.iloc[:split]
-    val_features = all_features.iloc[split:]
+    # Split by row provenance: timestamps repeat in LOB data (#1452).
+    train_features, val_features = pipeline.transform_split(train_df, val_df)
 
     if train_features.empty or val_features.empty:
         raise ValueError(

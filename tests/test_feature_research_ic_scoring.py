@@ -699,3 +699,38 @@ def test_window_larger_than_usable_rows_falls_back_to_full_sample():
     feats = pd.DataFrame({"feature_a": target.fillna(0.0).to_numpy()})
     scores = _build_score_table(feats, feats, raw, raw, [5], 20, 1000)
     assert scores["mean_ic"].abs().iloc[0] > 0.5
+
+
+def test_align_feature_frames_duplicate_boundary_timestamp(monkeypatch):
+    """Issue #1452: repeated timestamps at the split must not move train rows to val."""
+    from trading_rl.feature_research import service
+    from trading_rl.features.base import FeatureConfig
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    pipeline = FeaturePipeline(
+        [
+            FeatureConfig(
+                name="x",
+                feature_type="column_value",
+                params={"column": "x"},
+                normalization_method="running",
+                normalization_min_periods=3,
+            )
+        ]
+    )
+    monkeypatch.setattr(service, "_research_pipeline", lambda _cfg: pipeline)
+    index = pd.date_range("2024-01-02 09:30", periods=400, freq="1s").to_numpy()
+    for dup_rows in (1, 2):
+        idx = index.copy()
+        idx[200 : 200 + dup_rows] = idx[199]
+        df = pd.DataFrame(
+            {"x": np.random.default_rng(0).normal(size=400) + 100.0},
+            index=pd.DatetimeIndex(idx),
+        )
+        train, val, _ = service._align_feature_frames(
+            df.iloc[:200], df.iloc[200:], None
+        )
+        assert len(train) == 200 and len(val) == 200
+        # Val must be exactly the one-pass transform of the val rows.
+        full = pipeline.transform(df)
+        np.testing.assert_allclose(val.to_numpy(), full.iloc[200:].to_numpy())
