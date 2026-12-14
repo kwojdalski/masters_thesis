@@ -52,6 +52,7 @@ def test_final_metrics_preferred_over_periodic(monkeypatch, tmp_path) -> None:
             "eval_val_total_return": 0.01,
             "eval_train_total_return": 0.02,
             "total_steps_trained": 9,
+            "optimizer_steps": 7,
             "total_env_steps": 100,
         },
     )
@@ -60,6 +61,9 @@ def test_final_metrics_preferred_over_periodic(monkeypatch, tmp_path) -> None:
     # Train has only periodic data, which must be labeled as such.
     assert "periodic" in out and "2.0000%" in out
     assert "optimizer steps" in out and "env steps" in out
+    # Real update count (#1530), not the step-axis index.
+    optimizer_line = next(ln for ln in out.splitlines() if "optimizer steps" in ln)
+    assert " 7" in optimizer_line and "9" not in optimizer_line
 
 
 def test_periodic_fallback_is_labeled(monkeypatch, tmp_path) -> None:

@@ -338,12 +338,18 @@ class PeekCommand(BaseCommand):
 
             metrics = run.data.metrics
             env_steps = metrics.get("total_env_steps")
-            opt_steps = metrics.get("total_steps_trained")
+            # optimizer_steps is the gradient-update count the training summary
+            # prints; total_steps_trained is only the global step-axis index
+            # (0-based, advances over warm-up batches, offset on resume), so it
+            # is shown separately and labelled as such (#1530).
+            opt_steps = metrics.get("optimizer_steps")
+            step_index = metrics.get("total_steps_trained")
             if env_steps is not None:
                 tbl.add_row("env steps", f"{int(env_steps):,}")
             if opt_steps is not None:
-                # total_steps_trained counts optimizer updates, not env steps.
                 tbl.add_row("optimizer steps", f"{int(opt_steps):,}")
+            elif step_index is not None:
+                tbl.add_row("step index", f"{int(step_index):,}")
             actor_loss = metrics.get("actor_loss")
             if actor_loss is not None:
                 tbl.add_row("actor loss", f"{actor_loss:.5f}")
