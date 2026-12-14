@@ -53,13 +53,13 @@ def run_explainability_analysis(
                 col for col in train_df.columns if str(col).startswith("feature_")
             ]
 
-        # The env appends the runtime position column last (static columns
-        # first), so the attribution vector has one more entry than the names.
-        if (
-            getattr(config.env, "include_position_feature", False)
-            and RUNTIME_POSITION_FEATURE not in feature_names
-        ):
-            feature_names = [*feature_names, RUNTIME_POSITION_FEATURE]
+        # The env builds observations as [static columns..., runtime position],
+        # regardless of where the position feature was listed in the config.
+        if getattr(config.env, "include_position_feature", False):
+            feature_names = [
+                *(c for c in feature_names if c != RUNTIME_POSITION_FEATURE),
+                RUNTIME_POSITION_FEATURE,
+            ]
 
         # gym_trading_env appends its two default dynamic features (last and
         # real position) after the static columns; without names the count

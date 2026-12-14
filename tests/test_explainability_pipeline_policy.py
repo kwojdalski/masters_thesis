@@ -107,6 +107,40 @@ def test_gym_trading_env_dynamic_feature_names_are_appended(monkeypatch):
     ]
 
 
+def test_listed_position_feature_is_moved_last(monkeypatch):
+    """#1489: names follow the observation layout, position feature last."""
+    import trading_rl.pipeline.explainability as mod
+
+    seen = {}
+
+    class _Env3(_Env):
+        def rollout(self, **kwargs):
+            return {"observation": torch.zeros(3, 3)}
+
+    class _Analyzer:
+        def __init__(self, trainer, feature_names):
+            seen["names"] = feature_names
+
+    monkeypatch.setattr(mod, "RLInterpretabilityAnalyzer", _Analyzer)
+    config = SimpleNamespace(
+        explainability=SimpleNamespace(enabled=True, n_steps=3, methods=[]),
+        env=SimpleNamespace(
+            feature_columns=["feature_position", "feature_a", "feature_b"],
+            include_position_feature=True,
+        ),
+    )
+    run_explainability_analysis(
+        config=config,
+        trainer=SimpleNamespace(actor=object()),
+        eval_ctx=SimpleNamespace(env=_Env3(), max_steps=99),
+        train_df=None,
+        logger=SimpleNamespace(
+            info=print, debug=print, warning=print, exception=print, error=print
+        ),
+    )
+    assert seen["names"] == ["feature_a", "feature_b", "feature_position"]
+
+
 def test_failure_propagates_to_caller():
     """#1279: a failing analysis must raise so hooks can count it."""
     import pytest
