@@ -381,6 +381,7 @@ def compute_random_returns_from_prices(
     positions: Sequence[float] | None = None,
     position_probs: Sequence[float] | None = None,
     every_n: int = 1,
+    broker_returns: bool = False,
 ) -> list[np.ndarray]:
     """Compute random-policy returns directly from a price series.
 
@@ -404,6 +405,12 @@ def compute_random_returns_from_prices(
     ``every_n`` is the env's ``action_every_n_steps``: a position is drawn on
     steps ``0, n, 2n, ...`` and held in between (no fee on held steps), as the
     agent's ``ActionThrottle`` does, so the row pays the agent's turnover rate.
+
+    ``broker_returns`` gives the trials the timing of tradingenv broker returns:
+    return 0 is only the entry fee and the position drawn at step ``t - 1``
+    earns its price move in return ``t``, while each fee stays on the step of
+    its rebalance. A rollout of ``n`` steps then holds the same ``n - 1`` price
+    moves as the agent (see ``align_benchmark_to_broker_returns``).
     """
     rng = np.random.default_rng(seed)
     every_n = max(int(every_n or 1), 1)
@@ -428,6 +435,8 @@ def compute_random_returns_from_prices(
             draws = draws[np.arange(len(draws)) // every_n * every_n]
         turnover = np.abs(np.diff(draws, prepend=0.0))
         gross = draws * price_returns
+        if broker_returns:
+            gross = np.r_[0.0, gross[:-1]] if gross.size else gross
         trials.append((gross - trading_fees * turnover).astype(np.float32))
     return trials
 

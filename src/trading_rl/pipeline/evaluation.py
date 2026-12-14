@@ -261,6 +261,7 @@ def _random_baseline_trials(
         positions=positions,
         position_probs=position_probs,
         every_n=getattr(config.env, "action_every_n_steps", 1),
+        broker_returns=is_broker_backend(getattr(config.env, "backend", None)),
     )
 
 

@@ -417,6 +417,22 @@ def test_random_price_baseline_holds_positions_under_action_throttle() -> None:
     assert cost_held < cost_free / 3
 
 
+def test_random_price_baseline_uses_broker_timing_on_request() -> None:
+    """Broker trials hold the agent's n - 1 moves; fees stay on their step (#1646)."""
+    prices = pd.Series(np.linspace(100.0, 110.0, 31))
+    plain = compute_random_returns_from_prices(
+        prices, 30, n_trials=2, seed=1, trading_fees=0.001
+    )
+    broker = compute_random_returns_from_prices(
+        prices, 30, n_trials=2, seed=1, trading_fees=0.001, broker_returns=True
+    )
+    free = compute_random_returns_from_prices(prices, 30, n_trials=2, seed=1)
+    for p, b, f in zip(plain, broker, free, strict=True):
+        fees = f - p
+        gross = f.astype(float)
+        np.testing.assert_allclose(b, np.r_[0.0, gross[:-1]] - fees, atol=1e-6)
+
+
 def test_vwap_volume_prefers_per_bar_trade_volume_over_last_trade_size() -> None:
     """Downsampled bars keep the last trade's size; weight by trade_volume (#1486)."""
     from trading_rl.evaluation.statistical_benchmarks import (

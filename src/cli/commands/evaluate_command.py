@@ -564,6 +564,7 @@ class EvaluateCommand(BaseCommand):
                         positions=_pos,
                         position_probs=_probs,
                         every_n=getattr(config.env, "action_every_n_steps", 1),
+                        broker_returns=is_broker_backend(config.env.backend),
                     )
                 except Exception as _rand_err:
                     self.console.print(

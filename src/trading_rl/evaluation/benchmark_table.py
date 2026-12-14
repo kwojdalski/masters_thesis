@@ -109,27 +109,44 @@ def build_bench_out(
         benchmarks: Specs to evaluate.
         max_steps: Evaluation horizon.
         periods_per_year: Annualisation factor of the per-step series.
-        random_trials: Random-policy returns, one array per trial. Metrics are
+        random_trials: Random-policy returns, one array per trial, already in
+            the strategy's timing (``compute_random_returns_from_prices`` with
+            ``broker_returns``), so they are not shifted again. Metrics are
             averaged over trials. Averaging the return paths first would cancel
             most of their volatility and drawdown.
         broker_returns: Strategy returns come from broker values, which record
             each price move one step later (see align_benchmark_to_broker_returns).
+            The benchmarks are then shifted the same way for both their own
+            metrics and the relative ones: over ``n`` steps the agent holds only
+            ``n - 1`` moves, and a row with one more move would differ from an
+            identical agent (#1646).
 
     Returns a bench_out dict compatible with save_benchmark_table_artifact
     and with _print_benchmark_table in the evaluate command.
     """
 
-    def _entry(returns: np.ndarray, positions: np.ndarray | None) -> dict[str, Any]:
-        n = min(len(strategy_simple_returns), len(returns))
+    def _entry(
+        returns: np.ndarray, positions: np.ndarray | None, *, aligned: bool = False
+    ) -> dict[str, Any]:
+        paired = (
+            align_benchmark_to_broker_returns(returns)
+            if broker_returns and not aligned
+            else returns
+        )
+        n = min(len(strategy_simple_returns), len(paired))
+        side = getattr(returns, "benchmark_position_side", None)
+        if positions is None and side is not None:
+            # The shift returns a plain array without the constant-side
+            # metadata, so spell out the position path it stood for.
+            positions = np.full(len(paired), float(side))
+        # Positions stay unshifted: like the agent's actions, entry t is the
+        # position chosen at step t, whose move the broker books at t + 1.
         own = build_metric_report(
-            strategy_simple_returns=returns[:n],
-            benchmark_simple_returns=returns[:n],
+            strategy_simple_returns=paired[:n],
+            benchmark_simple_returns=paired[:n],
             actions=None if positions is None else positions[:n],
             periods_per_year=periods_per_year,
             risk_free_rate_annual=0.0,
-        )
-        paired = (
-            align_benchmark_to_broker_returns(returns) if broker_returns else returns
         )
         relative = build_metric_report(
             strategy_simple_returns=strategy_simple_returns[:n],
@@ -149,7 +166,9 @@ def build_bench_out(
         bench_out[spec.name] = _entry(returns, spec.positions_for(returns))
 
     if random_trials:
-        entries = [_entry(np.asarray(trial), None) for trial in random_trials]
+        entries = [
+            _entry(np.asarray(trial), None, aligned=True) for trial in random_trials
+        ]
         bench_out[BenchmarkName.RANDOM_ACTIONS] = {
             section: {
                 key: _finite_mean([entry[section][key] for entry in entries])
