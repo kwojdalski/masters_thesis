@@ -60,6 +60,16 @@ class StreamingTradingEnv(TradingEnv):
         self._symbol_queue: list[int] = []
         self._symbol_rng = np.random.default_rng(seed)
 
+        if feature_columns:
+            # A typo would otherwise drop every feature column silently (#1466);
+            # feature_position is supplied by the env at runtime.
+            known = set.intersection(*(set(mp.columns) for mp in memmap_paths))
+            missing = sorted(set(feature_columns) - {"feature_position"} - known)
+            if missing:
+                raise ValueError(
+                    f"env.feature_columns missing from memmap data: {missing}"
+                )
+
         for mp in memmap_paths:
             if mp.n_rows < episode_length:
                 logger.warning(

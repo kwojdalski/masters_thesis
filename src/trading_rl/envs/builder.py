@@ -37,9 +37,24 @@ def _restrict_to_feature_columns(
     'feature' and has no notion of a selection, so an explicit subset was
     silently ignored while explainability still labelled inputs with it (#1407).
     Without a selection the frame is returned unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a configured column is absent from *df*; a typo used to drop every
+        feature and train on position features alone (#1466). The runtime
+        ``feature_position`` is supplied by the env, not the frame.
     """
     if not feature_columns:
         return df
+    missing = sorted(
+        c for c in set(feature_columns) - {"feature_position"} if c not in df.columns
+    )
+    if missing:
+        raise ValueError(
+            f"env.feature_columns missing from dataframe: {missing}. "
+            f"Available: {[c for c in df.columns if 'feature' in str(c)]}"
+        )
     keep = set(feature_columns)
     drop = [c for c in df.columns if "feature" in str(c) and c not in keep]
     return df.drop(columns=drop) if drop else df

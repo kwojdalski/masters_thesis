@@ -383,3 +383,9 @@ def test_streaming_load_window_clips_feature_columns_1464(tmp_path):
     window = env._load_window(0, 0)
     assert window["feature_a"].max() == 5.0
     assert window["close"].max() == 100.0
+
+
+def test_streaming_rejects_unknown_feature_columns_1466(tmp_path):
+    mp = _make_memmap(tmp_path, 20)
+    with pytest.raises(ValueError, match="feature_typo"):
+        StreamingTradingEnv([mp], 10, feature_columns=["feature_typo"])
