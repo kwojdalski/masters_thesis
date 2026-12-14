@@ -706,3 +706,18 @@ class TestOFIAutocorrelation:
         result = _compute("ofi_autocorrelation", df, window=10)
         # Constant OFI = 0 everywhere -> autocorrelation is undefined -> fillna(0)
         assert (result == 0.0).all()
+
+    @pytest.mark.parametrize("window", [2, 3, 9])
+    def test_small_window_rejected(self, lob_df, window):
+        # #1721: windows below 10 give a constant 0 or a saturated +-1.
+        feat = FeatureRegistry.create(
+            _make_config("ofi_autocorrelation", window=window)
+        )
+        with pytest.raises(ValueError, match="window >= 10"):
+            feat.required_columns()
+        with pytest.raises(ValueError, match="window >= 10"):
+            feat.compute(lob_df)
+
+    def test_small_window_allowed_with_legacy_formula(self, lob_df):
+        result = _compute("ofi_autocorrelation", lob_df, window=3, legacy_formula=True)
+        assert len(result) == len(lob_df)

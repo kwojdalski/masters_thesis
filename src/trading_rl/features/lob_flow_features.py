@@ -257,20 +257,37 @@ class TradeArrivalRateFeature(LOBFeature):
 class OFIAutocorrelationFeature(LOBFeature):
     """Rolling autocorrelation of order flow imbalance.
 
-    Reads 0 until the window holds at least ``min(window, max(window // 2, 10))``
+    Reads 0 until the window holds at least ``max(window // 2, 10)``
     observations: a lag-1 correlation of two or three pairs is exactly +-1.
-    ``params.legacy_formula: true`` restores the 2-observation warm-up.
+    ``params.window`` must be at least 10 (#1721).
+    ``params.legacy_formula: true`` restores the 2-observation warm-up and
+    accepts any window.
     """
 
     FORMULA_VERSION = 3  # 3: no autocorrelation from a handful of pairs (#1162)
     SESSION_LOCAL = True
+    MIN_WINDOW = 10
+
+    def _window(self) -> int:
+        window = int(self._p("window", 50))
+        # A window of 2 has one pair (undefined, filled to 0) and a window of
+        # 3 has two (always +-1), so small windows yield a constant or a sign
+        # bit for every row, not only in the warm-up (#1721).
+        if window < self.MIN_WINDOW and not self._p("legacy_formula", False):
+            raise ValueError(
+                f"ofi_autocorrelation needs params.window >= {self.MIN_WINDOW}, "
+                f"got {window} (a lag-1 correlation of fewer pairs is +-1 or "
+                "undefined)"
+            )
+        return window
 
     def required_columns(self) -> list[str]:
+        self._window()
         return list(self._best_cols().values())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         c = self._best_cols()
-        window = int(self._p("window", 50))
+        window = self._window()
         ofi = best_level_ofi(
             df,
             bid_price_col=c["bid_px"],
@@ -281,7 +298,7 @@ class OFIAutocorrelationFeature(LOBFeature):
         if self._p("legacy_formula", False):
             min_periods = 2
         else:
-            min_periods = min(window, max(window // 2, 10))
+            min_periods = max(window // 2, self.MIN_WINDOW)
         return (
             ofi.rolling(window=window, min_periods=min_periods)
             .apply(
