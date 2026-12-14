@@ -20,7 +20,10 @@ from trading_rl.callbacks.artifacts import (
     save_observation_sample_artifact,
 )
 from trading_rl.data.cache import prepared_splits_match_config
-from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.preparation import (
+    _apply_warmup_skip,
+    resolve_feature_pipeline,
+)
 from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
@@ -887,9 +890,17 @@ class EvaluateCommand(BaseCommand):
                     Path(val_path), config, checkpoint_path, allow_fit=False
                 )
                 mid = len(df) // 2
+                # Training strips the cold-start rows from each val file before
+                # evaluating; mirror that so metrics match (#1426).
+                val_half = _apply_warmup_skip(
+                    df.iloc[:mid],
+                    int(getattr(getattr(config, "data", None), "warmup_rows", 0) or 0),
+                    self.logger,
+                    label=f"val file {Path(val_path).name}",
+                )
                 if SplitName.VAL in requested:
                     key = f"val_{symbol}"
-                    split_dfs[key] = df.iloc[:mid].iloc[:validation_size].copy()
+                    split_dfs[key] = val_half.iloc[:validation_size].copy()
                     splits_to_eval.append(key)
                 if SplitName.TEST in requested:
                     key = f"test_{symbol}"

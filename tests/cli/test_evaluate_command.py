@@ -305,3 +305,30 @@ def test_per_symbol_metrics_table_lists_only_that_symbol(monkeypatch, tmp_path) 
     )
 
     assert printed == [["AAPL"]]
+
+
+def test_resolve_per_symbol_splits_skips_warmup_rows_like_training(
+    monkeypatch,
+) -> None:
+    command = _command()
+    frame = _df(100.0, n_rows=20)
+    monkeypatch.setattr(
+        command,
+        "_prepare_arbitrary_df",
+        lambda path, config, checkpoint_path=None, allow_fit=True: frame,
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            warmup_rows=3, validation_size=None, test_size=None, prepared_data_dir=None
+        )
+    )
+
+    _, split_dfs = command._resolve_per_symbol_splits(
+        config=config,
+        params=EvaluateParams(split="all"),
+        val_data_paths=["AAPL_2026-03-02_raw.parquet"],
+    )
+
+    # val half is rows 0..9; the first 3 are warm-up. Test half is untouched.
+    np.testing.assert_allclose(split_dfs["val_AAPL"]["close"], np.arange(103, 110.0))
+    np.testing.assert_allclose(split_dfs["test_AAPL"]["close"], np.arange(110, 120.0))
