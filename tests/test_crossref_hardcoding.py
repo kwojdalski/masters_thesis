@@ -66,3 +66,41 @@ def test_pseudocode_fences_keep_line_numbers_aligned() -> None:
     text = "a\n```pseudocode\n\\begin{algorithm}\n```\nb\n```{python}\nx\n```\nc\n"
     stripped = _strip_non_prose(text).splitlines()
     assert stripped.index("c") == text.splitlines().index("c")
+
+
+def _scratch_document(tmp_path: Path, monkeypatch, files: dict[str, str]) -> None:
+    """Point the module at a scratch include tree made of ``files`` (in order)."""
+    import crossref_hardcoding
+
+    includes = "".join(f"{{{{< include ./{name} >}}}}\n" for name in files)
+    (tmp_path / "masters-thesis.qmd").write_text(includes)
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    monkeypatch.setattr(crossref_hardcoding, "_SRC", tmp_path)
+    monkeypatch.setattr(
+        crossref_hardcoding, "_MASTERS", tmp_path / "masters-thesis.qmd"
+    )
+
+
+def test_reference_wrapped_across_lines_is_checked(tmp_path: Path, monkeypatch) -> None:
+    """#1569: a keyword and its number on different source lines were skipped."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n## A\n\nSee Section\n9.8 and Algorithm\n7, "
+            "Appendix\nQ and Chapter\nIV.\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 4)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 13)
+
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [
+        ("hardcoded-section", 5),
+        ("hardcoded-algorithm", 6),
+        ("hardcoded-appendix", 7),
+        ("hardcoded-chapter", 8),
+    ]

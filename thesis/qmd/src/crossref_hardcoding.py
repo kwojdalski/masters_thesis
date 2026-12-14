@@ -265,6 +265,11 @@ class Violation:
         return f"{self.file}:{self.line}: [{self.kind}] {self.text!r} -- {self.reason}"
 
 
+def _line_of(text: str, pos: int) -> int:
+    """1-based line number of character offset ``pos`` in ``text``."""
+    return text.count("\n", 0, pos) + 1
+
+
 def find_violations() -> list[Violation]:
     hmap = build_heading_map()
     n_algorithms = count_algorithms()
@@ -275,70 +280,76 @@ def find_violations() -> list[Violation]:
         path = _SRC / fname
         raw = path.read_text()
         prose = _strip_non_prose(raw)
-        for lineno, line in enumerate(prose.splitlines(), start=1):
-            for m in _SECTION_REF_RE.finditer(line):
-                nums = tuple(int(g) for g in m.groups() if g is not None)
-                if not hmap.exists(nums):
-                    violations.append(
-                        Violation(
-                            fname,
-                            lineno,
-                            "hardcoded-section",
-                            m.group(0),
-                            f"no heading numbered {'.'.join(map(str, nums))} exists in the "
-                            "document's rendered structure -- prefer @sec-... so this is "
-                            "validated at build time instead of drifting silently",
-                        )
+        file_violations: list[Violation] = []
+        # Scan the whole file rather than each physical line: the prose is
+        # hard-wrapped and Pandoc renders a single newline as a space, so a
+        # keyword at the end of one line and its number on the next is a
+        # normal reference in the PDF (#1569). The reported line is the
+        # keyword's.
+        for m in _SECTION_REF_RE.finditer(prose):
+            nums = tuple(int(g) for g in m.groups() if g is not None)
+            if not hmap.exists(nums):
+                file_violations.append(
+                    Violation(
+                        fname,
+                        _line_of(prose, m.start()),
+                        "hardcoded-section",
+                        m.group(0),
+                        f"no heading numbered {'.'.join(map(str, nums))} exists in the "
+                        "document's rendered structure -- prefer @sec-... so this is "
+                        "validated at build time instead of drifting silently",
                     )
-            for m in _ALGORITHM_REF_RE.finditer(line):
-                n = int(m.group(1))
-                if not (1 <= n <= n_algorithms):
-                    violations.append(
-                        Violation(
-                            fname,
-                            lineno,
-                            "hardcoded-algorithm",
-                            m.group(0),
-                            f"only {n_algorithms} algorithm(s) exist in the document "
-                            f"(numbered 1..{n_algorithms}) -- prefer @alg-... instead of a "
-                            "literal number",
-                        )
+                )
+        for m in _ALGORITHM_REF_RE.finditer(prose):
+            n = int(m.group(1))
+            if not (1 <= n <= n_algorithms):
+                file_violations.append(
+                    Violation(
+                        fname,
+                        _line_of(prose, m.start()),
+                        "hardcoded-algorithm",
+                        m.group(0),
+                        f"only {n_algorithms} algorithm(s) exist in the document "
+                        f"(numbered 1..{n_algorithms}) -- prefer @alg-... instead of a "
+                        "literal number",
                     )
-            for m in _APPENDIX_REF_RE.finditer(line):
-                letter = m.group(1)
-                idx = ord(letter) - ord("A") + 1
-                if not (1 <= idx <= n_appendix_letters):
-                    violations.append(
-                        Violation(
-                            fname,
-                            lineno,
-                            "hardcoded-appendix",
-                            m.group(0),
-                            f"only {n_appendix_letters} appendix section(s) exist "
-                            f"(A..{chr(ord('A') + n_appendix_letters - 1)})",
-                        )
+                )
+        for m in _APPENDIX_REF_RE.finditer(prose):
+            letter = m.group(1)
+            idx = ord(letter) - ord("A") + 1
+            if not (1 <= idx <= n_appendix_letters):
+                file_violations.append(
+                    Violation(
+                        fname,
+                        _line_of(prose, m.start()),
+                        "hardcoded-appendix",
+                        m.group(0),
+                        f"only {n_appendix_letters} appendix section(s) exist "
+                        f"(A..{chr(ord('A') + n_appendix_letters - 1)})",
                     )
-            # Every literal chapter number is a violation, in range or not:
-            # the check is a backstop against typing one instead of an
-            # @sec-ch-... crossref, which a range test cannot catch (#1357).
-            for m in _CHAPTER_REF_RE.finditer(line):
-                for numeral in (g for g in m.groups() if g is not None):
-                    n = _roman_to_int(numeral)
-                    status = (
-                        "exists today but will drift"
-                        if 1 <= n <= hmap.max_chapter
-                        else f"does not exist (only I..{_int_to_roman(hmap.max_chapter)})"
+                )
+        # Every literal chapter number is a violation, in range or not:
+        # the check is a backstop against typing one instead of an
+        # @sec-ch-... crossref, which a range test cannot catch (#1357).
+        for m in _CHAPTER_REF_RE.finditer(prose):
+            for numeral in (g for g in m.groups() if g is not None):
+                n = _roman_to_int(numeral)
+                status = (
+                    "exists today but will drift"
+                    if 1 <= n <= hmap.max_chapter
+                    else f"does not exist (only I..{_int_to_roman(hmap.max_chapter)})"
+                )
+                file_violations.append(
+                    Violation(
+                        fname,
+                        _line_of(prose, m.start()),
+                        "hardcoded-chapter",
+                        numeral,
+                        f"literal chapter number ({status}) -- use an "
+                        "@sec-ch-... crossref instead",
                     )
-                    violations.append(
-                        Violation(
-                            fname,
-                            lineno,
-                            "hardcoded-chapter",
-                            numeral,
-                            f"literal chapter number ({status}) -- use an "
-                            "@sec-ch-... crossref instead",
-                        )
-                    )
+                )
+        violations.extend(sorted(file_violations, key=lambda v: v.line))
     return violations
 
 
