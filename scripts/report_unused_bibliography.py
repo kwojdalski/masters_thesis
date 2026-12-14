@@ -32,7 +32,10 @@ _BIB = _ROOT / "thesis" / "bibliography" / "library.bib"
 _MASTERS = _SRC / "masters-thesis.qmd"
 
 _BIB_KEY_RE = re.compile(r"^@\w+\{([^,]+),", re.M)
-_CITE_RE = re.compile(r"@([A-Za-z][A-Za-z0-9]*)")
+# Pandoc citation-key grammar: internal punctuation such as the hyphen in
+# @Novy-Marx2013 belongs to the key, while a trailing one (sentence period)
+# does not (#1578).
+_CITE_RE = re.compile(r"@(\w(?:\w|[:.#$%&\-+?<>~/](?=\w))*)")
 _NOCITE_BLOCK_RE = re.compile(r"nocite:\s*\|\n((?:^ {2}.*\n?)+)", re.M)
 _FENCE_RE = re.compile(r"```.*?```", re.S)
 _INCLUDE_RE = re.compile(r"\{\{<\s*include\s+\./(\S+?\.qmd)\s*>\}\}")
