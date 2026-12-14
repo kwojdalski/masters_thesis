@@ -27,3 +27,23 @@ def test_unknown_env_backend_is_rejected_1669(value: str | None) -> None:
 def test_known_env_backend_loads_1669() -> None:
     cfg = ExperimentConfig.from_dict({"env": {"backend": "tradingenv"}})
     assert cfg.env.backend == "tradingenv"
+
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_non_positive_max_train_seconds_is_rejected_1672(value: int) -> None:
+    with pytest.raises(ValueError, match="max_train_seconds="):
+        ExperimentConfig.from_dict({"training": {"max_train_seconds": value}})
+
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_non_positive_max_total_seconds_is_rejected_1672(value: int) -> None:
+    with pytest.raises(ValueError, match="max_total_seconds="):
+        ExperimentConfig.from_dict({"max_total_seconds": value})
+
+
+def test_positive_or_null_time_budgets_load_1672() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"training": {"max_train_seconds": 60}, "max_total_seconds": None}
+    )
+    assert cfg.training.max_train_seconds == 60
+    assert cfg.max_total_seconds is None

@@ -820,6 +820,14 @@ def _validate_experiment_config(
         errors.append(
             f"training.checkpoint_interval must be >= 0, got {cfg.training.checkpoint_interval}"
         )
+    # null is "unlimited"; 0 or less stopped training after the first batch with
+    # no optimizer step, while the experiment runner reads 0 as "no cap" (#1672).
+    for name, value in (
+        ("training.max_train_seconds", cfg.training.max_train_seconds),
+        ("max_total_seconds", cfg.max_total_seconds),
+    ):
+        if value is not None and value <= 0:
+            errors.append(f"{name}={value!r} must be > 0 or null (unlimited)")
     if (
         cfg.max_total_seconds is not None
         and cfg.training.max_train_seconds is not None
