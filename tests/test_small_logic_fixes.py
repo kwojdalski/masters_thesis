@@ -63,6 +63,23 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
     assert n_seeds == 3
 
 
+def test_h3_single_finite_seed_reports_no_std(monkeypatch):
+    """Issue #1478: one finite seed value must not print as a zero spread."""
+    sys.path.insert(0, str(_ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "h3_report", _ROOT / "scripts" / "h3_feature_sensitivity_report.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    seeds = [{"profit_factor": 1.8}, {"profit_factor": math.inf}]
+    monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1])
+    monkeypatch.setattr(module, "_load_single", lambda p, s: (seeds[p], object()))
+    mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
+    assert mean["profit_factor"] == pytest.approx(1.8)
+    assert "profit_factor" not in std
+    assert n_seeds == 2
+
+
 def test_yaml_global_detection_uses_feature_config_defaults(tmp_path):
     """Issue #920: normalize defaults to True in FeatureConfig."""
     from trading_rl.data.cache import _yaml_uses_global

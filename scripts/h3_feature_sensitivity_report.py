@@ -74,7 +74,8 @@ def load_metrics_with_seeds(
 
     Returns:
         (mean_metrics, std_metrics, n_seeds, basis)
-        std_metrics is empty when n_seeds == 1. ``basis`` records how each
+        std_metrics is empty when n_seeds == 1, and omits a metric with
+        fewer than two finite seed values. ``basis`` records how each
         seed's split was resolved (pooled entry, or a mean over per-symbol
         entries) so the table can show it and flag a mixed comparison.
     """
@@ -111,7 +112,11 @@ def load_metrics_with_seeds(
         ]
         if vals:
             mean_m[key] = float(np.mean(vals))
-            std_m[key] = float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0
+            # One finite value has no dispersion estimate; a 0.0 here printed
+            # as "+-0.000" beside a Seeds count of 2 and read as two seeds
+            # that agreed exactly (#1478).
+            if len(vals) > 1:
+                std_m[key] = float(np.std(vals, ddof=1))
     return mean_m, std_m, len(seed_metrics), basis
 
 
@@ -202,6 +207,9 @@ def build_report_table(
                     std_val = std_m[key]
                     std_str = fmt_val(key, std_val, fmt_str)
                     cell = f"{cell} ±{std_str}"
+                elif n_seeds > 1 and key in mean_m:
+                    # Mean present without a std: only one seed was finite.
+                    cell = f"{cell} (n=1)"
                 row_vals.append(cell)
 
             delta_vals = []
