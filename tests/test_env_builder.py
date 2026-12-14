@@ -716,3 +716,47 @@ def test_tradingenv_rejects_nonzero_borrow_interest_1068(streaming):
             )
         else:
             builder._create_tradingenv(_df(), params, EnvBackend.TRADINGENV)
+
+
+def _empty_feature_selection_setup(tmp_path, include_position: bool):
+    from trading_rl.config import ExperimentConfig
+    from trading_rl.data_loading import save_symbol_memmap
+
+    n = 50
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {
+            "close": 100 + np.arange(n) * 0.1,
+            "feature_a": rng.normal(size=n),
+            "feature_b": rng.normal(size=n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="s"),
+    )
+    save_symbol_memmap(df, str(tmp_path), "0", symbol="AAA")
+    cfg = ExperimentConfig()
+    cfg.training.algorithm = "TD3"
+    cfg.env.backend = "tradingenv"
+    cfg.env.feature_columns = []
+    cfg.env.include_position_feature = include_position
+    cfg.env.streaming_episode_length = n
+    cfg.data.memmap_dir = str(tmp_path)
+    return df, EnvBuildParams.from_config(cfg)
+
+
+def test_empty_feature_columns_agree_between_train_and_eval_1502(tmp_path) -> None:
+    df, params = _empty_feature_selection_setup(tmp_path, include_position=True)
+    builder = AlgorithmicEnvironmentBuilder()
+    train = builder.create(df, params, use_memmap=True)
+    evaluation = builder.create(df, params, use_memmap=False)
+    # [] means "no static features": only the position feature is observed.
+    assert train.observation_spec["observation"].shape[-1] == 1
+    assert evaluation.observation_spec["observation"].shape[-1] == 1
+
+
+def test_empty_feature_columns_without_runtime_feature_rejected_1502(tmp_path) -> None:
+    df, params = _empty_feature_selection_setup(tmp_path, include_position=False)
+    builder = AlgorithmicEnvironmentBuilder()
+    with pytest.raises(ValueError, match="No observation feature columns"):
+        builder.create(df, params, use_memmap=True)
+    with pytest.raises(ValueError, match="No observation feature columns"):
+        builder.create(df, params, use_memmap=False)

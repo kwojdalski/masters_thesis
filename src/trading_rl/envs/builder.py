@@ -693,7 +693,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         reject_borrow_interest(params.common.borrow_interest_rate)
 
         feature_columns = params.trading_env.feature_columns
-        if not feature_columns:
+        # Only None means "observe every feature": the evaluation factory treats
+        # [] as an explicit empty selection, and the two must agree (#1502).
+        if feature_columns is None:
             feature_columns = [
                 c for c in memmap_paths[0].columns if c.startswith("feature_")
             ]
@@ -709,6 +711,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             runtime_cols.append(RUNTIME_POSITION_FEATURE)
         # feature_position lives in the env at runtime, not in the memmap data
         static_feature_columns = [c for c in feature_columns if c not in runtime_cols]
+        if not static_feature_columns and not runtime_cols:
+            raise ValueError(
+                "No observation feature columns provided/found. "
+                "Configure env.feature_columns with feature_* columns or include "
+                "feature pipeline outputs in the dataframe."
+            )
 
         _obs_latency, _exec_latency = make_combined_latency_models(
             params.streaming.obs_latency_ticks,

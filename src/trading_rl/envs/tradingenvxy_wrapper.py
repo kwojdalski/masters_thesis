@@ -540,13 +540,6 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             )
         price_columns = [price_column]
 
-        if not feature_columns:
-            raise ValueError(
-                "No observation feature columns provided/found. "
-                "Configure env.feature_columns with feature_* columns or include "
-                "feature pipeline outputs in the dataframe."
-            )
-
         include_position_feature = False
         if config is not None:
             env_config = getattr(config, "env", None)
@@ -559,6 +552,15 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
 
         if include_position_feature and RUNTIME_POSITION_FEATURE not in feature_columns:
             feature_columns = [*feature_columns, RUNTIME_POSITION_FEATURE]
+
+        # Checked after the runtime position feature is appended: an empty static
+        # list is valid when the position is the only observation.
+        if not feature_columns:
+            raise ValueError(
+                "No observation feature columns provided/found. "
+                "Configure env.feature_columns with feature_* columns or include "
+                "feature pipeline outputs in the dataframe."
+            )
 
         non_feature_columns = [
             col for col in feature_columns if not str(col).startswith("feature_")
