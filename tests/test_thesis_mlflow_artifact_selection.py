@@ -128,3 +128,24 @@ def test_mlflow_tier_honours_requested_split_and_warns(tmr, tmp_path, monkeypatc
     (tmp_path / "evaluation_data/val/metrics.json").unlink()
     assert tmr.load_scenario_metrics("scen", split="val")["r"] == 1.0
     assert len(warnings) == 1 and "'test' split" in warnings[0]
+
+
+def test_running_live_run_does_not_hide_exported_finished_run(tmr, monkeypatch):
+    """#1566: a lone RUNNING run in mlflow.db dropped the exported finished run."""
+    running = {"run_name": "retrain-in-progress"}
+    exported = {"run_name": "exported_run"}
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_mlflow",
+        lambda name: tmr.ExperimentSnapshot(name, running, None),
+    )
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_export",
+        lambda name: tmr.ExperimentSnapshot(name, None, exported),
+    )
+
+    snap = tmr.load_experiment_snapshot("scen")
+
+    assert snap.latest_finished["run_name"] == "exported_run"
+    assert snap.latest_running["run_name"] == "retrain-in-progress"

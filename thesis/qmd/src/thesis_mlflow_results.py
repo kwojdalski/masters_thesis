@@ -1147,6 +1147,14 @@ def _load_experiment_snapshot_impl(experiment_name: str) -> ExperimentSnapshot:
                     exp_run = getattr(exported, slot)
                     if live_run is not None and exp_run is not None:
                         _supplement_run_from_export(live_run, exp_run)
+                # Only a RUNNING run in mlflow.db (a re-train in progress, or a
+                # crashed run never ended) left latest_finished None, which
+                # dropped the exported finished run the tables are rendered
+                # from, and with it their provenance notes (#1566). The
+                # running slot is not filled the same way: live MLflow is the
+                # authority on what is running now.
+                if live.latest_finished is None:
+                    live.latest_finished = exported.latest_finished
             return live
     except Exception as exc:
         _log_fallback(f"loading live MLflow snapshot for {experiment_name!r}", exc)
