@@ -11,7 +11,10 @@ from trading_rl.config import ExperimentConfig
 from trading_rl.constants import ExplainabilityMethod
 from trading_rl.envs.tradingenvxy_wrapper import RUNTIME_POSITION_FEATURE
 from trading_rl.evaluation import EvaluationContext
-from trading_rl.evaluation.explainability import RLInterpretabilityAnalyzer
+from trading_rl.evaluation.explainability import (
+    RLInterpretabilityAnalyzer,
+    recorded_recurrent_state,
+)
 
 # Default dynamic features gym_trading_env appends to every observation, in the
 # order its dynamic_feature_functions build them.
@@ -96,6 +99,8 @@ def run_explainability_analysis(
 
         rollout = _run_rollout(trainer, eval_ctx, config.explainability.n_steps)
         obs_batch = rollout["observation"]
+        # A recurrent policy acted with a memory; score each row with it (#1686).
+        recurrent_state = recorded_recurrent_state(rollout)
         logger.debug("explainability obs_batch n_rows={} n_cols={}", *obs_batch.shape)
         if len(feature_names) != obs_batch.shape[-1]:
             raise ValueError(
@@ -109,7 +114,7 @@ def run_explainability_analysis(
         for method in config.explainability.methods:
             if method == ExplainabilityMethod.PERMUTATION:
                 logger.info("compute permutation importance")
-                df = analyzer.compute_global_importance(obs_batch)
+                df = analyzer.compute_global_importance(obs_batch, recurrent_state)
                 plot = analyzer.plot_importance(
                     df,
                     title="Global Feature Importance (Permutation)",
@@ -127,7 +132,7 @@ def run_explainability_analysis(
 
             elif method == ExplainabilityMethod.INTEGRATED_GRADIENTS:
                 logger.info("compute integrated gradients importance")
-                df = analyzer.compute_global_ig(obs_batch)
+                df = analyzer.compute_global_ig(obs_batch, recurrent_state)
                 plot = analyzer.plot_importance(
                     df,
                     title="Global Feature Importance (Integrated Gradients)",

@@ -308,3 +308,74 @@ def test_proxy_windowed_observation_uses_leading_axis_as_batch() -> None:
     analyzer = RLInterpretabilityAnalyzer(SimpleNamespace(actor=actor), ["f0"])
     assert len(analyzer.compute_global_importance(obs)) == 1
     assert len(analyzer.compute_global_ig(obs)) == 1
+
+
+def _stepped_recurrent_episode(n_steps: int = 20, n_obs: int = 3):
+    """GRU actor stepped like env.rollout, recording state, is_init and loc."""
+    from torchrl.data import Bounded
+
+    from trading_rl.models import RECURRENT_STATE_KEY, create_recurrent_ppo_actor
+
+    torch.manual_seed(0)
+    spec = Bounded(low=-1.0, high=1.0, shape=(1,))
+    actor = create_recurrent_ppo_actor(n_obs, 1, [16], spec=spec)
+    backbone = actor.module[0]
+    # A trained-scale head, so a wrong memory visibly changes the output.
+    nn.init.normal_(backbone.head.weight, std=1.0)
+
+    obs = torch.randn(n_steps, n_obs)
+    state = torch.randn(1, 16)  # leftover memory, discarded at is_init
+    states, is_init, locs = [], [], []
+    for t in range(n_steps):
+        td = TensorDict(
+            {
+                "observation": obs[t],
+                RECURRENT_STATE_KEY: state,
+                "is_init": torch.tensor([t == 0]),
+            },
+            [],
+        )
+        out = backbone(td)
+        states.append(state.clone())
+        is_init.append(torch.tensor([t == 0]))
+        locs.append(out["loc"].detach().clone())
+        state = out["next", RECURRENT_STATE_KEY]
+    rollout = TensorDict(
+        {
+            "observation": obs,
+            RECURRENT_STATE_KEY: torch.stack(states),
+            "is_init": torch.stack(is_init),
+        },
+        [n_steps],
+    )
+    return actor, rollout, torch.stack(locs)
+
+
+def test_recurrent_actor_is_attributed_with_recorded_state() -> None:
+    """#1686: rows must be scored with the memory the agent acted with."""
+    from trading_rl.evaluation.explainability import recorded_recurrent_state
+
+    actor, rollout, acted_locs = _stepped_recurrent_episode()
+    state = recorded_recurrent_state(rollout)
+    proxy = ActorCaptumProxy(actor)
+    with torch.no_grad():
+        attributed = proxy(rollout["observation"], state)
+    torch.testing.assert_close(attributed, acted_locs, atol=1e-5, rtol=1e-5)
+
+    analyzer = RLInterpretabilityAnalyzer(
+        SimpleNamespace(actor=actor), ["f0", "f1", "f2"]
+    )
+    assert analyzer.requires_recurrent_state
+    obs = rollout["observation"]
+    assert len(analyzer.compute_global_importance(obs, state)) == 3
+    assert len(analyzer.compute_global_ig(obs, state)) == 3
+
+
+def test_recurrent_actor_without_state_is_refused() -> None:
+    """#1686: a zero-memory policy the agent never runs must not be scored."""
+    actor, rollout, _ = _stepped_recurrent_episode()
+    analyzer = RLInterpretabilityAnalyzer(
+        SimpleNamespace(actor=actor), ["f0", "f1", "f2"]
+    )
+    with pytest.raises(ValueError, match="recurrent"):
+        analyzer.compute_global_importance(rollout["observation"])

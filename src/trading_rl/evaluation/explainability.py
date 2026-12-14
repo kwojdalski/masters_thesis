@@ -21,8 +21,31 @@ from tensordict.nn import InteractionType, set_interaction_type
 
 from logger import get_logger
 from trading_rl.evaluation.thesis_theme import thesis_theme
+from trading_rl.models import RECURRENT_STATE_KEY
 
 logger = get_logger(__name__)
+
+
+def recorded_recurrent_state(rollout: Any) -> torch.Tensor | None:
+    """Hidden state each rollout row was acted on with, or None if not recorded.
+
+    Rows flagged ``is_init`` started an episode from a zero state, so their
+    recorded state is zeroed to match what the policy actually used.
+
+    Args:
+        rollout: Rollout TensorDict (or mapping) from ``env.rollout``.
+
+    Returns:
+        Tensor ``[T, layers, width]`` or None for non-recurrent rollouts.
+    """
+    keys = rollout.keys()
+    if RECURRENT_STATE_KEY not in keys:
+        return None
+    state = rollout[RECURRENT_STATE_KEY]
+    if "is_init" in keys:
+        is_init = rollout["is_init"].reshape(-1).bool()
+        state = state.masked_fill(is_init.view(-1, *([1] * (state.ndim - 1))), 0.0)
+    return state
 
 
 class ActorCaptumProxy(nn.Module):
@@ -36,10 +59,18 @@ class ActorCaptumProxy(nn.Module):
         self.actor = actor
         self.observation_key = observation_key
 
-    def forward(self, obs_tensor: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, obs_tensor: torch.Tensor, recurrent_state: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """
         Captum calls this with a raw tensor.
         We wrap it in a TensorDict, call the actor, and return the action/mean.
+
+        Args:
+            obs_tensor: Observations, ``[batch, *obs_shape]``.
+            recurrent_state: Per-row hidden state the agent acted with, for
+                recurrent actors. Passed by Captum as an additional forward
+                argument, so it is held fixed and not attributed.
         """
         # Captum always passes [batch, *obs_shape]; only the leading axis is the
         # batch. Using shape[:-1] would treat a gym_anytrading observation window
@@ -47,6 +78,8 @@ class ActorCaptumProxy(nn.Module):
         td = TensorDict(
             {self.observation_key: obs_tensor}, batch_size=obs_tensor.shape[:1]
         )
+        if recurrent_state is not None:
+            td.set(RECURRENT_STATE_KEY, recurrent_state)
 
         # MODE so a stochastic actor returns its deterministic output instead of
         # a random draw, which would give every feature the same importance.
@@ -94,17 +127,53 @@ class RLInterpretabilityAnalyzer:
         self.feature_names = feature_names
         self.proxy = ActorCaptumProxy(trainer.actor, observation_key)
         self.proxy.eval()
+        actor = trainer.actor
+        modules = actor.modules() if isinstance(actor, nn.Module) else []
+        self.requires_recurrent_state = any(
+            getattr(m, "requires_recurrent_state", False) for m in modules
+        )
 
-    def compute_global_importance(self, obs_batch: torch.Tensor) -> pd.DataFrame:
+    def _forward_args(
+        self, recurrent_state: torch.Tensor | None
+    ) -> tuple[torch.Tensor] | None:
+        """Captum additional forward args carrying the recorded hidden state.
+
+        A recurrent actor scored without its state would be attributed from a
+        zero memory, a policy the agent never runs (#1686), so refuse that.
+        """
+        if recurrent_state is None:
+            if self.requires_recurrent_state:
+                raise ValueError(
+                    "explainability: the actor is recurrent; pass the rollout's "
+                    "recorded recurrent_state so each row is scored with the "
+                    "memory the agent acted with"
+                )
+            return None
+        return (recurrent_state,)
+
+    def compute_global_importance(
+        self,
+        obs_batch: torch.Tensor,
+        recurrent_state: torch.Tensor | None = None,
+    ) -> pd.DataFrame:
         """
         Use Feature Permutation to calculate global importance over a batch of data.
         This is the 'Lucarelli-style' analysis.
+
+        Args:
+            obs_batch: Observations, ``[batch, *obs_shape]``.
+            recurrent_state: Per-row hidden state the agent acted with; required
+                for recurrent actors.
         """
         logger.info("compute feature permutation importance")
         fp = FeaturePermutation(self.proxy)
 
         # Attribution shape will match obs_batch shape
-        attributions = fp.attribute(obs_batch, target=None)
+        attributions = fp.attribute(
+            obs_batch,
+            target=None,
+            additional_forward_args=self._forward_args(recurrent_state),
+        )
 
         # Take the absolute mean across the batch (and time steps if present)
         # Assuming obs_batch is [batch, features] or [batch, time, features]
@@ -120,9 +189,18 @@ class RLInterpretabilityAnalyzer:
         )
         return df.sort_values("importance", ascending=False)
 
-    def compute_global_ig(self, obs_batch: torch.Tensor) -> pd.DataFrame:
+    def compute_global_ig(
+        self,
+        obs_batch: torch.Tensor,
+        recurrent_state: torch.Tensor | None = None,
+    ) -> pd.DataFrame:
         """
         Use Integrated Gradients to calculate global importance over a batch of data.
+
+        Args:
+            obs_batch: Observations, ``[batch, *obs_shape]``.
+            recurrent_state: Per-row hidden state the agent acted with; required
+                for recurrent actors.
         """
         logger.info("compute global integrated gradients importance")
         ig = IntegratedGradients(self.proxy)
@@ -130,7 +208,12 @@ class RLInterpretabilityAnalyzer:
         # Baselines are typically zero
         baseline = torch.zeros_like(obs_batch)
 
-        attributions = ig.attribute(obs_batch, baselines=baseline, target=None)
+        attributions = ig.attribute(
+            obs_batch,
+            baselines=baseline,
+            target=None,
+            additional_forward_args=self._forward_args(recurrent_state),
+        )
 
         # Average absolute attributions
         importance = torch.abs(attributions).mean(
@@ -145,9 +228,18 @@ class RLInterpretabilityAnalyzer:
         )
         return df.sort_values("importance", ascending=False)
 
-    def compute_local_attribution(self, obs_sample: torch.Tensor) -> pd.DataFrame:
+    def compute_local_attribution(
+        self,
+        obs_sample: torch.Tensor,
+        recurrent_state: torch.Tensor | None = None,
+    ) -> pd.DataFrame:
         """
         Use Integrated Gradients to see why a specific trade was made.
+
+        Args:
+            obs_sample: One observation row, ``[1, *obs_shape]``.
+            recurrent_state: Hidden state the agent acted with at that row;
+                required for recurrent actors.
         """
         logger.info("compute integrated gradients attribution for sample")
         ig = IntegratedGradients(self.proxy)
@@ -156,7 +248,11 @@ class RLInterpretabilityAnalyzer:
         baseline = torch.zeros_like(obs_sample)
 
         attributions, _delta = ig.attribute(
-            obs_sample, baselines=baseline, target=None, return_convergence_delta=True
+            obs_sample,
+            baselines=baseline,
+            target=None,
+            additional_forward_args=self._forward_args(recurrent_state),
+            return_convergence_delta=True,
         )
 
         df = pd.DataFrame(
@@ -254,7 +350,9 @@ def analyze_trained_agent(
 
     # 2. Analyze
     analyzer = RLInterpretabilityAnalyzer(trainer, feature_names)
-    importance_df = analyzer.compute_global_importance(obs_batch)
+    importance_df = analyzer.compute_global_importance(
+        obs_batch, recorded_recurrent_state(rollout)
+    )
 
     # 3. Plot
     plot = analyzer.plot_importance(

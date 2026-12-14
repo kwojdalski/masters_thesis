@@ -544,8 +544,10 @@ class _GRUActorBackbone(TensorDictModuleBase):
 
     One batch dimension is a rollout in time order. It is replayed from its first
     recorded state and restarts at each ``is_init``, which gives exactly the
-    distributions the policy acted with. Rows without a recorded state, as passed
-    by the explainability tools, are scored independently from a zero state.
+    distributions the policy acted with. Rows with a recorded state but no
+    ``is_init``, as passed by the explainability tools, are scored independently,
+    each continuing from its own recorded state. Rows without any recorded state
+    are scored independently from a zero state.
     """
 
     # in_keys lists only the observation (the state keys are optional inputs), so
@@ -595,6 +597,11 @@ class _GRUActorBackbone(TensorDictModuleBase):
                     self.state_shape[0], len(obs), self.state_shape[1]
                 )
                 output = self.gru(obs.unsqueeze(0), zeros)[0].squeeze(0)
+            elif is_init is None:
+                # Independent rows, each held at the state the agent acted with,
+                # so attributing one row does not change the others (#1686).
+                h0 = state.transpose(0, 1).contiguous()
+                output = self.gru(obs.unsqueeze(0), h0)[0].squeeze(0)
             else:
                 output = self._replay(obs, state, is_init.reshape(-1))
         else:
