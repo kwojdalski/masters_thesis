@@ -448,6 +448,16 @@ def test_detect_session_breaks_ignores_regular_sparse_bars():
     assert detect_session_breaks(intraday) == [0, 5]
 
 
+def test_detect_session_breaks_keeps_overnight_gaps_of_hourly_bars():
+    """Hourly bars at the 1h default threshold keep overnight breaks (#1607)."""
+    from trading_rl.features.utils import detect_session_breaks
+
+    idx = pd.DatetimeIndex([])
+    for day in ("2024-01-02", "2024-01-03", "2024-01-04"):
+        idx = idx.append(pd.date_range(f"{day} 09:30", periods=7, freq="1h"))
+    assert detect_session_breaks(idx, 1.0) == [0, 7, 14]
+
+
 def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
     """Top-level normalization keys reach every feature entry (#1499)."""
     from trading_rl.features import FeaturePipeline

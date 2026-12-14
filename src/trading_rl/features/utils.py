@@ -20,8 +20,8 @@ def detect_session_breaks(
         index: Series index, ideally a DatetimeIndex
         threshold_hours: Minimum gap in hours to consider a session break.
             Default: 1.0 hour (accounts for lunch gaps vs overnight gaps).
-            If the typical (lower-quartile) bar spacing is already at or above the threshold,
-            no session breaks are reported.
+            If the typical (lower-quartile) bar spacing is already above the
+            threshold, no session breaks are reported.
 
     Returns:
         List of starting indices for each session. Always includes 0 as the
@@ -55,9 +55,12 @@ def detect_session_breaks(
     # gap and one overnight gap still reports its break.
     typical_gap = gaps.quantile(0.25, interpolation="lower")
     # A single gap is no evidence of regular spacing, so require two or more.
-    if len(index) > 2 and typical_gap >= threshold:
+    # Strictly greater: bars spaced exactly at the threshold (1h bars with the
+    # 1h default) are not breaks themselves, so their overnight gaps still are
+    # (#1607).
+    if len(index) > 2 and typical_gap > threshold:
         logger.warning(
-            "session breaks disabled: typical bar spacing {} >= threshold {}",
+            "session breaks disabled: typical bar spacing {} > threshold {}",
             typical_gap,
             threshold,
         )
