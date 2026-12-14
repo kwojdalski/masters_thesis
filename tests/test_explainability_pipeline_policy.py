@@ -161,3 +161,45 @@ def test_failure_propagates_to_caller():
             train_df=None,
             logger=SimpleNamespace(info=print, debug=print, warning=print, error=print),
         )
+
+
+def test_gym_trading_env_names_follow_dataframe_order(monkeypatch):
+    """#1571: gym_trading_env observes features in frame order, not config order."""
+    import pandas as pd
+
+    import trading_rl.pipeline.explainability as mod
+
+    seen = {}
+
+    class _Env4(_Env):
+        def rollout(self, **kwargs):
+            return {"observation": torch.zeros(3, 4)}
+
+    class _Analyzer:
+        def __init__(self, trainer, feature_names):
+            seen["names"] = feature_names
+
+    monkeypatch.setattr(mod, "RLInterpretabilityAnalyzer", _Analyzer)
+    config = SimpleNamespace(
+        explainability=SimpleNamespace(enabled=True, n_steps=3, methods=[]),
+        env=SimpleNamespace(
+            feature_columns=["feature_b", "feature_a"],
+            backend="gym_trading_env.discrete",
+        ),
+    )
+    train_df = pd.DataFrame({"close": [1.0], "feature_a": [1.0], "feature_b": [2.0]})
+    run_explainability_analysis(
+        config=config,
+        trainer=SimpleNamespace(actor=object()),
+        eval_ctx=SimpleNamespace(env=_Env4(), max_steps=99),
+        train_df=train_df,
+        logger=SimpleNamespace(
+            info=print, debug=print, warning=print, exception=print, error=print
+        ),
+    )
+    assert seen["names"] == [
+        "feature_a",
+        "feature_b",
+        "dynamic_feature_last_position_taken",
+        "dynamic_feature_real_position",
+    ]

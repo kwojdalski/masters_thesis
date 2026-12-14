@@ -65,6 +65,14 @@ def run_explainability_analysis(
         # real position) after the static columns; without names the count
         # check below rejects every run on these backends (#1487).
         if str(getattr(config.env, "backend", "")).startswith("gym_trading_env"):
+            # gym_trading_env observes the kept feature columns in dataframe
+            # order, not in config order; a ranked selection would otherwise
+            # report each importance under another feature's name (#1571).
+            if train_df is not None:
+                frame_pos = {c: i for i, c in enumerate(train_df.columns)}
+                feature_names = sorted(
+                    feature_names, key=lambda c: frame_pos.get(c, len(frame_pos))
+                )
             feature_names = [
                 *feature_names,
                 *(
