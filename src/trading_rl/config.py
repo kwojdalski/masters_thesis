@@ -724,12 +724,15 @@ def _validate_experiment_config(
         )
 
     # Unknown names in list-of-enum fields were dropped silently at run time.
+    # MERGED is the label of the combined plot made when both methods run,
+    # not a method the analysis loop computes; accepting it logged nothing
+    # (#1729).
     for path, values, allowed in (
         ("training.temp_eval.splits", cfg.training.temp_eval.splits, SplitName),
         (
             "explainability.methods",
             cfg.explainability.methods,
-            ExplainabilityMethod,
+            [m for m in ExplainabilityMethod if m != ExplainabilityMethod.MERGED],
         ),
         (
             "statistical_testing.tests",

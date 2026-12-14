@@ -173,6 +173,13 @@ def run_explainability_analysis(
                 results[ExplainabilityMethod.INTEGRATED_GRADIENTS] = df
                 logger.info("compute integrated gradients importance complete")
 
+            else:
+                logger.warning(
+                    "explainability method={} is not computed; use permutation "
+                    "and/or integrated_gradients (merged is drawn when both run)",
+                    method,
+                )
+
         if (
             ExplainabilityMethod.PERMUTATION in results
             and ExplainabilityMethod.INTEGRATED_GRADIENTS in results
