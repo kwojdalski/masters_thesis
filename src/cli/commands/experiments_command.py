@@ -89,12 +89,15 @@ class ExperimentsCommand(BaseCommand):
         )
 
     def _list_experiments(self, tracking_uri: str | None) -> None:
+        from mlflow.entities import ViewType
         from mlflow.tracking import MlflowClient
         from rich.table import Table
 
+        # ALL, not the default ACTIVE_ONLY: trashed experiments are exactly what
+        # `experiment prune` erases, so the list must show them (#1742).
         experiments_list = MlflowClient(
             tracking_uri=resolve_tracking_uri(tracking_uri)
-        ).search_experiments()
+        ).search_experiments(view_type=ViewType.ALL)
         if not experiments_list:
             self.console.print("[yellow]No experiments found.[/yellow]")
             return

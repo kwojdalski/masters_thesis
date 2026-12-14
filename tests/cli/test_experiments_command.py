@@ -121,3 +121,12 @@ def test_default_uri_ignores_global_set_by_other_job(store, tmp_path):
     assert "foo_new" in out
     assert "only_in_other" not in out
     assert mlflow.get_tracking_uri() == other  # not modified by the command
+
+
+def test_list_shows_trashed_experiments(store):
+    """#1742: list hid the trashed experiments that prune erases."""
+    cmd = ExperimentsCommand(Console(record=True, width=120))
+    cmd._list_experiments(store)
+    out = cmd.console.export_text()
+    assert "foo_new" in out
+    assert any("foo_old" in line and "deleted" in line for line in out.splitlines())
