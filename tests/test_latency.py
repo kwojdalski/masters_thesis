@@ -273,8 +273,8 @@ def test_us_to_ticks_zero_latency_returns_first_row() -> None:
 
 def test_us_to_ticks_exact_match() -> None:
     """A delay landing exactly on an event fills at that event."""
-    timestamps = _timestamps_from_offsets_us([0, 10, 25, 100, 500])
-    assert _us_to_ticks(100.0, timestamps) == 3
+    timestamps = _timestamps_from_offsets_us(list(range(0, 200, 10)))
+    assert _us_to_ticks(30.0, timestamps) == 3
 
 
 def test_us_to_ticks_settles_on_the_last_event_before_arrival() -> None:
@@ -289,9 +289,31 @@ def test_us_to_ticks_settles_on_the_last_event_before_arrival() -> None:
 
 
 def test_us_to_ticks_clamps_when_latency_exceeds_window_span() -> None:
-    """A delay longer than the window resolves to its last row."""
-    timestamps = _timestamps_from_offsets_us([0, 10, 25, 100, 500])
+    """A delay longer than the window resolves to its last row.
+
+    Three rows leave a single probe (row 0); longer windows take the median
+    over probes, each clamped to its own remaining rows.
+    """
+    timestamps = _timestamps_from_offsets_us([0, 10, 25])
     assert _us_to_ticks(10_000.0, timestamps) == len(timestamps) - 1
+
+
+def test_us_to_ticks_short_window_is_not_zeroed_by_an_opening_gap() -> None:
+    """#1677: below 64 rows only row 0 was probed, so a long first gap made
+    every delay resolve to zero, while 64 rows with the same spacing did not.
+    """
+
+    def _ticks(n: int, latency_us: float) -> int:
+        gaps_us = [301_000] + [50] * (n - 2)
+        offsets = np.cumsum([0, *gaps_us]).tolist()
+        return _us_to_ticks(latency_us, _timestamps_from_offsets_us(offsets))
+
+    for n in (20, 60, 63, 64, 200):
+        assert _ticks(n, 100.0) == 2
+    for n in (60, 63, 64, 200):
+        assert _ticks(n, 1_000.0) == 20
+    # No jump at the former 64-row cutoff (it was 0 vs 46 rows).
+    assert abs(_ticks(64, 5_000.0) - _ticks(63, 5_000.0)) <= 1
 
 
 def test_us_to_ticks_single_row_window() -> None:
@@ -305,7 +327,7 @@ def test_us_to_ticks_single_row_window() -> None:
 
 
 def test_fixed_timed_latency_resolves_using_actual_timestamp_spacing() -> None:
-    timestamps = _timestamps_from_offsets_us([0, 10, 25, 100, 500])
+    timestamps = _timestamps_from_offsets_us(list(range(0, 200, 10)))
     model = FixedTimedLatency(latency_us=25.0)
 
     assert model.resolve(np.random.default_rng(0), timestamps) == 2
@@ -329,20 +351,20 @@ def test_fixed_timed_latency_zero_latency_matches_zero_ticks() -> None:
 
 
 def test_lognormal_timed_latency_floors_to_min_us_before_tick_conversion() -> None:
-    timestamps = _timestamps_from_offsets_us([0, 10, 25, 100, 500])
-    fake_rng = _FakeRng(value=5.0)  # below min_us=25.0
-    model = LogNormalTimedLatency(mu_us=0.0, sigma_us=1.0, min_us=25.0)
+    timestamps = _timestamps_from_offsets_us(list(range(0, 200, 10)))
+    fake_rng = _FakeRng(value=5.0)  # below min_us=30.0
+    model = LogNormalTimedLatency(mu_us=0.0, sigma_us=1.0, min_us=30.0)
 
-    # floored to 25.0us -> exact match at row 2
-    assert model.resolve(fake_rng, timestamps) == 2
+    # floored to 30.0us -> exact match three 10us rows ahead
+    assert model.resolve(fake_rng, timestamps) == 3
 
 
 def test_lognormal_timed_latency_uses_sample_when_above_floor() -> None:
-    timestamps = _timestamps_from_offsets_us([0, 10, 25, 100, 500])
-    fake_rng = _FakeRng(value=100.0)
+    timestamps = _timestamps_from_offsets_us(list(range(0, 200, 10)))
+    fake_rng = _FakeRng(value=50.0)
     model = LogNormalTimedLatency(mu_us=0.0, sigma_us=1.0, min_us=0.0)
 
-    assert model.resolve(fake_rng, timestamps) == 3
+    assert model.resolve(fake_rng, timestamps) == 5
 
 
 def test_lognormal_timed_latency_real_rng_produces_valid_tick_range() -> None:

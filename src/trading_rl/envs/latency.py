@@ -219,11 +219,11 @@ def _us_to_ticks(
     # returned k=4 at 200 us and k=3 at 300 us on an AAPL window. The set is
     # therefore fixed at the first half of the window, which on an
     # episode-length window leaves every probe far more runway than any
-    # plausible delay needs.
-    if n < 64:
-        return min(_offset_from(0), n - 1)
+    # plausible delay needs. Short windows use the same rule with fewer
+    # probes: falling back to row 0 alone let one long opening gap resolve
+    # every delay to zero, and made the offset jump at the cutoff (#1677).
     starts = np.unique(
-        np.linspace(0, (n - 1) // 2, num=min(n_probes, n // 2)).astype(int)
+        np.linspace(0, (n - 1) // 2, num=min(n_probes, max(1, n // 2))).astype(int)
     )
     # An even probe count makes np.median average the two middle offsets, so a
     # disagreement there yields a half-integer. int() would floor it, shortening
