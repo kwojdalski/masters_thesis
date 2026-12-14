@@ -734,3 +734,28 @@ def test_align_feature_frames_duplicate_boundary_timestamp(monkeypatch):
         # Val must be exactly the one-pass transform of the val rows.
         full = pipeline.transform(df)
         np.testing.assert_allclose(val.to_numpy(), full.iloc[200:].to_numpy())
+
+
+def test_window_fallback_is_shared_by_every_horizon():
+    """Issue #1606: a long horizon's full-sample IC must not be compared with a
+    short horizon's rolling ICIR when choosing the best horizon."""
+    rng = np.random.default_rng(1)
+    n = 1150
+    close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 1e-4, n))))
+    raw = pd.DataFrame({"close": close})
+    fwd10 = np.log(close.shift(-10) / close).fillna(0.0)
+    fwd200 = np.log(close.shift(-200) / close).fillna(0.0)
+    feats = pd.DataFrame(
+        {
+            "A": fwd10 * 150 + rng.normal(0, 1, n),
+            "B": fwd200 / 1e-3 + rng.normal(0, 0.3, n),
+        }
+    )
+    scores = _build_score_table(
+        feats, feats, raw, raw, [10, 200], 50, 1000, TargetType.RETURN
+    ).set_index("feature")
+    # h=200 has fewer than 1000 usable rows, so both horizons use full-sample IC
+    # and B's strong 200-step signal wins.
+    assert scores.loc["B", "best_horizon"] == 200
+    assert scores.loc["B", "icir"] > 0.9
+    assert scores["icir"].abs().max() <= 1.0

@@ -189,7 +189,8 @@ def _build_score_table(
 
     For each feature, scores are computed against every horizon target. The row
     with the highest |ICIR| is kept as the representative score, and
-    ``best_horizon`` records which horizon produced it.
+    ``best_horizon`` records which horizon produced it. All horizons of one
+    feature are scored with the same IC window, so their ICIRs are comparable.
     """
     feature_cols = list(train_features.columns)
     rows: list[dict] = []
@@ -199,6 +200,7 @@ def _build_score_table(
         best_icir_abs = -1.0
         best_h = horizons[0]
 
+        aligned: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
         for h in horizons:
             train_target = _build_target(train_raw, h, target_type, vol_window)
             val_target = _build_target(val_raw, h, target_type, vol_window)
@@ -211,21 +213,28 @@ def _build_score_table(
 
             if len(train_aligned) < 10:
                 continue
+            aligned[h] = (train_aligned, val_aligned)
 
-            effective_window = window_size
-            if window_size and window_size > 1 and len(train_aligned) < window_size:
-                # No full rolling window fits: every ICIR would be 0 and the
-                # selection silently empty (#1289). Score on the full sample.
-                logger.warning(
-                    "window_size={} exceeds {} usable train rows (feature={} "
-                    "horizon={}); falling back to full-sample IC",
-                    window_size,
-                    len(train_aligned),
-                    feat,
-                    h,
-                )
-                effective_window = None
+        # Decide the IC window once per feature: the forward shift leaves the
+        # long horizons fewer rows, and scoring them by full-sample IC while the
+        # short ones get a rolling ICIR would compare a bounded IC with an
+        # unbounded ICIR when picking the best horizon (#1606).
+        effective_window = window_size
+        min_rows = min((len(tr) for tr, _ in aligned.values()), default=0)
+        if aligned and window_size and window_size > 1 and min_rows < window_size:
+            # No full rolling window fits: every ICIR would be 0 and the
+            # selection silently empty (#1289). Score on the full sample.
+            logger.warning(
+                "window_size={} exceeds {} usable train rows (feature={} "
+                "horizons={}); falling back to full-sample IC at every horizon",
+                window_size,
+                min_rows,
+                feat,
+                list(aligned),
+            )
+            effective_window = None
 
+        for h, (train_aligned, val_aligned) in aligned.items():
             if len(val_aligned) < 10:
                 logger.warning(
                     "Insufficient val data for feature={} horizon={} ({} rows); "
