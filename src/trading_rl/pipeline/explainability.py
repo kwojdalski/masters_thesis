@@ -46,8 +46,10 @@ def run_explainability_analysis(
     logger.info("run explainability analysis")
 
     try:
-        if config.env.feature_columns:
-            feature_names = config.env.feature_columns
+        # None means "every feature_* column"; [] is an explicit empty static
+        # selection (e.g. a position-only observation), as in the env builders.
+        if config.env.feature_columns is not None:
+            feature_names = list(config.env.feature_columns)
         else:
             feature_names = [
                 col for col in train_df.columns if str(col).startswith("feature_")
