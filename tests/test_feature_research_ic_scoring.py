@@ -69,12 +69,12 @@ class TestComputeIcSeries:
         assert len(result) > 1
         assert result.mean() > 0.8
 
-    def test_short_series_returns_zero_not_crash(self):
+    def test_short_series_returns_empty_not_crash(self):
+        """Issue #1595: too few rows give no IC, not a fabricated 0.0."""
         feat = pd.Series([1.0, 2.0, 3.0], name="f")
         target = pd.Series([1.0, 2.0, 3.0], name="t")
         result = _compute_ic_series(feat, target, window_size=None)
-        assert len(result) == 1
-        assert result.iloc[0] == 0.0
+        assert len(result) == 0
 
     def test_windowed_ic_matches_local_spearman_under_global_drift(self):
         """A rolling IC must re-rank feature/target within each window (true

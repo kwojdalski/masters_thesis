@@ -225,11 +225,13 @@ def _compute_ic_series(
 
     Returns:
         Series of IC values. If window_size is None, returns a single-element
-        series. If window_size is set, returns a rolling series.
+        series. If window_size is set, returns a rolling series. Fewer than 10
+        aligned rows give an empty series: there is no IC to report, and a
+        made-up 0.0 would read as a measurement (#1595).
     """
     aligned = pd.concat([feature, target], axis=1).dropna()
     if len(aligned) < 10:
-        return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
+        return pd.Series(dtype=float)
 
     if window_size is not None and window_size > len(aligned):
         # No full rolling window fits: every IC would be NaN and the feature
@@ -254,6 +256,26 @@ def _compute_ic_series(
     )
     rolling_ic.index = aligned.index
     return rolling_ic.dropna()
+
+
+def _nan_mean(values: list[float]) -> float:
+    """Mean ignoring NaN; NaN (without a warning) when every value is NaN."""
+    arr = np.asarray(values, dtype=float)
+    finite = arr[~np.isnan(arr)]
+    return float(finite.mean()) if finite.size else float("nan")
+
+
+def _warn_if_val_ic_missing(val_mean_ics: list[float], label: str) -> None:
+    """Warn once per score table when validation ICs could not be computed."""
+    n_missing = int(np.isnan(np.asarray(val_mean_ics, dtype=float)).sum())
+    if n_missing:
+        logger.warning(
+            "Validation split too short to compute an IC for {} of {} features "
+            "({}); val_mean_ic and ic_stability set to NaN",
+            n_missing,
+            len(val_mean_ics),
+            label,
+        )
 
 
 def _build_icir_score_table(
@@ -321,7 +343,7 @@ def _build_icir_score_table(
         # Compute validation IC for out-of-sample stability reporting only
         val_target = val_frame[target_col]
         val_ic = _compute_ic_series(val_frame[feat], val_target, window_size)
-        val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else 0.0
+        val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else float("nan")
 
         rows.append(
             {
@@ -336,6 +358,7 @@ def _build_icir_score_table(
             }
         )
 
+    _warn_if_val_ic_missing([row["val_mean_ic"] for row in rows], "single horizon")
     scores = (
         pd.DataFrame(rows)
         .sort_values("icir", ascending=False, key=abs)
@@ -846,7 +869,7 @@ def _build_multi_horizon_score_table(
             val_ic = _compute_ic_series(
                 val_aligned[feat], val_target_series, window_size
             )
-            val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else 0.0
+            val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else float("nan")
 
             horizon_results[h][feat] = {
                 "mean_ic": mean_ic,
@@ -857,6 +880,11 @@ def _build_multi_horizon_score_table(
                 "val_mean_ic": val_mean_ic,
                 "ic_stability": abs(mean_ic - val_mean_ic),
             }
+
+    for h, results in horizon_results.items():
+        _warn_if_val_ic_missing(
+            [r["val_mean_ic"] for r in results.values()], f"horizon {h}"
+        )
 
     # Build composite scores using weighted averaging
     rows: list[dict] = []
@@ -881,6 +909,9 @@ def _build_multi_horizon_score_table(
         composite_val_mean_ic = 0.0
         composite_ic_stability = 0.0
         total_weight = 0.0
+        # Val IC can be NaN at a horizon the val split is too short for; weight
+        # the val columns over the horizons that have one.
+        val_weight = 0.0
 
         for h, weight in zip(horizons, horizon_weights, strict=False):
             if h not in feature_horizon_scores:
@@ -892,8 +923,10 @@ def _build_multi_horizon_score_table(
             composite_icir += scores["icir"] * weight
             composite_ic_tstat += scores["ic_tstat"] * weight
             composite_ic_positive_ratio += scores["ic_positive_ratio"] * weight
-            composite_val_mean_ic += scores["val_mean_ic"] * weight
-            composite_ic_stability += scores["ic_stability"] * weight
+            if not np.isnan(scores["val_mean_ic"]):
+                composite_val_mean_ic += scores["val_mean_ic"] * weight
+                composite_ic_stability += scores["ic_stability"] * weight
+                val_weight += weight
             total_weight += weight
 
         if total_weight > 0:
@@ -902,8 +935,11 @@ def _build_multi_horizon_score_table(
             composite_icir /= total_weight
             composite_ic_tstat /= total_weight
             composite_ic_positive_ratio /= total_weight
-            composite_val_mean_ic /= total_weight
-            composite_ic_stability /= total_weight
+        if val_weight > 0:
+            composite_val_mean_ic /= val_weight
+            composite_ic_stability /= val_weight
+        else:
+            composite_val_mean_ic = composite_ic_stability = float("nan")
 
         # Compute horizon-specific IC for reporting
         horizon_ic_dict = {
@@ -1431,7 +1467,7 @@ class FeatureSelector:
                 feature_scores[feat]["mean_ic_values"].append(row["mean_ic"])
                 feature_scores[feat]["ic_tstat_values"].append(row.get("ic_tstat", 0))
                 feature_scores[feat]["val_mean_ic_values"].append(
-                    row.get("val_mean_ic", 0.0)
+                    row.get("val_mean_ic", float("nan"))
                 )
 
         # Build composite score DataFrame
@@ -1462,10 +1498,10 @@ class FeatureSelector:
                         "ic_positive_ratio": np.mean(ic_pos_ratios)
                         if ic_pos_ratios
                         else 0.0,
-                        "val_mean_ic": np.mean(scores["val_mean_ic_values"]),
+                        "val_mean_ic": _nan_mean(scores["val_mean_ic_values"]),
                         "ic_stability": abs(
                             np.mean(scores["mean_ic_values"])
-                            - np.mean(scores["val_mean_ic_values"])
+                            - _nan_mean(scores["val_mean_ic_values"])
                         ),
                     }
                 )
@@ -1508,10 +1544,10 @@ class FeatureSelector:
                             "ic_positive_ratio": np.mean(ic_pos_ratios)
                             if ic_pos_ratios
                             else 0.0,
-                            "val_mean_ic": np.mean(scores["val_mean_ic_values"]),
+                            "val_mean_ic": _nan_mean(scores["val_mean_ic_values"]),
                             "ic_stability": abs(
                                 np.mean(scores["mean_ic_values"])
-                                - np.mean(scores["val_mean_ic_values"])
+                                - _nan_mean(scores["val_mean_ic_values"])
                             ),
                         }
                     )

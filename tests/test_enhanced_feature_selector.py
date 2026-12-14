@@ -676,7 +676,6 @@ class TestConfigurationValidation:
                 },
             )
 
-
     @pytest.mark.parametrize(
         ("kwargs", "match"),
         [
@@ -697,6 +696,7 @@ class TestConfigurationValidation:
         """Issue #1591: horizon 0 emptied the selection, -1 used a past return."""
         with pytest.raises(ValueError, match=match):
             FeatureSelectorConfig(**kwargs)
+
 
 class TestWriteSelectedYaml:
     def test_write_selected_yaml_preserves_selected_config_fields(self, tmp_path):
@@ -936,6 +936,40 @@ def test_conditional_ic_residual_score_uses_multi_horizon_composite():
     assert _select_features_conditional_ic(
         scores, features, targets, 2, 0.2, horizon_weights=[0.5, 0.5]
     ) == ["feature_fast", "feature_slow"]
+
+
+def _short_val_frame(n_train: int, n_val: int) -> tuple[pd.DataFrame, list]:
+    rng = np.random.default_rng(4)
+    n = n_train + n_val
+    ret = rng.normal(0, 0.001, n)
+    df = pd.DataFrame(
+        {
+            "close": 100.0 * np.exp(np.cumsum(ret)),
+            "sig": 0.3 * np.roll(ret, -1) / 0.001 + rng.normal(0, 1.0, n),
+            "noise": rng.normal(0, 1.0, n),
+        },
+        index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+    )
+    configs = [
+        FeatureConfig(
+            name=c, feature_type="column_value", normalize=False, params={"column": c}
+        )
+        for c in ("sig", "noise")
+    ]
+    return df, configs
+
+
+@pytest.mark.parametrize("use_multi_horizon", [False, True])
+def test_short_validation_reports_nan_val_ic(use_multi_horizon):
+    """Issue #1595: a val split with < 10 aligned rows reported val_mean_ic 0.0."""
+    df, configs = _short_val_frame(3000, 10)
+    result = FeatureSelector(
+        FeatureSelectorConfig(top_k=2, use_multi_horizon=use_multi_horizon)
+    ).select(configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:])
+
+    assert result.scores["val_mean_ic"].isna().all()
+    assert result.scores["ic_stability"].isna().all()
+    assert result.scores["mean_ic"].notna().all()
 
 
 def test_selector_val_features_are_not_cold_started():
