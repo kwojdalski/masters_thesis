@@ -421,6 +421,7 @@ def _per_symbol_worker(
     from trading_rl.constants import EnvBackend, EnvMode
     from trading_rl.data.cache import (
         lob_filter_signature,
+        pipeline_anchors_to_splits,
         pipeline_formula_signature,
         pipeline_normalization_signature,
     )
@@ -446,7 +447,7 @@ def _per_symbol_worker(
             )
         return df
 
-    def _feat_cache_path(path: str) -> _Path | None:
+    def _feat_cache_path(path: str, val_file: bool = False) -> _Path | None:
         if not feature_cache_dir_str:
             return None
         mtime = _Path(path).stat().st_mtime_ns
@@ -462,6 +463,11 @@ def _per_symbol_worker(
         # Normalizer changes (#1394) must invalidate these files too (#1597).
         norms = pipeline_normalization_signature(pipeline.feature_configs)
         formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
+        # Val files restart split-anchored features at the val/test cut (#1596).
+        # The cut is always the file's midpoint, which the file and row filters
+        # in the key already fix, so a marker is enough to drop older entries.
+        if val_file and pipeline_anchors_to_splits(pipeline, None):
+            formula_sig += "|episodes_mid"
         key = _hashlib.md5(
             (
                 f"{_Path(path).name}|{mtime}"
@@ -567,12 +573,19 @@ def _per_symbol_worker(
     val_entry: dict[str, str] | None = None
     if val_path is not None and val_index is not None:
         _logger.info("transform val path={} symbol={}", val_path, symbol)
-        _fcp_val = _feat_cache_path(val_path) if not needs_full_concat else None
+        _fcp_val = (
+            _feat_cache_path(val_path, val_file=True) if not needs_full_concat else None
+        )
         if _fcp_val is not None and _fcp_val.exists():
             _logger.info("feature cache hit val path={}", val_path)
             val_df_j = _pd.read_parquet(_fcp_val)
         else:
             raw_val = _load(val_path)
+            # The file is cut at its midpoint into val and test below (the HFT
+            # steps keep the row count), so the test half starts an episode:
+            # anchor split-anchored features (trend) there too, as prepare_data
+            # does for single-file splits (#1596).
+            raw_val.attrs["episode_starts"] = [len(raw_val) // 2]
             val_feats = pipeline.transform(raw_val)
             val_df_j = _pd.concat([raw_val, val_feats], axis=1)
             del raw_val, val_feats

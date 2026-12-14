@@ -79,3 +79,42 @@ def test_per_day_memmap_build_with_tz_aware_data(tmp_path: Path) -> None:
 
     assert len(dataset.train_df) > 0
     assert dataset.train_df.index.tz == dataset.val_df.index.tz
+
+
+def test_per_day_test_half_restarts_the_trend_anchor(tmp_path: Path) -> None:
+    """Issue #1596: the test half's trend was anchored at the val file's start."""
+    train = tmp_path / "AAPL" / "AAPL_2026-02-25_x.parquet"
+    val = tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet"
+    _write_day(train, "2026-02-25 14:30", seed=1)
+    _write_day(val, "2026-03-02 14:30", seed=2)
+    features = tmp_path / "features.yaml"
+    features.write_text(
+        "features:\n  - name: trend\n    feature_type: trend\n    normalize: false\n"
+    )
+    cfg = OmegaConf.create(
+        {
+            "seed": 0,
+            "data": {
+                "data_paths": [str(train)],
+                "val_data_paths": [str(val)],
+                "data_path": str(train),
+                "train_size": None,
+                "validation_size": None,
+                "test_size": None,
+                "memmap_dir": str(tmp_path / "mm"),
+                "prepared_data_dir": None,
+                "lazy_load": False,
+                "feature_config": str(features),
+                "feature_cache_dir": str(tmp_path / "fc"),
+                "n_workers": 1,
+                "warmup_rows": 0,
+            },
+            "env": {"backend": "tradingenv", "mode": "mft"},
+            "logging": {"log_dir": str(tmp_path / "log")},
+        }
+    )
+
+    for _ in range(2):  # fresh build, then a feature-cache hit
+        dataset = build_prepared_dataset(cfg, logger)
+        assert dataset.val_df["feature_trend"].iloc[0] == 1.0
+        assert dataset.test_df["feature_trend"].iloc[0] == 1.0
