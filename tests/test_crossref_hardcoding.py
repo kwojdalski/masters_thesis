@@ -156,3 +156,25 @@ def test_arabic_chapter_number_is_flagged(tmp_path: Path, monkeypatch) -> None:
     ]
     assert "exists today" in found[0].reason
     assert "does not exist" in found[1].reason
+
+
+def test_fourth_level_section_reference_is_validated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1563: "Section 1.1.1.7" was validated as its existing prefix 1.1.1."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n## A\n\n### A1\n\n#### A1a\n\n"
+            "See Section 1.1.1.1.\nSee Section 1.1.1.7.\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    assert crossref_hardcoding.build_heading_map().exists((1, 1, 1, 1))
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [("hardcoded-section", 10)]

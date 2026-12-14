@@ -74,7 +74,9 @@ _FENCE_OPTION_LINE_RE = re.compile(r"(?m)^#\|.*$")
 # the chapter heading itself displays as a Roman numeral ("CHAPTER V.") -- the
 # two numbering schemes are independent, so this module only needs the plain
 # chapter ordinal.
-_HEADING_RE = re.compile(r"(?m)^(#{1,3})\s+(.+?)\s*(\{#([a-zA-Z0-9_-]+)\})?\s*$")
+# Levels 1-4 are numbered: masters-thesis.qmd renders fourth-level headings
+# (e.g. 4.5.1.1) with numbers, so they must be in the map too (#1563).
+_HEADING_RE = re.compile(r"(?m)^(#{1,4})\s+(.+?)\s*(\{#([a-zA-Z0-9_-]+)\})?\s*$")
 
 _APPENDIX_MARKER = "99-appendix.qmd"
 _BODY_END_MARKERS = {
@@ -118,7 +120,7 @@ def _include_order() -> list[str]:
 
 @dataclass
 class HeadingMap:
-    """chapter.section.subsection -> (file, heading text) for the body chapters."""
+    """Section number (up to four levels) -> (file, heading text) for the body."""
 
     sections: dict[tuple[int, ...], tuple[str, str]] = field(default_factory=dict)
     max_chapter: int = 0
@@ -129,7 +131,7 @@ class HeadingMap:
 
 def build_heading_map() -> HeadingMap:
     hmap = HeadingMap()
-    chapter = section = subsection = 0
+    chapter = section = subsection = subsubsection = 0
     for fname in _include_order():
         if fname in _BODY_END_MARKERS:
             break
@@ -140,16 +142,22 @@ def build_heading_map() -> HeadingMap:
             title = match.group(2).strip()
             if level == 1:
                 chapter += 1
-                section = 0
-                subsection = 0
+                section = subsection = subsubsection = 0
                 hmap.sections[(chapter,)] = (fname, title)
             elif level == 2:
                 section += 1
-                subsection = 0
+                subsection = subsubsection = 0
                 hmap.sections[(chapter, section)] = (fname, title)
             elif level == 3:
                 subsection += 1
+                subsubsection = 0
                 hmap.sections[(chapter, section, subsection)] = (fname, title)
+            elif level == 4:
+                subsubsection += 1
+                hmap.sections[(chapter, section, subsection, subsubsection)] = (
+                    fname,
+                    title,
+                )
     hmap.max_chapter = chapter
     return hmap
 
@@ -184,7 +192,9 @@ def count_appendix_letters() -> int:
 _LIST_SEP = (
     r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+|\s*(?:--|\u2013|-)\s*)"
 )
-_SECTION_NUM = r"\d+\.\d+(?:\.\d+)?\b"
+# Take every dotted component, so "Section 1.1.1.7" is validated as a whole
+# rather than as its existing prefix "1.1.1" (#1563).
+_SECTION_NUM = r"\d+(?:\.\d+)+"
 _SECTION_REF_RE = re.compile(
     rf"\bSections?\s+({_SECTION_NUM}(?:{_LIST_SEP}{_SECTION_NUM})*)"
 )
