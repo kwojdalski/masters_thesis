@@ -515,6 +515,31 @@ class PeekCommand(BaseCommand):
         return str(first), str(last)
 
     @staticmethod
+    def _memmap_span(indices_ns: list[np.ndarray]) -> tuple[str, str] | None:
+        """Earliest and latest timestamp of the streamed memmap rows.
+
+        Parameters
+        ----------
+        indices_ns : list of numpy.ndarray
+            Per-file int64 nanosecond index arrays, cut to the streamed rows.
+
+        Returns
+        -------
+        tuple of (str, str) or None
+            None when no file has rows or an index holds row positions
+            (``save_symbol_memmap`` writes ``arange`` for a non-datetime index)
+            instead of timestamps.
+        """
+        nonempty = [idx for idx in indices_ns if len(idx)]
+        if not nonempty:
+            return None
+        first = min(int(idx.min()) for idx in nonempty)
+        last = max(int(idx.max()) for idx in nonempty)
+        if first == 0:
+            return None
+        return str(pd.Timestamp(first, unit="ns")), str(pd.Timestamp(last, unit="ns"))
+
+    @staticmethod
     def _gap_stats(
         indices_ns: list[np.ndarray],
     ) -> tuple[float | None, float | None]:
@@ -567,13 +592,19 @@ class PeekCommand(BaseCommand):
             return {}
         if paths:
             counts["train"] = sum(int(p.n_rows) for p in paths)
-            counts["train_gaps"] = self._gap_stats(
-                [np.load(p.index_path, mmap_mode="r") for p in paths]
-            )
+            # Only the rows the env streams: a shared file may hold more.
+            indices = [
+                np.load(p.index_path, mmap_mode="r")[: int(p.n_rows)] for p in paths
+            ]
+            counts["train_gaps"] = self._gap_stats(indices)
             # The staging frame holds one day's opening minutes, so its index
-            # would report a seven-minute training range. Take the span from the
-            # configured raw files instead: the memmaps are built from them.
-            span = self._raw_span(getattr(data_cfg, "data_paths", None))
+            # would report a seven-minute training range. The raw files would
+            # include the dropped warmup_rows and the rows past
+            # data.max_rows_per_file (#1651), so take the span from the
+            # streamed memmap index itself.
+            span = self._memmap_span(indices)
+            if span is None:
+                span = self._raw_span(getattr(data_cfg, "data_paths", None))
             if span:
                 counts["train_first"], counts["train_last"] = span
 
@@ -948,8 +979,14 @@ class PeekCommand(BaseCommand):
         def _symbol_of(p: str) -> str:
             return Path(p).name.split("_")[0]
 
+        # Preparation reads only the first max_rows_per_file rows of every raw
+        # file; counting the whole file overstated train events and stretched
+        # the test part to the end of the file (#1651).
+        max_rows = getattr(config.data, "max_rows_per_file", None)
+
         def _read_file(p: str) -> pd.DataFrame:
-            return pd.read_parquet(p, columns=["action"])
+            df = pd.read_parquet(p, columns=["action"])
+            return df.iloc[:max_rows] if max_rows is not None else df
 
         def _delta_stats(deltas_s: np.ndarray) -> tuple[float | None, float | None]:
             pos = deltas_s[deltas_s > 0]

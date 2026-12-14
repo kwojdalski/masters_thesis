@@ -234,3 +234,49 @@ def test_remaining_warmup_excludes_rows_preparation_dropped():
     assert remaining_warmup(500, 300) == 200
     assert remaining_warmup(200, 0) == 200
     assert remaining_warmup(200, None) == 200
+
+
+def test_streamed_train_span_covers_only_the_streamed_rows(
+    command: PeekCommand, tmp_path: Path
+) -> None:
+    """#1651: the span came from the whole raw files, not the rows used."""
+    memmap_dir = tmp_path / "memmap"
+    memmap_dir.mkdir()
+    save_symbol_memmap(_frame("2026-02-26 14:30", 11, "10ms"), memmap_dir, "0")
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            memmap_dir=str(memmap_dir),
+            data_paths=["day1"],
+            train_size=5,  # the env streams the first 5 of 11 rows
+            warmup_rows=0,
+        )
+    )
+
+    stats = command._streamed_split_stats(config)
+
+    assert stats["train"] == 5
+    assert stats["train_first"] == "2026-02-26 14:30:00"
+    assert stats["train_last"] == "2026-02-26 14:30:00.040000"
+
+
+def test_raw_inventory_counts_only_rows_preparation_reads(
+    command: PeekCommand, tmp_path: Path
+) -> None:
+    """#1651: data.max_rows_per_file was ignored by the raw inventory."""
+    index = pd.date_range("2026-03-02 14:30", periods=10, freq="s")
+    raw = pd.DataFrame({"action": ["T"] * 10}, index=index)
+    train_file, val_file = tmp_path / "AAA_d1.parquet", tmp_path / "AAA_d2.parquet"
+    raw.to_parquet(train_file)
+    raw.to_parquet(val_file)
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            data_paths=[str(train_file)],
+            val_data_paths=[str(val_file)],
+            max_rows_per_file=4,
+            prepared_data_dir=None,
+        )
+    )
+
+    rows = command._print_raw_file_inventory(config).set_index("split")["rows"]
+
+    assert rows.to_dict() == {"train": 4, "val": 2, "test": 2}
