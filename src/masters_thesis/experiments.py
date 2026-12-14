@@ -492,6 +492,19 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
     _con.print("[green]All scenarios passed guardrails.[/green]\n")
 
 
+def _dev_overrides(dev_steps: int) -> list[str]:
+    """Overrides for a ``--dev`` run.
+
+    ``init_rand_steps`` is capped alongside ``max_steps`` because off-policy
+    trainers only optimize after the random warmup; with the shipped 5000 a
+    2000-step dev run would never reach the update path.
+    """
+    return [
+        f"training.max_steps={dev_steps}",
+        f"training.init_rand_steps={max(1, dev_steps // 10)}",
+    ]
+
+
 def _train_all(
     scenarios: list[str], args: RunArgs, extra_overrides: list[str] | None = None
 ) -> None:
@@ -671,7 +684,7 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
         if args.max_train_seconds:
             extra.append(f"training.max_train_seconds={args.max_train_seconds}")
         if args.dev:
-            extra.append(f"training.max_steps={args.dev_steps}")
+            extra.extend(_dev_overrides(args.dev_steps))
         if skip_guardrails:
             extra.append("training.skip_guardrails=true")
         args.trained_since = time.time()
