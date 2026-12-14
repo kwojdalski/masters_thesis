@@ -281,13 +281,54 @@ def test_runtime_hooks_resume_from_checkpointed_fire_steps():
     hooks = TrainerRuntimeHooks(
         SimpleNamespace(config=SimpleNamespace(), total_count=0)
     )
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=400, dense_enabled=True)
+        )
+    )
     hooks._evaluation = PeriodicEvaluationHook(
-        splits=[], config=None, algorithm="td3", effective_interval=400
+        splits=[], config=cfg, algorithm="td3", effective_interval=400
     )
     hooks.resume_at(600, {"evaluation": 400, "effective_interval": 200})
     assert hooks._evaluation.last_step == 400
     assert hooks._evaluation.effective_interval == 200
-    assert hooks.schedule_state() == {"evaluation": 400, "effective_interval": 200}
+    assert hooks.schedule_state() == {
+        "evaluation": 400,
+        "effective_interval": 200,
+        "base_interval": 400,
+    }
+
+
+def test_runtime_hooks_resume_uses_configured_interval_when_it_changed():
+    """#1450: a changed base interval or disabled dense eval wins over the save."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    def resumed_interval(interval: int, dense: bool) -> int:
+        cfg = SimpleNamespace(
+            training=SimpleNamespace(
+                temp_eval=SimpleNamespace(interval=interval, dense_enabled=dense)
+            )
+        )
+        hooks = TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+        hooks._evaluation = PeriodicEvaluationHook(
+            splits=[], config=cfg, algorithm="td3", effective_interval=interval
+        )
+        hooks.resume_at(
+            600,
+            {"evaluation": 500, "effective_interval": 100, "base_interval": 1000},
+        )
+        return hooks._evaluation.effective_interval
+
+    assert resumed_interval(50, dense=True) == 50
+    assert resumed_interval(1000, dense=False) == 1000
+    assert resumed_interval(1000, dense=True) == 100
 
 
 def test_checkpoint_manager_records_its_own_fire_in_the_snapshot(tmp_path):

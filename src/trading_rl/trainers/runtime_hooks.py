@@ -106,7 +106,13 @@ class TrainerRuntimeHooks:
         self._resume_schedule = dict(schedule or {})
         if self._evaluation is not None:
             self._evaluation.last_step = self._initial_last_step("evaluation")
-            interval = int(self._resume_schedule.get("effective_interval") or 0)
+            interval = self._restored_effective_interval(
+                getattr(
+                    getattr(self._evaluation.config, "training", None),
+                    "temp_eval",
+                    None,
+                )
+            )
             if interval > 0:
                 self._evaluation.effective_interval = interval
         if self._explainability is not None:
@@ -121,12 +127,38 @@ class TrainerRuntimeHooks:
             return self._resume_step
         return self._current_step()
 
+    def _restored_effective_interval(self, temp_eval_cfg: Any) -> int:
+        """Saved dense-eval cadence, or 0 when it must not carry over.
+
+        The saved interval is only a dense-eval decision made under the same
+        configuration. With dense eval off, or a changed ``temp_eval.interval``,
+        the configured interval has to win; otherwise the old cadence sticks.
+        """
+        interval = int(self._resume_schedule.get("effective_interval") or 0)
+        if interval <= 0 or not getattr(temp_eval_cfg, "dense_enabled", False):
+            return 0
+        saved_base = self._resume_schedule.get("base_interval")
+        if saved_base is not None and int(saved_base) != int(temp_eval_cfg.interval):
+            return 0
+        return interval
+
     def schedule_state(self) -> dict[str, int]:
         """Last fire steps of the hooks, persisted so a resume keeps the cadence."""
         state: dict[str, int] = {}
         if self._evaluation is not None:
             state["evaluation"] = int(self._evaluation.last_step)
             state["effective_interval"] = int(self._evaluation.effective_interval)
+            base = getattr(
+                getattr(
+                    getattr(self._evaluation.config, "training", None),
+                    "temp_eval",
+                    None,
+                ),
+                "interval",
+                None,
+            )
+            if base:
+                state["base_interval"] = int(base)
         if self._explainability is not None:
             state["explainability"] = int(self._explainability.last_step)
         return state
@@ -169,10 +201,9 @@ class TrainerRuntimeHooks:
             effective_interval=eval_interval,
             last_step=self._initial_last_step("evaluation"),
         )
-        if self._resume_schedule.get("effective_interval"):
-            self._evaluation.effective_interval = int(
-                self._resume_schedule["effective_interval"]
-            )
+        restored = self._restored_effective_interval(temp_eval_cfg)
+        if restored > 0:
+            self._evaluation.effective_interval = restored
         split_names = [s.split for s in splits]
         logger.info(
             "periodic evaluation enabled interval={} splits={} dense_eval={}",
