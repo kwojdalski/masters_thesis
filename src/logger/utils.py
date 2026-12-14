@@ -304,8 +304,14 @@ def print_df_head(
             t.add_column("index", style="cyan")
             for col in col_chunk:
                 t.add_column(str(col), justify="right")
-            for idx, row in head_df.iterrows():
-                t.add_row(str(idx), *[_fmt_cell(row[col]) for col in col_chunk])
+            # By position, not iterrows: iterrows upcasts an all-numeric row to
+            # float64, which printed int64 columns as floats and lost digits
+            # above 2**53 (#1445).
+            col_positions = [all_columns.index(col) for col in col_chunk]
+            for r, label in enumerate(index_labels):
+                t.add_row(
+                    label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_positions]
+                )
             return t
 
         if paginate:
