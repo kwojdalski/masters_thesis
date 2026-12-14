@@ -56,19 +56,106 @@ def _resolve_experiment_name_from_checkpoint(
     return effective_experiment_name
 
 
+# Tags linking a branch run to the run whose earlier checkpoint it resumed, and
+# naming the prefix its periodic checkpoints use so a later resume of the
+# branch keeps writing under it.
+RESUMED_FROM_RUN_TAG = "resumed_from_run_id"
+RESUMED_FROM_STEP_TAG = "resumed_from_step"
+CHECKPOINT_PREFIX_TAG = "checkpoint_prefix"
+
+
+def _run_progressed_past(run: Any, step: int, trainer: Any) -> bool:
+    """Whether the MLflow run trained past *step*, the checkpoint's step.
+
+    A finished run logs its final ``total_env_steps``. A run that died before
+    that may still have left later periodic checkpoints of its own.
+    """
+    final_steps = run.data.metrics.get("total_env_steps")
+    if final_steps is not None:
+        return float(final_steps) > step
+
+    manager = getattr(trainer, "checkpoint_manager", None)
+    directory = getattr(manager, "directory", None)
+    prefix = getattr(trainer, "checkpoint_prefix", None)
+    if directory is None or prefix is None or not Path(directory).is_dir():
+        return False
+    from trading_rl.trainers.checkpointing import _read_checkpoint
+
+    head = f"{prefix}_checkpoint_step_"
+    for path in Path(directory).glob(f"{head}*.pt"):
+        later = path.stem[len(head) :]
+        if (
+            later.isdigit()
+            and int(later) > step
+            and _read_checkpoint(path).get("mlflow_run_id") == run.info.run_id
+        ):
+            return True
+    return False
+
+
 def _start_mlflow_run_for_resumption(
     trainer: Any,
     original_steps: int,
     logger: Any,
 ) -> None:
-    """Start or resume MLflow run for checkpoint resumption."""
+    """Start or resume the MLflow run for checkpoint resumption.
+
+    The checkpoint's own run is reopened only when the checkpoint is that run's
+    latest state. Reopening it from an earlier periodic checkpoint would replace
+    its final metrics with the branch's and overwrite its later periodic files
+    (#1732), so such a resume starts a new run linked to the original by tags
+    and writes its periodic checkpoints under a prefix of its own.
+    """
     resume_run_id = getattr(trainer, "mlflow_run_id", None)
-    if resume_run_id:
-        logger.info("resume mlflow run run_id={}", resume_run_id)
-        mlflow.start_run(run_id=resume_run_id)
-    else:
+    if not resume_run_id:
         logger.info("create mlflow run from_step={}", original_steps)
         mlflow.start_run(run_name=f"resumed_step_{original_steps}")
+        return
+
+    try:
+        run = mlflow.tracking.MlflowClient().get_run(resume_run_id)
+    except Exception as exc:
+        logger.warning("cannot read mlflow run run_id={} err={}", resume_run_id, exc)
+        run = None
+
+    if run is not None:
+        # A branch run keeps its own checkpoint names across resumes.
+        branch_prefix = run.data.tags.get(CHECKPOINT_PREFIX_TAG)
+        if branch_prefix and hasattr(trainer, "checkpoint_prefix"):
+            trainer.checkpoint_prefix = branch_prefix
+
+    if run is None or not _run_progressed_past(run, int(original_steps), trainer):
+        logger.info("resume mlflow run run_id={}", resume_run_id)
+        mlflow.start_run(run_id=resume_run_id)
+        return
+
+    base_name = run.data.tags.get("mlflow.runName") or run.info.run_name or "run"
+    tags = {
+        RESUMED_FROM_RUN_TAG: resume_run_id,
+        RESUMED_FROM_STEP_TAG: str(original_steps),
+    }
+    prefix = getattr(trainer, "checkpoint_prefix", None)
+    if prefix is not None:
+        branch_prefix = f"{prefix}_from_step_{original_steps}"
+        trainer.checkpoint_prefix = branch_prefix
+        tags[CHECKPOINT_PREFIX_TAG] = branch_prefix
+    manager = getattr(trainer, "checkpoint_manager", None)
+    if manager is not None and hasattr(manager, "forget_last_periodic"):
+        # The loaded file belongs to the original run; its replay buffer must
+        # survive the branch's first periodic save.
+        manager.forget_last_periodic()
+
+    new_run = mlflow.start_run(
+        run_name=f"{base_name}_from_step_{original_steps}", tags=tags
+    )
+    trainer.mlflow_run_id = new_run.info.run_id
+    logger.info(
+        "run trained past checkpoint; create branch mlflow run run_id={} "
+        "resumed_from_run_id={} from_step={}",
+        new_run.info.run_id,
+        resume_run_id,
+        original_steps,
+    )
 
 
 def _get_episode_count_from_trainer(trainer: Any) -> int:

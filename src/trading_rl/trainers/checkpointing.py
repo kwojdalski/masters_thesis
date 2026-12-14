@@ -231,6 +231,19 @@ class CheckpointManager:
     def prefix(self) -> str | None:
         return self._prefix
 
+    @property
+    def directory(self) -> Path | None:
+        """Directory periodic and interrupt checkpoints are written to."""
+        return self._dir
+
+    def forget_last_periodic(self) -> None:
+        """Stop treating the last periodic checkpoint as this run's own.
+
+        Used when a resume branches into a new run: the next periodic save
+        would otherwise drop the original run's replay buffer.
+        """
+        self._last_periodic_path = None
+
     @prefix.setter
     def prefix(self, value: str | None) -> None:
         self._prefix = value
