@@ -205,3 +205,26 @@ def test_unnumbered_headings_are_not_counted(tmp_path: Path, monkeypatch) -> Non
         ("hardcoded-section", "Section 1.2"),
         ("hardcoded-appendix", "Appendix B"),
     ]
+
+
+def test_algorithm_count_ignores_comments_and_code_cells(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1570: commented-out and code-cell `\\begin{algorithm}` text was counted."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n```pseudocode\n\\begin{algorithm}\n```\n\n"
+            "<!-- \\begin{algorithm} -->\n\n"
+            '```{python}\nx = r"\\begin{algorithm}"\n```\n\n'
+            "As shown in Algorithm 3, ...\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    assert crossref_hardcoding.count_algorithms() == 1
+    kinds = [v.kind for v in crossref_hardcoding.find_violations()]
+    assert kinds == ["hardcoded-algorithm"]

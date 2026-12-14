@@ -185,11 +185,15 @@ def count_algorithms() -> int:
     count in include order is the ground truth -- confirmed against the
     rendered PDF, which shows Algorithm 1-4 with no `\\setcounter{algorithm}`
     anywhere in the sources.
+
+    Only rendered algorithms count: the text is stripped like every other
+    counter here, so `\\begin{algorithm}` inside an HTML comment or a
+    non-pseudocode code cell does not raise the accepted bound (#1570).
     """
     count = 0
     for fname in _include_order():
         raw = (_SRC / fname).read_text()
-        count += raw.count(r"\begin{algorithm}")
+        count += _strip_non_prose(raw).count(r"\begin{algorithm}")
     return count
 
 
