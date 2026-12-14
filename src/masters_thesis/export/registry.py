@@ -29,6 +29,7 @@ module-level dict, a classmethod ``register`` decorator, and lookup helpers.
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
@@ -83,6 +84,24 @@ class Requirement(Enum):
         return (repo_root / "thesis" / "qmd" / "results").is_dir()
 
 
+def _mlflow_has_experiment(repo_root: Path, name: str) -> bool:
+    """Whether ``mlflow.db`` holds a non-deleted experiment called *name*."""
+    db = repo_root / "mlflow.db"
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM experiments WHERE name = ? "
+                "AND lifecycle_stage = 'active'",
+                (name,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return row is not None
+
+
 @dataclass
 class StageResult:
     """Outcome of one stage: ran and succeeded, ran and failed, or skipped."""
@@ -117,10 +136,23 @@ class Stage:
     # about the one directory a peek stage copies from. Naming that directory
     # lets a missing one skip the stage instead of failing the export (#1506).
     peek_dir: str | None = None
+    # Same idea for the other gitignored trees: data/memmap/, data/raw/ and the
+    # MLflow store are shared by every scenario, so their existence does not
+    # mean the specific shards, files or experiment this stage reads exist
+    # (#1527). ``input_paths`` are repo-relative and must all exist for
+    # MEMMAP_DATA / RAW_DATA; ``mlflow_experiment`` must be in mlflow.db.
+    input_paths: tuple[str, ...] = ()
+    mlflow_experiment: str | None = None
 
     def _requirement_met(self, req: Requirement, repo_root: Path) -> bool:
         if req is Requirement.PEEK_SCRATCH and self.peek_dir is not None:
             return (repo_root / "reports" / "peek" / self.peek_dir).is_dir()
+        if req in (Requirement.MEMMAP_DATA, Requirement.RAW_DATA) and self.input_paths:
+            return all((repo_root / p).exists() for p in self.input_paths)
+        if req is Requirement.MLFLOW and self.mlflow_experiment is not None:
+            return req.satisfied(repo_root) and _mlflow_has_experiment(
+                repo_root, self.mlflow_experiment
+            )
         return req.satisfied(repo_root)
 
     def missing(self, repo_root: Path = _REPO_ROOT) -> list[Requirement]:
@@ -147,6 +179,9 @@ class Stage:
         )
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            # Interpreter warnings (e.g. an unclosed sqlite connection) are
+            # printed at exit, after the script's real error; skip them.
+            tail = [ln for ln in tail if "Warning" not in ln] or tail
             return StageResult(
                 self.name, "failed", tail[-1] if tail else f"exit {proc.returncode}"
             )

@@ -10,6 +10,7 @@ thinking about where it can run, so they are asserted here.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from masters_thesis.export import stages as _stages  # noqa: F401  (registers stages)
@@ -132,7 +133,8 @@ def test_dataset_stages_are_gated_on_the_tree_they_read(tmp_path: Path) -> None:
         assert ThesisExportRegistry.get(name).run(repo_root=tmp_path).status == (
             "skipped"
         )
-    (tmp_path / "data" / "memmap").mkdir()
+    # The feature stages need the scenario's own shard dir, not just data/memmap.
+    (tmp_path / "data" / "memmap" / "pooled_daily_6sym_selected").mkdir(parents=True)
     assert ThesisExportRegistry.get("feature-stats").missing(tmp_path) == []
     assert ThesisExportRegistry.get("tick-breakeven").missing(tmp_path) == [
         Requirement.RAW_DATA
@@ -189,3 +191,59 @@ def test_peek_stage_skips_when_only_another_scenarios_scratch_exists(tmp_path):
     stage = ThesisExportRegistry.get("peek")
     (tmp_path / "reports" / "peek" / stage.peek_dir).mkdir()
     assert stage.run(tmp_path, dry_run=True).status == "would-run"
+
+
+def test_data_and_mlflow_stages_skip_when_specific_inputs_absent(tmp_path):
+    """#1527: coarse directory existence must not make a stage runnable."""
+    import sqlite3
+
+    from masters_thesis.export.registry import ThesisExportRegistry
+
+    (tmp_path / "data" / "memmap" / "other").mkdir(parents=True)
+    (tmp_path / "data" / "raw" / "stocks" / "daily" / "AAPL").mkdir(parents=True)
+    (tmp_path / "mlruns").mkdir()
+    conn = sqlite3.connect(tmp_path / "mlflow.db")
+    conn.execute("CREATE TABLE experiments (name TEXT, lifecycle_stage TEXT)")
+    conn.execute("INSERT INTO experiments VALUES ('unrelated', 'active')")
+    conn.commit()
+    conn.close()
+    names = (
+        "feature-stats",
+        "feature-correlations",
+        "tick-breakeven",
+        "algo-comparison-plots",
+        "rollout-plots",
+    )
+    for name in names:
+        stage = ThesisExportRegistry.get(name)
+        assert stage.run(tmp_path, dry_run=True).status == "skipped", name
+
+    # Supplying the specific inputs makes each stage runnable.
+    for name in names:
+        stage = ThesisExportRegistry.get(name)
+        for rel in stage.input_paths:
+            path = tmp_path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.mkdir(exist_ok=True) if "." not in path.name else path.touch()
+        if stage.mlflow_experiment:
+            conn = sqlite3.connect(tmp_path / "mlflow.db")
+            conn.execute(
+                "INSERT INTO experiments VALUES (?, 'active')",
+                (stage.mlflow_experiment,),
+            )
+            conn.commit()
+            conn.close()
+        assert stage.run(tmp_path, dry_run=True).status == "would-run", name
+
+
+def test_failed_stage_detail_ignores_trailing_warnings(tmp_path):
+    from masters_thesis.export.registry import Stage
+
+    code = (
+        "import sys; sys.stderr.write('error: no run found\\n'); "
+        "sys.stderr.write('ResourceWarning: unclosed db\\n'); sys.exit(1)"
+    )
+    stage = Stage(name="x", description="", command=(sys.executable, "-c", code))
+    result = stage.run(tmp_path)
+    assert result.status == "failed"
+    assert result.detail == "error: no run found"
