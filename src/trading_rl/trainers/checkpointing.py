@@ -19,7 +19,8 @@ from logger import get_logger
 logger = get_logger(__name__)
 
 
-_STEP_IN_NAME = re.compile(r"_step_(\d+)")
+# Anchored on the checkpoint part: run names such as resumed_step_N also contain "_step_".
+_STEP_IN_NAME = re.compile(r"checkpoint_(?:interrupt_)?step_(\d+)")
 
 
 def _read_checkpoint(path: Path) -> dict[str, Any]:

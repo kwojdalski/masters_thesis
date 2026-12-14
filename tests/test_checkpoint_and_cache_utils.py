@@ -420,3 +420,17 @@ def test_resumption_callback_is_seeded_with_earlier_episodes(monkeypatch) -> Non
     assert callback.training_stats["position_change_counts"] == [3, 4]
     assert callback.position_change_counts == [3, 4]
     assert callback.prior_action_count == 22
+
+
+def test_checkpoint_progress_ignores_step_in_run_name(tmp_path) -> None:
+    from trading_rl.trainers.checkpointing import checkpoint_progress
+
+    resumed = tmp_path / "resumed_step_5000_checkpoint_step_8000.pt"
+    periodic = tmp_path / "hunt_checkpoint_step_6000.pt"
+    interrupt = tmp_path / "hunt_checkpoint_interrupt_step_7000_20260101.pt"
+    for p in (resumed, periodic, interrupt):
+        p.touch()
+
+    assert checkpoint_progress(resumed)[0] == 8000
+    assert checkpoint_progress(periodic)[0] == 6000
+    assert checkpoint_progress(interrupt)[0] == 7000
