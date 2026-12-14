@@ -11,7 +11,8 @@ session, over roughly the first seven minutes after the open -- its tail
 statistics (skew, kurtosis, min, max) understate the real training set by one to
 three orders of magnitude.
 
-This script computes the table from the memmap shards directly. Each shard is one
+This script computes the table from the memmap shards directly, limited to the
+shards and rows the scenario trains on (``memmap_limits``). Each shard is one
 symbol-session; the engineered ``feature_hft_*`` columns are stored already
 normalized (causal running z-score, reset at session boundaries), exactly as the
 env feeds them to the policy. The first ``--skip`` events of each shard are
@@ -28,15 +29,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from scipy.stats import kurtosis, skew
 
 from cli.legacy import POSITIONAL, rename_options
+from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
 
 _RENAMED = {"--scenario": POSITIONAL}
 
@@ -86,8 +88,8 @@ def _parse_args() -> argparse.Namespace:
     return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
 
-def _load_scenario(scenario: str) -> tuple[Path, list[str]]:
-    """Return (memmap_dir, in-model feature columns) for a scenario."""
+def _load_config(scenario: str) -> Any:
+    """Load the scenario's ExperimentConfig."""
     from trading_rl import ExperimentConfig
 
     search = [
@@ -97,38 +99,41 @@ def _load_scenario(scenario: str) -> tuple[Path, list[str]]:
     config_path = next((p for p in search if p.exists()), None)
     if config_path is None:
         raise SystemExit(f"scenario not found: {scenario}")
+    return ExperimentConfig.load(config_path)
 
-    config = ExperimentConfig.load(config_path)
+
+def _training_shards(config: Any) -> list[MemmapPaths]:
+    """Return the memmap shards and row counts the scenario trains on.
+
+    Scenarios share memmap directories, so a glob would also pick up shards
+    left by a larger build and rows past this config's training split (#1577).
+    """
     memmap_dir = Path(config.data.memmap_dir)
     if not memmap_dir.is_absolute():
         memmap_dir = _REPO_ROOT / memmap_dir
-    feature_columns = [str(c) for c in config.env.feature_columns]
-    return memmap_dir, feature_columns
-
-
-def _shard_ids(memmap_dir: Path) -> list[int]:
-    ids = sorted(int(p.stem.split("_")[0]) for p in memmap_dir.glob("*_train_data.npy"))
-    if not ids:
+    shards = load_memmap_paths(memmap_dir, *memmap_limits(config.data))
+    if not shards:
         raise SystemExit(f"no *_train_data.npy shards in {memmap_dir}")
-    return ids
+    return shards
 
 
 def main() -> int:
     args = _parse_args()
-    memmap_dir, in_model = _load_scenario(args.scenario)
-    ids = _shard_ids(memmap_dir)
+    config = _load_config(args.scenario)
+    in_model = [str(c) for c in config.env.feature_columns]
+    shards = _training_shards(config)
 
-    columns = json.loads((memmap_dir / f"{ids[0]}_columns.json").read_text())
-    for i in ids[1:]:
-        if json.loads((memmap_dir / f"{i}_columns.json").read_text()) != columns:
-            raise SystemExit(f"shard {i} has a different column layout")
+    columns = shards[0].columns
+    for shard in shards[1:]:
+        if shard.columns != columns:
+            raise SystemExit(f"{shard.data_path.name} has a different column layout")
     feat_cols = [c for c in columns if c.startswith("feature_hft_")]
     col_idx = {c: columns.index(c) for c in feat_cols}
 
-    mmaps = [np.load(memmap_dir / f"{i}_train_data.npy", mmap_mode="r") for i in ids]
+    mmaps = [np.load(sh.data_path, mmap_mode="r")[: sh.n_rows] for sh in shards]
     total_rows = sum(m.shape[0] - args.skip for m in mmaps)
     print(
-        f"{len(ids)} shards, {total_rows:,} events after skipping "
+        f"{len(shards)} shards, {total_rows:,} events after skipping "
         f"{args.skip}/shard, {len(feat_cols)} engineered features"
     )
 
