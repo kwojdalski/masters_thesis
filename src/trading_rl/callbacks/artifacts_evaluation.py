@@ -331,13 +331,17 @@ def log_statistical_tests(
         mlflow.log_artifact(handle.name, stat_artifact_dir)
         os.unlink(handle.name)
 
+    # The VWAP volume source is resolved per split frame and can differ between
+    # splits of one run (e.g. a memmap train frame without the action column).
+    # MLflow params are immutable, so an unscoped key made the second split raise
+    # and skip its benchmark table and research summary.
     vwap_volume_source = test_results.get("vwap_volume_source")
     if isinstance(vwap_volume_source, str) and vwap_volume_source:
-        mlflow.log_param("stat_vwap_volume_source", vwap_volume_source)
+        mlflow.log_param(f"stat_{split_infix}vwap_volume_source", vwap_volume_source)
 
     vwap_schedule = test_results.get("vwap_schedule")
     if isinstance(vwap_schedule, str) and vwap_schedule:
-        mlflow.log_param("stat_vwap_schedule", vwap_schedule)
+        mlflow.log_param(f"stat_{split_infix}vwap_schedule", vwap_schedule)
 
     benchmark_table = test_results.get("benchmark_comparison_table")
     if isinstance(benchmark_table, list) and benchmark_table:

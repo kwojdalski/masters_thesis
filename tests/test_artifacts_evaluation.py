@@ -122,3 +122,42 @@ def test_log_statistical_tests_skips_non_dict_baseline(monkeypatch):
     )
 
     assert metrics["stat_bh_t_test_p_value"] == 0.01
+
+
+def _stat_results(volume_source: str, p_value: float = 0.5) -> dict:
+    return {
+        "enabled": True,
+        "tests_configured": ["t_test"],
+        "baselines": [
+            {
+                "baseline": "vwap",
+                "t_test": {"p_value": p_value, "significant": p_value < 0.05},
+            }
+        ],
+        "vwap_volume_source": volume_source,
+        "vwap_schedule": "ex_post",
+        "benchmark_comparison_table": [{"benchmark": "vwap", "sharpe": 1.0}],
+    }
+
+
+def test_log_statistical_tests_differing_vwap_source_per_split(tmp_path, monkeypatch):
+    """#1439: a split-specific VWAP volume source must not abort later splits."""
+    import mlflow
+
+    # Via the env var so monkeypatch restores the tracking URI for later tests.
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/m.db")
+    mlflow.set_experiment("stat_split_params")
+    with mlflow.start_run() as run:
+        ae.log_statistical_tests(_stat_results("volume"), split_prefix="train")
+        ae.log_statistical_tests(
+            _stat_results("size[action=='T'] (traded volume)"), split_prefix="val"
+        )
+        run_id = run.info.run_id
+
+    client = mlflow.MlflowClient()
+    params = client.get_run(run_id).data.params
+    assert params["stat_train_vwap_volume_source"] == "volume"
+    assert params["stat_val_vwap_volume_source"].startswith("size[")
+    assert params["stat_val_vwap_schedule"] == "ex_post"
+    val_paths = [a.path for a in client.list_artifacts(run_id, "statistical_tests/val")]
+    assert any(p.endswith(".csv") for p in val_paths)
