@@ -124,3 +124,27 @@ def test_kind_rejects_sampling_only_options(tmp_path: Path, extra: dict) -> None
         )
     assert not out.exists()
     assert "--input" in console.file.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("end_date", "rows", "last_hour"),
+    [
+        ("2024-01-05", 120, 23),
+        ("20240105", 120, 23),
+        ("2024-1-5", 120, 23),
+        ("2024-01-05T12:00:00Z", 109, 12),
+        ("2024-01-05T00", 97, 0),
+    ],
+)
+def test_end_date_spelling_keeps_the_whole_day(
+    tmp_path: Path, end_date: str, rows: int, last_hour: int
+) -> None:
+    """Issue #1708: only a 10-character bare date kept the whole end day."""
+    index = pd.date_range("2024-01-01", periods=240, freq="h", tz="UTC")
+    pd.DataFrame({"close": range(1, 241)}, index=index).to_parquet(
+        tmp_path / "x.parquet"
+    )
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+    df = gen.generate_synthetic_sample("x.parquet", "o.parquet", end_date=end_date)
+    assert len(df) == rows
+    assert df.index[-1].hour == last_hour

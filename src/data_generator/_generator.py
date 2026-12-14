@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,18 @@ from ._mean_reversion import generate_mean_reversion_pattern
 from ._sine import generate_hft_sine_wave_lob, generate_sine_wave_pattern
 from ._trending import generate_trending_pattern
 from ._types import DEFAULT_SYNTHETIC_START_DATE, _log_level_name
+
+
+def _is_bare_date(text: str, parsed: pd.Timestamp) -> bool:
+    """Whether ``text`` names a whole day rather than an instant.
+
+    Judged by content, not length: "20240105" and "2024-1-5" are bare dates
+    too, and a length test treated them as midnight instants, dropping the
+    rest of the end day (#1708). A time component shows as a colon, a
+    digit-T-digit ISO separator, or a non-midnight parsed value.
+    """
+    has_time = ":" in text or re.search(r"\d[Tt]\d", text) is not None
+    return not has_time and parsed == parsed.normalize()
 
 
 class PriceDataGenerator:
@@ -87,7 +100,7 @@ class PriceDataGenerator:
             df = df[df.index >= start_date]
         if end_date is not None:
             end = pd.Timestamp(end_date, tz=getattr(df.index, "tz", None))
-            if len(end_date) == len("YYYY-MM-DD"):
+            if _is_bare_date(end_date, end):
                 # A bare date means the whole day, as it does for downloads.
                 df = df[df.index < end + pd.Timedelta(days=1)]
             else:
