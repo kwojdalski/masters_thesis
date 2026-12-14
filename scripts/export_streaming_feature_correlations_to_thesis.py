@@ -61,7 +61,11 @@ def _parse_args() -> argparse.Namespace:
         default=_REPO_ROOT / "thesis" / "qmd" / "results",
         metavar="DIR",
     )
-    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    args = p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    # A negative skip slices from the end and keeps only the last rows (#1581).
+    if args.skip < 0:
+        p.error("--skip must be >= 0")
+    return args
 
 
 def _load_config(scenario: str) -> Any:

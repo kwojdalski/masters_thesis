@@ -85,7 +85,11 @@ def _parse_args() -> argparse.Namespace:
         default=_REPO_ROOT / "thesis" / "qmd" / "results",
         metavar="DIR",
     )
-    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    args = p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    # A negative skip slices from the end and keeps only the last rows (#1581).
+    if args.skip < 0:
+        p.error("--skip must be >= 0")
+    return args
 
 
 def _load_config(scenario: str) -> Any:
@@ -131,7 +135,7 @@ def main() -> int:
     col_idx = {c: columns.index(c) for c in feat_cols}
 
     mmaps = [np.load(sh.data_path, mmap_mode="r")[: sh.n_rows] for sh in shards]
-    total_rows = sum(m.shape[0] - args.skip for m in mmaps)
+    total_rows = sum(max(0, m.shape[0] - args.skip) for m in mmaps)
     print(
         f"{len(shards)} shards, {total_rows:,} events after skipping "
         f"{args.skip}/shard, {len(feat_cols)} engineered features"

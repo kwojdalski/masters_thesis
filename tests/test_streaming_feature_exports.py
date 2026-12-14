@@ -116,3 +116,15 @@ def test_correlations_use_only_the_training_shards(tmp_path: Path, monkeypatch):
     assert corr.main() == 0
     df = pd.read_csv(next(tmp_path.rglob("correlations.csv"))).set_index("feature")
     assert df.loc["feature_hft_a", "pearson"] > 0.99
+
+
+@pytest.mark.parametrize("module", [stats, corr])
+def test_negative_skip_is_rejected(tmp_path: Path, monkeypatch, module):
+    """Issue #1581: --skip=-1 kept only the last row of each shard."""
+    memmap_dir = tmp_path / "mm"
+    _write_shard(memmap_dir, 0, _COLS)
+    _use_config(monkeypatch, module, tmp_path, memmap_dir, n_files=1, skip=-1)
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 2
+    assert not list(tmp_path.rglob("*.csv"))
