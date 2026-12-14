@@ -9,7 +9,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl import ExperimentConfig
-from trading_rl.constants import EnvMode, Severity
+from trading_rl.constants import RUN_MODES, EnvMode, Severity
 from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
@@ -308,12 +308,14 @@ def _validate_feature_domains(
     report: ValidationReport,
 ) -> None:
     mode = str(getattr(config.env, "mode", "mft")).lower().strip()
-    if mode not in set(EnvMode):
+    # 'shared' is a feature domain, not a run mode: with it neither the MFT
+    # nor the HFT rules below would run (#1636).
+    if mode not in RUN_MODES:
         report.add(
             code="ENV_MODE_INVALID",
             severity=Severity.ERROR,
             check="feature_mode",
-            message=(f"env.mode must be one of {sorted(EnvMode)}, got '{mode}'."),
+            message=(f"env.mode must be one of {sorted(RUN_MODES)}, got '{mode}'."),
         )
         return
 

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from cli.services.config_validation_service import validate_experiment_config
 from trading_rl import ExperimentConfig
@@ -441,3 +442,22 @@ def test_warmup_rows_not_below_train_size_is_error(tmp_path: Path):
     config.data.warmup_rows = 9
     codes = {i.code for i in validate_experiment_config(config).issues}
     assert "WARMUP_ROWS_INVALID" not in codes
+
+
+def test_env_mode_shared_is_rejected(tmp_path: Path):
+    # 'shared' is a feature domain; as a run mode it skipped every domain
+    # check and the run was processed as MFT (#1636).
+    with pytest.raises(ValueError, match=r"env\.mode"):
+        ExperimentConfig.from_dict({"env": {"mode": "shared"}})
+
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    feat_cfg = _write_feature_config(
+        tmp_path / "features.yaml", name="hft_x", domain="hft"
+    )
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.feature_config = str(feat_cfg)
+    config.env.mode = "shared"
+
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "ENV_MODE_INVALID" in codes

@@ -102,6 +102,10 @@ class EnvMode(StrEnum):
     HFT = "hft"
 
 
+# Values valid for env.mode; SHARED is only a feature domain.
+RUN_MODES = frozenset({EnvMode.MFT, EnvMode.HFT})
+
+
 class EnvBackend(StrEnum):
     """Supported trading environment backends."""
 

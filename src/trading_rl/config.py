@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover - optional dependency
     OmegaConf = None
 
 from trading_rl.constants import (
+    RUN_MODES,
     ActionPenaltyType,
     Algorithm,
     BenchmarkName,
@@ -919,8 +920,12 @@ def _validate_experiment_config(
         )
     if not cfg.env.positions:
         errors.append("env.positions must not be empty")
-    if str(cfg.env.mode).lower() not in set(EnvMode):
-        errors.append(f"env.mode must be one of {list(EnvMode)}, got '{cfg.env.mode}'")
+    # 'shared' is a feature domain ("eligible in both modes"), not a run mode;
+    # accepting it skipped every domain check and ran as MFT (#1636).
+    if str(cfg.env.mode).lower() not in RUN_MODES:
+        errors.append(
+            f"env.mode must be one of {sorted(RUN_MODES)}, got '{cfg.env.mode}'"
+        )
     else:
         # Data handling compares against EnvMode case-sensitively, so 'HFT'
         # would pass validation yet skip the HFT paths (#1429).
