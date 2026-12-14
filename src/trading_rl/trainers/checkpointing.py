@@ -144,6 +144,8 @@ class TrainingCheckpoint:
     health_monitor_state: dict | None = None
     # Last fire steps of the periodic checkpoint/eval/explainability schedules.
     schedule_state: dict | None = None
+    # Cross-episode reward moments of the training env (streaming DSR A_t/B_t).
+    env_reward_state: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

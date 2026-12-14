@@ -897,6 +897,46 @@ class StreamingTradingEnvXY(gym.Env):
             self._dsr_per_symbol = {}
 
     # ------------------------------------------------------------------
+    # Checkpointing of cross-episode reward state
+    # ------------------------------------------------------------------
+
+    def dsr_state_dict(self) -> dict:
+        """Return the DSR moments ``(A_t, B_t)`` that persist across episodes.
+
+        The moments are carried between episodes on purpose, so a resumed run
+        that starts them at zero re-enters the cold-start regime and emits a
+        burst of clipped rewards (#1465). Values are plain floats so the dict
+        survives ``torch.load(weights_only=True)``.
+        """
+        shared = self._persistent_dsr
+        return {
+            "per_symbol": {
+                sym: [float(d.A_t), float(d.B_t)]
+                for sym, d in self._dsr_per_symbol.items()
+            },
+            "shared": (
+                [float(shared.A_t), float(shared.B_t)] if shared is not None else None
+            ),
+        }
+
+    def load_dsr_state_dict(self, state: dict | None) -> None:
+        """Restore moments saved by :meth:`dsr_state_dict`."""
+        if not state or self._reward_type != RewardType.DIFFERENTIAL_SHARPE:
+            return
+        for sym, (a_t, b_t) in (state.get("per_symbol") or {}).items():
+            dsr = self._dsr_per_symbol.setdefault(
+                sym,
+                DifferentialSharpeRatio(eta=self._reward_eta, scale=self._reward_scale),
+            )
+            dsr.A_t, dsr.B_t = float(a_t), float(b_t)
+        shared = state.get("shared")
+        if shared is not None and self._persistent_dsr is not None:
+            self._persistent_dsr.A_t, self._persistent_dsr.B_t = (
+                float(shared[0]),
+                float(shared[1]),
+            )
+
+    # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 

@@ -531,6 +531,27 @@ class BaseTrainer(ABC):
             state.update(hooks.schedule_state())
         return state
 
+    def _find_env_attr(self, name: str) -> Any:
+        """Walk the TorchRL wrapper chain to the first env exposing *name*."""
+        obj = getattr(self, "env", None)
+        for _ in range(10):
+            if obj is None:
+                return None
+            attr = getattr(obj, name, None)
+            if attr is not None:
+                return attr
+            obj = (
+                getattr(obj, "base_env", None)
+                or getattr(obj, "_env", None)
+                or getattr(obj, "env", None)
+            )
+        return None
+
+    def _env_reward_state(self) -> dict | None:
+        """Cross-episode reward moments of the env, or None when it keeps none."""
+        getter = self._find_env_attr("dsr_state_dict")
+        return getter() if callable(getter) else None
+
     def _in_warmup(self) -> bool:
         """Off-policy trainer that has not run its first gradient update yet."""
         return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
@@ -917,6 +938,7 @@ class BaseTrainer(ABC):
             last_optimization_step=getattr(self, "_last_optimization_step", None),
             critic_updates=int(getattr(self, "_critic_updates", 0)),
             schedule_state=self._schedule_state(),
+            env_reward_state=self._env_reward_state(),
             health_monitor_state=(
                 monitor.state_dict()
                 if (monitor := getattr(self, "health_monitor", None)) is not None
@@ -977,6 +999,10 @@ class BaseTrainer(ABC):
         state = getattr(checkpoint, "health_monitor_state", None)
         if monitor is not None and state and hasattr(monitor, "load_state_dict"):
             monitor.load_state_dict(state)
+        env_state = getattr(checkpoint, "env_reward_state", None)
+        loader = self._find_env_attr("load_dsr_state_dict") if env_state else None
+        if callable(loader):
+            loader(env_state)
         schedule = getattr(checkpoint, "schedule_state", None) or {}
         self.checkpoint_manager._last_checkpoint_step = int(
             schedule.get("checkpoint", checkpoint.total_count)
