@@ -836,6 +836,9 @@ def build_equity_plot_data(
         time.monotonic() - t0,
     )
 
+    # Symbols and date range describe the frame itself, so keep them even
+    # when the benchmark lines are skipped below (#1617).
+    meta_df = df_prices
     price_series = None
     if df_prices is not None:
         benchmark_col = benchmark_price_column
@@ -937,10 +940,10 @@ def build_equity_plot_data(
     logger.trace("DataFrame built elapsed_s={:.2f}", time.monotonic() - t0)
 
     symbols: list[str] = []
-    if df_prices is not None and "symbol" in df_prices.columns:
-        symbols = sorted(df_prices["symbol"].dropna().unique().tolist())
+    if meta_df is not None and "symbol" in meta_df.columns:
+        symbols = sorted(meta_df["symbol"].dropna().unique().tolist())
 
-    date_range_str = _date_range_str(df_prices, n_obs)
+    date_range_str = _date_range_str(meta_df, n_obs)
 
     return {
         "returns": df_returns,

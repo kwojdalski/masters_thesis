@@ -77,3 +77,18 @@ def test_empty_strategy_series_adds_no_rows() -> None:
         broker_returns=True,
     )
     assert "Deterministic" not in set(data["returns"]["Run"].astype(str))
+
+
+def test_skipped_benchmarks_keep_symbol_and_date_metadata() -> None:
+    """A non-finite benchmark return drops the lines, not the provenance (#1617)."""
+    import pandas as pd
+
+    idx = pd.date_range("2024-01-01", periods=11, freq="h")
+    df = pd.DataFrame({"close": np.linspace(100, 110, 11), "symbol": "AAPL"}, index=idx)
+    df.iloc[7, 0] = np.nan
+    series = ReturnSeries(np.full(10, 0.001), ReturnKind.SIMPLE)
+    data = build_equity_plot_data(None, 10, df_prices=df, actual_returns_list=[series])
+
+    assert list(data["returns"]["Run"].unique()) == ["Deterministic"]
+    assert data["symbols"] == ["AAPL"]
+    assert data["date_str"] == "2024-01-01 00:00:00 – 2024-01-01 10:00:00"
