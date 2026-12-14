@@ -212,6 +212,26 @@ def test_mft_mode_rejects_hft_features(tmp_path: Path):
     assert any(i.code == "MFT_HAS_HFT_FEATURES" for i in report.issues)
 
 
+def test_feature_domain_checked_when_data_file_missing(tmp_path: Path):
+    """#1695: a not-yet-downloaded file must not skip the domain/mode check."""
+    feat_cfg = _write_feature_config(
+        tmp_path / "features_hft_domain.yaml",
+        feature_type="log_return",
+        domain="hft",
+    )
+
+    config = ExperimentConfig()
+    config.data.data_path = str(tmp_path / "missing.parquet")
+    config.data.feature_config = str(feat_cfg)
+    config.env.mode = "mft"
+    config.env.feature_columns = ["feature_f1"]
+
+    report = validate_experiment_config(config)
+    codes = {i.code for i in report.issues}
+    assert "DATA_PATH_MISSING" in codes
+    assert "MFT_HAS_HFT_FEATURES" in codes
+
+
 def test_hft_mode_requires_hft_features(tmp_path: Path):
     data_path = _write_dataset(tmp_path / "data.parquet")
     feat_cfg = _write_feature_config(tmp_path / "features_shared.yaml")

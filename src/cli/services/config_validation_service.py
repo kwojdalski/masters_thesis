@@ -498,6 +498,11 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
         )
 
     pipeline = _build_feature_pipeline(config, report)
+    # Needs only the config and the pipeline, so run it before the early
+    # returns below: a missing file is supported (download_data) and must not
+    # hide a feature-domain/mode mismatch (#1695).
+    if pipeline is not None:
+        _validate_feature_domains(config, pipeline, report)
 
     # Schema/column checks use the first file; pooled split feasibility below
     # covers every file.
@@ -535,7 +540,6 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
 
     raw_columns = set(df.columns)
     if pipeline is not None:
-        _validate_feature_domains(config, pipeline, report)
         _validate_feature_input_columns(pipeline, raw_columns, report)
         available_columns = raw_columns.union(set(pipeline.get_feature_names()))
     else:
