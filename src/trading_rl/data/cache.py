@@ -688,6 +688,16 @@ def _feature_cache_key(
     file_mtime = Path(data_path).stat().st_mtime_ns
     uses_global = False
 
+    if feature_pipeline is None and not (
+        feature_config_path and Path(feature_config_path).exists()
+    ):
+        # prepare_data transforms with the default pipeline here. Key it like
+        # any pipeline: a constant "default" kept serving features computed
+        # before formula and normalizer fixes (#1604).
+        from trading_rl.features import create_default_pipeline
+
+        feature_pipeline = create_default_pipeline()
+
     if feature_pipeline is not None:
         pipeline_repr = [
             {
@@ -717,8 +727,6 @@ def _feature_cache_key(
             Path(feature_config_path).read_bytes(), usedforsecurity=False
         ).hexdigest()[:12]
         uses_global = _yaml_uses_global(feature_config_path)
-    else:
-        config_sig = "default"
 
     train_suffix = (
         f"|train{train_size}" if (uses_global and train_size is not None) else ""

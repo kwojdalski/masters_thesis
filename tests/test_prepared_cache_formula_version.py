@@ -38,3 +38,21 @@ def test_prepared_signature_follows_normalizer_changes(monkeypatch) -> None:
 
     monkeypatch.setattr(cache, "_normalization_signature", lambda fc: {})
     assert "feature_normalization" not in _config_cache_signature(config)
+
+
+def test_default_pipeline_feature_cache_key_follows_formula_version(
+    monkeypatch, tmp_path
+) -> None:
+    """Issue #1604: without feature_config the key was the constant "default"."""
+    from trading_rl.data.cache import _feature_cache_key
+
+    data = tmp_path / "data.parquet"
+    data.write_bytes(b"x")
+    pipeline = create_default_pipeline()
+    before = _feature_cache_key(str(data), None, None)
+    # Same key as passing the default pipeline explicitly.
+    assert before == _feature_cache_key(str(data), None, pipeline)
+
+    _bump_formula(monkeypatch, pipeline.feature_configs[0].feature_type)
+
+    assert _feature_cache_key(str(data), None, None) != before
