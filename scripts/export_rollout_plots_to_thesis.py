@@ -68,6 +68,21 @@ def _clear_previous_export(dest: Path) -> None:
             stale.unlink()
 
 
+def _clear_snapshot(dest_root: Path) -> None:
+    """Remove every split's frames and the provenance left under ``dest_root``.
+
+    Clearing only the splits being exported now is not enough: the reader
+    prefers ``test/`` over ``val/`` and attributes whatever it finds to the
+    run id in ``provenance.json``, so a ``val``-only export would caption an
+    older run's ``test`` frames with this run's id.
+    """
+    if not dest_root.is_dir():
+        return
+    for split_dir in (p for p in dest_root.iterdir() if p.is_dir()):
+        _clear_previous_export(split_dir)
+    (dest_root / "provenance.json").unlink(missing_ok=True)
+
+
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     """Stride each Run series, always keeping its first and last row."""
     if stride <= 1 or df.empty:
@@ -132,6 +147,9 @@ def main() -> int:
     )
     written = 0
     total_in = total_out = 0
+    exported_splits: list[str] = []
+    training_steps: dict[str, object] = {}
+    _clear_snapshot(dest_root)
 
     for split in (s.strip() for s in args.splits.split(",") if s.strip()):
         src = plot_dir / split
@@ -148,7 +166,6 @@ def main() -> int:
             print(f"  {split}: no plot meta in run {run_id[:10]}, skipped")
             continue
         prefix = metas[-1].name.removesuffix("_plot_meta.json")
-        _clear_previous_export(dest)
 
         for frame in FRAMES:
             frame_path = src / f"{prefix}_{frame}_data.parquet"
@@ -169,6 +186,13 @@ def main() -> int:
         # The figures read their axis labels, symbol list and training-step
         # count from this sidecar, so it has to travel with the parquets.
         shutil.copy2(metas[-1], dest / metas[-1].name)
+        exported_splits.append(split)
+        try:
+            training_steps[split] = json.loads(metas[-1].read_text()).get(
+                "training_steps"
+            )
+        except (OSError, ValueError):
+            training_steps[split] = None
 
     if not written:
         print("nothing exported", file=sys.stderr)
@@ -176,7 +200,21 @@ def main() -> int:
 
     # Record which run this came from: the figures caption themselves with it,
     # and without the MLflow database there is no other way to tell.
-    provenance = {"run_id": run_id, "stride": args.stride, "source_rows": total_in}
+    # The split and checkpoint let the reader caption and cross-check exactly
+    # the frames written here.
+    provenance: dict[str, object] = {
+        "run_id": run_id,
+        "splits": exported_splits,
+        "stride": args.stride,
+        "source_rows": total_in,
+    }
+    if len(exported_splits) == 1:
+        provenance["split"] = exported_splits[0]
+    steps = set(training_steps.values())
+    if len(steps) == 1:
+        provenance["training_steps"] = steps.pop()
+    else:
+        provenance["training_steps"] = training_steps
     (dest_root / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
 
     print(

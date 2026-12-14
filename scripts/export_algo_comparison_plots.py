@@ -65,6 +65,20 @@ def _clear_previous_export(dest: Path) -> None:
             stale.unlink()
 
 
+def _clear_snapshot(dest_root: Path) -> None:
+    """Remove every split's frames and the provenance left under ``dest_root``.
+
+    The reader loads ``test/`` before ``val/`` while ``provenance.json`` only
+    describes the latest export, so frames left in another split would be
+    drawn under this export's provenance.
+    """
+    if not dest_root.is_dir():
+        return
+    for split_dir in (p for p in dest_root.iterdir() if p.is_dir()):
+        _clear_previous_export(split_dir)
+    (dest_root / "provenance.json").unlink(missing_ok=True)
+
+
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     """Stride each Run series, always keeping its first and last row."""
     if stride <= 1 or df.empty or "Run" not in df.columns:
@@ -181,8 +195,8 @@ def main() -> int:
         / "evaluation_plots_comparison"
         / args.split
     )
+    _clear_snapshot(dest.parent)
     dest.mkdir(parents=True, exist_ok=True)
-    _clear_previous_export(dest)
 
     written = 0
     for frame in FRAMES:
