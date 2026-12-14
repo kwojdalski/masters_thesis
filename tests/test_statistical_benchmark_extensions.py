@@ -383,3 +383,21 @@ def test_random_price_baseline_charges_trading_fees() -> None:
     for f, p in zip(free, paid, strict=True):
         assert np.all(p <= f + 1e-9)
         assert (f - p).sum() > 0.001  # turnover of a uniform policy is ~0.67/step
+
+
+def test_vwap_volume_prefers_per_bar_trade_volume_over_last_trade_size() -> None:
+    """Downsampled bars keep the last trade's size; weight by trade_volume (#1486)."""
+    from trading_rl.evaluation.statistical_benchmarks import (
+        resolve_vwap_volume_series,
+    )
+
+    bars = pd.DataFrame(
+        {"action": ["T", "T"], "size": [300.0, 5.0], "trade_volume": [600.0, 5.0]}
+    )
+    vol, source = resolve_vwap_volume_series(bars)
+    assert source == "trade_volume"
+    assert vol.tolist() == [600.0, 5.0]
+
+    raw = bars.drop(columns="trade_volume")
+    vol, source = resolve_vwap_volume_series(raw)
+    assert vol.tolist() == [300.0, 5.0]

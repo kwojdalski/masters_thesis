@@ -158,11 +158,17 @@ def resolve_vwap_volume_series(
 ) -> tuple[pd.Series | None, str | None]:
     """Resolve volume input for VWAP with explicit provenance.
 
-    Order: action+size T-events (true traded volume) → dedicated volume
-    columns → top-of-book size proxy.
+    Order: per-bar ``trade_volume`` → action+size T-events (true traded
+    volume) → other volume columns → top-of-book size proxy.
     """
     if market_data is None or market_data.empty:
         return None, None
+
+    # Downsampled bars (scripts/downsample_to_1s.py) carry the summed traded
+    # volume in ``trade_volume`` but copy action/size from the bar's last trade
+    # only, so the action/size branch below would weight by one print (#1486).
+    if "trade_volume" in market_data.columns:
+        return market_data["trade_volume"], "trade_volume"
 
     # Preferred: filter to trade events only using the MBO action column.
     # 'volume' in the raw MBP-10 data equals 'size' for every event type, so
