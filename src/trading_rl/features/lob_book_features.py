@@ -98,7 +98,7 @@ class DepthRatioFeature(LOBFeature):
     def required_columns(self) -> list[str]:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels_deep", 4))
+        n = self._levels("levels_deep", 4)
         cols = [f"{bp}00", f"{ap}00"]
         for i in range(1, n + 1):
             cols += [f"{bp}{i:02d}", f"{ap}{i:02d}"]
@@ -107,7 +107,7 @@ class DepthRatioFeature(LOBFeature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels_deep", 4))
+        n = self._levels("levels_deep", 4)
         l0_vol = df[f"{bp}00"].astype(float) + df[f"{ap}00"].astype(float)
         deep_vol = sum(
             df[f"{bp}{i:02d}"].astype(float) + df[f"{ap}{i:02d}"].astype(float)
@@ -132,7 +132,7 @@ class VWMPSkewFeature(LOBFeature):
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
         asp = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         return [
             col
             for i in range(n)
@@ -149,7 +149,7 @@ class VWMPSkewFeature(LOBFeature):
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
         asp = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
 
         total_vol = pd.Series(0.0, index=df.index)
         weighted_price = pd.Series(0.0, index=df.index)
@@ -183,7 +183,7 @@ class BidAskSlopeFeature(LOBFeature):
             )
         pp = self._p("price_prefix", f"{side}_px_")
         sp = self._p("size_prefix", f"{side}_sz_")
-        n = int(self._p("levels", 5))
+        n = self._levels("levels", 5, minimum=2)
         return side, pp, sp, n
 
     def required_columns(self) -> list[str]:
@@ -206,13 +206,13 @@ class OrderBookImbalanceFeature(LOBFeature):
     def required_columns(self) -> list[str]:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         return [col for i in range(n) for col in (f"{bp}{i:02d}", f"{ap}{i:02d}")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         total_bid = sum(df[f"{bp}{i:02d}"].astype(float) for i in range(n))
         total_ask = sum(df[f"{ap}{i:02d}"].astype(float) for i in range(n))
         return safe_divide(total_bid - total_ask, total_bid + total_ask)
@@ -384,7 +384,7 @@ class PriceVampFeature(LOBFeature):
     FORMULA_VERSION = 2  # 2: an empty side falls back to the other (#1163)
 
     def required_columns(self) -> list[str]:
-        n = int(self._p("levels", 5))
+        n = self._levels("levels", 5)
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -401,7 +401,7 @@ class PriceVampFeature(LOBFeature):
         ]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        n = int(self._p("levels", 5))
+        n = self._levels("levels", 5)
         notional = float(self._p("notional", 1000))
         bid_notional = float(self._p("bid_notional", 0))
         ask_notional = float(self._p("ask_notional", 0))

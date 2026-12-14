@@ -721,3 +721,28 @@ class TestOFIAutocorrelation:
     def test_small_window_allowed_with_legacy_formula(self, lob_df):
         result = _compute("ofi_autocorrelation", lob_df, window=3, legacy_formula=True)
         assert len(result) == len(lob_df)
+
+
+# ---------------------------------------------------------------------------
+# Level-count validation (#1722)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("feature_type", "params", "key"),
+    [
+        ("bid_ask_slope", {"side": "bid", "levels": 1}, "levels"),
+        ("bid_ask_slope", {"side": "ask", "levels": 0}, "levels"),
+        ("depth_ratio", {"levels_deep": 0}, "levels_deep"),
+        ("order_book_imbalance", {"levels": 0}, "levels"),
+        ("vwmp_skew", {"levels": 0}, "levels"),
+        ("ofi_multilevel", {"levels": 0}, "levels"),
+        ("price_vamp", {"levels": 0}, "levels"),
+    ],
+)
+def test_too_few_levels_rejected(lob_df, feature_type, params, key):
+    feat = FeatureRegistry.create(_make_config(feature_type, **params))
+    with pytest.raises(ValueError, match=rf"params\.{key} must be >="):
+        feat.required_columns()
+    with pytest.raises(ValueError, match=rf"params\.{key} must be >="):
+        feat.compute(lob_df)

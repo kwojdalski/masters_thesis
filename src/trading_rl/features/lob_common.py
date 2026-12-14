@@ -76,6 +76,25 @@ class LOBFeature(Feature):
         """Shorthand for self.config.params.get(key, default)."""
         return self.config.params.get(key, default)
 
+    def _levels(self, key: str, default: int, minimum: int = 1) -> int:
+        """Read an integer level count from params and enforce a minimum.
+
+        Too few levels used to pass column validation and then yield a
+        constant 0 or an unrelated AttributeError (#1722).
+
+        Raises
+        ------
+        ValueError
+            If ``params.<key>`` is below *minimum*.
+        """
+        n = int(self._p(key, default))
+        if n < minimum:
+            raise ValueError(
+                f"{self.config.feature_type}: params.{key} must be >= {minimum}, "
+                f"got {n}"
+            )
+        return n
+
     def _session_threshold_hours(self) -> float:
         """Session gap: a feature-level param wins, else the FeatureConfig field.
 

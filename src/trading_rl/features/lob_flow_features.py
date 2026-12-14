@@ -177,7 +177,7 @@ class MultiLevelOFIFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -194,7 +194,7 @@ class MultiLevelOFIFeature(LOBFeature):
         ]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
