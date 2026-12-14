@@ -198,6 +198,11 @@ class DifferentialSharpeRatioAnyTrading:
                 Use e.g. 1000.0 to amplify the reward signal for optimisers that
                 expect larger gradient magnitudes.
         """
+        if not 0 < eta <= 1:
+            raise ValueError(f"eta must be in (0, 1], got {eta}")
+        if epsilon <= 0:
+            raise ValueError(f"epsilon must be positive, got {epsilon}")
+
         self.eta = eta
         self.epsilon = epsilon
         self.clip_reward = clip_reward

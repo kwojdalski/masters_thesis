@@ -891,10 +891,11 @@ def _validate_experiment_config(
         )
     if (
         cfg.env.reward_type == RewardType.DIFFERENTIAL_SHARPE
-        and cfg.env.reward_eta <= 0
+        and not 0 < cfg.env.reward_eta <= 1
     ):
+        # eta > 1 gives the EMA a negative weight, so the variance goes negative.
         errors.append(
-            f"env.reward_eta must be > 0 when using differential_sharpe, got {cfg.env.reward_eta}"
+            f"env.reward_eta must be in (0, 1] when using differential_sharpe, got {cfg.env.reward_eta}"
         )
     if cfg.env.action_penalty_lambda < 0:
         errors.append(
