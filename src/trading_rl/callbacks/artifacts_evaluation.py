@@ -250,6 +250,10 @@ def log_evaluation_report(
         mlflow.log_artifact(path, artifact_dir)
 
 
+# Sample counts are logged as ``..._n_strategy`` / ``..._n_baseline`` instead.
+_BASELINE_COUNT_KEYS = frozenset({"n_strategy_samples", "n_baseline_samples"})
+
+
 def log_statistical_tests(
     test_results: dict[str, Any],
     *,
@@ -311,6 +315,19 @@ def log_statistical_tests(
 
         for test_name, test_data in baseline_result.items():
             if not isinstance(test_data, dict):
+                # Top-level scalars such as the random-baseline trial summary
+                # (random_trials_sharpe_mean/std) were otherwise only in the
+                # JSON artifact, never in the run's metrics (#1559).
+                if (
+                    test_name not in _BASELINE_COUNT_KEYS
+                    and isinstance(test_data, int | float)
+                    and not isinstance(test_data, bool)
+                    and np.isfinite(test_data)
+                ):
+                    mlflow.log_metric(
+                        f"stat_{split_infix}{baseline_name}_{test_name}",
+                        float(test_data),
+                    )
                 continue
             prefix = f"stat_{split_infix}{baseline_name}_{test_name}"
             for key, value in test_data.items():

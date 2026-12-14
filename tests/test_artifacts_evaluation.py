@@ -210,3 +210,39 @@ def test_combined_plot_logged_without_action_probabilities(monkeypatch):
         artifact_path_prefix="evaluation_plots/test",
     )
     assert any(p.endswith("_combined_evaluation.png") for p in logged)
+
+
+def test_log_statistical_tests_logs_top_level_baseline_scalars(monkeypatch):
+    """#1559: the random-baseline trial summary reaches the run's metrics."""
+    mlflow = ae.mlflow
+    metrics: dict[str, float] = {}
+    monkeypatch.setattr(mlflow, "active_run", lambda: True)
+    monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "log_artifact", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "log_metric", lambda k, v, **_: metrics.update({k: v}))
+
+    ae.log_statistical_tests(
+        {
+            "enabled": True,
+            "baselines": [
+                {
+                    "baseline": "random_actions",
+                    "n_strategy_samples": 10,
+                    "random_trials_sharpe_mean": -0.05,
+                    "random_trials_sharpe_std": 0.08,
+                    "random_trials_sharpe_per_step_mean": float("nan"),
+                    "flag": True,
+                    "t_test": {"p_value": 0.2},
+                }
+            ],
+        },
+        split_prefix="test",
+    )
+
+    assert metrics["stat_test_random_actions_random_trials_sharpe_mean"] == -0.05
+    assert metrics["stat_test_random_actions_random_trials_sharpe_std"] == 0.08
+    assert "stat_test_random_actions_random_trials_sharpe_per_step_mean" not in metrics
+    assert "stat_test_random_actions_flag" not in metrics
+    assert "stat_test_random_actions_n_strategy_samples" not in metrics
+    assert metrics["stat_test_random_actions_n_strategy"] == 10
+    assert metrics["stat_test_random_actions_t_test_p_value"] == 0.2
