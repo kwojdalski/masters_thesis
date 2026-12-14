@@ -751,6 +751,22 @@ def _validate_experiment_config(
         )
 
     temp_eval = cfg.training.temp_eval
+    # A 0 window leaves the "earlier" slice empty, so no vote is ever cast and
+    # dense mode never engages; a dense_interval below 1 runs a full evaluation
+    # on every hook call once it does (#1667).
+    if temp_eval.dense_enabled and temp_eval.dense_window < 1:
+        errors.append(
+            f"training.temp_eval.dense_window={temp_eval.dense_window!r} must be >= 1"
+        )
+    if (
+        temp_eval.dense_enabled
+        and temp_eval.dense_interval is not None
+        and temp_eval.dense_interval < 1
+    ):
+        errors.append(
+            f"training.temp_eval.dense_interval={temp_eval.dense_interval!r} must "
+            "be >= 1 or null (half of interval)"
+        )
     if (
         temp_eval.dense_enabled
         and temp_eval.dense_min_evals < temp_eval.dense_window + 1

@@ -47,3 +47,27 @@ def test_positive_or_null_time_budgets_load_1672() -> None:
     )
     assert cfg.training.max_train_seconds == 60
     assert cfg.max_total_seconds is None
+
+
+def _dense(**temp_eval: object) -> dict:
+    return {
+        "training": {
+            "temp_eval": {"interval": 1000, "dense_enabled": True, **temp_eval}
+        }
+    }
+
+
+def test_zero_dense_window_is_rejected_1667() -> None:
+    with pytest.raises(ValueError, match="dense_window="):
+        ExperimentConfig.from_dict(_dense(dense_window=0, dense_min_evals=4))
+
+
+@pytest.mark.parametrize("value", [0, -100])
+def test_non_positive_dense_interval_is_rejected_1667(value: int) -> None:
+    with pytest.raises(ValueError, match="dense_interval="):
+        ExperimentConfig.from_dict(_dense(dense_interval=value))
+
+
+def test_valid_dense_settings_load_1667() -> None:
+    cfg = ExperimentConfig.from_dict(_dense(dense_window=3, dense_interval=500))
+    assert cfg.training.temp_eval.dense_interval == 500
