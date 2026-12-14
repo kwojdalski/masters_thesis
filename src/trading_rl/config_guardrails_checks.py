@@ -7,6 +7,7 @@ The interactive prompt/reporting layer lives in ``config_guardrails_runner.py``.
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from enum import StrEnum
@@ -1258,55 +1259,70 @@ def _check_log_interval_too_coarse(config: ExperimentConfig) -> Finding | None:
     return None
 
 
+def _uses_continuous_action_thresholds(config: ExperimentConfig) -> bool:
+    """Only gym_trading_env.continuous maps actor outputs through the thresholds."""
+    return str(config.env.backend) == "gym_trading_env.continuous"
+
+
 def _check_action_thresholds_invalid(config: ExperimentConfig) -> Finding | None:
-    """WARN: continuous_action_thresholds not ordered or outside tanh output range."""
-    thresholds = config.env.continuous_action_thresholds
-    if not thresholds or len(thresholds) < 2:
+    """WARN: continuous_action_thresholds unsorted, outside (-1, 1) or miscounted.
+
+    ``ContinuousToDiscreteAction`` needs ``len(positions) - 1`` thresholds, so
+    every entry is validated, not just the first two: a single threshold for
+    ``[-1, 1]`` or the last of three for four positions can be unreachable too.
+    """
+    if not _uses_continuous_action_thresholds(config):
         return None
-    lo, hi = thresholds[0], thresholds[1]
-    if lo >= hi:
+    thresholds = list(config.env.continuous_action_thresholds or [])
+    positions = list(config.env.positions or [])
+    if not thresholds:
+        return None
+    if positions and len(thresholds) != len(positions) - 1:
+        # The action wrapper raises on this at env build time; flag it before
+        # data preparation and training setup are spent on a doomed run.
         return Finding(
-            severity=Severity.WARN,
-            parameter="env.continuous_action_thresholds",
+            severity=Severity.FATAL,
+            parameter="env.continuous_action_thresholds / env.positions",
             message=(
-                f"continuous_action_thresholds=[{lo}, {hi}]: lower threshold >= upper "
-                f"threshold. The middle bucket (neutral position) has zero width or is "
-                "inverted, so the bucketing logic maps most or all actor outputs to the "
-                "same position regardless of what the network outputs."
+                f"continuous_action_thresholds={thresholds} has {len(thresholds)} "
+                f"entries but env.positions={positions} needs "
+                f"{len(positions) - 1}: one boundary between each pair of "
+                "adjacent positions. The continuous action wrapper rejects this."
             ),
             suggestion=(
-                "Thresholds must satisfy thresholds[0] < thresholds[1]. "
-                "Typical values: [-0.33, 0.33]."
+                f"Give exactly {len(positions) - 1} increasing thresholds in (-1, 1)."
             ),
         )
-    if hi >= 1.0:
+    unsorted = [(a, b) for a, b in itertools.pairwise(thresholds) if a >= b]
+    if unsorted:
+        a, b = unsorted[0]
         return Finding(
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds upper bound {hi} >= 1.0. The actor "
-                "output passes through tanh and is bounded to (-1, 1), so the upper "
-                "threshold is unreachable. The highest position bucket can never be "
-                "selected — the agent effectively has only two actions."
+                f"continuous_action_thresholds={thresholds} are not strictly "
+                f"increasing ({a} >= {b}). The bucket between those thresholds has "
+                "zero width or is inverted, so its position can never be selected "
+                "regardless of what the network outputs."
             ),
             suggestion=(
-                "Set upper threshold < 1.0 (e.g. 0.33). "
-                f"Current value {hi} is at or above the tanh ceiling."
+                "Thresholds must be strictly increasing. "
+                "Typical values for three positions: [-0.33, 0.33]."
             ),
         )
-    if lo <= -1.0:
+    unreachable = [t for t in thresholds if t <= -1.0 or t >= 1.0]
+    if unreachable:
         return Finding(
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds lower bound {lo} <= -1.0. The actor "
-                "output is bounded to (-1, 1) via tanh, so the lower threshold is "
-                "unreachable. The lowest position bucket can never be selected."
+                f"continuous_action_thresholds={thresholds} contain {unreachable}, "
+                "outside the open interval (-1, 1). The actor output passes through "
+                "tanh and is bounded to (-1, 1), so a threshold at or beyond +-1 is "
+                "never crossed and the outermost position bucket on that side can "
+                "never be selected."
             ),
-            suggestion=(
-                "Set lower threshold > -1.0 (e.g. -0.33). "
-                f"Current value {lo} is at or below the tanh floor."
-            ),
+            suggestion="Keep every threshold strictly inside (-1, 1), e.g. [-0.33, 0.33].",
         )
     return None
 
@@ -1966,10 +1982,14 @@ def _check_network_depth_mismatch(config: ExperimentConfig) -> Finding | None:
 def _check_action_bounds_asymmetry(config: ExperimentConfig) -> Finding | None:
     """WARN (continuous): action bounds highly asymmetric → bias toward one side of action space."""
     # This only applies to continuous action environments with custom bounds
+    if not _uses_continuous_action_thresholds(config):
+        return None
     thresholds = config.env.continuous_action_thresholds
     if not thresholds or len(thresholds) < 2:
         return None
-    lo, hi = thresholds[0], thresholds[1]
+    # The outermost thresholds bound the extreme buckets; inner ones (for four
+    # or more positions) do not decide how easy the extremes are to reach.
+    lo, hi = thresholds[0], thresholds[-1]
     if abs(lo + hi) > 0.3:  # Not symmetric around 0
         mid = (lo + hi) / 2
         return Finding(

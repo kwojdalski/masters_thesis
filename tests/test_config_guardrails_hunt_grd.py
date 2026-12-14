@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from trading_rl.config import ExperimentConfig
 from trading_rl.config_guardrails_checks import (
+    Severity,
+    _check_action_bounds_asymmetry,
+    _check_action_thresholds_invalid,
     _check_frames_per_batch_vs_train_size,
 )
 
@@ -46,3 +51,69 @@ def test_frames_per_batch_check_uses_streaming_episode_length() -> None:
 
     assert finding is not None
     assert "streaming_episode_length" in finding.parameter
+
+
+# ---------------------------------------------------------------------------
+# #1539 - every continuous action threshold is validated
+# ---------------------------------------------------------------------------
+
+
+def _continuous_config(positions: list[float], thresholds: list[float]):
+    config = ExperimentConfig()
+    config.env.backend = "gym_trading_env.continuous"
+    config.env.positions = positions
+    config.env.continuous_action_thresholds = thresholds
+    return config
+
+
+@pytest.mark.parametrize(
+    ("positions", "thresholds"),
+    [
+        ([-1, 1], [1.0]),  # single threshold, long side unreachable
+        ([-1, 0, 1, 2], [-0.3, 0.3, 1.5]),  # last threshold unreachable
+        ([-1, 0, 1, 2], [-0.3, 0.6, 0.2]),  # unsorted later thresholds
+    ],
+)
+def test_threshold_check_flags_unreachable_positions(
+    positions: list[float], thresholds: list[float]
+) -> None:
+    finding = _check_action_thresholds_invalid(
+        _continuous_config(positions, thresholds)
+    )
+    assert finding is not None
+    assert finding.severity is Severity.WARN
+
+
+def test_threshold_check_flags_wrong_threshold_count_as_fatal() -> None:
+    finding = _check_action_thresholds_invalid(
+        _continuous_config([-1, 0, 1], [-0.3, 0.0, 0.3])
+    )
+    assert finding is not None
+    assert finding.severity is Severity.FATAL
+
+
+@pytest.mark.parametrize(
+    ("positions", "thresholds"),
+    [([-1, 1], [0.0]), ([-1, 0, 1], [-0.33, 0.33]), ([-1, 0, 1, 2], [-0.5, 0, 0.5])],
+)
+def test_threshold_check_accepts_valid_thresholds(
+    positions: list[float], thresholds: list[float]
+) -> None:
+    assert (
+        _check_action_thresholds_invalid(_continuous_config(positions, thresholds))
+        is None
+    )
+
+
+def test_threshold_checks_ignore_backends_without_thresholds() -> None:
+    config = _continuous_config([-1, 1], [1.0])
+    config.env.backend = "gym_trading_env.discrete"
+    assert _check_action_thresholds_invalid(config) is None
+    assert _check_action_bounds_asymmetry(config) is None
+
+
+def test_asymmetry_check_uses_outermost_thresholds() -> None:
+    config = _continuous_config([-1, 0, 1, 2], [-0.2, 0.0, 0.9])
+    finding = _check_action_bounds_asymmetry(config)
+    assert finding is not None
+    assert "0.9" in finding.message
