@@ -211,3 +211,19 @@ def test_saturation_guardrail_warns_on_anytrading_backend() -> None:
     findings = _findings_for(config, "training.es_saturation_max_rate")
     assert len(findings) == 1
     assert "no flat position" in findings[0].message
+
+
+def test_saturation_guardrail_warns_on_gym_trading_env_without_flat_position() -> None:
+    """#1745: gym_trading_env with positions [-1, 1] never goes flat."""
+    config = ExperimentConfig()
+    config.env.backend = "gym_trading_env.continuous"
+    config.env.positions = [-1, 1]
+    config.training.es_saturation_max_rate = 0.9
+    config.training.es_saturation_window = 10
+
+    findings = _findings_for(config, "training.es_saturation_max_rate")
+    assert len(findings) == 1
+    assert "no flat position" in findings[0].message
+
+    config.env.positions = [-1, 0, 1]
+    assert _findings_for(config, "training.es_saturation_max_rate") == []

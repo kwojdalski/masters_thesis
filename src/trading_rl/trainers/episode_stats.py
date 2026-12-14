@@ -25,6 +25,10 @@ _ANYTRADING_BACKENDS = (
     EnvBackend.GYM_ANYTRADING_FOREX,
     EnvBackend.GYM_ANYTRADING_STOCKS,
 )
+_GYM_TRADING_BACKENDS = (
+    EnvBackend.GYM_TRADING_CONTINUOUS,
+    EnvBackend.GYM_TRADING_DISCRETE,
+)
 
 
 class NullEpisodeStatsCallback:
@@ -445,9 +449,18 @@ class EpisodeStatsTracker:
 
         gym_anytrading only offers Short and Long, so every episode of any
         policy has a saturation rate of exactly 1.0 and the guardrail would
-        fire deterministically (#1660).
+        fire deterministically (#1660). gym_trading_env executes one of
+        ``env.positions``, so the same holds when that list has no 0 (#1745);
+        tradingenv ignores the list, so it is not checked there.
         """
-        if getattr(callback, "action_backend", None) not in _ANYTRADING_BACKENDS:
+        backend = getattr(callback, "action_backend", None)
+        positions = getattr(callback, "action_positions", None)
+        no_flat_gym_trading = (
+            backend in _GYM_TRADING_BACKENDS
+            and bool(positions)
+            and not any(float(p) == 0.0 for p in positions)
+        )
+        if backend not in _ANYTRADING_BACKENDS and not no_flat_gym_trading:
             return True
         if (
             self._health_monitor is not None

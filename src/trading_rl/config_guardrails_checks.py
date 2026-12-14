@@ -1645,6 +1645,25 @@ def _check_es_saturation_config(config: ExperimentConfig) -> Finding | None:
             ),
             suggestion="Set es_saturation_max_rate=0 for gym_anytrading backends.",
         )
+    positions = getattr(config.env, "positions", None)
+    if (
+        str(config.env.backend).startswith("gym_trading_env")
+        and positions
+        and not any(float(p) == 0.0 for p in positions)
+    ):
+        # Executed positions come from env.positions: without a 0 every step
+        # is at full exposure for any policy (#1745).
+        return Finding(
+            severity=Severity.WARN,
+            parameter="training.es_saturation_max_rate",
+            message=(
+                f"es_saturation_max_rate={rate} with backend={config.env.backend} "
+                f"and env.positions={list(positions)}: there is no flat position, "
+                "so every step counts as full exposure and the saturation "
+                "guardrail is skipped at runtime."
+            ),
+            suggestion=("Set es_saturation_max_rate=0, or add 0 to env.positions."),
+        )
     if window < 5:
         return Finding(
             severity=Severity.WARN,

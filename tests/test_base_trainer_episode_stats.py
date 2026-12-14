@@ -510,3 +510,32 @@ def test_saturation_falls_back_to_collected_actions() -> None:
         episode_rewards=[0.0] * 4, actions=[0.7, 1.0, 0.8, 1.0], callback=_Callback()
     )
     assert spy.calls[0]["pct_extreme"] == 0.5
+
+
+def test_gym_trading_env_without_flat_position_skips_saturation() -> None:
+    """#1745: positions [-1, 1] put every executed step at full exposure."""
+    from trading_rl.constants import EnvBackend
+    from trading_rl.trainers.health_monitor import TrainingHealthMonitor
+
+    def run(positions: list[int]) -> list[float]:
+        monitor = TrainingHealthMonitor(saturation_max_rate=0.9, saturation_window=1)
+        cb = _Callback()
+        cb.action_backend = EnvBackend.GYM_TRADING_CONTINUOUS
+        cb.action_positions = positions
+        cb.action_thresholds = [0.0] if len(positions) == 2 else [-0.33, 0.33]
+        env = type(
+            "Env",
+            (),
+            {
+                "action_spec": Bounded(
+                    low=-1.0, high=1.0, shape=(1,), dtype=torch.float32
+                )
+            },
+        )()
+        _tracker(env, monitor)._log_completed_episode(
+            episode_rewards=[0.0] * 4, actions=[0.1, -0.2, 0.5, -0.1], callback=cb
+        )
+        return monitor.state_dict()["saturation_rates"]
+
+    assert run([-1, 1]) == []
+    assert run([-1, 0, 1]) == [0.25]  # only 0.5 leaves the dead zone
