@@ -24,6 +24,8 @@ def app():
         ["guardrail", "check", "foo", "--all"],
         ["data", "preview", "x", "--skip", "-100"],
         ["data", "preview", "x", "--limit", "-1"],
+        ["run", "status", "x", "--watch", "--interval", "-1"],  # #1652
+        ["run", "status", "x", "--watch", "--interval", "0"],
     ],
 )
 def test_rejected(app, argv):

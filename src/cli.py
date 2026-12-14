@@ -244,7 +244,10 @@ def run_status(
         False, "--watch", help="Live-refresh instead of printing once"
     ),
     interval: float = typer.Option(
-        1.0, "--interval", help="Seconds between refreshes with --watch"
+        1.0,
+        "--interval",
+        min=0.1,
+        help="Seconds between refreshes with --watch",
     ),
     path: str | None = typer.Option(
         None, "--path", help="Dotted attribute path to fetch instead of the status view"
