@@ -293,3 +293,18 @@ def test_proxy_handles_tanh_normal_actor_without_mode():
     proxy = ActorCaptumProxy(actor, "observation")
     out = proxy(torch.randn(5, 3))
     assert out.shape[0] == 5 and torch.isfinite(out).all()
+
+
+def test_proxy_windowed_observation_uses_leading_axis_as_batch() -> None:
+    """gym_anytrading obs [T, window, n_features] must not make window a batch dim (#1484)."""
+    from trading_rl.models import create_ppo_actor
+
+    torch.manual_seed(0)
+    actor = create_ppo_actor(n_obs=24, n_act=2, hidden_dims=[8], obs_ndim=2)
+    proxy = ActorCaptumProxy(actor)
+    obs = torch.randn(5, 24, 1)
+    assert proxy(obs).shape == (5, 1)
+
+    analyzer = RLInterpretabilityAnalyzer(SimpleNamespace(actor=actor), ["f0"])
+    assert len(analyzer.compute_global_importance(obs)) == 1
+    assert len(analyzer.compute_global_ig(obs)) == 1

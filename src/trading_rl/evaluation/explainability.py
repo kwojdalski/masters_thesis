@@ -41,9 +41,11 @@ class ActorCaptumProxy(nn.Module):
         Captum calls this with a raw tensor.
         We wrap it in a TensorDict, call the actor, and return the action/mean.
         """
-        # Create a dummy TensorDict
+        # Captum always passes [batch, *obs_shape]; only the leading axis is the
+        # batch. Using shape[:-1] would treat a gym_anytrading observation window
+        # [T, window, n_features] as batch dims and break the actor output (#1484).
         td = TensorDict(
-            {self.observation_key: obs_tensor}, batch_size=obs_tensor.shape[:-1]
+            {self.observation_key: obs_tensor}, batch_size=obs_tensor.shape[:1]
         )
 
         # MODE so a stochastic actor returns its deterministic output instead of
