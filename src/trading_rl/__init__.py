@@ -1,5 +1,8 @@
 """Trading RL package with modular components for DDPG, PPO, and TD3 trading."""
 
+import pandas as pd
+from torchrl.envs import TransformedEnv
+
 from trading_rl.config import (
     DEFAULT_INITIAL_PORTFOLIO_VALUE,
     DataConfig,
@@ -41,8 +44,19 @@ from .training import DDPGTrainer, PPOTrainer, TD3Trainer
 _env_builder = AlgorithmicEnvironmentBuilder()
 
 
-def create_environment(df, config):
-    return _env_builder.create(df, EnvBuildParams.from_config(config))
+def create_environment(df: pd.DataFrame, config: ExperimentConfig) -> TransformedEnv:
+    """Build a trading environment over ``df``.
+
+    Args:
+        df: Price/feature frame the environment steps through.
+        config: Experiment configuration providing the environment parameters.
+
+    Returns:
+        The TorchRL environment built from ``df``.
+    """
+    # use_memmap=False: with a populated config.data.memmap_dir the builder would
+    # otherwise stream the training memmaps and silently ignore ``df``.
+    return _env_builder.create(df, EnvBuildParams.from_config(config), use_memmap=False)
 
 
 __all__ = [
