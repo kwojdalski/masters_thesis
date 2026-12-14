@@ -120,6 +120,7 @@ features:
     name: "rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14  # Overbought/oversold
 
@@ -127,6 +128,7 @@ features:
     name: "macd_signal"
     feature_type: "macd"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       fastperiod: 12
       slowperiod: 26
       signalperiod: 9  # Trend change indicator
@@ -135,6 +137,7 @@ features:
     name: "bbands_20"
     feature_type: "bbands"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints
       period: 20
       nbdevup: 2

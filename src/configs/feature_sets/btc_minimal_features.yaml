@@ -67,6 +67,7 @@ features:
     name: "rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14
 
@@ -75,6 +76,7 @@ features:
     name: "ema_20"
     feature_type: "ema"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   # ATR - Volatility/risk measure
@@ -82,6 +84,7 @@ features:
     name: "atr_14"
     feature_type: "atr"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   # MACD - Trend change signal
@@ -89,6 +92,7 @@ features:
     name: "macd_12_26_9"
     feature_type: "macd"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       fastperiod: 12
       slowperiod: 26
       signalperiod: 9

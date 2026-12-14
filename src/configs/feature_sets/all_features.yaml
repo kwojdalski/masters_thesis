@@ -138,30 +138,35 @@ features:
     name: "sma_20"
     feature_type: "sma"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   - <<: *norm_true
     name: "ema_20"
     feature_type: "ema"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   - <<: *norm_true
     name: "wma_20"
     feature_type: "wma"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   - <<: *norm_true
     name: "dema_20"
     feature_type: "dema"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   - <<: *norm_true
     name: "tema_20"
     feature_type: "tema"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   # ---------------------------------------------------------------------------
@@ -171,6 +176,7 @@ features:
     name: "talib_rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14
 
@@ -178,6 +184,7 @@ features:
     name: "macd_12_26_9"
     feature_type: "macd"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       fastperiod: 12
       slowperiod: 26
       signalperiod: 9
@@ -186,24 +193,28 @@ features:
     name: "mom_10"
     feature_type: "mom"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 10
 
   - <<: *norm_true
     name: "roc_10"
     feature_type: "roc"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 10
 
   - <<: *norm_true
     name: "cmo_14"
     feature_type: "cmo"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   - <<: *norm_true
     name: "willr_14"
     feature_type: "willr"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints (#943)
       period: 14
 
@@ -211,6 +222,7 @@ features:
     name: "cci_14"
     feature_type: "cci"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   # ---------------------------------------------------------------------------
@@ -220,18 +232,21 @@ features:
     name: "atr_14"
     feature_type: "atr"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   - <<: *norm_true
     name: "natr_14"
     feature_type: "natr"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   - <<: *norm_true
     name: "bbands_20"
     feature_type: "bbands"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints
       period: 20
       nbdevup: 2
@@ -243,15 +258,20 @@ features:
   - <<: *norm_true
     name: "obv"
     feature_type: "obv"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
 
   - <<: *norm_true
     name: "ad"
     feature_type: "ad"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
 
   - <<: *norm_true
     name: "adosc_3_10"
     feature_type: "adosc"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints
       fastperiod: 3
       slowperiod: 10
@@ -263,12 +283,14 @@ features:
     name: "adx_14"
     feature_type: "adx"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   - <<: *norm_true
     name: "aroon_14"
     feature_type: "aroon"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
 # Pin: checkpoints trained with this set saw the old session-aware running
