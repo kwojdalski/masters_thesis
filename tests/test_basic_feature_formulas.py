@@ -427,3 +427,17 @@ def test_transform_split_anchors_val_trend_at_val_start():
     p.fit(train)
     _, val_feat = p.transform_split(train, val)
     assert val_feat["feature_trend"].iloc[0] == pytest.approx(1.0)
+
+
+def test_detect_session_breaks_ignores_regular_sparse_bars():
+    """Daily/4h bars are not one session per row (#1496)."""
+    from trading_rl.features.utils import detect_session_breaks
+
+    assert detect_session_breaks(pd.bdate_range("2023-01-02", periods=30)) == [0]
+    assert detect_session_breaks(
+        pd.date_range("2023-01-02", periods=30, freq="4h")
+    ) == [0]
+    intraday = pd.date_range("2024-01-02 09:00", periods=5, freq="1min").append(
+        pd.date_range("2024-01-03 09:00", periods=5, freq="1min")
+    )
+    assert detect_session_breaks(intraday) == [0, 5]
