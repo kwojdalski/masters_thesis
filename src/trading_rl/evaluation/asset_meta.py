@@ -12,13 +12,16 @@ import json
 import shutil
 import subprocess
 from datetime import UTC, datetime
-from functools import lru_cache
 from pathlib import Path
 
 
-@lru_cache(maxsize=1)
 def _git_commit() -> str:
-    """Return HEAD commit hash, cached for the process lifetime."""
+    """Return the current HEAD commit hash.
+
+    Not cached: long-lived processes (the MCP server, multi-run sweeps) see
+    HEAD move between assets, and a process-lifetime cache stamped every later
+    sidecar with a stale commit (#1575). One rev-parse per asset is cheap.
+    """
     try:
         repo_root = Path(__file__).resolve().parents[3]
         git_bin = shutil.which("git") or "git"
