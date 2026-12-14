@@ -50,9 +50,15 @@ def run_explainability_analysis(
 
     try:
         # None means "every feature_* column"; [] is an explicit empty static
-        # selection (e.g. a position-only observation), as in the env builders.
-        if config.env.feature_columns is not None:
-            feature_names = list(config.env.feature_columns)
+        # selection (e.g. a position-only observation) in the tradingenv
+        # builders. The gym_trading_env builders ignore an empty selection and
+        # observe every feature column, so [] must mean "all" there (#1723).
+        is_gym_backend = str(getattr(config.env, "backend", "")).startswith(
+            "gym_trading_env"
+        )
+        selected = config.env.feature_columns
+        if selected is not None and (len(selected) > 0 or not is_gym_backend):
+            feature_names = list(selected)
         else:
             feature_names = [
                 col for col in train_df.columns if str(col).startswith("feature_")
@@ -69,7 +75,7 @@ def run_explainability_analysis(
         # gym_trading_env appends its two default dynamic features (last and
         # real position) after the static columns; without names the count
         # check below rejects every run on these backends (#1487).
-        if str(getattr(config.env, "backend", "")).startswith("gym_trading_env"):
+        if is_gym_backend:
             # gym_trading_env observes the kept feature columns in dataframe
             # order, not in config order; a ranked selection would otherwise
             # report each importance under another feature's name (#1571).
