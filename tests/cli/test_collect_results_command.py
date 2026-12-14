@@ -168,3 +168,30 @@ def test_non_object_source_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(typer.Exit):
         _run(tmp_path, ["ppo"], overwrite=False)
     assert not (tmp_path / "out").exists()
+
+
+def test_source_inside_previous_output_is_kept(tmp_path: Path) -> None:
+    """#1739: --dir out/td3 was deleted by --overwrite, then skipped (exit 0)."""
+    src = Path(_source(tmp_path, "td3"))
+    (src / "equity.png").write_bytes(b"png")
+    _run(tmp_path, ["td3"], overwrite=False)
+    collected = tmp_path / "out" / "td3"
+    # Make the collected copy look like an evaluate output dir with a PNG.
+    (collected / "equity.png").write_bytes(b"png2")
+
+    CollectResultsCommand(Console()).execute(
+        CollectResultsParams(
+            algorithms=["TD3", "PPO"],
+            dirs=[str(collected), _source(tmp_path, "ppo")],
+            output_dir=tmp_path / "out",
+            overwrite=True,
+        )
+    )
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert manifest["algorithms"] == ["td3", "ppo"]
+    assert (collected / "results.json").exists()
+    assert (collected / "plots" / "equity.png").read_bytes() == b"png2"
+    rows = json.loads(
+        (tmp_path / "out" / "comparison" / "metrics_table.json").read_text()
+    )
+    assert {r["algorithm"] for r in rows} == {"TD3", "PPO"}

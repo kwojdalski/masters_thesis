@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,7 +79,35 @@ class CollectResultsCommand(BaseCommand):
         # --dir (#1352) or a truncated results.json (#1733) used to wipe the
         # previous collection and leave a half-written one behind.
         sources = self._load_sources(params.algorithms, params.dirs)
+        with tempfile.TemporaryDirectory(prefix="collect_staging_") as staging:
+            self._collect(params, sources, Path(staging))
+
+    def _collect(
+        self,
+        params: CollectResultsParams,
+        sources: list[tuple[str, Path, str, dict[str, Any]]],
+        staging: Path,
+    ) -> None:
+        """Clear the previous output and write the new collection.
+
+        Args:
+            params: Command parameters.
+            sources: Validated sources from :meth:`_load_sources`.
+            staging: Scratch directory outside the output folder.
+        """
+        out = params.output_dir
+        # A source may live inside the previous collection (e.g. re-collecting
+        # out/td3 next to a new PPO run). Its results.json is already in memory;
+        # stage its plots outside `out` so _clear_previous cannot delete them
+        # before they are copied (#1739).
+        plot_dirs = [src_dir for _, src_dir, _, _ in sources]
         if out.exists():
+            out_resolved = out.resolve()
+            for i, src_dir in enumerate(plot_dirs):
+                if src_dir.resolve().is_relative_to(out_resolved):
+                    stage_dir = staging / str(i)
+                    self._copy_plots(src_dir, stage_dir)
+                    plot_dirs[i] = stage_dir
             self._clear_previous(out)
         out.mkdir(parents=True, exist_ok=True)
         (out / "comparison").mkdir(exist_ok=True)
@@ -87,7 +116,9 @@ class CollectResultsCommand(BaseCommand):
         all_benchmarks: list[dict[str, Any]] = []
         algo_results: dict[str, dict[str, Any]] = {}
 
-        for algo, src_dir, raw, results in sources:
+        for (algo, src_dir, raw, results), plot_dir in zip(
+            sources, plot_dirs, strict=True
+        ):
             self.console.print(f"[green]  Loading {algo} from {src_dir}[/green]")
 
             algo_key = algo.lower()
@@ -97,7 +128,7 @@ class CollectResultsCommand(BaseCommand):
             algo_out = out / algo_key
             algo_out.mkdir(exist_ok=True)
             (algo_out / "results.json").write_text(raw)
-            self._copy_plots(src_dir, algo_out / "plots")
+            self._copy_plots(plot_dir, algo_out / "plots")
 
             # Extract per-split rows for comparison table
             for split_key, split_data in results.items():
