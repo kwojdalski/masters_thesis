@@ -141,3 +141,70 @@ def test_monthly_ohlcv_keeps_after_hours_in_their_month() -> None:
     jan, feb = out.iloc[0], out.iloc[1]
     assert (jan["open"], jan["low"], jan["close"]) == (100.0, 90.0, 90.0)
     assert (feb["open"], feb["low"], feb["close"]) == (102.0, 102.0, 103.0)
+
+
+def test_day_bar_schema_request_window_keeps_utc_dates() -> None:
+    # ohlcv-1d bars sit at 00:00 UTC; NY-midnight bounds would shift the
+    # returned days by one (#1724). Intraday schemas keep the #1552 window.
+    assert StockDataFetcher._exchange_start("2024-01-03", "ohlcv-1d") == "2024-01-03"
+    assert StockDataFetcher._inclusive_end("2024-01-05", "ohlcv-1d") == "2024-01-06"
+    assert (
+        StockDataFetcher._exchange_start("2024-01-03", "ohlcv-1h")
+        == "2024-01-03T05:00:00+00:00"
+    )
+    assert (
+        StockDataFetcher._inclusive_end("2024-01-05", "trades")
+        == "2024-01-06T05:00:00+00:00"
+    )
+
+
+def test_ohlcv_1d_download_returns_requested_days(monkeypatch) -> None:
+    import types
+
+    monkeypatch.setenv("DATABENTO_API_KEY", "dummy")
+    days = pd.date_range("2024-01-01", "2024-01-10", freq="D", tz="UTC")
+    bars = pd.DataFrame(
+        {
+            "open": range(1, 11),
+            "high": range(1, 11),
+            "low": range(1, 11),
+            "close": range(1, 11),
+            "volume": 100,
+        },
+        index=days.rename("ts_event"),
+    )
+
+    class _Store:
+        def __init__(self, df: pd.DataFrame) -> None:
+            self.df = df
+
+        def to_df(self) -> pd.DataFrame:
+            return self.df
+
+    class _Timeseries:
+        def get_range(self, **req):
+            # Mimic Databento: bare dates are UTC midnight, end is exclusive.
+            start = pd.Timestamp(req["start"])
+            end = pd.Timestamp(req["end"])
+            start = start if start.tzinfo else start.tz_localize("UTC")
+            end = end if end.tzinfo else end.tz_localize("UTC")
+            return _Store(bars[(bars.index >= start) & (bars.index < end)])
+
+    class _Historical:
+        def __init__(self, key: str) -> None:
+            self.timeseries = _Timeseries()
+
+    fake = types.SimpleNamespace(Historical=_Historical)
+    monkeypatch.setattr(
+        StockDataFetcher, "_import_databento", staticmethod(lambda: fake)
+    )
+    out = StockDataFetcher().fetch_market_data(
+        ["AAPL"],
+        "2024-01-03",
+        "2024-01-05",
+        schema="ohlcv-1d",
+        timeframe="1d",
+        save_to_file=False,
+    )
+
+    assert list(out["open"]) == [3, 4, 5]

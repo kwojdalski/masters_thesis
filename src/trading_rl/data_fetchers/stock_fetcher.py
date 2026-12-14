@@ -202,8 +202,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
             "dataset": dataset,
             "symbols": symbols,
             "schema": schema,
-            "start": self._exchange_start(start_date),
-            "end": self._inclusive_end(end_date),
+            "start": self._exchange_start(start_date, schema),
+            "end": self._inclusive_end(end_date, schema),
             "stype_in": kwargs.pop("stype_in", "raw_symbol"),
         }
         request.update(self._supported_databento_kwargs(kwargs))
@@ -222,14 +222,30 @@ class StockDataFetcher(BaseMarketDataFetcher):
         return self._normalize_databento_frame(df, symbols=symbols)
 
     @classmethod
-    def _exchange_start(cls, start_date: str) -> str:
+    def _is_day_bar_schema(cls, schema: str | None) -> bool:
+        """Whether *schema* holds bars a day or more wide (e.g. ``ohlcv-1d``).
+
+        Databento stamps such bars at 00:00 UTC of their own date, so they are
+        selected by UTC date bounds, not by exchange-midnight instants (#1724).
+        """
+        if not schema or not schema.startswith("ohlcv-"):
+            return False
+        width = schema.removeprefix("ohlcv-")
+        return width == "eod" or cls._spans_exchange_days(width)
+
+    @classmethod
+    def _exchange_start(cls, start_date: str, schema: str | None = None) -> str:
         """Convert a bare calendar-date start to exchange midnight in UTC.
 
         Databento reads bare dates as UTC midnight, which is 19:00/20:00 ET of
         the previous day. Bars are binned on the New York day (#1508), so the
         request window must start at New York midnight or it fetches an extra
-        evening of after-hours trades. Timestamps pass through unchanged.
+        evening of after-hours trades. Day-wide bar schemas keep the bare date:
+        their bars sit at UTC midnight, so New York midnight would skip the
+        first day (#1724). Timestamps pass through unchanged.
         """
+        if cls._is_day_bar_schema(schema):
+            return start_date
         try:
             parsed = datetime.strptime(start_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
         except ValueError:
@@ -239,7 +255,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
         )
 
     @classmethod
-    def _inclusive_end(cls, end_date: str) -> str:
+    def _inclusive_end(cls, end_date: str, schema: str | None = None) -> str:
         """Shift a bare calendar-date end to the next exchange midnight.
 
         Databento's ``get_range`` treats ``end`` as exclusive, so a plain
@@ -247,8 +263,10 @@ class StockDataFetcher(BaseMarketDataFetcher):
         of this fetcher (CLI options, ``THESIS_DOWNLOADS``, filenames) all
         treat start/end as an inclusive calendar-day range, so bare dates are
         advanced by one day and expressed as New York midnight (in UTC) so the
-        last session is complete (#1508). Timestamps with more precision are
-        passed through unchanged.
+        last session is complete (#1508). Day-wide bar schemas use the next
+        bare date instead: their bars sit at UTC midnight, so New York midnight
+        would pull in the bar of the day after ``end_date`` (#1724).
+        Timestamps with more precision are passed through unchanged.
         """
         try:
             parsed = datetime.strptime(end_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
@@ -256,6 +274,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
             return end_date
         # Add the day to the naive date so DST days are not 23/25 hours off.
         next_day = parsed + timedelta(days=1)
+        if cls._is_day_bar_schema(schema):
+            return next_day.strftime("%Y-%m-%d")
         return pd.Timestamp(next_day, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
 
     @staticmethod
