@@ -82,23 +82,36 @@ def _validate_base_config(config: ExperimentConfig, report: ValidationReport) ->
 def _validate_paths(config: ExperimentConfig, report: ValidationReport) -> None:
     data_paths = getattr(config.data, "data_paths", None)
     if data_paths:
-        for p in data_paths:
-            if not Path(p).exists():
-                report.add(
-                    code="DATA_PATH_MISSING",
-                    severity=Severity.WARNING,
-                    check="paths",
-                    message=f"Dataset file does not exist: {p}",
-                )
-        return
-    data_path = Path(config.data.data_path)
-    if not data_path.exists():
-        report.add(
-            code="DATA_PATH_MISSING",
-            severity=Severity.WARNING,
-            check="paths",
-            message=f"Dataset file does not exist: {data_path}",
-        )
+        # Nothing downloads data_paths/val_data_paths files, and per-day builds
+        # open the val file only after feature-engineering the training days,
+        # so a missing file is fatal and must fail before training (#1634).
+        for key, code, paths in (
+            ("data_paths", "DATA_PATH_MISSING", data_paths),
+            (
+                "val_data_paths",
+                "VAL_DATA_PATH_MISSING",
+                getattr(config.data, "val_data_paths", None) or [],
+            ),
+        ):
+            for p in paths:
+                if not Path(p).exists():
+                    report.add(
+                        code=code,
+                        severity=Severity.ERROR,
+                        check="paths",
+                        message=f"data.{key} file does not exist: {p}",
+                    )
+    else:
+        # A single data_path can still be created by download_data, so a
+        # missing file is only a warning here.
+        data_path = Path(config.data.data_path)
+        if not data_path.exists():
+            report.add(
+                code="DATA_PATH_MISSING",
+                severity=Severity.WARNING,
+                check="paths",
+                message=f"Dataset file does not exist: {data_path}",
+            )
 
     feature_cfg = getattr(config.data, "feature_config", None)
     if feature_cfg:

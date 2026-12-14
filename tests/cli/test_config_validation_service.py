@@ -406,3 +406,19 @@ def test_pooled_split_feasibility_checks_every_file(tmp_path: Path):
     errors = [i for i in report.issues if i.code == "TRAIN_SPLIT_INVALID"]
     assert len(errors) == 1
     assert "BBB.parquet" in errors[0].message
+
+
+def test_missing_data_paths_and_val_data_paths_are_errors(tmp_path: Path):
+    # Nothing downloads these files, so a typo is fatal and must block
+    # training before the per-day build starts (#1634).
+    data_path = _write_dataset(tmp_path / "AAA_2024-01-01.parquet")
+    config = ExperimentConfig()
+    config.data.data_paths = [str(data_path), str(tmp_path / "missing.parquet")]
+    config.data.val_data_paths = [str(tmp_path / "AAA_2024-02-01_typo.parquet")]
+    config.data.train_size = None
+
+    report = validate_experiment_config(config)
+
+    errors = {(i.code, i.severity.value) for i in report.issues}
+    assert ("DATA_PATH_MISSING", "error") in errors
+    assert ("VAL_DATA_PATH_MISSING", "error") in errors
