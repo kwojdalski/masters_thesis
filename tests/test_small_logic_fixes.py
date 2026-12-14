@@ -260,3 +260,25 @@ def test_evaluate_does_not_merge_entries_of_different_input_files(tmp_path):
     same = {"input_AAA": {"source_file": "/d1.parquet", "metrics": {"m": 2}}}
     merged = _merge_earlier_splits(out, same, Path("/c.pt"), 10)
     assert merged["input_AAA"]["benchmarks"] == {"b": 1}
+
+
+def test_pooled_split_rows_sums_all_symbols_capped(tmp_path):
+    """Issue #1531: pooled val/test rows share the all-symbol train basis."""
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from trading_rl.pipeline.evaluation import _pooled_split_rows
+
+    for sym, n in (("AAA", 10), ("BBB", 4)):
+        pd.DataFrame({"a": range(n)}).to_parquet(
+            tmp_path / f"val_{sym}_prepared.parquet"
+        )
+    cfg = SimpleNamespace(
+        prepared_data_dir=str(tmp_path),
+        val_data_paths=["x/AAA/AAA_d1.parquet", "x/BBB/BBB_d1.parquet"],
+        validation_size=6,
+        test_size=None,
+    )
+    assert _pooled_split_rows(cfg, "val") == 6 + 4
+    assert _pooled_split_rows(cfg, "test") is None

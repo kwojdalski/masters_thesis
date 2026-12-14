@@ -895,6 +895,31 @@ def run_primary_split_explainability(
             )
 
 
+def _pooled_split_rows(data_cfg: Any, split: str) -> int | None:
+    """Rows of ``split`` summed over every symbol's prepared file.
+
+    In memmap/pooled mode the train count spans all symbols while the val/test
+    frames hold one eval symbol, so adding them mixed bases (#1531). This sums
+    the per-symbol prepared files capped at ``<split>_size``, as ``data
+    preview`` does. Returns None when the files are unavailable.
+    """
+    prepared = getattr(data_cfg, "prepared_data_dir", None)
+    paths = getattr(data_cfg, "val_data_paths", None) or []
+    if not prepared or not paths:
+        return None
+    import pandas as pd
+
+    cap = getattr(data_cfg, f"{'validation' if split == 'val' else split}_size", None)
+    total = 0
+    for sym in dict.fromkeys(Path(str(p)).stem.split("_")[0] for p in paths):
+        f = Path(prepared) / f"{split}_{sym}_prepared.parquet"
+        if not f.exists():
+            return None
+        n = len(pd.read_parquet(f, columns=[]))
+        total += min(n, int(cap)) if cap else n
+    return total
+
+
 def _single_file_symbols(data_cfg: Any) -> list[str]:
     """Symbol label for a run that trains on one ``data_path``.
 
@@ -976,6 +1001,13 @@ def build_final_metrics(
         """
         n = getattr(frame, "n_rows", None)
         return int(n) if n is not None else len(frame)
+
+    # Put val/test on the same all-symbol basis as the memmap train count.
+    val_rows = _row_count(val_df)
+    test_rows = _row_count(test_df)
+    if train_rows is not None:
+        val_rows = _pooled_split_rows(config.data, "val") or val_rows
+        test_rows = _pooled_split_rows(config.data, "test") or test_rows
 
     def _fmt_ts(ts: Any) -> str:
         if hasattr(ts, "strftime"):
@@ -1059,12 +1091,12 @@ def build_final_metrics(
         ),
         "data_size_total": (
             (_row_count(train_df) if train_rows is None else train_rows)
-            + _row_count(val_df)
-            + _row_count(test_df)
+            + val_rows
+            + test_rows
         ),
         "train_size": _row_count(train_df) if train_rows is None else train_rows,
-        "validation_size": _row_count(val_df),
-        "test_size": _row_count(test_df),
+        "validation_size": val_rows,
+        "test_size": test_rows,
         "trading_fees": config.env.trading_fees,
         "borrow_interest_rate": config.env.borrow_interest_rate,
         "positions": str(config.env.positions),
