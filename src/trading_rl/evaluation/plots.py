@@ -1328,7 +1328,12 @@ def create_price_plot(
         + theme(axis_text_x=element_text(angle=90, hjust=1))
     )
     if use_datetime:
-        plot = plot + scale_x_datetime(date_labels="%H:%M:%S")
+        # Clock time alone labels every tick of a multi-day split identically
+        # (e.g. all "00:00:00"), so include the date once the span exceeds a day
+        # (#1614).
+        span = df.index[-1] - df.index[0] if n else pd.Timedelta(0)
+        date_fmt = "%H:%M:%S" if span < pd.Timedelta(days=1) else "%Y-%m-%d %H:%M"
+        plot = plot + scale_x_datetime(date_labels=date_fmt)
     return plot
 
 

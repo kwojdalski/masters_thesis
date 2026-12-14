@@ -23,3 +23,26 @@ def test_downsampling_respects_cap_and_keeps_last_close(n: int) -> None:
     assert plot is not None
     assert len(plot.data) <= 5_000 + 1
     assert plot.data["x"].iloc[-1] == df.index[-1]
+
+
+def _x_tick_labels(plot) -> list[str]:
+    fig = plot.draw()
+    return [t.get_text() for t in fig.axes[0].get_xticklabels() if t.get_text()]
+
+
+def test_multi_day_split_ticks_carry_the_date() -> None:
+    """Clock-time-only labels printed every tick as "00:00:00" (#1614)."""
+    idx = pd.date_range("2024-01-01", periods=30 * 24, freq="h")
+    df = pd.DataFrame({"close": np.linspace(100.0, 110.0, len(idx))}, index=idx)
+
+    labels = _x_tick_labels(create_price_plot(df))
+
+    assert len(labels) >= 2
+    assert len(set(labels)) == len(labels)
+
+
+def test_intraday_split_keeps_clock_time_labels() -> None:
+    labels = _x_tick_labels(create_price_plot(_minute_closes(120)))
+
+    assert labels
+    assert all(len(label) == len("00:00:00") for label in labels)
