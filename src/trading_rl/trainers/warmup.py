@@ -35,6 +35,20 @@ class WarmupController:
         self._exploration_policy: Any = None
         self.random_exploration_done: bool = False
 
+    @property
+    def init_rand_steps(self) -> int:
+        """Random-phase length after rounding up to a batch boundary."""
+        return self._init_rand_steps
+
+    @property
+    def in_random_phase(self) -> bool:
+        """True while the collector still acts with the random warm-up policy.
+
+        False before ``initialize`` has run, so a trainer that never sets up
+        the warm-up is not treated as warming up forever.
+        """
+        return self._exploration_policy is not None and not self.random_exploration_done
+
     @staticmethod
     def _quantize_to_batch(init_rand_steps: int, frames_per_batch: int) -> int:
         """Round init_rand_steps up to the nearest multiple of frames_per_batch.

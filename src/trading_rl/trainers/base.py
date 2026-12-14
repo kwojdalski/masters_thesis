@@ -595,10 +595,21 @@ class BaseTrainer(ABC):
         return getter() if callable(getter) else None
 
     def _in_warmup(self) -> bool:
-        """Off-policy trainer that has not run its first gradient update yet."""
-        return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
-            "loss_value"
-        )
+        """Off-policy trainer whose collector still runs the random policy.
+
+        Keyed to the warm-up controller rather than "no loss logged yet": the
+        controller switches policy at init_rand_steps rounded up to a batch
+        multiple, so episodes of the last random batch could otherwise be
+        scored after the first gradient update (#1744). Episode stats are
+        logged before ``on_batch_end`` switches the policy, so this reflects
+        the policy that collected the batch being logged.
+        """
+        if not getattr(self, "_use_replay_buffer", False):
+            return False
+        controller = getattr(self, "warmup_controller", None)
+        if controller is not None:
+            return controller.in_random_phase
+        return not self.logs.get("loss_value")
 
     @property
     def callback(self) -> TrainerCallback:
