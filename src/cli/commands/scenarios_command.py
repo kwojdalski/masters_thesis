@@ -37,10 +37,14 @@ class ScenariosCommand(BaseCommand):
 
         config_dir = Path("src/configs/scenarios")
         if not config_dir.exists():
+            # The root is cwd-relative; outside the repo root (e.g. an MCP
+            # server started elsewhere) a normal return read as "ok, nothing
+            # there" (#1740). Fail like the checkpoints command does.
             self.console.print(
-                "[red]Config directory not found: src/configs/scenarios[/red]"
+                "[red]Config directory not found: src/configs/scenarios "
+                f"(cwd: {Path.cwd()}); run from the repository root.[/red]"
             )
-            return
+            raise typer.Exit(1)
 
         config_files = sorted(config_dir.glob("**/*.yaml"))
 
