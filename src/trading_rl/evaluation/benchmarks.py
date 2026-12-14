@@ -13,6 +13,7 @@ from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.statistical_benchmarks import (
+    _twap_time_weights,
     compute_buy_and_hold_returns,
     compute_short_and_hold_returns,
     compute_twap_positions,
@@ -125,7 +126,7 @@ class BenchmarkEngine:
                 compute_twap_returns(prices, steps),
                 benchmark_position_side=None,
             ),
-            compute_positions=compute_twap_positions,
+            compute_positions=lambda n: compute_twap_positions(n, prices.index),
         )
 
     @staticmethod
@@ -400,6 +401,10 @@ def calculate_twap_dsr(
     # Position during period t is (t / n_steps): 0 at step 0, (n-1)/n at step n-1
     n_steps = max_steps
     positions = np.arange(0, n_steps, dtype=float) / n_steps
+    # Event-time data must build up with clock time, not rows (#1675); a
+    # regular grid keeps the row-based positions above unchanged.
+    if _twap_time_weights(df_prices.index, n_steps) is not None:
+        positions = compute_twap_positions(n_steps, df_prices.index)
 
     price_returns = np.diff(prices[: n_steps + 1]) / prices[:n_steps]
 

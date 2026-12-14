@@ -17,6 +17,7 @@ from trading_rl.evaluation.statistical_benchmarks import (
     compute_buy_and_hold_returns,
     compute_random_returns_from_prices,
     compute_short_and_hold_returns,
+    compute_twap_positions,
     compute_twap_returns,
     compute_vwap_returns,
 )
@@ -63,6 +64,50 @@ def test_twap_returns_are_finite() -> None:
     twap = compute_twap_returns(prices, max_steps=20)
     assert len(twap) == 20
     assert np.isfinite(twap).all()
+
+
+def test_twap_regular_time_grid_matches_equal_row_weights() -> None:
+    # A regular bar grid must give exactly the row-weighted schedule (#1675).
+    rng = np.random.default_rng(0)
+    values = 100.0 * np.cumprod(1.0 + rng.normal(0.0, 1e-3, 31))
+    idx = pd.date_range("2024-01-02 09:30", periods=31, freq="1s")
+    timed = pd.Series(values, index=idx)
+    plain = pd.Series(values)
+
+    np.testing.assert_array_equal(
+        compute_twap_returns(timed, 30), compute_twap_returns(plain, 30)
+    )
+    np.testing.assert_array_equal(
+        compute_twap_positions(30, idx), compute_twap_positions(30)
+    )
+
+
+def test_twap_irregular_time_index_builds_exposure_with_elapsed_time() -> None:
+    # Event-time rows cluster at the open: 30 events in the first second, then
+    # 10 events spread over the following 99 seconds (#1675).
+    start = pd.Timestamp("2024-01-02 09:30")
+    busy = start + pd.to_timedelta(np.arange(30) / 30.0, unit="s")
+    quiet = start + pd.to_timedelta(1.0 + np.arange(1, 11) * 9.9, unit="s")
+    idx = pd.DatetimeIndex(np.concatenate([busy.values, quiet.values]))
+    n = len(idx) - 1
+
+    positions = compute_twap_positions(n, idx)
+    elapsed = (idx[:n] - idx[0]) / (idx[-1] - idx[0])
+    np.testing.assert_allclose(positions, np.asarray(elapsed, dtype=float))
+    # Row weighting would already hold ~3/4 after the busy first second.
+    assert positions[29] < 0.02
+
+    # Flat during the busy second, +1% per step afterwards.
+    prices = pd.Series(
+        np.concatenate([np.full(30, 100.0), 100.0 * 1.01 ** np.arange(1, 11)]),
+        index=idx,
+    )
+    twap = compute_twap_returns(prices, n)
+    asset = prices.pct_change().iloc[1:].to_numpy()
+    np.testing.assert_allclose(twap, positions * asset)
+
+    spec = BenchmarkEngine.twap(prices)
+    np.testing.assert_allclose(spec.compute_positions(n), positions)
 
 
 def test_vwap_returns_use_volume_schedule() -> None:

@@ -78,9 +78,46 @@ def _execution_schedule_exposure(weights: np.ndarray) -> np.ndarray:
     return np.concatenate(([0.0], filled[:-1]))
 
 
-def compute_twap_positions(max_steps: int) -> np.ndarray:
-    """Per-step position behind :func:`compute_twap_returns`."""
-    return _execution_schedule_exposure(np.ones(max(max_steps, 0), dtype=float))
+def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | None:
+    """Elapsed-time TWAP weights for an irregular ``DatetimeIndex``, else ``None``.
+
+    Weight ``k`` is the clock time between rows ``k`` and ``k + 1``, so the
+    cumulative exposure at row ``t`` is ``(T_t - T_0) / (T_n - T_0)``: uniform
+    in time rather than in rows. Event-time LOB data (one row per book event)
+    clusters rows at the open and close, and equal row weights would turn TWAP
+    into an activity-weighted schedule (#1675).
+
+    ``None`` means "use equal row weights". That is returned for anything that
+    is not a usable irregular time grid -- no ``DatetimeIndex``, NaT, too few
+    rows, zero total span, or a regular grid -- so regular bar data keeps the
+    exact equal-weight computation it always had.
+    """
+    if n_steps <= 0 or not isinstance(index, pd.DatetimeIndex):
+        return None
+    window = index[: n_steps + 1]
+    if len(window) != n_steps + 1 or window.hasnans:
+        return None
+    # Out-of-order timestamps (e.g. pooled sessions) contribute no time
+    # rather than negative exposure.
+    gaps = np.clip(np.diff(window.asi8).astype(float), 0.0, None)
+    if float(gaps.sum()) <= 0.0 or np.all(gaps == gaps[0]):
+        return None
+    return gaps
+
+
+def compute_twap_positions(max_steps: int, index: pd.Index | None = None) -> np.ndarray:
+    """Per-step position behind :func:`compute_twap_returns`.
+
+    Args:
+        max_steps: Number of return steps.
+        index: Index of the price series. An irregular ``DatetimeIndex``
+            switches to elapsed-time weights; see :func:`_twap_time_weights`.
+    """
+    n = max(max_steps, 0)
+    weights = _twap_time_weights(index, n)
+    if weights is None:
+        weights = np.ones(n, dtype=float)
+    return _execution_schedule_exposure(weights)
 
 
 def compute_vwap_positions(volumes: pd.Series, max_steps: int) -> np.ndarray:
@@ -110,12 +147,19 @@ def _execution_schedule_returns(
 
 
 def compute_twap_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
-    """Compute TWAP benchmark returns via equal-time execution schedule."""
+    """Compute TWAP benchmark returns via equal-time execution schedule.
+
+    On a regular grid (or without a time index) each row adds the same
+    exposure. On an irregular ``DatetimeIndex`` exposure grows with elapsed
+    clock time instead; see :func:`_twap_time_weights`.
+    """
     if max_steps <= 0:
         return np.array([], dtype=float)
-    return _execution_schedule_returns(
-        prices, max_steps, np.ones(max_steps, dtype=float)
-    )
+    n_returns = min(max_steps, max(len(prices) - 1, 0))
+    weights = _twap_time_weights(prices.index, n_returns)
+    if weights is None:
+        weights = np.ones(max_steps, dtype=float)
+    return _execution_schedule_returns(prices, max_steps, weights)
 
 
 def compute_vwap_returns(
