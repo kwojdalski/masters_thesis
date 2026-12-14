@@ -327,6 +327,12 @@ def setup_mlflow_experiment(
     return MLflowExperimentTracker().configure_experiment(experiment_name, tracking_uri)
 
 
+def _row_count(frame: Any) -> int:
+    """Row count that does not materialize a ``LazyDataFrame``."""
+    n = getattr(frame, "n_rows", None)
+    return int(n) if n is not None else len(frame)
+
+
 def _log_data_diagnostics(
     prepared_dataset: PreparedDataset,
     logger: logging.Logger,
@@ -346,11 +352,17 @@ def _log_data_diagnostics(
             paginate=True,
         )
 
+    # Row counts only: ``.shape``/``len()`` on a LazyDataFrame val/test split
+    # loads and caches the whole split for the rest of training, undoing
+    # #514/#519 (#1681). ``n_rows`` reads the parquet footer instead.
+    val_rows = _row_count(val_df)
+    test_rows = _row_count(test_df)
+
     logger.debug(
-        "Data loaded - train: {}, val: {}, test: {}, columns: {}",
+        "Data loaded - train: {}, val rows: {}, test rows: {}, columns: {}",
         train_df.shape,
-        val_df.shape,
-        test_df.shape,
+        val_rows,
+        test_rows,
         list(train_df.columns),
     )
 
@@ -375,7 +387,7 @@ def _log_data_diagnostics(
     n_feat = len([c for c in train_df.columns if str(c).startswith("feature_")])
     log_banner(
         logger,
-        f"DATA PREPARATION END  train={prepared_dataset.train_rows:,}  val={val_df.shape[0]:,}  test={test_df.shape[0]:,}  features={n_feat}",
+        f"DATA PREPARATION END  train={prepared_dataset.train_rows:,}  val={val_rows:,}  test={test_rows:,}  features={n_feat}",
     )
 
 
