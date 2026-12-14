@@ -1238,8 +1238,13 @@ def _warn_on_split_mismatch(
         return
     message = (
         f"{scenario_name}: metrics come from the {source_split!r} split, not "
-        f"{requested_split!r} ({source}). These are NOT out-of-sample results."
+        f"{requested_split!r} ({source})."
     )
+    if source_split in ("val", "train"):
+        # Only a val/train source is in-sample for model selection; test
+        # numbers handed to a val request are out-of-sample, just the wrong
+        # split (#1567).
+        message += " These are NOT out-of-sample results."
     if _logger is not None:
         _logger.warning(message)
     else:  # pragma: no cover - logger is configured in normal thesis builds
@@ -1266,6 +1271,15 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     if snap_path.exists():
         try:
             data = json.loads(snap_path.read_text())
+            source_split = (
+                data.get("__source_split__") if isinstance(data, dict) else None
+            )
+            # The snapshot holds one split, resolved test-first. A test request
+            # may get a deliberate --allow-split-fallback export (warned
+            # below), but any other request must never be answered with
+            # another split's numbers: fall through to MLflow, then {} (#1567).
+            if split != "test" and source_split not in (None, split):
+                data = None
             if isinstance(data, dict) and data:
                 _warn_on_split_mismatch(scenario_name, data, split, str(snap_path))
                 return data

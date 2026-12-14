@@ -149,3 +149,39 @@ def test_running_live_run_does_not_hide_exported_finished_run(tmr, monkeypatch):
 
     assert snap.latest_finished["run_name"] == "exported_run"
     assert snap.latest_running["run_name"] == "retrain-in-progress"
+
+
+def test_snapshot_tier_never_answers_val_with_test_numbers(tmr, tmp_path, monkeypatch):
+    """#1567: the snapshot tier returned the test snapshot for split="val"."""
+    from types import SimpleNamespace
+
+    _write(
+        tmp_path / "scen/latest_finished/evaluation_report.json",
+        {"r": 3.05, "__source_split__": "test"},
+        1000,
+    )
+    monkeypatch.setattr(tmr, "thesis_results_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_mlflow",
+        lambda name: SimpleNamespace(latest_finished=None),
+    )
+
+    assert tmr.load_scenario_metrics("scen", split="test")["r"] == 3.05
+    assert tmr.load_scenario_metrics("scen", split="val") == {}
+
+
+def test_split_mismatch_warning_only_says_in_sample_for_val_or_train(tmr, monkeypatch):
+    """#1567: test numbers given to a val request were called in-sample."""
+    from types import SimpleNamespace
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        tmr, "_logger", SimpleNamespace(warning=warnings.append), raising=False
+    )
+
+    tmr._warn_on_split_mismatch("s", {"__source_split__": "test"}, "val", "x")
+    tmr._warn_on_split_mismatch("s", {"__source_split__": "val"}, "test", "x")
+
+    assert "NOT out-of-sample" not in warnings[0]
+    assert "NOT out-of-sample" in warnings[1]
