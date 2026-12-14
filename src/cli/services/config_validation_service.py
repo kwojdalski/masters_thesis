@@ -207,6 +207,20 @@ def _validate_split_feasibility(
             message=f"{where}validation_size must be >= 0, got {validation_size}",
         )
         return
+    if validation_size == 0:
+        # A resolved size of 0 (remaining == 1, or test_size taking every
+        # remaining row) leaves an empty split that preparation rejects in
+        # check_empty_splits, after the data load (#1693).
+        report.add(
+            code="VALIDATION_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}validation split would be empty: validation_size resolves "
+                f"to 0 with {remaining} row(s) left after the train split"
+            ),
+        )
+        return
     if validation_size >= remaining:
         report.add(
             code="VALIDATION_SPLIT_INVALID",
@@ -216,6 +230,14 @@ def _validate_split_feasibility(
                 f"{where}validation_size ({validation_size}) must be smaller than "
                 f"remaining samples after train split ({remaining})"
             ),
+        )
+        return
+    if test_size is not None and test_size <= 0:
+        report.add(
+            code="TEST_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=f"{where}test split would be empty: test_size is {test_size}",
         )
         return
     if test_size is not None:

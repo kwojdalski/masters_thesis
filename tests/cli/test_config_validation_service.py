@@ -125,6 +125,33 @@ def test_infeasible_split_is_error(tmp_path: Path):
     assert any(i.code == "TRAIN_SPLIT_INVALID" for i in report.issues)
 
 
+@pytest.mark.parametrize(
+    ("train_size", "test_size"),
+    [
+        # remaining == 1, so validation_size resolves to 1 // 2 == 0.
+        (19, None),
+        # test_size takes every remaining row, leaving validation_size == 0.
+        (10, 10),
+    ],
+)
+def test_split_resolving_to_empty_validation_is_error(
+    tmp_path: Path, train_size: int, test_size: int | None
+):
+    """#1693: preparation rejects an empty validation split, so must validation."""
+    data_path = _write_dataset(tmp_path / "data.parquet", rows=20)
+    feat_cfg = _write_feature_config(tmp_path / "features.yaml")
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = train_size
+    config.data.validation_size = None
+    config.data.test_size = test_size
+    config.data.warmup_rows = 0
+
+    report = validate_experiment_config(config)
+    assert any(i.code == "VALIDATION_SPLIT_INVALID" for i in report.issues)
+
+
 def test_per_day_config_allows_unbounded_train_size(tmp_path: Path):
     data_path = _write_dataset(tmp_path / "train.parquet")
     val_path = _write_dataset(tmp_path / "val.parquet")
