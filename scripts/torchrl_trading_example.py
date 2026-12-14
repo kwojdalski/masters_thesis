@@ -86,11 +86,12 @@ log_processing_step(
     logger,
     "Feature Engineering",
     "Creating normalized features from OHLC data",
-    extra_data={"features": ["return", "pct_change", "high_ratio", "low_ratio"]},
+    extra_data={"features": ["log_return", "pct_change", "high_ratio", "low_ratio"]},
 )
 
 # Features must have features in their name, crazy ikr
-df["feature"] = (df["close"] / df["close"].shift(1) - 1).fillna(0)
+# Log return: close/close.shift(1) - 1 duplicated feature_pct_chng exactly (#1704).
+df["feature"] = np.log(df["close"] / df["close"].shift(1)).fillna(0)
 df["feature"] = (df["feature"] - df["feature"].mean()) / df["feature"].std()
 
 df["feature_pct_chng"] = df["close"].pct_change().fillna(0)
