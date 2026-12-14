@@ -827,9 +827,14 @@ def _build_multi_horizon_score_table(
         train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
         val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
 
-        if train_aligned.empty or val_aligned.empty:
+        # Selection reads train only; val is for reporting. An empty val frame
+        # leaves this horizon's val columns NaN instead of dropping the horizon
+        # from the train composite, which made the train ICIR depend on the
+        # val length (#1594).
+        if train_aligned.empty:
             logger.warning(
-                "Horizon {} produced empty frames after alignment, skipping", h
+                "Horizon {} produced an empty train frame after alignment, skipping",
+                h,
             )
             continue
 

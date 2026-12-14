@@ -972,6 +972,24 @@ def test_short_validation_reports_nan_val_ic(use_multi_horizon):
     assert result.scores["mean_ic"].notna().all()
 
 
+def test_multi_horizon_train_composite_does_not_depend_on_val_length():
+    """Issue #1594: a val split shorter than a horizon dropped it from train."""
+    df, configs = _short_val_frame(3000, 200)
+    selector = FeatureSelector(FeatureSelectorConfig(top_k=2, use_multi_horizon=True))
+    cols = ["feature", "mean_ic", "icir"]
+
+    long_val = selector.select(configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:])
+    short_val = selector.select(
+        configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:3012]
+    )
+
+    pd.testing.assert_frame_equal(
+        long_val.scores[cols].sort_values("feature").reset_index(drop=True),
+        short_val.scores[cols].sort_values("feature").reset_index(drop=True),
+    )
+    assert "20:" in short_val.scores["horizon_ic_scores"].iloc[0]
+
+
 def test_selector_val_features_are_not_cold_started():
     """Issue #1453: val is transformed in one pass with train, not restarted."""
     from trading_rl.features.pipeline import FeaturePipeline
