@@ -12,6 +12,7 @@ from plotnine import (
     aes,
     element_text,
     geom_line,
+    geom_point,
     ggplot,
     guide_legend,
     guides,
@@ -1206,12 +1207,14 @@ def create_train_val_progression_plot(
         metric: "total_return" or "final_portfolio_value".
 
     Returns:
-        A plotnine ggplot, or None if fewer than two checkpoints total.
+        A plotnine ggplot, or None until some split has two checkpoints.
     """
     train_history = train_history or []
     val_history = val_history or []
 
-    if len(train_history) + len(val_history) < 2:
+    # One train and one val checkpoint passed a combined count, yet a line
+    # needs two points per split, so the first figure came out blank (#1621).
+    if max(len(train_history), len(val_history)) < 2:
         return None
 
     rows = []
@@ -1263,6 +1266,8 @@ def create_train_val_progression_plot(
     return (
         ggplot(df, aes(x="Training_Step", y="Value", color="Split", linetype="Split"))
         + geom_line(size=0.7)
+        # Markers keep a split with a single checkpoint visible.
+        + geom_point(size=1.2)
         + labs(
             title=title,
             x="Training Step",

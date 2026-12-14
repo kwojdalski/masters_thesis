@@ -70,3 +70,22 @@ def test_equity_paths_are_rescaled_to_the_given_initial_capital() -> None:
         assert group["Portfolio_Value"].iloc[0] == pytest.approx(1e6)
     last = plot.data.groupby("Training_Step")["Portfolio_Value"].last()
     assert last.to_list() == pytest.approx([1.02e6, 1.03e6])
+
+
+def test_train_val_progression_waits_for_two_checkpoints_in_a_split() -> None:
+    """One checkpoint per split drew an empty figure (#1621)."""
+    from trading_rl.evaluation.plots import create_train_val_progression_plot
+
+    def _entry(step: int) -> tuple[int, ReturnSeries]:
+        return (step, ReturnSeries(np.full(5, 0.001), ReturnKind.SIMPLE))
+
+    assert create_train_val_progression_plot([_entry(1000)], [_entry(1000)]) is None
+
+    plot = create_train_val_progression_plot(
+        [_entry(1000), _entry(2000)], [_entry(2000)]
+    )
+    assert plot is not None
+    fig = plot.draw()
+    ax = fig.axes[0]
+    # The single val checkpoint is drawn as a marker beside the train line.
+    assert len(ax.lines) + len(ax.collections) >= 2

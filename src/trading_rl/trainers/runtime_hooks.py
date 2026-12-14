@@ -797,7 +797,7 @@ class TrainerRuntimeHooks:
         if tracker is not None:
             train_history = self._progression_history.get("train", [])
             val_history = self._progression_history.get("val", [])
-            if len(train_history) + len(val_history) >= 2:
+            if max(len(train_history), len(val_history)) >= 2:
                 try:
                     import os
                     import tempfile
