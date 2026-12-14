@@ -39,7 +39,7 @@ from logger import trace_calls  # noqa: E402
 from trading_rl.callbacks import (  # noqa: E402
     MLflowTrainingCallback,  # noqa: F401 — tests monkeypatch this via module attribute
 )
-from trading_rl.config import ExperimentConfig  # noqa: E402
+from trading_rl.config import MAX_SEED, ExperimentConfig  # noqa: E402
 from trading_rl.config_guardrails_runner import run_guardrail_check  # noqa: E402
 from trading_rl.data_utils import (  # noqa: E402
     ensure_close_column_for_hft,
@@ -187,6 +187,15 @@ def run_multiple_experiments(
     import time
 
     from rich.progress import Progress
+
+    # Trial seeds are base_seed + trial_number; check the whole range up front
+    # so an out-of-range seed cannot abort the sweep after earlier trials
+    # have trained (#1699).
+    if base_seed is not None and not 0 <= base_seed <= MAX_SEED - (n_trials - 1):
+        raise ValueError(
+            f"Trial seeds base_seed + [0, {n_trials - 1}] must lie in "
+            f"[0, 2**32 - 1], got base_seed={base_seed}"
+        )
 
     config = custom_config or ExperimentConfig()
     effective_experiment_name = experiment_name or config.experiment_name

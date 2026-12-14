@@ -683,6 +683,9 @@ class StatisticalTestingConfig:
     random_seed: int | None = 42
 
 
+# Largest seed np.random.seed accepts.
+MAX_SEED = 2**32 - 1
+
 # Top-level scenario sections read by other tools, not by ExperimentConfig.
 _NON_CONFIG_SECTIONS = frozenset({"data_generator"})
 
@@ -705,6 +708,11 @@ def _validate_experiment_config(
             f"device={cfg.device!r} is not supported: training and evaluation "
             "always run on CPU"
         )
+
+    # set_seed hands the seed to np.random.seed, which rejects anything
+    # outside [0, 2**32 - 1]; catch it here rather than at run start (#1699).
+    if cfg.seed is not None and not 0 <= cfg.seed <= MAX_SEED:
+        errors.append(f"seed must be between 0 and 2**32 - 1, got {cfg.seed}")
 
     # An unknown value would silently fall back to symbol 0 for every seed.
     if str(cfg.data.eval_symbol_selection) not in {
