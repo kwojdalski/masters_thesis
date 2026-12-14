@@ -508,23 +508,43 @@ def _check_warmup_rows(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding | None:
-    """WARN: frames_per_batch > train_size → env resets multiple times per batch."""
+    """WARN: frames_per_batch > episode length → env resets multiple times per batch.
+
+    The episode length is what the collector actually steps through: in
+    streaming mode (``data.memmap_dir``) it is ``env.streaming_episode_length``;
+    in memory it is ``train_size - warmup_rows``, because ``_finalize_splits``
+    drops the warm-up rows from the training split before the env is built.
+    """
     f = config.training.frames_per_batch
-    ts = config.data.train_size
-    if ts is None:  # train_size: null means "use every row" — no ratio to check
+    if getattr(config.data, "memmap_dir", None):
+        ep = config.env.streaming_episode_length
+        source = f"streaming_episode_length={ep:_}"
+        parameter = "training.frames_per_batch / env.streaming_episode_length"
+    else:
+        ts = config.data.train_size
+        if ts is None:  # train_size: null means "use every row" — no ratio to check
+            return None
+        w = getattr(config.data, "warmup_rows", 0) or 0
+        ep = ts - w
+        source = f"train_size - warmup_rows = {ts:_} - {w:_} = {ep:_}"
+        parameter = "training.frames_per_batch / data.train_size / data.warmup_rows"
+    if ep <= 0:
+        # An empty split is reported FATAL by _check_train_size_vs_warmup_rows.
         return None
-    if f > ts:
-        resets = math.ceil(f / ts)
+    if f > ep:
+        resets = math.ceil(f / ep)
         return Finding(
             severity=Severity.WARN,
-            parameter="training.frames_per_batch / data.train_size",
+            parameter=parameter,
             message=(
-                f"frames_per_batch={f:_} > train_size={ts:_}: the collector will reset "
-                f"the environment ~{resets}× per batch. Each reset replays the same "
-                "data from the beginning, increasing temporal correlation within the "
-                "batch and reducing effective data diversity."
+                f"frames_per_batch={f:_} > episode length ({source} rows): the "
+                f"collector will reset the environment ~{resets}× per batch. Each "
+                "reset replays the same data from the beginning, increasing temporal "
+                "correlation within the batch and reducing effective data diversity."
             ),
-            suggestion=f"Set frames_per_batch <= train_size (e.g. {max(1, ts // 4):_}).",
+            suggestion=(
+                f"Set frames_per_batch <= the episode length (e.g. {max(1, ep // 4):_})."
+            ),
         )
     return None
 
