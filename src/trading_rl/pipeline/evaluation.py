@@ -297,7 +297,16 @@ def run_statistical_tests_for_split(
             logger.info(
                 "compute random baseline n_trials={}", config.benchmarks.n_random_trials
             )
-            random_trials = _random_baseline_trials(split_ctx, config, price_column)
+            # Isolated so a random-baseline failure drops only that comparison,
+            # not the buy-and-hold/TWAP/VWAP tests of the split (#1676).
+            try:
+                random_trials = _random_baseline_trials(split_ctx, config, price_column)
+            except Exception as rand_err:
+                logger.warning(
+                    "statistical tests: random baseline failed split={} err={}",
+                    split_ctx.split,
+                    rand_err,
+                )
 
         periods_per_year = _periods_per_year_from_index(
             split_ctx.df

@@ -194,6 +194,13 @@ def test_out_of_range_statistical_testing_params_are_rejected() -> None:
     ExperimentConfig.from_dict({"statistical_testing": {"confidence_level": 0.99}})
 
 
+def test_negative_benchmark_random_seed_is_rejected() -> None:
+    """np.random.default_rng rejects it later, dropping the random rows (#1676)."""
+    with pytest.raises(ValueError, match=r"benchmarks\.random_seed"):
+        ExperimentConfig.from_dict({"benchmarks": {"random_seed": -1}})
+    ExperimentConfig.from_dict({"benchmarks": {"random_seed": 0}})
+
+
 def test_saturation_guardrail_warns_on_anytrading_backend() -> None:
     """#1660: gym_anytrading has no flat position to measure saturation against."""
     config = ExperimentConfig()

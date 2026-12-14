@@ -780,6 +780,13 @@ def _validate_experiment_config(
             f"benchmarks.n_random_trials={cfg.benchmarks.n_random_trials!r} must "
             "be >= 1 when random_actions is enabled"
         )
+    # np.random.default_rng rejects negative seeds, so a negative value would
+    # only fail later inside the random baseline and drop its rows (#1676).
+    if cfg.benchmarks.random_seed is not None and cfg.benchmarks.random_seed < 0:
+        errors.append(
+            f"benchmarks.random_seed={cfg.benchmarks.random_seed!r} must be null "
+            "or >= 0"
+        )
     allowed_plots = {"rewards", "positions", "portfolio_value"}
     bad_plots = [str(v) for v in cfg.evaluation.eval_plots if v not in allowed_plots]
     if bad_plots:

@@ -239,3 +239,53 @@ def test_evaluate_split_skips_split_trimmed_to_no_steps_1345(monkeypatch) -> Non
         logger=get_logger("t"),
     )
     assert result is None
+
+
+def test_random_baseline_failure_keeps_other_statistical_tests(monkeypatch) -> None:
+    """#1676: a failing random baseline must not drop the whole split's tests."""
+    captured: dict = {}
+    split_ctx = EvaluationContext(
+        split="test",
+        df=pd.DataFrame({"close": [100.0, 101.0, 102.0]}),
+        env=_NoRolloutEnv(),
+        max_steps=2,
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(
+            price_column="close", reward_type="log_return", backend="gym_anytrading"
+        ),
+        benchmarks=SimpleNamespace(is_random=True, n_random_trials=3),
+        data=SimpleNamespace(timeframe="1d"),
+        statistical_testing=SimpleNamespace(
+            log_to_research_artifacts=False, research_artifact_subdir="s"
+        ),
+    )
+    monkeypatch.setattr(
+        evaluation_module.BenchmarkEngine,
+        "build",
+        staticmethod(lambda *a, **k: ({"buy_hold": np.array([0.0, 0.0])}, {})),
+    )
+
+    def _fail(*args, **kwargs):
+        raise ValueError("expected non-negative integer")
+
+    monkeypatch.setattr(evaluation_module, "_random_baseline_trials", _fail)
+    monkeypatch.setattr(
+        evaluation_module,
+        "run_all_statistical_tests",
+        lambda **kw: captured.update(kw) or {},
+    )
+    monkeypatch.setattr(
+        evaluation_module.MLflowTrainingCallback,
+        "log_statistical_tests",
+        staticmethod(lambda *a, **k: None),
+    )
+    evaluation_module.run_statistical_tests_for_split(
+        trainer=SimpleNamespace(actor=object()),
+        split_ctx=split_ctx,
+        config=config,
+        logger=get_logger(__name__),
+        strategy_simple_returns=np.array([0.0, 0.0]),
+    )
+    assert "buy_hold" in captured["benchmarks"]
+    assert captured["random_baseline_trials"] is None
