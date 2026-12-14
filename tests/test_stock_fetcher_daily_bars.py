@@ -79,3 +79,23 @@ def test_bare_date_request_window_uses_exchange_midnight() -> None:
         == "2024-01-05T21:00:00+00:00"
     )
 
+
+
+
+def test_daily_source_bars_keep_their_own_date() -> None:
+    # ohlcv-1d bars are stamped at 00:00 UTC; they must not slip a day (#1554).
+    idx = pd.to_datetime(["2024-01-03", "2024-01-04", "2024-01-05"], utc=True)
+    bars = pd.DataFrame(
+        {
+            "open": [10.0, 20.0, 30.0],
+            "high": [10.0, 20.0, 30.0],
+            "low": [10.0, 20.0, 30.0],
+            "close": [10.0, 20.0, 30.0],
+            "volume": [100, 200, 300],
+        },
+        index=idx,
+    )
+    out = StockDataFetcher()._convert_to_ohlcv(bars, schema="ohlcv-1d", timeframe="1d")
+
+    assert list(out.index) == list(idx)
+    assert list(out["open"]) == [10.0, 20.0, 30.0]

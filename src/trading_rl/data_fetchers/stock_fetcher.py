@@ -418,11 +418,25 @@ class StockDataFetcher(BaseMarketDataFetcher):
             return df.tz_convert(cls._EXCHANGE_TZ)
         return df
 
+    @staticmethod
+    def _bars_span_days(index: pd.Index) -> bool:
+        """Whether the input bars are at least one day wide (median spacing)."""
+        if not isinstance(index, pd.DatetimeIndex):
+            return False
+        unique = index.unique().sort_values()
+        if len(unique) < 2:
+            return False
+        return bool(unique.to_series().diff().median() >= pd.Timedelta(days=1))
+
     @classmethod
     def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
         original_tz = getattr(bars.index, "tz", None)
-        bars = cls._to_exchange_time(bars, timeframe)
+        # Bars already a day wide (ohlcv-1d, stamped at UTC midnight) carry
+        # their own date; shifting them to New York time would relabel each
+        # one as the previous day (#1554).
+        if not cls._bars_span_days(bars.index):
+            bars = cls._to_exchange_time(bars, timeframe)
         result = cls._resample_bars_in_index_tz(bars, timeframe)
         if original_tz is not None and result.index.tz is not None:
             result = result.tz_convert(original_tz)
