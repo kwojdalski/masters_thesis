@@ -260,6 +260,7 @@ def _random_baseline_trials(
         trading_fees=config.env.trading_fees,
         positions=positions,
         position_probs=position_probs,
+        every_n=getattr(config.env, "action_every_n_steps", 1),
     )
 
 

@@ -390,6 +390,33 @@ def test_random_price_baseline_charges_trading_fees() -> None:
         assert (f - p).sum() > 0.001  # turnover of a uniform policy is ~0.67/step
 
 
+def test_random_price_baseline_holds_positions_under_action_throttle() -> None:
+    """Under action_every_n_steps the random row may only re-draw every n steps (#1643)."""
+    prices = pd.Series(np.linspace(100.0, 110.0, 41))
+    every_n = 10
+    free = compute_random_returns_from_prices(prices, 40, n_trials=2, seed=0)
+    held = compute_random_returns_from_prices(
+        prices, 40, n_trials=2, seed=0, every_n=every_n
+    )
+    price_arr = prices.to_numpy()
+    price_returns = np.diff(price_arr) / price_arr[:-1]
+    for trial in held:
+        pos = trial / price_returns
+        for start in range(0, len(pos), every_n):
+            block = pos[start : start + every_n]
+            np.testing.assert_allclose(block, block[0], rtol=1e-5)
+    # Fees on held steps vanish, so the throttled row pays far less turnover.
+    paid_free = compute_random_returns_from_prices(
+        prices, 40, n_trials=2, seed=0, trading_fees=0.01
+    )
+    paid_held = compute_random_returns_from_prices(
+        prices, 40, n_trials=2, seed=0, trading_fees=0.01, every_n=every_n
+    )
+    cost_free = sum((f - p).sum() for f, p in zip(free, paid_free, strict=True))
+    cost_held = sum((f - p).sum() for f, p in zip(held, paid_held, strict=True))
+    assert cost_held < cost_free / 3
+
+
 def test_vwap_volume_prefers_per_bar_trade_volume_over_last_trade_size() -> None:
     """Downsampled bars keep the last trade's size; weight by trade_volume (#1486)."""
     from trading_rl.evaluation.statistical_benchmarks import (

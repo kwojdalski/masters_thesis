@@ -563,6 +563,7 @@ class EvaluateCommand(BaseCommand):
                         trading_fees=getattr(config.env, "trading_fees", 0.0),
                         positions=_pos,
                         position_probs=_probs,
+                        every_n=getattr(config.env, "action_every_n_steps", 1),
                     )
                 except Exception as _rand_err:
                     self.console.print(

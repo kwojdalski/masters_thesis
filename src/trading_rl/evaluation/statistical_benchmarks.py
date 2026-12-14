@@ -380,6 +380,7 @@ def compute_random_returns_from_prices(
     trading_fees: float = 0.0,
     positions: Sequence[float] | None = None,
     position_probs: Sequence[float] | None = None,
+    every_n: int = 1,
 ) -> list[np.ndarray]:
     """Compute random-policy returns directly from a price series.
 
@@ -399,8 +400,13 @@ def compute_random_returns_from_prices(
     positions are continuous in [-1, 1], correct only for tradingenv; on the
     discrete backends that would understate volatility, drawdown and turnover
     (#1485). See ``random_policy_positions``.
+
+    ``every_n`` is the env's ``action_every_n_steps``: a position is drawn on
+    steps ``0, n, 2n, ...`` and held in between (no fee on held steps), as the
+    agent's ``ActionThrottle`` does, so the row pays the agent's turnover rate.
     """
     rng = np.random.default_rng(seed)
+    every_n = max(int(every_n or 1), 1)
     n = min(max_steps + 1, len(prices))
     price_arr = prices.values[:n].astype(float)
     denominators = np.where(np.abs(price_arr[:-1]) > 0, price_arr[:-1], 1.0)
@@ -416,6 +422,10 @@ def compute_random_returns_from_prices(
                 size=len(price_returns),
                 p=None if position_probs is None else np.asarray(position_probs),
             )
+        if every_n > 1:
+            # Same indexing as envs.latency.held_actions; inlined to keep this
+            # module free of the env package imports.
+            draws = draws[np.arange(len(draws)) // every_n * every_n]
         turnover = np.abs(np.diff(draws, prepend=0.0))
         gross = draws * price_returns
         trials.append((gross - trading_fees * turnover).astype(np.float32))
