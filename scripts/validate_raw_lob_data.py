@@ -15,6 +15,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+# Percent of null cells above which the null rate is reported as an issue.
+# Raw MBP-10 files always carry some NaN prices (clear records, empty deep
+# levels), so flagging any null cell reported an issue for every real file
+# (#1664).
+# Matches the threshold in validate_all_raw_lob.py.
+HIGH_NULL_PCT = 1.0
+
 
 def analyze_lob_data(df: pd.DataFrame) -> dict:
     """Analyze raw LOB data for common issues."""
@@ -36,7 +43,7 @@ def analyze_lob_data(df: pd.DataFrame) -> dict:
         total_nulls / (df.shape[0] * df.shape[1]) * 100
     )
 
-    if result["total_null_percentage"] > 0:
+    if result["total_null_percentage"] > HIGH_NULL_PCT:
         result["issues"].append(
             f"High null rate: {result['total_null_percentage']:.2f}%"
         )
