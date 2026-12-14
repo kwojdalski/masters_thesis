@@ -379,3 +379,21 @@ def test_recurrent_actor_without_state_is_refused() -> None:
     )
     with pytest.raises(ValueError, match="recurrent"):
         analyzer.compute_global_importance(rollout["observation"])
+
+
+def test_permutation_importance_refuses_single_row() -> None:
+    """#1687: permuting one row is the identity and gave all-zero importance."""
+    analyzer = _analyzer_for(dominant_idx=0)
+    with pytest.raises(ValueError, match="at least 2 observations"):
+        analyzer.compute_global_importance(torch.randn(1, 4))
+
+
+@pytest.mark.parametrize("n_steps", [0, 1])
+def test_config_rejects_explainability_n_steps_below_two(n_steps: int) -> None:
+    """#1687: explainability.n_steps must leave rows to permute across."""
+    from trading_rl.config import ExperimentConfig, _validate_experiment_config
+
+    cfg = ExperimentConfig()
+    cfg.explainability.n_steps = n_steps
+    with pytest.raises(ValueError, match=r"explainability\.n_steps"):
+        _validate_experiment_config(cfg, check_run_length=False)

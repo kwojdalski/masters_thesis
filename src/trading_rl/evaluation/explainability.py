@@ -165,6 +165,13 @@ class RLInterpretabilityAnalyzer:
             recurrent_state: Per-row hidden state the agent acted with; required
                 for recurrent actors.
         """
+        # Permuting a single row is the identity, so Captum would report zero
+        # importance for every feature instead of failing (#1687).
+        if obs_batch.shape[0] < 2:
+            raise ValueError(
+                "permutation importance needs at least 2 observations, got "
+                f"{obs_batch.shape[0]}"
+            )
         logger.info("compute feature permutation importance")
         fp = FeaturePermutation(self.proxy)
 

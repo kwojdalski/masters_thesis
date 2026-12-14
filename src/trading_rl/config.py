@@ -1119,6 +1119,12 @@ def _validate_experiment_config(
     if isinstance(every_n, bool) or not isinstance(every_n, int) or every_n < 1:
         errors.append(f"env.action_every_n_steps={every_n!r} must be an integer >= 1")
 
+    # Permutation importance shuffles a feature across rows; one row leaves it
+    # unchanged and Captum reports zero importance for every feature (#1687).
+    n_explain = cfg.explainability.n_steps
+    if isinstance(n_explain, bool) or not isinstance(n_explain, int) or n_explain < 2:
+        errors.append(f"explainability.n_steps={n_explain!r} must be an integer >= 2")
+
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
         errors.append(
