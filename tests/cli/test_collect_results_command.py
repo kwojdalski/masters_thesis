@@ -120,3 +120,25 @@ def test_per_symbol_plots_are_collected(tmp_path: Path) -> None:
     )
     copied = tmp_path / "out" / "td3" / "plots" / "per_symbol" / "AAPL"
     assert (copied / "test_AAPL_reward_plot.png").read_bytes() == b"png"
+
+
+def test_duplicate_algorithm_names_are_rejected(tmp_path: Path) -> None:
+    """#1633: TD3/td3 shared one output folder; the second source overwrote it."""
+    _run(tmp_path, ["ppo"], overwrite=False)
+    before = (tmp_path / "out" / "manifest.json").read_text()
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        (d / "results.json").write_text(json.dumps({"test": {"metrics": {}}}))
+
+    with pytest.raises(typer.Exit):
+        CollectResultsCommand(Console()).execute(
+            CollectResultsParams(
+                algorithms=["TD3", "td3"],
+                dirs=[str(a), str(b)],
+                output_dir=tmp_path / "out",
+                overwrite=True,
+            )
+        )
+    assert (tmp_path / "out" / "manifest.json").read_text() == before

@@ -55,6 +55,18 @@ class CollectResultsCommand(BaseCommand):
                 ),
                 "result collect",
             )
+        # Each source is stored under algo.lower(); a repeated name would make
+        # the later source overwrite the earlier one's files (#1633).
+        keys = [a.lower() for a in params.algorithms]
+        duplicates = sorted({k for k in keys if keys.count(k) > 1})
+        if duplicates:
+            self.handle_error(
+                ValueError(
+                    "--algorithm names must be unique (case-insensitive); "
+                    f"repeated: {duplicates}"
+                ),
+                "result collect",
+            )
 
         out = params.output_dir
         if out.exists() and not params.overwrite:
