@@ -331,6 +331,13 @@ def find_evaluation_plot_data(
         return result
     eval_dir = anchor.parent
     prefix = anchor.name.removesuffix(suffix)
+    # Record which split the frames were read from, so a caption cannot call a
+    # val or train rollout the held-out test split (#1685).
+    rel_parts = eval_dir.relative_to(plot_dir).parts
+    if rel_parts:
+        dir_split = rel_parts[0].split("_", 1)[0]
+        if dir_split in ("test", "val", "train"):
+            result["source_split"] = dir_split
 
     for frame_name in frame_names:
         frame_path = eval_dir / f"{prefix}_{frame_name}_data.parquet"
@@ -478,6 +485,11 @@ def find_exported_plot_data(
                     provenance[key] = recorded[key]
         except Exception as exc:
             _log_fallback("reading exported rollout provenance", exc)
+
+    # The directory actually read outranks the recorded split: an export of
+    # several splits records none, and the reader then picks one itself.
+    if data.get("source_split"):
+        provenance["split"] = data["source_split"]
 
     # Whether the rollout is the checkpoint behind the results tables is
     # something to check, not assume: a re-export from an earlier checkpoint

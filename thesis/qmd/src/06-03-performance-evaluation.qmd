@@ -94,6 +94,16 @@ if not _plot_data:
     _plot_data, _plot_prov = find_exported_plot_data(EXPERIMENT_NAME)
 
 
+# The split the frames were read from, so captions and notes name it rather
+# than assume the held-out test split (#1685).
+_split = (_plot_prov or {}).get("split") or "test"
+_split_phrase = {
+    "test": "the held-out test split",
+    "val": "the validation split",
+    "train": "the training split",
+}.get(_split, f"the {_split} split")
+
+
 def _prov_note() -> str:
     """Which rollout the figures show, for the Note line beneath them.
 
@@ -114,13 +124,12 @@ def _prov_note() -> str:
         note = (
             f"{', '.join(runs)} on {syms}, each from its own "
             f"{step:,}-step checkpoint, evaluated over the same "
-            f"{_plot_prov['n_obs']:,} test-split steps. Random has no trained "
+            f"{_plot_prov['n_obs']:,} {_split}-split steps. Random has no trained "
             "weights. @tbl-h1-algo-comparison aggregates six instruments; this is one."
         )
     else:
         # Claim "same checkpoint" and "test split" only when provenance
         # confirms them; otherwise say what was recorded.
-        _split = _plot_prov.get("split") or "test"
         _same = _plot_prov.get("same_checkpoint_as_tables")
         _steps = f"{_plot_prov['training_steps']:,}-step"
         _ckpt = (
@@ -190,7 +199,7 @@ if _plot_data.get("equity") is not None:
     # text. Wider figure, same tick count, so the labels have room and the type
     # is proportionally smaller once scaled into the text block.
     show_plot(_p, _plot_data, frame="equity", fig_label="fig-eval-equity",
-              fig_cap="Portfolio value on the held-out test split.",
+              fig_cap=f"Portfolio value on {_split_phrase}.",
               audit=_audit, render_base_size=11, width=7.5)
 else:
     from thesis_tables import missing_data_notice
@@ -234,7 +243,7 @@ if _plot_data.get("rewards") is not None:
         date_str=_plot_data.get("date_str", ""),
     )
     show_plot(_p, _plot_data, frame="rewards", fig_label="fig-eval-rewards",
-              fig_cap="Cumulative reward over the held-out test split.",
+              fig_cap=f"Cumulative reward over {_split_phrase}.",
               audit=_audit, render_base_size=11, width=7.5)
 else:
     from thesis_tables import missing_data_notice
@@ -282,7 +291,7 @@ if _plot_data.get("actions") is not None:
         allocation_ma_window=_plot_data.get("allocation_ma_window"),
     )
     show_plot(_p, _plot_data, frame="actions", fig_label="fig-eval-positions",
-              fig_cap="Portfolio allocation over the held-out test split.",
+              fig_cap=f"Portfolio allocation over {_split_phrase}.",
               audit=_audit, render_base_size=11, width=7.5)
 else:
     from thesis_tables import missing_data_notice
