@@ -305,13 +305,17 @@ def build_rollout_plot_data(
             n_bad = int(np.sum(~np.isfinite(log_returns)))
             if n_bad == 0:
                 idx = _strided_index(len(log_returns), stride)
+                # A position of weight w earns log(1 + w * simple_return), not
+                # w * log(1 + simple_return): the two differ for shorts and
+                # fractional TWAP weights (#1461).
+                simple_returns = np.expm1(log_returns)
                 # The agent's reward carries env.reward_scale; without it the
                 # benchmarks would sit 1/reward_scale below the agent (#1075).
                 for bench_name, sign in [
                     ("Buy-and-Hold", 1.0),
                     ("Short-and-Hold", -1.0),
                 ]:
-                    cumsum = (sign * log_returns * reward_scale).cumsum()
+                    cumsum = (np.log1p(sign * simple_returns) * reward_scale).cumsum()
                     rewards_data.extend(
                         {
                             "Steps": int(s),
@@ -324,7 +328,9 @@ def build_rollout_plot_data(
                 twap_positions = np.arange(0, len(log_returns), dtype=float) / len(
                     log_returns
                 )
-                twap_cumsum = (twap_positions * log_returns * reward_scale).cumsum()
+                twap_cumsum = (
+                    np.log1p(twap_positions * simple_returns) * reward_scale
+                ).cumsum()
                 rewards_data.extend(
                     {
                         "Steps": int(s),
