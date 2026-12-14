@@ -113,3 +113,54 @@ def test_metrics_less_pooled_entry_falls_through_to_per_symbol(tmp_path):
     assert entry.kind == "per_symbol"
     assert entry.symbols == ["AAPL", "MSFT"]
     assert abs(entry.entry["metrics"]["total_return"] - 0.3) < 1e-12
+
+
+def _write_mixed_arm(root: Path) -> None:
+    """Seed 1 training-written (first file), seed 2 a per-symbol evaluate."""
+    s1 = root / "seed_1"
+    s1.mkdir(parents=True)
+    (s1 / "results.json").write_text(
+        json.dumps({"test": {"metrics": {"total_return": 0.1}}})
+    )
+    (s1 / "results.json.meta.json").write_text(
+        json.dumps({"generator": "pipeline/experiment_runner.py"})
+    )
+    s2 = root / "seed_2"
+    s2.mkdir(parents=True)
+    (s2 / "results.json").write_text(
+        json.dumps(
+            {
+                f"test_{sym}": {"metrics": {"total_return": -0.3}}
+                for sym in ("AAPL", "MSFT")
+            }
+        )
+    )
+
+
+def test_seeds_on_different_bases_are_flagged_mixed(tmp_path):
+    """Issue #1585: the first seed's basis stood for all of them."""
+    from trading_rl.evaluation.results_io import basis_warning
+
+    mixed = tmp_path / "mixed"
+    _write_mixed_arm(mixed)
+    clean = tmp_path / "clean"
+    for seed in (1, 2):
+        _write_seed(clean, seed, 0.1)
+
+    entry = load_run_entry(mixed, "test")
+    assert entry.kind == "mixed"
+    assert entry.n_seeds == 2
+    assert "mean(2)" in entry.label and "train-eval" in entry.label
+    assert basis_warning([entry, load_run_entry(clean, "test")])
+    # A mixed row is flagged even with nothing to compare it against.
+    assert basis_warning([entry])
+
+
+def test_h3_seeds_on_different_bases_are_flagged_mixed(tmp_path):
+    """Issue #1585: the h3 report took loaded[0]'s basis the same way."""
+    from scripts import h3_feature_sensitivity_report as h3
+
+    _write_mixed_arm(tmp_path)
+    _, _, n_seeds, basis = h3.load_metrics_with_seeds(tmp_path, "test")
+    assert n_seeds == 2
+    assert basis.kind == "mixed"

@@ -51,8 +51,11 @@ class SplitEntry(NamedTuple):
 
     ``kind`` is "pooled", "per_symbol", "training" (the bare entry of a
     training-written results.json, which covers only the first evaluated file,
-    not a pooled series, #1373), or "" when nothing was found.
-    ``symbols`` lists the instruments averaged for a per-symbol entry.
+    not a pooled series, #1373), "mixed" when the seeds averaged by
+    :func:`load_run_entry` were resolved on different bases (#1585), or ""
+    when nothing was found.
+    ``symbols`` lists the instruments averaged for a per-symbol entry; for a
+    mixed entry it lists the distinct per-seed basis labels.
     ``n_seeds`` counts the runs averaged by :func:`load_run_entry`.
     """
 
@@ -73,6 +76,8 @@ class SplitEntry(NamedTuple):
             return "pooled"
         if self.kind == "training":
             return "train-eval (first file)"
+        if self.kind == "mixed":
+            return f"mixed seeds ({'; '.join(self.symbols)})"
         if self.kind == "per_symbol":
             if len(self.symbols) == 1:
                 return self.symbols[0]
@@ -82,8 +87,8 @@ class SplitEntry(NamedTuple):
     @property
     def key(self) -> str:
         """Comparison key: two rows are comparable only when these match."""
-        if self.kind == "per_symbol":
-            return "per_symbol:" + ",".join(self.symbols)
+        if self.kind in ("per_symbol", "mixed"):
+            return f"{self.kind}:" + ",".join(self.symbols)
         return self.kind
 
 
@@ -201,6 +206,23 @@ def seed_result_files(log_dir: Path, split: str | None = None) -> list[Path]:
     return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
 
 
+def seeds_basis(entries: list[SplitEntry]) -> SplitEntry:
+    """Return the basis shared by a scenario's seeds, or a "mixed" one.
+
+    The first seed's provenance stands for all of them only when every seed
+    was resolved the same way. A training-written seed (first file only)
+    beside a per-symbol one (six-symbol mean) would otherwise be averaged and
+    labelled as the first seed's basis, so ``basis_warning`` never saw the
+    disagreement (#1585). The returned entry's ``entry`` is the first seed's;
+    callers replace it with their average.
+    """
+    first = entries[0]
+    if len({entry.key for entry in entries}) <= 1:
+        return first
+    bases = sorted({entry._basis_label for entry in entries})
+    return SplitEntry(first.entry, "mixed", bases, first.n_seeds)
+
+
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
     """Resolve a split of a run directory, averaging over seeds when present."""
     entries = [
@@ -212,7 +234,7 @@ def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
     if len(entries) == 1:
         return entries[0]
     averaged = _mean_numeric([entry.entry for entry in entries])
-    return entries[0]._replace(entry=averaged, n_seeds=len(entries))
+    return seeds_basis(entries)._replace(entry=averaged, n_seeds=len(entries))
 
 
 def basis_warning(entries: list[SplitEntry]) -> str:
@@ -224,7 +246,8 @@ def basis_warning(entries: list[SplitEntry]) -> str:
     apples-to-oranges comparison with nothing on screen to reveal it.
     """
     keys = {e.key for e in entries if e.kind}
-    if len(keys) <= 1:
+    # A mixed row is not on one basis even when it is the only row.
+    if len(keys) <= 1 and not any(e.kind == "mixed" for e in entries):
         return ""
     described = ", ".join(f"{e.label} ({e.key})" for e in entries if e.kind)
     return (

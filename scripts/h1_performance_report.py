@@ -99,6 +99,8 @@ def build_agent_table(
         basis = " [pooled]"
     elif resolved.kind == "training":
         basis = " [training-written, first file only]"
+    elif resolved.kind == "mixed":
+        basis = f" [{resolved.label}]"
     else:
         basis = ""
 

@@ -36,6 +36,7 @@ from trading_rl.evaluation.results_io import (
     basis_warning,
     load_split_entry,
     seed_result_files,
+    seeds_basis,
 )
 
 _DEFAULT_CONFIG = Path("src/configs/h3_feature_sensitivity.yaml")
@@ -88,9 +89,9 @@ def load_metrics_with_seeds(
         return {}, {}, 0, SplitEntry({}, "", [])
 
     seed_metrics = [m for m, _ in loaded]
-    # Seeds of one scenario must share a basis; if they somehow do not, the
-    # first is reported and basis_warning surfaces the disagreement upstream.
-    basis = loaded[0][1]
+    # Seeds of one scenario must share a basis; if they do not, the basis is
+    # "mixed" so basis_warning flags the row (#1585).
+    basis = seeds_basis([b for _, b in loaded])
 
     if len(seed_metrics) == 1:
         return seed_metrics[0], {}, 1, basis
@@ -230,8 +231,8 @@ def build_report_table(
     # This table is already 15 columns wide, so the basis goes in the caption
     # rather than a 16th column that would truncate every metric.
     bases = {r.key: r for *_, r in rows if r.kind}
-    if len(bases) == 1:
-        only = next(iter(bases.values()))
+    only = next(iter(bases.values())) if len(bases) == 1 else None
+    if only is not None and only.kind != "mixed":
         t.caption = (
             f"Evaluated on {', '.join(only.symbols)} (equal-weight mean)"
             if only.kind == "per_symbol"

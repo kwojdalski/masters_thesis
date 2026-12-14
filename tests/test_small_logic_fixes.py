@@ -56,7 +56,11 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
         {"profit_factor": 1.1},
     ]
     monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1, 2])
-    monkeypatch.setattr(module, "_load_single", lambda p, s: (seeds[p], object()))
+    monkeypatch.setattr(
+        module,
+        "_load_single",
+        lambda p, s: (seeds[p], module.SplitEntry({}, "pooled", [])),
+    )
     mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.15)
     assert math.isfinite(std["profit_factor"])
@@ -73,7 +77,11 @@ def test_h3_single_finite_seed_reports_no_std(monkeypatch):
     spec.loader.exec_module(module)
     seeds = [{"profit_factor": 1.8}, {"profit_factor": math.inf}]
     monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1])
-    monkeypatch.setattr(module, "_load_single", lambda p, s: (seeds[p], object()))
+    monkeypatch.setattr(
+        module,
+        "_load_single",
+        lambda p, s: (seeds[p], module.SplitEntry({}, "pooled", [])),
+    )
     mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.8)
     assert "profit_factor" not in std
