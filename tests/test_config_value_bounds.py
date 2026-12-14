@@ -111,3 +111,17 @@ def test_explainability_steps_ignored_when_disabled_1674() -> None:
         {"explainability": {"enabled": False, "n_steps": 0}}
     )
     assert cfg.explainability.n_steps == 0
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "es_stale_policy_min_ratio",
+        "es_stale_policy_window",
+        "es_saturation_max_rate",
+        "es_saturation_window",
+    ],
+)
+def test_null_early_stop_setting_is_rejected_1746(key: str) -> None:
+    with pytest.raises(ValueError, match=f"training.{key} must not be null"):
+        ExperimentConfig.from_dict({"training": {key: None}})

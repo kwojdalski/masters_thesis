@@ -845,6 +845,16 @@ def _validate_experiment_config(
         )
 
     # Training hyperparameters
+    # The health monitor does arithmetic on these, so a YAML null passed
+    # loading and the guardrails and then crashed training (#1746).
+    for name, hint in (
+        ("es_stale_policy_min_ratio", "use 0 to disable"),
+        ("es_stale_policy_window", "omit it for the default of 20"),
+        ("es_saturation_max_rate", "use 0 to disable"),
+        ("es_saturation_window", "omit it for the default of 20"),
+    ):
+        if getattr(cfg.training, name, 0) is None:
+            errors.append(f"training.{name} must not be null; {hint}")
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
     if cfg.training.value_lr <= 0:
