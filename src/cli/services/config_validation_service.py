@@ -381,7 +381,28 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     if max_rows_per_file is not None:
         df = df.iloc[:max_rows_per_file]
-    dataset_len = len(df.dropna())
+    df = df.dropna()
+    filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    if filter_lob_levels is not None:
+        # Training splits after this filter, so feasibility must be judged on
+        # the filtered length (#1432).
+        from trading_rl.data.lob_filters import filter_unchanged_lob
+
+        try:
+            df = filter_unchanged_lob(
+                df,
+                levels=filter_lob_levels,
+                keep_trades=getattr(config.data, "filter_lob_keep_trades", False),
+            )
+        except ValueError as exc:
+            report.add(
+                code="LOB_FILTER_FAILED",
+                severity=Severity.ERROR,
+                check="dataset_load",
+                message=f"filter_lob_levels cannot be applied: {exc}",
+            )
+            return report
+    dataset_len = len(df)
     if dataset_len == 0:
         report.add(
             code="DATASET_EMPTY",

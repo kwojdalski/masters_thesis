@@ -301,3 +301,29 @@ def test_hft_price_column_close_allowed_when_derivable_from_l1(tmp_path: Path):
 
     report = validate_experiment_config(config)
     assert not any(i.code == "PRICE_COLUMN_MISSING" for i in report.issues)
+
+
+def test_split_feasibility_uses_length_after_lob_filter(tmp_path: Path):
+    # Training splits after filter_unchanged_lob, so a book that never changes
+    # leaves one row and cannot satisfy train_size (#1432).
+    idx = pd.date_range("2024-01-01", periods=20, freq="h")
+    data = {"open": 1.0, "high": 1.0, "low": 1.0, "close": 100.0, "volume": 1.0}
+    for prefix in ("bid_px_", "ask_px_", "bid_sz_", "ask_sz_"):
+        data[f"{prefix}00"] = 1.0
+    data_path = tmp_path / "data.parquet"
+    pd.DataFrame(data, index=idx).to_parquet(data_path)
+    feat_cfg = _write_feature_config(tmp_path / "features.yaml")
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = 5
+
+    assert not any(
+        i.code == "TRAIN_SPLIT_INVALID"
+        for i in validate_experiment_config(config).issues
+    )
+
+    config.data.filter_lob_levels = 1
+    report = validate_experiment_config(config)
+
+    assert any(i.code == "TRAIN_SPLIT_INVALID" for i in report.issues)
