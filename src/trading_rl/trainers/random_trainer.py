@@ -60,14 +60,13 @@ class RandomTrainer(BaseTrainer):
         feature_pipeline_state: dict[str, dict[str, float]] | None = None,
         mlflow_meta: dict | None = None,
     ) -> None:
-        import torch
-
         from trading_rl.trainers.base import _collect_mlflow_meta
+        from trading_rl.trainers.checkpointing import atomic_torch_save
 
         if mlflow_meta is None:
             mlflow_meta = _collect_mlflow_meta()
 
-        torch.save(
+        atomic_torch_save(
             {
                 "algorithm": "RANDOM",
                 "n_obs": self.n_obs,

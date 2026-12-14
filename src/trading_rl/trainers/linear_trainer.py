@@ -40,6 +40,7 @@ from torch import nn
 from logger import get_logger
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.trainers.base import BaseTrainer, _collect_mlflow_meta
+from trading_rl.trainers.checkpointing import atomic_torch_save
 
 logger = get_logger(__name__)
 
@@ -387,7 +388,7 @@ class LinearTrainer(BaseTrainer):
         if mlflow_meta is None:
             mlflow_meta = _collect_mlflow_meta()
         policy = self._policy
-        torch.save(
+        atomic_torch_save(
             {
                 "algorithm": "LINEAR",
                 "n_obs": self.n_obs,

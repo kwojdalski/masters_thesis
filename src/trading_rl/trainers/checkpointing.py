@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -54,8 +55,16 @@ def latest_run_checkpoint(candidates: list[Path]) -> Path:
     older finished run, or other seeds of a sweep, with more steps than the run
     that was just interrupted.
     """
-    newest = max(candidates, key=lambda path: path.stat().st_mtime)
-    run_id = _read_checkpoint(newest).get("mlflow_run_id")
+    # Skip unreadable files (e.g. truncated by a failed save): they carry no
+    # run id, which would disable the same-run filter below (#1738).
+    by_mtime = sorted(candidates, key=lambda path: path.stat().st_mtime, reverse=True)
+    newest, newest_raw = by_mtime[0], {}
+    for path in by_mtime:
+        raw = _read_checkpoint(path)
+        if raw:
+            newest, newest_raw = path, raw
+            break
+    run_id = newest_raw.get("mlflow_run_id")
     same_run = [
         path
         for path in candidates
@@ -63,6 +72,27 @@ def latest_run_checkpoint(candidates: list[Path]) -> Path:
         and (run_id is None or _read_checkpoint(path).get("mlflow_run_id") == run_id)
     ]
     return max(same_run, key=checkpoint_progress)
+
+
+def atomic_torch_save(obj: Any, path: str | Path) -> None:
+    """Write *obj* with ``torch.save`` so *path* is either complete or absent.
+
+    A save that dies part-way (disk full, process killed) used to leave a
+    truncated ``.pt`` that resume then picked as the newest checkpoint (#1738).
+    The temporary name does not end in ``.pt``, so checkpoint globs ignore it.
+
+    Args:
+        obj: Object to serialize.
+        path: Final checkpoint path.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        torch.save(obj, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 _EVALUATED_FILE = "evaluated_checkpoint.json"
@@ -182,7 +212,7 @@ class CheckpointManager:
             k: getattr(checkpoint, k) for k in _COMMON_CHECKPOINT_KEYS
         }
         raw.update(checkpoint.network_state)  # merge algorithm-specific state flat
-        torch.save(raw, path)
+        atomic_torch_save(raw, path)
         write_asset_meta(path, generator="trainers/checkpointing.py")
         logger.info("save checkpoint path={}", path)
 
