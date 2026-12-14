@@ -273,6 +273,15 @@ class EvaluateCommand(BaseCommand):
             arbitrary_df = self._prepare_arbitrary_df(
                 params.data_path, config, checkpoint_path
             )
+            # Training and --per-symbol drop the cold-start rows of each day
+            # file; scoring them here would include exploded running z-scores
+            # the agent never saw (#1529).
+            arbitrary_df = _apply_warmup_skip(
+                arbitrary_df,
+                int(getattr(getattr(config, "data", None), "warmup_rows", 0) or 0),
+                self.logger,
+                label=f"--input {params.data_path.name}",
+            )
             # Downstream parsers (result collect, the per-symbol router) read
             # '<split>_<SYMBOL>'; the raw stem 'AAPL_2026-03-10_...' made them
             # take the date as the symbol (#1404). LOB files start with the
