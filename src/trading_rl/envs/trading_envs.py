@@ -113,13 +113,15 @@ class BankruptcyPenaltyWrapper(gym.Wrapper):
         if self._flat_start:
             obs = self._make_flat()
             info = self.env.unwrapped.historical_info[0]
-        return obs, info
+        # The library returns a view of its persistent obs array, which the next
+        # episode rewrites in place; stored transitions would change (#1535).
+        return np.array(obs, copy=True), info
 
     def step(self, action):
         obs, reward, terminated, truncated, info = self.env.step(action)
         if terminated and float(info.get("portfolio_valuation", 1.0)) <= 0:
             reward = _INVALID_VALUATION_PENALTY
-        return obs, reward, terminated, truncated, info
+        return np.array(obs, copy=True), reward, terminated, truncated, info
 
 
 class DiscreteActionWrapper(gym.ActionWrapper):
