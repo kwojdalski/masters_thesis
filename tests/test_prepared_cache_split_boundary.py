@@ -82,3 +82,33 @@ def test_pooled_cache_with_a_larger_train_size_is_rejected(tmp_path: Path) -> No
 
     assert _prepared_cache_compatible(built, tmp_path, None, log)
     assert not _prepared_cache_compatible(pooled(10), tmp_path, None, log)
+
+
+def test_per_day_cache_without_memmap_rejects_larger_sizes(tmp_path: Path) -> None:
+    """Issue #1507: per-day splits are saved truncated when no memmap exists."""
+    from trading_rl.data.cache import _write_prepared_cache_metadata
+
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    frames = {s: pd.DataFrame({"a": [1.0]}) for s in ("train", "val", "test")}
+    for split, frame in frames.items():
+        frame.to_parquet(tmp_path / f"{split}_prepared.parquet")
+
+    def per_day(train_size, validation_size) -> ExperimentConfig:
+        config = _single_series_config(raw, test_size=4)
+        config.data.val_data_paths = [str(raw)]
+        config.data.train_size = train_size
+        config.data.validation_size = validation_size
+        config.data.test_size = None
+        return config
+
+    built = per_day(100, 50)
+    _write_prepared_cache_metadata(
+        built, tmp_path, frames["train"], frames["val"], frames["test"], None
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+
+    assert _prepared_cache_compatible(built, tmp_path, None, log)
+    assert _prepared_cache_compatible(per_day(80, 40), tmp_path, None, log)
+    assert not _prepared_cache_compatible(per_day(200, 50), tmp_path, None, log)
+    assert not _prepared_cache_compatible(per_day(None, None), tmp_path, None, log)

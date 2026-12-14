@@ -322,6 +322,31 @@ def prepared_splits_match_config(config: Any, prepared_dir: Path) -> bool:
     return _sig_without_sizes(cached) == _sig_without_sizes(expected)
 
 
+def _per_day_cache_truncated(
+    config: Any, memmap_dir: Path | None, metadata: dict[str, Any]
+) -> bool:
+    """Whether a per-day cache without memmaps was cut shorter than configured.
+
+    Without ``memmap_dir`` the per-day build saves the frames already cut to
+    ``train_size``/``validation_size``/``test_size``, and the cache-hit path
+    cannot re-read the untruncated data. Row counts are not checked in per-day
+    mode, so compare the sizes the cache was built with: a cached size of None
+    is untruncated, otherwise the configured size must not exceed it.
+    """
+    if memmap_dir or not getattr(config.data, "val_data_paths", None):
+        return False
+    cached_sizes = metadata.get("split_sizes")
+    if cached_sizes is None:
+        # Built before sizes were recorded; truncation cannot be ruled out.
+        return True
+    for key in ("train_size", "validation_size", "test_size"):
+        cached = cached_sizes.get(key)
+        wanted = getattr(config.data, key, None)
+        if cached is not None and (wanted is None or wanted > cached):
+            return True
+    return False
+
+
 def _prepared_cache_compatible(
     config: Any,
     prepared_dir: Path,
@@ -344,6 +369,13 @@ def _prepared_cache_compatible(
         cached_sig = metadata.get("config_signature", {})
         if _sig_without_sizes(cached_sig) != _sig_without_sizes(expected_signature):
             logger.info("prepared cache metadata mismatch path={}", metadata_path)
+            return False
+        if _per_day_cache_truncated(config, memmap_dir, metadata):
+            logger.info(
+                "prepared cache holds splits truncated to smaller sizes than "
+                "configured path={}",
+                metadata_path,
+            )
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
@@ -411,6 +443,12 @@ def _write_prepared_cache_metadata(
             SplitName.TRAIN: len(train_df),
             SplitName.VAL: len(val_df),
             SplitName.TEST: len(test_df),
+        },
+        # Sizes the splits were cut to; per-day caches without memmaps are
+        # saved truncated, so compatibility depends on them (#1507).
+        "split_sizes": {
+            key: getattr(config.data, key, None)
+            for key in ("train_size", "validation_size", "test_size")
         },
         "memmap_rows": [p.n_rows for p in memmap_paths or []],
         "memmap_files": [str(p.data_path) for p in memmap_paths or []],
