@@ -213,6 +213,23 @@ def test_dev_overrides_leave_room_for_optimization():
     assert "training.init_rand_steps=1" in _dev_overrides(5)
 
 
+def test_dev_overrides_cap_rather_than_replace_configured_budgets():
+    """#1680: --dev must not raise a smaller budget or drop explicit warmups."""
+    from masters_thesis.experiments import _dev_overrides
+
+    debug_set = ["training.max_steps=1000", "training.init_rand_steps=100"]
+    assert _dev_overrides(2000, debug_set) == ["training.max_steps=1000"]
+    assert _dev_overrides(300, debug_set) == ["training.max_steps=300"]
+    # The last occurrence wins, as in OmegaConf: here the user's CLI value.
+    cli = [*debug_set, "training.max_steps=999", "training.init_rand_steps=50"]
+    assert _dev_overrides(2000, cli) == ["training.max_steps=999"]
+    assert _dev_overrides(2000, ["training.max_steps=500"]) == [
+        "training.max_steps=500",
+        "training.init_rand_steps=50",
+    ]
+    assert _dev_overrides(2000, []) == _dev_overrides(2000)
+
+
 def test_experiment_name_outside_scenarios_tree(tmp_path):
     from trading_rl.config import _derive_experiment_name
 
