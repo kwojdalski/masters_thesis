@@ -310,7 +310,17 @@ def _run_evaluation(
     action_plot = result.plots.get("action_plot") if result.plots else None
 
     equity_curve_plot = None
-    if "portfolio_value" in _enabled_plots:
+    # No strategy path (e.g. a non-positive broker NLV): an equity figure would
+    # show only the benchmarks under a broker-NLV caption, so skip it as the
+    # evaluator does (#1618).
+    has_strategy_series = (
+        result.return_series is not None or np.asarray(result.simple_returns).size > 0
+    )
+    if "portfolio_value" in _enabled_plots and not has_strategy_series:
+        logger.warning(
+            "No strategy return series available; skipping equity curve plot"
+        )
+    elif "portfolio_value" in _enabled_plots:
         with profiler.stage("plot_equity_curve", 2):
             _t = time.monotonic()
             logger.trace("create_equity_curve_plot start n_steps={}", max_steps)

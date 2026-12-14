@@ -61,3 +61,19 @@ def test_random_policy_is_not_captioned_as_deterministic() -> None:
         [rollout], 10, policy_name=identity["policy_label"]
     )
     assert set(rollout_data["rewards"]["Run"].astype(str)) == {"Random"}
+
+
+def test_empty_strategy_series_adds_no_rows() -> None:
+    """An empty series is skipped, not plotted as zero points beside benchmarks (#1618)."""
+    import pandas as pd
+
+    idx = pd.date_range("2024-01-01", periods=11, freq="h")
+    df = pd.DataFrame({"close": np.linspace(100, 110, 11)}, index=idx)
+    data = build_equity_plot_data(
+        None,
+        10,
+        df_prices=df,
+        actual_returns_list=[ReturnSeries(np.array([]), ReturnKind.SIMPLE)],
+        broker_returns=True,
+    )
+    assert "Deterministic" not in set(data["returns"]["Run"].astype(str))

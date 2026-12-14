@@ -782,6 +782,13 @@ def build_equity_plot_data(
                     initial_portfolio_value,
                     n_obs,
                 )
+                if len(portfolio_values) == 0:
+                    # Otherwise the figure shows only benchmarks, captioned as
+                    # broker NLV, with the agent silently absent (#1618).
+                    logger.warning(
+                        "{}: empty return series; skipping strategy line", run_name
+                    )
+                    continue
                 _extend_with_stride(run_name, portfolio_values)
     else:
         for i, rollout in enumerate(rollouts):

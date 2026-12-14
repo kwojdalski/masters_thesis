@@ -190,6 +190,54 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
     assert calls["merged_args"] == ("reward-plot", "action-plot", "equity-plot")
 
 
+def test_run_evaluation_skips_equity_plot_without_strategy_series(
+    monkeypatch,
+) -> None:
+    """An empty strategy series must not yield a benchmarks-only figure (#1618)."""
+    equity_calls: list[dict[str, Any]] = []
+
+    class FakeEvaluator:
+        def __init__(self, env_factory, policy, config):
+            pass
+
+        def evaluate_split(self, split, df, env):
+            # Mirrors evaluate_split when the broker NLV path is unusable.
+            return SimpleNamespace(
+                plots={"reward_plot": "reward-plot", "action_plot": "action-plot"},
+                final_reward=0.0,
+                last_positions=[],
+                simple_returns=np.array([]),
+                return_series=None,
+            )
+
+    import trading_rl.evaluation.evaluator as evaluator_module
+    import trading_rl.utils as utils_module
+
+    monkeypatch.setattr(evaluator_module, "StrategyEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        utils_module,
+        "create_equity_curve_plot",
+        lambda *a, **kw: equity_calls.append(kw) or "equity-plot",
+    )
+    monkeypatch.setattr(
+        utils_module, "create_merged_comparison_plot", lambda *a: "merged-plot"
+    )
+
+    trainer = SimpleNamespace(actor="actor", env="env", total_count=1, total_episodes=1)
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0, 104.0]})
+    result = _run_evaluation(
+        trainer,
+        df,
+        max_steps=4,
+        config=_minimal_experiment_config(),
+        algorithm="PPO",
+        eval_env="eval-env",
+    )
+
+    assert equity_calls == []
+    assert result.equity_curve_plot is None
+
+
 def test_ppo_evaluate_falls_back_after_mode_rollout_error() -> None:
     class FallbackEnv(_RolloutEnv):
         def rollout(self, n_eval: int, actor: Any) -> TensorDict:
