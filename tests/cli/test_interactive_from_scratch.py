@@ -34,3 +34,25 @@ def test_from_scratch_invalidates_prepared_splits_cache(tmp_path, monkeypatch):
     assert config.data.feature_cache_dir is None
     # Without this the lazy_load fast path served the cached features anyway.
     assert list(prepared.iterdir()) == []
+
+
+def test_interactive_max_steps_reprompts_on_non_positive(tmp_path, monkeypatch):
+    """#1694: a 0 or negative answer must not reach the training loop."""
+    config = SimpleNamespace(
+        training=SimpleNamespace(max_steps=100),
+        data=SimpleNamespace(
+            feature_cache_dir=None,
+            lazy_load=False,
+            prepared_data_dir=str(tmp_path / "prepared"),
+        ),
+    )
+    # Only the max_steps question is asked: the feature cache is disabled.
+    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
+    prompts = iter(["-1", "0", "250"])
+    monkeypatch.setattr(typer, "prompt", lambda *a, **k: next(prompts))
+
+    TrainingCommand(Console(record=True))._interactive_post_config(
+        config, TrainingParams(scenario="x")
+    )
+
+    assert config.training.max_steps == 250

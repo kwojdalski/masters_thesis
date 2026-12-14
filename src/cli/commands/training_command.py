@@ -140,8 +140,16 @@ class TrainingCommand(BaseCommand):
             f"Max training steps is {current_steps:,}. Change it?", default=False
         )
         if override_steps:
-            new_steps = typer.prompt("New max steps", default=current_steps)
-            config.training.max_steps = int(new_steps)
+            new_steps = int(typer.prompt("New max steps", default=current_steps))
+            # Config validation already ran, so enforce its max_steps > 0 rule
+            # here; otherwise a 0 or negative answer "completes" without
+            # training (#1694).
+            while new_steps <= 0:
+                self.console.print(
+                    f"[red]Max steps must be greater than 0, got {new_steps}.[/red]"
+                )
+                new_steps = int(typer.prompt("New max steps", default=current_steps))
+            config.training.max_steps = new_steps
 
         cache_enabled = (
             getattr(config.data, "feature_cache_dir", ".cache/feature_transformation")
