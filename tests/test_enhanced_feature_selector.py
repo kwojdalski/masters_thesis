@@ -776,3 +776,13 @@ def test_selector_val_features_are_not_cold_started():
     assert val_f.iloc[:3].abs().to_numpy().max() > 0
     assert val_f.abs().to_numpy().max() < 50
     assert len(train_f) == 200 and len(val_f) == 200
+
+
+def test_compute_ic_series_window_larger_than_data_falls_back():
+    """Issue #1454: an oversized window must not yield an empty IC series."""
+    rng = np.random.default_rng(0)
+    x = pd.Series(rng.normal(size=100))
+    y = x + rng.normal(scale=0.1, size=100)
+    ic = _compute_ic_series(x, y, window_size=500)
+    assert len(ic) == 1
+    assert ic.iloc[0] > 0.5

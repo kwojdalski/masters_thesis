@@ -209,6 +209,16 @@ def _compute_ic_series(
     if len(aligned) < 10:
         return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
 
+    if window_size is not None and window_size > len(aligned):
+        # No full rolling window fits: every IC would be NaN and the feature
+        # would silently score 0 (#1454). Use a single full-sample IC instead.
+        logger.warning(
+            "window_size={} exceeds {} usable rows; falling back to full-sample IC",
+            window_size,
+            len(aligned),
+        )
+        window_size = None
+
     if window_size is None or window_size <= 1:
         ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
         return pd.Series([float(ic) if pd.notna(ic) else 0.0], index=[aligned.index[0]])
