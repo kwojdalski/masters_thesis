@@ -73,9 +73,16 @@ def _sanitise(obj: Any) -> Any:
 
 
 def save_training_results_json(
-    config: Any, final_metrics: dict[str, Any]
+    config: Any,
+    final_metrics: dict[str, Any],
+    checkpoint: Path | None = None,
 ) -> Path | None:
     """Write results.json to log_dir in the same format the evaluate command produces.
+
+    ``checkpoint`` is the final checkpoint whose policy produced the metrics.
+    It is recorded in evaluated_checkpoint.json, as ``evaluate`` does, so the
+    thesis exporter can find the exact run's config and refuse an
+    effective_config.yaml written by a later run in the same log dir (#1679).
 
     This lets export_eval_to_thesis.py work after a training run without
     needing a separate evaluate step.
@@ -119,7 +126,13 @@ def save_training_results_json(
         )
         write_asset_meta(out_path, generator="pipeline/experiment_runner.py")
         record_evaluated_checkpoint(
-            out_path.parent, None, final_metrics.get("total_env_steps")
+            out_path.parent,
+            checkpoint,
+            final_metrics.get("total_env_steps"),
+            identity={
+                "experiment_name": getattr(config, "experiment_name", None),
+                "seed": getattr(config, "seed", None),
+            },
         )
         _logger.info("results.json written path={}", out_path)
         return out_path
@@ -547,7 +560,7 @@ def execute_single_experiment(
     logger.info("final reward={:.4f}", final_reward)
     logger.info("save checkpoint path={}", final_checkpoint_path)
 
-    save_training_results_json(config, final_metrics)
+    save_training_results_json(config, final_metrics, checkpoint=final_checkpoint_path)
 
     profiler.print_table()
 
