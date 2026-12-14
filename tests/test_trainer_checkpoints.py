@@ -37,6 +37,9 @@ class _FunctionalParams:
     def __getitem__(self, _idx):
         return self
 
+    def items(self, *_args):
+        return iter(())
+
 
 class _PpoLoss:
     def __init__(self) -> None:

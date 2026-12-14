@@ -94,6 +94,34 @@ class EvaluationOutput:
         yield self.merged_plot
 
 
+def _install_first_critic(qvalue_params: Any, module: torch.nn.Module) -> None:
+    """Point ``module`` at the first of a loss's stacked twin-critic parameters.
+
+    ``qvalue_params[0].to_module(module)`` installed the slices as ordinary
+    attributes, so ``module.parameters()`` and ``state_dict()`` came back empty
+    and every critic diagnostic read 0 (#1641). Each slice is then registered
+    as a parameter. It shares storage with the stacked tensor, so it tracks
+    the optimizer's in-place updates; gradients stay on the loss's parameters.
+
+    Args:
+        qvalue_params: Stacked critic parameters of a TorchRL loss, leading
+            dimension the critic index.
+        module: The critic module to expose critic 0 through.
+    """
+    critic0 = qvalue_params[0]
+    critic0.to_module(module)
+    for key, tensor in critic0.items(True, True):
+        owner = module.get_submodule(".".join(key[:-1]))
+        name = key[-1]
+        # to_module (and the loss's functional calls) leave a plain attribute
+        # in the slot, which would shadow the registered parameter.
+        owner.__dict__.pop(name, None)
+        owner._buffers.pop(name, None)
+        owner._parameters[name] = torch.nn.Parameter(
+            tensor.detach(), requires_grad=False
+        )
+
+
 def _log_network_stats(
     log, algo: str, actor: torch.nn.Module, critic: torch.nn.Module
 ) -> None:
