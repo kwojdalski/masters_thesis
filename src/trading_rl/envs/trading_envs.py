@@ -300,12 +300,17 @@ def apply_anytrading_features(
     The library builds ``signal_features`` once in ``_process_data`` from the
     price column only, so the engineered feature_* columns never reached the
     policy (#981). Returns the columns used, or an empty list (env untouched)
-    when the frame has none.
+    when the frame has none. Raises ``ValueError`` when a configured column is
+    absent from *df*.
     """
+    missing = [c for c in feature_columns or [] if c not in df.columns]
+    if missing:
+        # Dropping unknown names fell back to raw (Close, diff) windows without
+        # any error when every name was a typo (#1467).
+        raise ValueError(f"feature_columns missing from data: {missing}")
     columns = list(feature_columns or []) or [
         c for c in df.columns if str(c).startswith("feature_")
     ]
-    columns = [c for c in columns if c in df.columns]
     if not columns:
         return []
     env = base_env.unwrapped

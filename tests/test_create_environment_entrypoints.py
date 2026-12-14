@@ -193,3 +193,13 @@ def test_create_environment_gym_trading_env_honours_feature_columns_1463():
     obs = create_environment(df, cfg).reset()["observation"]
     # one configured feature + the two env-dynamic position features
     assert obs.shape[-1] == 3
+
+
+@pytest.mark.parametrize("columns", [["feature_typo"], ["feature_a", "feature_typo"]])
+def test_anytrading_rejects_unknown_feature_columns_1467(columns):
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_ANYTRADING_FOREX
+    cfg.env.positions = [0, 1]
+    cfg.env.feature_columns = columns
+    with pytest.raises(ValueError, match="feature_typo"):
+        create_environment(_df(), cfg)
