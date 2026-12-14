@@ -13,6 +13,13 @@ from trading_rl.envs.tradingenvxy_wrapper import RUNTIME_POSITION_FEATURE
 from trading_rl.evaluation import EvaluationContext
 from trading_rl.evaluation.explainability import RLInterpretabilityAnalyzer
 
+# Default dynamic features gym_trading_env appends to every observation, in the
+# order its dynamic_feature_functions build them.
+GYM_TRADING_ENV_DYNAMIC_FEATURES: tuple[str, ...] = (
+    "dynamic_feature_last_position_taken",
+    "dynamic_feature_real_position",
+)
+
 
 def run_explainability_analysis(
     *,
@@ -53,6 +60,19 @@ def run_explainability_analysis(
             and RUNTIME_POSITION_FEATURE not in feature_names
         ):
             feature_names = [*feature_names, RUNTIME_POSITION_FEATURE]
+
+        # gym_trading_env appends its two default dynamic features (last and
+        # real position) after the static columns; without names the count
+        # check below rejects every run on these backends (#1487).
+        if str(getattr(config.env, "backend", "")).startswith("gym_trading_env"):
+            feature_names = [
+                *feature_names,
+                *(
+                    n
+                    for n in GYM_TRADING_ENV_DYNAMIC_FEATURES
+                    if n not in feature_names
+                ),
+            ]
 
         logger.debug(
             "explainability n_features={} features={}",
