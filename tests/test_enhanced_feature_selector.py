@@ -894,6 +894,29 @@ def test_conditional_ic_residual_score_uses_rolling_icir_with_window():
     ) == ["feature_a", "feature_b"]
 
 
+def test_conditional_ic_residual_score_uses_multi_horizon_composite():
+    """Issue #1588: later picks were screened on the first horizon alone."""
+    rng = np.random.default_rng(2)
+    n = 2_000
+    fast, slow = rng.normal(size=n), rng.normal(size=n)
+    features = pd.DataFrame({"feature_fast": fast, "feature_slow": slow})
+    targets = {
+        1: pd.Series(fast + rng.normal(size=n)),
+        20: pd.Series(slow + rng.normal(size=n)),
+    }
+    # Composite ICs: each feature is ~0.7 at one horizon and ~0 at the other.
+    scores = pd.DataFrame(
+        {"feature": ["feature_fast", "feature_slow"], "icir": [0.36, 0.34]}
+    )
+
+    assert _select_features_conditional_ic(scores, features, targets[1], 2, 0.2) == [
+        "feature_fast"
+    ]
+    assert _select_features_conditional_ic(
+        scores, features, targets, 2, 0.2, horizon_weights=[0.5, 0.5]
+    ) == ["feature_fast", "feature_slow"]
+
+
 def test_selector_val_features_are_not_cold_started():
     """Issue #1453: val is transformed in one pass with train, not restarted."""
     from trading_rl.features.pipeline import FeaturePipeline

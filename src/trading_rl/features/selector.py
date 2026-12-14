@@ -327,13 +327,29 @@ def _build_icir_score_table(
     return scores, ic_series_dict
 
 
+def _residual_icir(
+    residual: pd.Series, target: pd.Series, window_size: int | None
+) -> float:
+    """ICIR of one residualized candidate against one target."""
+    ic_series = _compute_ic_series(residual, target, window_size=window_size)
+    if len(ic_series) == 0:
+        return 0.0
+    mean_ic = float(ic_series.mean())
+    ic_std = float(ic_series.std())
+    # With window_size=None there is only one IC observation so std is NaN;
+    # fall back to |mean_ic| as the criterion to stay consistent with icir_threshold.
+    score = mean_ic / ic_std if (ic_std > 1e-10 and len(ic_series) > 1) else mean_ic
+    return score if np.isfinite(score) else 0.0
+
+
 def _select_features_conditional_ic(
     scores: pd.DataFrame,
     feature_data: pd.DataFrame,
-    target: pd.Series,
+    target: pd.Series | dict[int, pd.Series],
     top_k: int,
     icir_threshold: float = 0.02,
     window_size: int | None = None,
+    horizon_weights: list[float] | None = None,
 ) -> list[str]:
     """Greedy selection using conditional IC for redundancy filtering.
 
@@ -345,12 +361,17 @@ def _select_features_conditional_ic(
     Args:
         scores: DataFrame sorted by ICIR descending.
         feature_data: Validation feature DataFrame (aligned with target).
-        target: Forward return target series.
+        target: Forward return target series, or a mapping of horizon to
+            target (each indexed like ``feature_data``) when ``scores`` holds
+            multi-horizon composite ICIRs. The residual ICIR is then the same
+            weighted composite over those horizons (#1588).
         top_k: Maximum number of features to select.
         icir_threshold: Minimum absolute ICIR to be considered.
         window_size: Rolling window for the residual ICIR, the same one that
             produced ``scores`` so both sides of the threshold share a scale
             (#1342). None keeps the single full-sample IC.
+        horizon_weights: Weights of the horizons in ``target`` when it is a
+            mapping, in its iteration order. None means equal weights.
 
     Returns:
         List of selected feature names, in selection order.
@@ -361,6 +382,12 @@ def _select_features_conditional_ic(
     remaining_features = list(scores["feature"])
     residual_data = feature_data.copy()
     original_scores = scores.set_index("feature")["icir"].to_dict()
+    targets = target if isinstance(target, dict) else None
+    weights = (
+        list(horizon_weights)
+        if targets is not None and horizon_weights is not None
+        else [1.0] * len(targets or ())
+    )
 
     def _candidate_score(candidate: str) -> float:
         if not selected:
@@ -368,17 +395,18 @@ def _select_features_conditional_ic(
         # Nothing but round-off left once the selected features are removed.
         if residual_data[candidate].std() <= 1e-8 * feature_data[candidate].std():
             return 0.0
-        ic_series = _compute_ic_series(
-            residual_data[candidate], target, window_size=window_size
-        )
-        if len(ic_series) == 0:
-            return 0.0
-        mean_ic = float(ic_series.mean())
-        ic_std = float(ic_series.std())
-        # With window_size=None there is only one IC observation so std is NaN;
-        # fall back to |mean_ic| as the criterion to stay consistent with icir_threshold.
-        score = mean_ic / ic_std if (ic_std > 1e-10 and len(ic_series) > 1) else mean_ic
-        return score if np.isfinite(score) else 0.0
+        residual = residual_data[candidate]
+        if targets is None:
+            return _residual_icir(residual, target, window_size)
+        # Same weighted composite as _build_multi_horizon_score_table, which
+        # also leaves out a horizon with no usable target rows.
+        total = weighted = 0.0
+        for h_target, weight in zip(targets.values(), weights, strict=False):
+            if h_target.notna().sum() == 0:
+                continue
+            weighted += _residual_icir(residual, h_target, window_size) * weight
+            total += weight
+        return weighted / total if total > 0 else 0.0
 
     while len(selected) < top_k and remaining_features:
         scored_candidates: list[tuple[str, float]] = []
@@ -1229,13 +1257,31 @@ class FeatureSelector:
         train_target_col = next(
             col for col in train_aligned.columns if col.startswith("target_")
         )
+        selection_target: pd.Series | dict[int, pd.Series]
+        if cfg.use_multi_horizon:
+            # Score later picks on the same composite as the first (#1588).
+            # Targets share train_df's index with train_features, so build them
+            # on that index and keep the rows of train_aligned by position.
+            keep = (
+                pd.concat([train_features, train_target], axis=1)
+                .notna()
+                .all(axis=1)
+                .to_numpy()
+            )
+            selection_target = {}
+            for h in cfg.ic_decay_horizons:
+                h_target = _build_proxy_target(train_df, h).to_numpy()[keep]
+                selection_target[h] = pd.Series(h_target, index=train_aligned.index)
+        else:
+            selection_target = train_aligned[train_target_col]
         selected_names = _select_features_conditional_ic(
             scores,
             train_aligned[feature_cols_from_train],
-            train_aligned[train_target_col],
+            selection_target,
             top_k=cfg.top_k,
             icir_threshold=cfg.icir_threshold,
             window_size=cfg.window_size,
+            horizon_weights=cfg.horizon_weights if cfg.use_multi_horizon else None,
         )
 
         # Map selected names back to FeatureConfig instances
