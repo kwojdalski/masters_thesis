@@ -244,3 +244,23 @@ def test_rolling_window_below_min_periods_does_not_crash():
     )
     out = ColumnValueFeature(feature).fit(df).transform(df)
     assert len(out) == 30
+
+
+@pytest.mark.parametrize("use_time_weights", [False, True])
+def test_session_aware_running_without_datetime_index_is_causal(use_time_weights):
+    """Issue #1587: a RangeIndex used to fall back to frozen whole-train stats."""
+    rng = np.random.default_rng(0)
+    values = 100.0 + np.cumsum(rng.normal(0.0, 1.0, 200))
+    kwargs = {
+        "normalization_min_periods": 2,
+        "use_time_weights": use_time_weights,
+    }
+    full = _running(values, pd.RangeIndex(200), **kwargs)
+    prefix = _running(values[:50], pd.RangeIndex(50), **kwargs)
+    # Causal: rows 0..49 cannot depend on rows 50..199.
+    assert full[:50] == pytest.approx(prefix)
+    assert full[0] == pytest.approx(0.0)
+    if not use_time_weights:
+        # One session on regular bars: same result as with a DatetimeIndex.
+        dt = pd.date_range("2024-01-02 09:30", periods=200, freq="1s")
+        assert full == pytest.approx(_running(values, dt, **kwargs))

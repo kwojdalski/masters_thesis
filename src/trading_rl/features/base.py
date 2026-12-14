@@ -799,16 +799,16 @@ class Feature(ABC):
         morning normalization statistics.
 
         Args:
-            raw_values: Raw feature values with DatetimeIndex
+            raw_values: Raw feature values. A non-datetime index is treated
+                as a single session.
 
         Returns:
             Normalized series with same index as input
         """
-        if not isinstance(raw_values.index, pd.DatetimeIndex):
-            # Fallback: no session detection for non-datetime index
-            normalized = self.scaler.transform(raw_values)
-            return pd.Series(normalized, index=raw_values.index, dtype=float)
-
+        # A non-datetime index has no session gaps to detect, so
+        # detect_session_breaks returns [0] and the whole frame is normalized
+        # online as one session. Falling back to the frozen scaler instead
+        # would z-score every row with statistics of later training rows.
         from trading_rl.features.utils import detect_session_breaks
 
         # Detect session breaks
@@ -889,16 +889,16 @@ class Feature(ABC):
         Similar to _transform_session_aware but uses time-weighted statistics.
 
         Args:
-            raw_values: Raw feature values with DatetimeIndex
+            raw_values: Raw feature values. A non-datetime index is treated
+                as a single session.
 
         Returns:
             Normalized series with same index as input
         """
-        if not isinstance(raw_values.index, pd.DatetimeIndex):
-            # Fallback: no session detection for non-datetime index
-            normalized = self.scaler.transform(raw_values)
-            return pd.Series(normalized, index=raw_values.index, dtype=float)
-
+        # A non-datetime index has no session gaps to detect, so
+        # detect_session_breaks returns [0] and the whole frame is normalized
+        # online as one session. Falling back to the frozen scaler instead
+        # would z-score every row with statistics of later training rows.
         from trading_rl.features.utils import detect_session_breaks
 
         # Detect session breaks
