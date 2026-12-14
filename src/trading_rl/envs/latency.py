@@ -379,10 +379,13 @@ def split_for_latency(df: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFr
     if k <= 0:
         return df, df
     n = len(df)
-    if k >= n:
+    # k == n - 1 leaves one observation row: the env consumes it in reset(), so
+    # the first step() would fail with an unrelated "episode ended" error.
+    if k >= n - 1:
         raise ValueError(
-            f"latency of {k} rows >= window size {n}. Reduce obs_latency + "
-            "exec_latency, or lengthen the evaluation window / episode."
+            f"latency of {k} rows >= window size {n} - 1: at least two rows "
+            "must remain after the shift. Reduce obs_latency + exec_latency, "
+            "or lengthen the evaluation window / episode."
         )
     feature_df = df.iloc[: n - k]
     price_df = df.iloc[k:].copy()

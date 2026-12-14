@@ -427,6 +427,14 @@ def test_split_for_latency_rejects_a_window_shorter_than_the_delay() -> None:
         split_for_latency(_frame(5), 5)
 
 
+def test_split_for_latency_rejects_a_single_remaining_row_1504() -> None:
+    # k = n - 1 leaves one observation row; the env would end in reset().
+    with pytest.raises(ValueError, match="at least two rows"):
+        split_for_latency(_frame(5), 4)
+    feat, _ = split_for_latency(_frame(5), 3)
+    assert len(feat) == 2
+
+
 class _EnvCfg:
     def __init__(self, **kw):
         for k, v in kw.items():
