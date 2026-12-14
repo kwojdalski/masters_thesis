@@ -336,6 +336,13 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
 
     def make(self, df: pd.DataFrame | None = None, **kwargs) -> TransformedEnv:
         """Create the gym-anytrading environment with optional DSR reward."""
+        if self.config is not None:
+            # Same guard as the builder: latency, throttling, the action penalty
+            # and the position feature are not implemented for anytrading, and
+            # were silently dropped on this entry point (#1462).
+            _reject_unsupported_execution_params(
+                EnvBuildParams.from_config(self.config), "gym_anytrading"
+            )
         env_kwargs = kwargs.copy()
         if df is not None:
             # Map lowercase columns to Capitalised for gym-anytrading
