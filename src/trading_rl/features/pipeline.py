@@ -250,7 +250,10 @@ class FeaturePipeline:
         return result
 
     def transform_split(
-        self, train_df: pd.DataFrame, val_df: pd.DataFrame
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        gap_df: pd.DataFrame | None = None,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Transform train and val in one pass and split by row provenance.
 
@@ -261,26 +264,36 @@ class FeaturePipeline:
 
         Args:
             train_df: Training rows (pipeline must already be fitted).
-            val_df: Validation rows, following ``train_df`` in time.
+            val_df: Validation rows, following ``train_df`` (or ``gap_df``)
+                in time.
+            gap_df: Rows between train and val that belong to neither split,
+                such as a CV purge gap. They are transformed, so lagged and
+                windowed val features read the rows that really precede them,
+                and then dropped.
 
         Returns:
             ``(train_features, val_features)`` with NaN rows dropped.
         """
-        combined = pd.concat([train_df, val_df])
+        n_gap = 0 if gap_df is None else len(gap_df)
+        frames = [train_df, val_df] if n_gap == 0 else [train_df, gap_df, val_df]
+        combined = pd.concat(frames)
+        val_offset = len(train_df) + n_gap
         # Val is its own episode (as in prepare_data, #1107): episode-anchored
         # features such as trend must restart at the val start, not continue
         # from train. Offsets are relative to each frame's own start.
         starts = {0}
-        for frame, offset in ((train_df, 0), (val_df, len(train_df))):
+        for frame, offset in ((train_df, 0), (val_df, val_offset)):
             starts.update(
                 offset + int(i) for i in (frame.attrs.get("episode_starts") or [])
             )
-        starts.add(len(train_df))
+        starts.add(val_offset)
         combined.attrs["episode_starts"] = sorted(s for s in starts if s > 0)
         raw = self.transform(combined, keep_nan=True)
         keep = raw.notna().all(axis=1).to_numpy()
-        is_train = np.arange(len(raw)) < len(train_df)
-        return raw[keep & is_train], raw[keep & ~is_train]
+        position = np.arange(len(raw))
+        is_train = position < len(train_df)
+        is_val = position >= val_offset
+        return raw[keep & is_train], raw[keep & is_val]
 
     def fit_transform(self, df: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.

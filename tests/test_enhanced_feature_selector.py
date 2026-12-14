@@ -196,7 +196,7 @@ class TestMultiHorizonScoring:
         """Returned IC series should use train data, matching single-horizon mode."""
 
         class SignalPipeline:
-            def transform_split(self, train, val):
+            def transform_split(self, train, val, gap=None):
                 return train[["feature_signal"]], val[["feature_signal"]]
 
         train_df = pd.DataFrame(

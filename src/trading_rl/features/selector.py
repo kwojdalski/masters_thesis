@@ -741,6 +741,7 @@ def _build_multi_horizon_score_table(
     window_size: int | None = None,
     horizons: list[int] | None = None,
     horizon_weights: list[float] | None = None,
+    gap_frame: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, pd.Series]]:
     """Build per-feature IC/ICIR scoring table with multi-horizon composite scores.
 
@@ -755,6 +756,8 @@ def _build_multi_horizon_score_table(
         window_size: Rolling window size for IC computation.
         horizons: List of forward return horizons to evaluate.
         horizon_weights: Weights for each horizon in composite score.
+        gap_frame: Rows between train and val (a CV gap), transformed with
+            them but not scored; see ``FeaturePipeline.transform_split``.
 
     Returns:
         Tuple of (scores DataFrame sorted by composite ICIR descending,
@@ -766,7 +769,7 @@ def _build_multi_horizon_score_table(
             feature_pipeline = FeaturePipeline(feature_configs)
             feature_pipeline.fit(train_frame)
             train_features, val_features = feature_pipeline.transform_split(
-                train_frame, val_frame
+                train_frame, val_frame, gap_frame
             )
             primary_horizon = 1
             train_target = _build_proxy_target(train_frame, primary_horizon)
@@ -778,7 +781,7 @@ def _build_multi_horizon_score_table(
             # If pipeline is provided, use it to transform
             if feature_pipeline is not None:
                 train_features, val_features = feature_pipeline.transform_split(
-                    train_frame, val_frame
+                    train_frame, val_frame, gap_frame
                 )
                 primary_horizon = 1
                 train_target = _build_proxy_target(train_frame, primary_horizon)
@@ -810,11 +813,11 @@ def _build_multi_horizon_score_table(
         feature_pipeline = FeaturePipeline(feature_configs)
         feature_pipeline.fit(train_frame)
         train_features, val_features = feature_pipeline.transform_split(
-            train_frame, val_frame
+            train_frame, val_frame, gap_frame
         )
     else:
         train_features, val_features = feature_pipeline.transform_split(
-            train_frame, val_frame
+            train_frame, val_frame, gap_frame
         )
 
     # Get feature columns
@@ -1236,8 +1239,21 @@ class FeatureSelector:
         feature_configs: list[FeatureConfig],
         train_df: pd.DataFrame,
         val_df: pd.DataFrame,
+        gap_df: pd.DataFrame | None = None,
     ) -> FeatureSelectionResult:
-        """Run single-split IC/ICIR feature selection."""
+        """Run single-split IC/ICIR feature selection.
+
+        Args:
+            feature_configs: Candidate features.
+            train_df: Rows that selection is computed on.
+            val_df: Rows for out-of-sample reporting.
+            gap_df: Rows between ``train_df`` and ``val_df`` that belong to
+                neither (a CV gap). They are transformed so the first val
+                features read their true predecessors, then discarded.
+
+        Returns:
+            Selection result.
+        """
         cfg = self.config
         logger.info(
             "Starting IC/ICIR feature selection: {} candidates, top_k={}, "
@@ -1253,7 +1269,9 @@ class FeatureSelector:
         pipeline = FeaturePipeline(feature_configs)
         pipeline.fit(train_df)
 
-        train_features, val_features = pipeline.transform_split(train_df, val_df)
+        train_features, val_features = pipeline.transform_split(
+            train_df, val_df, gap_df
+        )
 
         # Score features using appropriate method
         if cfg.use_multi_horizon:
@@ -1265,6 +1283,7 @@ class FeatureSelector:
                 window_size=cfg.window_size,
                 horizons=cfg.ic_decay_horizons,
                 horizon_weights=cfg.horizon_weights,
+                gap_frame=gap_df,
             )
         else:
             # Build proxy target for single horizon
@@ -1427,9 +1446,14 @@ class FeatureSelector:
 
             train_df = df.iloc[train_start:train_end].copy()
             val_df = df.iloc[val_start:val_end].copy()
+            # The cv_gap rows are passed along so val features are not computed
+            # as if val followed train directly (#1589).
+            gap_df = df.iloc[train_end:val_start].copy()
 
             try:
-                result = self._single_split_select(feature_configs, train_df, val_df)
+                result = self._single_split_select(
+                    feature_configs, train_df, val_df, gap_df
+                )
                 split_selections.append(result.selected_names)
                 split_scores.append(result.scores)
 
