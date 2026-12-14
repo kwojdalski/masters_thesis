@@ -141,3 +141,9 @@ def test_negative_td3_noise_settings_are_rejected(key: str) -> None:
         ExperimentConfig.from_dict(
             {"training": {"algorithm": "TD3", "td3": {key: -0.3}}}
         )
+
+@pytest.mark.parametrize("value", [1.5, -0.5, 99])
+def test_gamma_outside_unit_interval_is_rejected(value: float) -> None:
+    # gamma=99 (typo for 0.99) trained with a diverging bootstrap target (#1517).
+    with pytest.raises(ValueError, match="gamma"):
+        ExperimentConfig.from_dict({"training": {"gamma": value}})

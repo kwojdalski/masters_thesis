@@ -837,6 +837,8 @@ def _validate_experiment_config(
             errors.append(
                 f"training.ppo.vf_coef must be > 0, got {cfg.training.ppo.vf_coef}"
             )
+    if not 0.0 <= cfg.training.gamma <= 1.0:
+        errors.append(f"training.gamma must be in [0, 1], got {cfg.training.gamma}")
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
