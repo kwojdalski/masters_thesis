@@ -387,18 +387,23 @@ def prepared_splits_match_config(config: Any, prepared_dir: Path) -> bool:
     return _sig_without_sizes(cached) == _sig_without_sizes(expected)
 
 
-def _per_day_cache_truncated(
+def _cache_truncated(
     config: Any, memmap_dir: Path | None, metadata: dict[str, Any]
 ) -> bool:
-    """Whether a per-day cache without memmaps was cut shorter than configured.
+    """Whether the cached splits were cut shorter than this config asks for.
 
-    Without ``memmap_dir`` the per-day build saves the frames already cut to
-    ``train_size``/``validation_size``/``test_size``, and the cache-hit path
-    cannot re-read the untruncated data. Row counts are not checked in per-day
-    mode, so compare the sizes the cache was built with: a cached size of None
-    is untruncated, otherwise the configured size must not exceed it.
+    The build saves the frames already cut to ``train_size``/``validation_size``
+    /``test_size``, and the cache-hit path cannot re-read the untruncated data.
+    The row checks compare with the configured size and skip an unset one, so
+    a cache built with ``test_size: 300`` passed for ``test_size: null`` (the
+    rest of the series) (#1507, #1605). Compare the sizes the cache was built
+    with: a cached size of None is untruncated, otherwise the configured size
+    must not exceed it. Asking for less is fine (the test tail may be cut).
+
+    Per-day mode with memmaps is exempt: training streams the full memmaps and
+    val/test come from the untruncated per-symbol files.
     """
-    if memmap_dir or not _per_day_mode(config):
+    if memmap_dir and _per_day_mode(config):
         return False
     cached_sizes = metadata.get("split_sizes")
     if cached_sizes is None:
@@ -435,7 +440,7 @@ def _prepared_cache_compatible(
         if _sig_without_sizes(cached_sig) != _sig_without_sizes(expected_signature):
             logger.info("prepared cache metadata mismatch path={}", metadata_path)
             return False
-        if _per_day_cache_truncated(config, memmap_dir, metadata):
+        if _cache_truncated(config, memmap_dir, metadata):
             logger.info(
                 "prepared cache holds splits truncated to smaller sizes than "
                 "configured path={}",

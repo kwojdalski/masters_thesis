@@ -41,6 +41,11 @@ def test_unset_validation_size_does_not_reuse_a_cache_with_another_test_size(
                     json.dumps(_config_cache_signature(built))
                 ),
                 "split_rows": {"train": 10, "val": 4, "test": 4},
+                "split_sizes": {
+                    "train_size": 10,
+                    "validation_size": None,
+                    "test_size": 4,
+                },
             }
         )
     )
@@ -75,6 +80,11 @@ def test_pooled_cache_with_a_larger_train_size_is_rejected(tmp_path: Path) -> No
                     json.dumps(_config_cache_signature(built))
                 ),
                 "split_rows": {"train": 20, "val": 8, "test": 8},
+                "split_sizes": {
+                    "train_size": 20,
+                    "validation_size": 4,
+                    "test_size": 4,
+                },
             }
         )
     )
@@ -148,3 +158,36 @@ def test_failed_build_leaves_no_acceptable_cache(tmp_path: Path, monkeypatch) ->
     frame = pd.DataFrame({"a": [1.0]})
     _write_prepared_cache_metadata(config, prepared, frame, frame, frame, None)
     assert prepared_splits_match_config(config, prepared)
+
+
+def test_cache_with_a_test_size_is_not_reused_for_an_unset_test_size(
+    tmp_path: Path,
+) -> None:
+    """Issue #1605: test_size null means the rest of the series, so a cache cut
+    at an earlier test_size must not be served for it."""
+    from trading_rl.data.cache import _write_prepared_cache_metadata
+
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    frames = {
+        "train": pd.DataFrame({"a": [1.0] * 10}),
+        "val": pd.DataFrame({"a": [1.0] * 4}),
+        "test": pd.DataFrame({"a": [1.0] * 4}),
+    }
+    for split, frame in frames.items():
+        frame.to_parquet(tmp_path / f"{split}_prepared.parquet")
+
+    def single(test_size: int | None) -> ExperimentConfig:
+        config = _single_series_config(raw, test_size=test_size)
+        config.data.validation_size = 4
+        return config
+
+    _write_prepared_cache_metadata(
+        single(4), tmp_path, frames["train"], frames["val"], frames["test"], None
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+
+    assert _prepared_cache_compatible(single(4), tmp_path, None, log)
+    assert _prepared_cache_compatible(single(2), tmp_path, None, log)
+    assert not _prepared_cache_compatible(single(None), tmp_path, None, log)
+    assert not _prepared_cache_compatible(single(6), tmp_path, None, log)
