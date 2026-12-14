@@ -48,3 +48,34 @@ def test_daily_bars_resample_uses_exchange_day() -> None:
 
     assert list(out["volume"]) == [3, 2]
     assert out["open"].iloc[1] == 4.0
+
+
+
+def test_bare_date_request_window_uses_exchange_midnight() -> None:
+    # Winter: New York midnight is 05:00 UTC; the end is the next NY midnight.
+    assert (
+        StockDataFetcher._exchange_start("2024-01-03") == "2024-01-03T05:00:00+00:00"
+    )
+    assert (
+        StockDataFetcher._inclusive_end("2024-01-05") == "2024-01-06T05:00:00+00:00"
+    )
+    # Summer (EDT) and the day after the spring-forward change.
+    assert (
+        StockDataFetcher._exchange_start("2024-07-01") == "2024-07-01T04:00:00+00:00"
+    )
+    assert (
+        StockDataFetcher._inclusive_end("2024-03-09") == "2024-03-10T05:00:00+00:00"
+    )
+    assert (
+        StockDataFetcher._inclusive_end("2024-03-10") == "2024-03-11T04:00:00+00:00"
+    )
+    # Explicit timestamps are passed through unchanged.
+    assert (
+        StockDataFetcher._exchange_start("2024-01-03T14:30:00+00:00")
+        == "2024-01-03T14:30:00+00:00"
+    )
+    assert (
+        StockDataFetcher._inclusive_end("2024-01-05T21:00:00+00:00")
+        == "2024-01-05T21:00:00+00:00"
+    )
+

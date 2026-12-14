@@ -202,7 +202,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             "dataset": dataset,
             "symbols": symbols,
             "schema": schema,
-            "start": start_date,
+            "start": self._exchange_start(start_date),
             "end": self._inclusive_end(end_date),
             "stype_in": kwargs.pop("stype_in", "raw_symbol"),
         }
@@ -221,22 +221,42 @@ class StockDataFetcher(BaseMarketDataFetcher):
 
         return self._normalize_databento_frame(df, symbols=symbols)
 
-    @staticmethod
-    def _inclusive_end(end_date: str) -> str:
-        """Shift a bare calendar-date end forward a day.
+    @classmethod
+    def _exchange_start(cls, start_date: str) -> str:
+        """Convert a bare calendar-date start to exchange midnight in UTC.
+
+        Databento reads bare dates as UTC midnight, which is 19:00/20:00 ET of
+        the previous day. Bars are binned on the New York day (#1508), so the
+        request window must start at New York midnight or it fetches an extra
+        evening of after-hours trades. Timestamps pass through unchanged.
+        """
+        try:
+            parsed = datetime.strptime(start_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
+        except ValueError:
+            return start_date
+        return (
+            pd.Timestamp(parsed, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
+        )
+
+    @classmethod
+    def _inclusive_end(cls, end_date: str) -> str:
+        """Shift a bare calendar-date end to the next exchange midnight.
 
         Databento's ``get_range`` treats ``end`` as exclusive, so a plain
         ``YYYY-MM-DD`` end_date would silently drop that entire day. Callers
         of this fetcher (CLI options, ``THESIS_DOWNLOADS``, filenames) all
         treat start/end as an inclusive calendar-day range, so bare dates are
-        advanced by one day here to match that expectation. Timestamps with
-        more precision are passed through unchanged.
+        advanced by one day and expressed as New York midnight (in UTC) so the
+        last session is complete (#1508). Timestamps with more precision are
+        passed through unchanged.
         """
         try:
             parsed = datetime.strptime(end_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
         except ValueError:
             return end_date
-        return (parsed + timedelta(days=1)).strftime("%Y-%m-%d")
+        # Add the day to the naive date so DST days are not 23/25 hours off.
+        next_day = parsed + timedelta(days=1)
+        return pd.Timestamp(next_day, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
 
     @staticmethod
     def _supported_databento_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
