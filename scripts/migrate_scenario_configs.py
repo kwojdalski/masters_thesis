@@ -7,7 +7,8 @@ this script creates a directory with the same base name and writes:
   evaluate.yaml       — benchmarks + statistical_testing (if present in source)
 
 For already-split directories (have train.yaml but no observation.yaml), it just
-extracts the feature keys out of train.yaml and evaluate.yaml into observation.yaml.
+extracts train.yaml's feature keys into observation.yaml; evaluate.yaml keeps
+any feature key that differs from (or is absent in) train.yaml as an override.
 """
 
 from __future__ import annotations
@@ -112,17 +113,16 @@ def migrate_split_dir(scenario_dir: Path) -> None:
         with open(evaluate_path) as f:
             eval_config = yaml.safe_load(f) or {}
 
-    # evaluate.yaml's feature keys move to observation.yaml too; stripping them
-    # without extracting them deleted the evaluation's feature list. A key whose
-    # value differs from train.yaml's stays in evaluate.yaml as an override.
+    # observation.yaml is loaded for every command, train included, so only
+    # train.yaml's feature keys may go there. An evaluate.yaml feature key that
+    # train.yaml lacks or sets differently stays in evaluate.yaml as an
+    # override (#1711); one equal to train.yaml's is redundant and dropped.
     features = build_observation_yaml(train_config)
     kept_in_eval: dict = {}
     for section, values in build_observation_yaml(eval_config).items():
         for key, value in values.items():
-            target = features.setdefault(section, {})
-            if key not in target:
-                target[key] = value
-            elif target[key] != value:
+            train_section = features.get(section, {})
+            if key not in train_section or train_section[key] != value:
                 kept_in_eval.setdefault(section, {})[key] = value
     if features:
         write_yaml(observation_path, features)
