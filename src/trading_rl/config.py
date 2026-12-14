@@ -831,6 +831,12 @@ def _validate_experiment_config(
             errors.append(
                 f"training.ppo.epochs must be > 0, got {cfg.training.ppo.epochs}"
             )
+        if cfg.training.ppo.vf_coef <= 0:
+            # TorchRL builds no critic term at 0, so the trainers' loss_critic
+            # lookup raised KeyError; a negative value would maximize value error.
+            errors.append(
+                f"training.ppo.vf_coef must be > 0, got {cfg.training.ppo.vf_coef}"
+            )
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")

@@ -124,3 +124,12 @@ def test_td3_policy_delay_below_one_is_rejected(value: int) -> None:
 def test_invalid_latency_is_rejected_1503(env: dict) -> None:
     with pytest.raises(ValueError, match="latency"):
         ExperimentConfig.from_dict({"env": env})
+
+@pytest.mark.parametrize("value", [0.0, -1.0])
+@pytest.mark.parametrize("algorithm", ["PPO", "RECURRENT_PPO"])
+def test_non_positive_vf_coef_is_rejected(algorithm: str, value: float) -> None:
+    # vf_coef<=0 crashed with KeyError: loss_critic at the first update (#1515).
+    with pytest.raises(ValueError, match="vf_coef"):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": algorithm, "ppo": {"vf_coef": value}}}
+        )
