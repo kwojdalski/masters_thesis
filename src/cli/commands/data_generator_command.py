@@ -94,12 +94,15 @@ class DataGeneratorCommand(BaseCommand):
             generates_pattern = bool(
                 sine_wave.enabled or upward_drift.enabled or defaults.pattern_type
             )
-            if generates_pattern and (params.end_date or params.sample_size):
-                # Generators produce exactly the configured rows; these filters
-                # only apply when sampling existing data.
+            if generates_pattern and (
+                params.end_date or params.sample_size is not None or params.source_file
+            ):
+                # Generators produce exactly the configured rows and never read
+                # an input file; these options only apply when sampling existing
+                # data, so accepting them would silently ignore them (#1709).
                 raise typer.BadParameter(
-                    "--end-date and --sample-size only apply when sampling "
-                    "existing data, not with --kind or a generator config."
+                    "--input, --end-date and --sample-size only apply when "
+                    "sampling existing data, not with --kind or a generator config."
                 )
             if (
                 start

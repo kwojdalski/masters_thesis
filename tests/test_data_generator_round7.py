@@ -93,3 +93,34 @@ def test_sampling_path_rejects_pattern_options() -> None:
             SineWaveParams(amplitude=5000.0), UpwardDriftParams(drift_rate=0.5), None
         )
     reject(SineWaveParams(), UpwardDriftParams(), None)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"source_file": "x.parquet"}, {"sample_size": 0}],
+    ids=["input", "sample_size_zero"],
+)
+def test_kind_rejects_sampling_only_options(tmp_path: Path, extra: dict) -> None:
+    """Issue #1709: --input was ignored when generating a pattern."""
+    import io
+
+    import typer
+    from rich.console import Console
+
+    from cli.commands.data_generator_command import (
+        DataGenerationParams,
+        DataGeneratorCommand,
+        SineWaveParams,
+        UpwardDriftParams,
+    )
+
+    out = tmp_path / "out.parquet"
+    console = Console(file=io.StringIO())
+    with pytest.raises(typer.Exit):
+        DataGeneratorCommand(console).execute(
+            DataGenerationParams(output_file=str(out), **extra),
+            SineWaveParams(),
+            UpwardDriftParams(enabled=True),
+        )
+    assert not out.exists()
+    assert "--input" in console.file.getvalue()
