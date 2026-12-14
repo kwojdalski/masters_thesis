@@ -104,7 +104,13 @@ _audit = audit_plots_enabled()
 
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
-from thesis_tables import RESULTS_TABLE_COLS, fmt_val, display_df, table_note
+from thesis_tables import (
+    RESULTS_TABLE_COLS,
+    display_df,
+    fmt_val,
+    missing_data_notice,
+    table_note,
+)
 
 _H1_AGENTS = [
     ("pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr",    "TD3"),
@@ -141,6 +147,10 @@ _BENCHMARKS = [("buy_and_hold", "Buy-and-Hold"), ("twap", "TWAP"), ("vwap", "VWA
 
 _bench_metrics = load_scenario_metrics(_BENCH_SOURCE)
 _per_symbol = _bench_metrics.get("__per_symbol__") or {}
+# A snapshot exported from a pooled evaluation has no __per_symbol__ stash, so
+# every benchmark used to be skipped and the table rendered without them under
+# a caption that promises them (#1568). Name the gap instead.
+_missing_benchmarks = []
 for _key, _label in _BENCHMARKS:
     _scored = [
         s["benchmarks"][_key]["benchmark_metrics"]
@@ -148,6 +158,7 @@ for _key, _label in _BENCHMARKS:
         if s.get("benchmarks", {}).get(_key, {}).get("benchmark_metrics")
     ]
     if not _scored:
+        _missing_benchmarks.append(_label)
         continue
     row = {"Algorithm": _label}
     for key, col, fmt in _H1_COLS:
@@ -176,6 +187,12 @@ else:
         ),
     )
     show_table_meta(finished, audit=_audit)
+if _missing_benchmarks:
+    missing_data_notice(
+        f"Benchmark rows missing from this table ({', '.join(_missing_benchmarks)}): "
+        f"the {_BENCH_SOURCE} snapshot has no per-instrument benchmark metrics. "
+        "Re-export it from the per-symbol evaluation.",
+    )
 ```
 
 ::: {.table-note}
