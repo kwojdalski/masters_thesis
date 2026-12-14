@@ -298,6 +298,14 @@ def run_multiple_experiments(
                     trial_number,
                     n_trials - trial_number - 1,
                 )
+                # The trial's results.json describes a partially trained
+                # policy; keep it on disk for inspection but drop the seed
+                # from the manifest so the reports do not average it in as a
+                # completed seed (#1678).
+                sweep_seeds.remove(trial_config.seed)
+                (sweep_dir / SEED_SWEEP_MANIFEST).write_text(
+                    json.dumps({"seeds": sweep_seeds})
+                )
                 if on_trial_interrupted is not None:
                     on_trial_interrupted(trial_number)
                 break

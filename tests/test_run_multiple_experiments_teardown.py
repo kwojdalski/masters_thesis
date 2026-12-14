@@ -114,3 +114,45 @@ def test_sweep_saves_plots_when_enabled(monkeypatch, tmp_path) -> None:
     )
     assert (tmp_path / "seed_42" / "plots" / "loss.png").exists()
     assert (tmp_path / "seed_43" / "plots" / "loss.png").exists()
+
+
+def test_interrupted_trial_is_dropped_from_seed_sweep_manifest(
+    monkeypatch, tmp_path
+) -> None:
+    """#1678: a Ctrl-C'd, partially trained trial must not count as a seed."""
+    import json
+
+    from trading_rl.evaluation.results_io import (
+        SEED_SWEEP_MANIFEST,
+        latest_sweep_seed_files,
+    )
+
+    monkeypatch.setattr(tta, "setup_mlflow_experiment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tta.mlflow, "start_run", lambda *args, **kwargs: contextlib.nullcontext()
+    )
+
+    def _trial(custom_config, **kwargs):
+        log_dir = Path(custom_config.logging.log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "results.json").write_text("{}")
+        return {"interrupted": custom_config.seed == 43}
+
+    monkeypatch.setattr(tta, "run_single_experiment", _trial)
+    interrupted: list[int] = []
+    config = tta.ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    tta.run_multiple_experiments(
+        n_trials=3,
+        base_seed=42,
+        custom_config=config,
+        show_progress=False,
+        on_trial_interrupted=interrupted.append,
+    )
+
+    assert interrupted == [1]
+    manifest = json.loads((tmp_path / SEED_SWEEP_MANIFEST).read_text())
+    assert manifest == {"seeds": [42]}
+    # The partial results stay on disk but are not picked up by the reports.
+    assert (tmp_path / "seed_43" / "results.json").exists()
+    assert latest_sweep_seed_files(tmp_path) == [tmp_path / "seed_42" / "results.json"]
