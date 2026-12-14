@@ -764,12 +764,15 @@ def _validate_experiment_config(
             errors.append(
                 f"statistical_testing.{name}={getattr(stat_cfg, name)!r} must be >= 1"
             )
-    # A 0-step rollout gives the attribution methods nothing to stack, so the
-    # analysis failed and the run finished without its attributions (#1674).
-    if cfg.explainability.enabled and int(cfg.explainability.n_steps) < 1:
-        errors.append(
-            f"explainability.n_steps={cfg.explainability.n_steps!r} must be >= 1"
-        )
+    # A 0-step rollout gives the attribution methods nothing to stack (#1674),
+    # and permutation importance needs at least two rows to shuffle a feature
+    # across; one row makes Captum report zero importance everywhere (#1687).
+    # n_steps is only read when explainability is enabled.
+    n_explain = cfg.explainability.n_steps
+    if cfg.explainability.enabled and (
+        isinstance(n_explain, bool) or not isinstance(n_explain, int) or n_explain < 2
+    ):
+        errors.append(f"explainability.n_steps={n_explain!r} must be an integer >= 2")
     # With no trials the enabled random_actions baseline dropped out of every
     # table and its significance test failed on an empty sample (#1670).
     if cfg.benchmarks.is_random and int(cfg.benchmarks.n_random_trials) < 1:
@@ -1118,12 +1121,6 @@ def _validate_experiment_config(
     every_n = getattr(cfg.env, "action_every_n_steps", 1)
     if isinstance(every_n, bool) or not isinstance(every_n, int) or every_n < 1:
         errors.append(f"env.action_every_n_steps={every_n!r} must be an integer >= 1")
-
-    # Permutation importance shuffles a feature across rows; one row leaves it
-    # unchanged and Captum reports zero importance for every feature (#1687).
-    n_explain = cfg.explainability.n_steps
-    if isinstance(n_explain, bool) or not isinstance(n_explain, int) or n_explain < 2:
-        errors.append(f"explainability.n_steps={n_explain!r} must be an integer >= 2")
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):

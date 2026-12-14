@@ -394,6 +394,7 @@ def test_config_rejects_explainability_n_steps_below_two(n_steps: int) -> None:
     from trading_rl.config import ExperimentConfig, _validate_experiment_config
 
     cfg = ExperimentConfig()
+    cfg.explainability.enabled = True
     cfg.explainability.n_steps = n_steps
     with pytest.raises(ValueError, match=r"explainability\.n_steps"):
         _validate_experiment_config(cfg, check_run_length=False)
