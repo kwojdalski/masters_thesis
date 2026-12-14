@@ -18,6 +18,7 @@ from trading_rl.envs.builder import (
     _clip_feature_columns,
     _neutral_position,
     _reject_unsupported_execution_params,
+    _restrict_to_feature_columns,
 )
 from trading_rl.rewards import _INVALID_VALUATION_PENALTY, reward_function
 
@@ -203,6 +204,11 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 "env.reward_scale is not supported for gym_trading_env backends. "
                 "Use the tradingenv backend to scale rewards."
             )
+        # gym_trading_env observes every 'feature*' column; honour the configured
+        # subset as the builder does (#1407, #1463).
+        df = _restrict_to_feature_columns(
+            df, getattr(config.env, "feature_columns", None)
+        )
         df = _clip_feature_columns(df, getattr(config.env, "obs_clip", None))
         base_env = gym.make(
             "TradingEnv",

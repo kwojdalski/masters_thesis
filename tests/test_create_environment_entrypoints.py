@@ -182,3 +182,14 @@ def test_anytrading_rejects_borrow_interest_rate_1472(backend):
         AlgorithmicEnvironmentBuilder()._create_anytrading_env(
             _df(), EnvBuildParams.from_config(cfg), backend
         )
+
+
+def test_create_environment_gym_trading_env_honours_feature_columns_1463():
+    df = _df()
+    df["feature_c"] = 0.0
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_TRADING_DISCRETE
+    cfg.env.feature_columns = ["feature_a"]
+    obs = create_environment(df, cfg).reset()["observation"]
+    # one configured feature + the two env-dynamic position features
+    assert obs.shape[-1] == 3
