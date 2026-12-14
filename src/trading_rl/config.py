@@ -897,6 +897,9 @@ def _validate_experiment_config(
         errors.append(
             f"env.reward_eta must be in (0, 1] when using differential_sharpe, got {cfg.env.reward_eta}"
         )
+    if cfg.env.reward_scale <= 0:
+        # 0 zeroes the reward and a negative value makes the agent maximize loss.
+        errors.append(f"env.reward_scale must be > 0, got {cfg.env.reward_scale}")
     if cfg.env.action_penalty_lambda < 0:
         errors.append(
             f"env.action_penalty_lambda must be >= 0, got {cfg.env.action_penalty_lambda}"
