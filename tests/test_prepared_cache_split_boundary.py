@@ -113,3 +113,38 @@ def test_per_day_cache_without_memmap_rejects_larger_sizes(tmp_path: Path) -> No
     assert _prepared_cache_compatible(per_day(80, 40), tmp_path, None, log)
     assert not _prepared_cache_compatible(per_day(200, 50), tmp_path, None, log)
     assert not _prepared_cache_compatible(per_day(None, None), tmp_path, None, log)
+
+
+def test_failed_build_leaves_no_acceptable_cache(tmp_path: Path, monkeypatch) -> None:
+    """Issue #1600: a build that fails after dropping the metadata must not leave
+    a directory that reads as a legacy cache for evaluate/data check."""
+    import pytest
+
+    from trading_rl.data import preparation as prep
+    from trading_rl.data.cache import (
+        _write_prepared_cache_metadata,
+        prepared_splits_match_config,
+    )
+
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    prepared = tmp_path / "prepared"
+    config = _single_series_config(raw, test_size=4)
+    config.data.prepared_data_dir = str(prepared)
+    config.data.lazy_load = True
+
+    def failing_build(cfg, logger):
+        # Per-symbol files are written before validation fails.
+        pd.DataFrame({"a": [1.0]}).to_parquet(prepared / "val_AAPL_prepared.parquet")
+        raise ValueError("validation failed")
+
+    monkeypatch.setattr(prep, "_build_single_symbol_splits", failing_build)
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    with pytest.raises(ValueError, match="validation failed"):
+        prep.build_prepared_dataset(config, log)
+    assert not prepared_splits_match_config(config, prepared)
+
+    # A finished build (metadata written) is trusted again.
+    frame = pd.DataFrame({"a": [1.0]})
+    _write_prepared_cache_metadata(config, prepared, frame, frame, frame, None)
+    assert prepared_splits_match_config(config, prepared)

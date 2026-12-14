@@ -22,6 +22,7 @@ from trading_rl.data.cache import (
     _feature_cache_key,
     _invalidate_prepared_cache,
     _load_prepared_pipeline_state,
+    _mark_build_in_progress,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
     _write_prepared_pipeline_state,
@@ -1221,6 +1222,10 @@ def build_prepared_dataset(
     # cache, so drop it up front (#1268).
     if prepared_dir:
         _invalidate_prepared_cache(prepared_dir, logger)
+        # Without metadata the directory would read as a legacy cache, so
+        # evaluate/data check would accept per-symbol files written below by a
+        # build that then fails (#1600).
+        _mark_build_in_progress(prepared_dir)
 
     data_paths = getattr(config.data, "data_paths", None)
     if data_paths and len(data_paths) > 1 and not memmap_dir:

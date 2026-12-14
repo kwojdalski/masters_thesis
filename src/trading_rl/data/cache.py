@@ -148,6 +148,27 @@ def _prepared_cache_metadata_path(prepared_dir: Path) -> Path:
     return prepared_dir / "_prepared_cache_metadata.json"
 
 
+def _build_in_progress_path(prepared_dir: Path) -> Path:
+    return prepared_dir / "_build_in_progress"
+
+
+def _build_in_progress(prepared_dir: Path) -> bool:
+    """Whether a build dropped the metadata and has not written it back.
+
+    Such a directory is not a legacy cache: it may hold per-symbol val/test
+    files of a build that failed or of another config (#1600).
+    """
+    return _build_in_progress_path(prepared_dir).exists() and not (
+        _prepared_cache_metadata_path(prepared_dir).exists()
+    )
+
+
+def _mark_build_in_progress(prepared_dir: Path) -> None:
+    """Flag the directory until ``_write_prepared_cache_metadata`` clears it."""
+    prepared_dir.mkdir(parents=True, exist_ok=True)
+    _build_in_progress_path(prepared_dir).touch()
+
+
 def _invalidate_prepared_cache(prepared_dir: Path, logger: Any) -> list[Path]:
     """Delete the prepared-splits cache files (metadata, parquets, pipeline state).
 
@@ -354,6 +375,8 @@ def prepared_splits_match_config(config: Any, prepared_dir: Path) -> bool:
     the check and is accepted, as it is for training.
     """
     metadata_path = _prepared_cache_metadata_path(prepared_dir)
+    if _build_in_progress(prepared_dir):
+        return False
     if not metadata_path.exists():
         return True
     try:
@@ -455,6 +478,9 @@ def _prepared_cache_compatible(
                 return False
         return True
 
+    if _build_in_progress(prepared_dir):
+        logger.info("prepared cache left by an unfinished build dir={}", prepared_dir)
+        return False
     expected_rows = _expected_cached_split_rows(config, memmap_dir)
     actual_rows = _cached_split_rows(prepared_dir)
     for split, expected in expected_rows.items():
@@ -498,6 +524,8 @@ def _write_prepared_cache_metadata(
     _prepared_cache_metadata_path(prepared_dir).write_text(
         json.dumps(metadata, indent=2, sort_keys=True)
     )
+    # The files now describe this config; only after this may they be trusted.
+    _build_in_progress_path(prepared_dir).unlink(missing_ok=True)
 
 
 def _prepared_pipeline_state_path(prepared_dir: Path) -> Path:
