@@ -60,3 +60,18 @@ def test_split_fits_generated_rows(scenario: str, data: dict) -> None:
             f"{scenario}: train_size + validation_size {train + val} leaves no "
             f"test rows of {n_rows}"
         )
+
+
+def test_shared_data_path_has_one_data_config() -> None:
+    """#1691: a shared file cannot come from two generator configs.
+
+    Otherwise what a scenario trains on depends on which sibling generated
+    the file last.
+    """
+    configs_by_path: dict[str, set[str]] = {}
+    for _scenario, data in _scenarios_with_data_config():
+        if data.get("data_path"):
+            path = str(Path(data["data_path"]))
+            configs_by_path.setdefault(path, set()).add(data["data_config"])
+    conflicts = {p: c for p, c in configs_by_path.items() if len(c) > 1}
+    assert not conflicts, f"data_path shared across data configs: {conflicts}"
