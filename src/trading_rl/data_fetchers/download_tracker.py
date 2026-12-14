@@ -88,6 +88,16 @@ class DownloadTracker:
         parsed = datetime.fromisoformat(timestamp)
         return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
+    @staticmethod
+    def _file_changed(entry: dict[str, Any]) -> bool:
+        """Whether a recorded output file differs from what is on disk now."""
+        if not entry.get("exists", True):
+            return False
+        stat = Path(entry["path"]).stat()
+        if stat.st_size != entry.get("size_bytes", stat.st_size):
+            return True
+        return stat.st_mtime_ns != entry.get("mtime_ns", stat.st_mtime_ns)
+
     def should_download(
         self,
         symbols: list[str],
@@ -149,6 +159,17 @@ class DownloadTracker:
         ]
         if missing:
             return True, f"Output file missing: {', '.join(missing)}"
+
+        # File names do not encode dataset/schema, so another request can have
+        # overwritten the file this entry recorded; serving it as SKIPPED would
+        # hand back the wrong data (#1550).
+        changed = [
+            entry["path"]
+            for entry in download_info.get("output_files", [])
+            if self._file_changed(entry)
+        ]
+        if changed:
+            return True, f"Output file changed since download: {', '.join(changed)}"
 
         last_download = self._parse_timestamp(download_info["timestamp"])
         time_since_download = datetime.now(UTC) - last_download
@@ -213,10 +234,12 @@ class DownloadTracker:
         for filepath in output_files:
             path = Path(filepath)
             if path.exists():
+                stat = path.stat()
                 file_info.append(
                     {
                         "path": str(filepath),
-                        "size_bytes": path.stat().st_size,
+                        "size_bytes": stat.st_size,
+                        "mtime_ns": stat.st_mtime_ns,
                         "exists": True,
                     }
                 )
