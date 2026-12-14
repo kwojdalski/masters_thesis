@@ -414,6 +414,8 @@ def _select_features_conditional_ic(
 
 
 _OOF_FOLDS = 4
+# Minimum training rows of the first expanding-window CV split.
+_CV_MIN_TRAIN_SIZE = 2000
 _OOF_MIN_FOLD_ROWS = 30
 # Share of a fold's training part held back as the inner validation split in
 # train/val mode. Selection itself only reads the inner train rows; the inner
@@ -533,11 +535,25 @@ def _nested_composite_ic(
     """
     cfg = selector.config
     fold_ics: list[float] = []
+    cv_span = cfg.cv_gap + cfg.cv_test_size
     for i, fold in enumerate(folds):
+        n_fit = len(fold.fit_raw)
+        # Fold training parts hold n/5..4n/5 rows, so the fixed 2000-row CV
+        # floor would silently drop the short folds (#1586). Shrink the first
+        # inner train split to fit the fold (but keep at least half the fold,
+        # so no inner split ranks features on a handful of rows), and when even
+        # that leaves no room for a CV split, use the single-split inner
+        # selection instead. Both depend only on the fold, so every grid point
+        # sees the same folds.
+        min_train = min(
+            _CV_MIN_TRAIN_SIZE,
+            max(n_fit // 2, n_fit - cfg.n_cv_splits * cv_span, _OOF_MIN_FOLD_ROWS),
+        )
+        use_cv = cfg.use_cross_validation and min_train + cv_span <= n_fit
         try:
-            if cfg.use_cross_validation:
+            if use_cv:
                 fold_result = selector._cross_validate_select(
-                    feature_configs, fold.fit_raw
+                    feature_configs, fold.fit_raw, min_train_size=min_train
                 )
             else:
                 n_val = max(
@@ -580,7 +596,7 @@ def _build_time_series_cv_splits(
     n_splits: int = 5,
     test_size: int = 1000,
     gap: int = 100,
-    min_train_size: int = 2000,
+    min_train_size: int = _CV_MIN_TRAIN_SIZE,
 ) -> list[tuple[int, int, int, int]]:
     """Generate train/validation split indices for time-series cross-validation.
 
@@ -1248,8 +1264,18 @@ class FeatureSelector:
         self,
         feature_configs: list[FeatureConfig],
         df: pd.DataFrame,
+        min_train_size: int = _CV_MIN_TRAIN_SIZE,
     ) -> FeatureSelectionResult:
-        """Run cross-validated feature selection using ensemble of CV splits."""
+        """Run cross-validated feature selection using ensemble of CV splits.
+
+        Args:
+            feature_configs: Candidate features.
+            df: Rows to split into expanding-window train/validation splits.
+            min_train_size: Training rows of the first split.
+
+        Returns:
+            Ensemble selection over the CV splits.
+        """
         cfg = self.config
 
         logger.info(
@@ -1267,6 +1293,7 @@ class FeatureSelector:
             n_splits=cfg.n_cv_splits,
             test_size=cfg.cv_test_size,
             gap=cfg.cv_gap,
+            min_train_size=min_train_size,
         )
 
         if not splits:
@@ -1525,6 +1552,7 @@ class FeatureSelector:
         best_result = None
         best_score = float("-inf")
         fallback_result = None  # best result when all selected-feature scores are -inf
+        n_unscored = 0  # configs that selected features but no fold could score
 
         for combination in all_combinations:
             param_dict = dict(zip(param_names, combination, strict=False))
@@ -1566,6 +1594,8 @@ class FeatureSelector:
                         if result.selected_names
                         else float("-inf")
                     )
+                    if result.selected_names and config_score == float("-inf"):
+                        n_unscored += 1
 
                     logger.info(
                         "Config {}: score={:.4f}, n_selected={}",
@@ -1589,6 +1619,16 @@ class FeatureSelector:
             except Exception as e:
                 logger.warning("Config {} failed: {}. Skipping.", param_dict, str(e))
                 continue
+
+        # Returning grid point 0 here would pass off an uncompared config as
+        # the search winner (#1586): the folds are too short to score anything.
+        if best_result is None and n_unscored > 0:
+            raise RuntimeError(
+                f"Hyperparameter search could not score any of the {n_unscored} "
+                "configuration(s) that selected features: no out-of-fold block "
+                "was long enough for the nested selection. Provide more training "
+                "rows or disable enable_hyperparameter_search."
+            )
 
         # Fall back to the first valid result when no config selected any features
         # (e.g., all ICs near zero on low-signal data).

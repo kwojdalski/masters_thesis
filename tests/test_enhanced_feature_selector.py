@@ -498,6 +498,59 @@ class TestFeatureSelector:
 
         assert a.selected_names == b.selected_names
 
+    @staticmethod
+    def _planted_signal_frame(n: int) -> tuple[pd.DataFrame, list[FeatureConfig]]:
+        rng = np.random.default_rng(0)
+        ret = rng.normal(0, 0.001, n)
+        cols = {"sig": 0.3 * np.roll(ret, -1) / 0.001 + rng.normal(0, 1.0, n)}
+        cols.update({f"n{i}": rng.normal(0, 1.0, n) for i in range(3)})
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in cols
+        ]
+        return df, configs
+
+    def test_cv_mode_search_scores_folds_shorter_than_the_cv_floor(self):
+        """#1586: folds below the 2000-row CV floor were all skipped, so every
+        grid point scored -inf and grid point 0 (an empty set) was returned."""
+        df, configs = self._planted_signal_frame(3600)
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                use_cross_validation=True,
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"icir_threshold": [0.9, 0.02]},
+            )
+        )
+
+        result = selector.select(configs, df=df)
+
+        assert result.selected_names == ["feature_sig"]
+
+    def test_search_raises_when_no_config_can_be_scored(self, monkeypatch):
+        """#1586: an unscored grid must not return grid point 0 as the winner."""
+        import trading_rl.features.selector as selector_module
+
+        df, configs = self._planted_signal_frame(3000)
+        monkeypatch.setattr(selector_module, "_build_oof_folds", lambda *a, **k: [])
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"icir_threshold": [0.9, 0.02]},
+            )
+        )
+
+        with pytest.raises(RuntimeError, match="could not score"):
+            selector.select(configs, train_df=df.iloc[:2000], val_df=df.iloc[2000:])
+
     def test_cv_mode_objective_selects_inside_each_fold(self):
         """#1498: CV-mode scoring must not select on the held-out rows.
 
