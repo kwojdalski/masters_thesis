@@ -143,7 +143,8 @@ def make_env() -> TransformedEnv:
         name="BTCUSD",
         df=df[:size],  # Your dataset with your custom features
         positions=[-1, 0, 1],  # -1 (=SHORT), 0(=OUT), +1 (=LONG)
-        trading_fees=0 / 100,  # 0.01 / 100,  # 0.01% per stock buy / sell (Binance fees)
+        # 0.01 / 100 would be 0.01% per stock buy / sell (Binance fees)
+        trading_fees=0 / 100,
         borrow_interest_rate=0,  # 0.0003 / 100,  # 0.0003% per timestep (one timestep = 1h here)
         reward_function=reward_function,
     )
