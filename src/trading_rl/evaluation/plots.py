@@ -181,6 +181,26 @@ def _indices_to_positions(indices, positions: list[int] | None, backend=None):
     return torch.as_tensor(mapped, dtype=torch.float32).reshape(indices.shape)
 
 
+def _time_major_actions(rollout) -> torch.Tensor:
+    """Return the rollout's actions as (steps,) or (steps, components).
+
+    A bare ``squeeze()`` also removed the time axis of a one-step rollout, so a
+    one-hot or weight row was read as a sequence of action indices (#1459,
+    #1616). Reshaping by the step count keeps that axis.
+    """
+    action = rollout["action"]
+    batch_size = getattr(rollout, "batch_size", None)
+    if batch_size is not None and len(batch_size) > 0:
+        # A batched env rollout has batch [1, T]; its steps are all elements.
+        n_steps = batch_size.numel()
+    elif action.ndim > 0:
+        n_steps = action.shape[0]
+    else:
+        n_steps = 1
+    action = action.reshape(n_steps, -1)
+    return action[:, 0] if action.shape[-1] == 1 else action
+
+
 def build_rollout_plot_data(
     rollouts,
     n_obs: int,
@@ -218,8 +238,7 @@ def build_rollout_plot_data(
     """
     all_actions = []
     for rollout in rollouts:
-        # atleast_1d: a one-step rollout squeezes to 0-d (#1459).
-        action = torch.atleast_1d(rollout["action"].squeeze())
+        action = _time_major_actions(rollout)
         if action.ndim > 1 and action.shape[-1] > 1 and is_portfolio:
             # Weight rows, not one-hot choices: argmax would plot the index of
             # the largest weight. Plot the net exposure instead.
