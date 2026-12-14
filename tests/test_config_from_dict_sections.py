@@ -82,3 +82,11 @@ def test_empty_nested_yaml_sections_keep_defaults(section):
     assert cfg.training.ppo == default.training.ppo
     assert cfg.benchmarks.enabled == default.benchmarks.enabled
     assert cfg.metrics.enabled == default.metrics.enabled
+
+
+def test_uppercase_env_mode_is_normalized() -> None:
+    # 'HFT' passed validation but skipped every `mode == EnvMode.HFT` branch (#1429).
+    from trading_rl.constants import EnvMode
+
+    config = ExperimentConfig.from_dict({"env": {"mode": "HFT"}})
+    assert config.env.mode == EnvMode.HFT

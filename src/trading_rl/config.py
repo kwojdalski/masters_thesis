@@ -846,6 +846,10 @@ def _validate_experiment_config(
         errors.append("env.positions must not be empty")
     if str(cfg.env.mode).lower() not in set(EnvMode):
         errors.append(f"env.mode must be one of {list(EnvMode)}, got '{cfg.env.mode}'")
+    else:
+        # Data handling compares against EnvMode case-sensitively, so 'HFT'
+        # would pass validation yet skip the HFT paths (#1429).
+        cfg.env.mode = EnvMode(str(cfg.env.mode).lower())
     if cfg.env.price_column is not None and (
         not isinstance(cfg.env.price_column, str) or not cfg.env.price_column.strip()
     ):
