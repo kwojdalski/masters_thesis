@@ -334,9 +334,13 @@ class PeekCommand(BaseCommand):
                 )
 
             metrics = run.data.metrics
-            steps = metrics.get("total_steps_trained")
-            if steps is not None:
-                tbl.add_row("steps trained", f"{int(steps):,}")
+            env_steps = metrics.get("total_env_steps")
+            opt_steps = metrics.get("total_steps_trained")
+            if env_steps is not None:
+                tbl.add_row("env steps", f"{int(env_steps):,}")
+            if opt_steps is not None:
+                # total_steps_trained counts optimizer updates, not env steps.
+                tbl.add_row("optimizer steps", f"{int(opt_steps):,}")
             actor_loss = metrics.get("actor_loss")
             if actor_loss is not None:
                 tbl.add_row("actor loss", f"{actor_loss:.5f}")
@@ -352,16 +356,22 @@ class PeekCommand(BaseCommand):
                 ("profit_factor", "profit factor", ".3f"),
             ]
             for split in ("val", "test", "train"):
-                rows_for_split = []
-                for key, label, fmt in EVAL_METRICS:
-                    v = metrics.get(f"eval_{split}_{key}")
-                    if v is not None:
-                        try:
-                            rows_for_split.append(f"{label}: {v:{fmt}}")
-                        except (ValueError, TypeError):
-                            rows_for_split.append(f"{label}: {v}")
-                if rows_for_split:
-                    tbl.add_row(f"eval \\[{split}]", "  ".join(rows_for_split))
+                for prefix, tag in (("", ""), ("eval_", " periodic")):
+                    # Final post-training metrics are logged as "{split}_{key}";
+                    # "eval_{split}_{key}" is only a periodic window snapshot.
+                    rows_for_split = []
+                    for key, label, fmt in EVAL_METRICS:
+                        v = metrics.get(f"{prefix}{split}_{key}")
+                        if v is not None:
+                            try:
+                                rows_for_split.append(f"{label}: {v:{fmt}}")
+                            except (ValueError, TypeError):
+                                rows_for_split.append(f"{label}: {v}")
+                    if rows_for_split:
+                        tbl.add_row(
+                            f"eval \\[{split}]{tag}", "  ".join(rows_for_split)
+                        )
+                        break
 
         # ── checkpoint ─────────────────────────────────────────────────
         if checkpoint_info is not None:
