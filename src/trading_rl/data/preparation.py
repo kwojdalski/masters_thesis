@@ -635,6 +635,18 @@ def _parquet_index_tz(path: Path) -> Any:
     return index.tz if isinstance(index, pd.DatetimeIndex) else None
 
 
+def _resolve_n_workers(configured: int | None, n_symbols: int) -> int:
+    """Worker count for per-day feature engineering.
+
+    0 means auto, and so does null (#1601): ``None <= 0`` raised a TypeError,
+    the failure #1511 fixed for ``warmup_rows: null``.
+    """
+    configured = configured or 0
+    if configured <= 0:
+        return min(n_symbols, os.cpu_count() or 1)
+    return min(configured, n_symbols)
+
+
 def _check_memmaps_precede_val(
     memmap_paths: list[MemmapPaths],
     val_paths: list[str],
@@ -795,11 +807,8 @@ def _build_per_day_splits(
     if memmap_dir:
         memmap_dir.mkdir(parents=True, exist_ok=True)
 
-    _cfg_workers = getattr(getattr(config, "data", None), "n_workers", 0)
-    n_workers = (
-        min(len(all_symbols), os.cpu_count() or 1)
-        if _cfg_workers <= 0
-        else min(_cfg_workers, len(all_symbols))
+    n_workers = _resolve_n_workers(
+        getattr(getattr(config, "data", None), "n_workers", 0), len(all_symbols)
     )
     logger.info(
         "per-day mode: processing {} symbols with {} workers",

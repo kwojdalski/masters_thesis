@@ -118,3 +118,16 @@ def test_training_memmap_after_val_start_is_rejected(tmp_path: Path, tz) -> None
     _check_memmaps_precede_val([early, other], val_paths, halves)
     with pytest.raises(ValueError, match="not before its val file"):
         _check_memmaps_precede_val([early, late], val_paths, halves)
+
+
+def test_null_n_workers_means_auto() -> None:
+    """Issue #1601: n_workers null crashed with a TypeError."""
+    import os
+
+    from trading_rl.data.preparation import _resolve_n_workers
+
+    auto = min(3, os.cpu_count() or 1)
+    assert _resolve_n_workers(None, 3) == auto
+    assert _resolve_n_workers(0, 3) == auto
+    assert _resolve_n_workers(2, 3) == 2
+    assert _resolve_n_workers(8, 3) == 3
