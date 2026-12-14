@@ -488,6 +488,12 @@ def evaluate_split(
             "observation sample artifact failed split={} err={}", split, sample_error
         )
 
+    # RANDOM samples from the global torch RNG, so its rollout would depend on
+    # whatever ran before; `evaluate` reseeds per split, and so must this path
+    # for both to produce the same rollout (#1532).
+    if str(algorithm).upper() == "RANDOM" and config.seed is not None:
+        torch.manual_seed(config.seed)
+
     with profiler.stage(f"eval_rollout_{split}"):
         eval_output = trainer.evaluate(
             split_ctx.df,

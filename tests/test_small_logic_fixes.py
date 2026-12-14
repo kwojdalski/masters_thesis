@@ -282,3 +282,51 @@ def test_pooled_split_rows_sums_all_symbols_capped(tmp_path):
     )
     assert _pooled_split_rows(cfg, "val") == 6 + 4
     assert _pooled_split_rows(cfg, "test") is None
+
+
+def test_random_split_rollout_is_reseeded_before_evaluate(monkeypatch):
+    """Issue #1532: RANDOM rollouts must not depend on leftover RNG state."""
+    from types import SimpleNamespace
+
+    import pandas as pd
+    import torch
+
+    from trading_rl.pipeline import evaluation as ev
+
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    class FakeTrainer:
+        def evaluate(self, *a, **k):
+            seen.append(torch.rand(1).item())
+            raise Stop
+
+    ctx = SimpleNamespace(max_steps=5, df=pd.DataFrame({"a": [1, 2, 3]}), env=None)
+    monkeypatch.setattr(ev, "build_evaluation_context_for_split", lambda **k: ctx)
+    monkeypatch.setattr(
+        ev.MLflowTrainingCallback,
+        "save_observation_sample_artifact",
+        lambda **k: "p",
+    )
+    cfg = SimpleNamespace(
+        seed=7, logging=SimpleNamespace(log_dir="unused_eval_seed_test")
+    )
+    for _ in range(2):
+        torch.rand(5)  # leftover state differs between calls
+        try:
+            ev.evaluate_split(
+                split="val",
+                split_df=pd.DataFrame({"a": [1, 2, 3]}),
+                trainer=FakeTrainer(),
+                config=cfg,
+                algorithm="RANDOM",
+                logs={},
+                logger=SimpleNamespace(
+                    info=lambda *a, **k: None, warning=lambda *a, **k: None
+                ),
+            )
+        except Stop:
+            pass
+    assert len(seen) == 2 and seen[0] == seen[1]
