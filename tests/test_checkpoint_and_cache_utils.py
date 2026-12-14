@@ -227,7 +227,12 @@ def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
     assert version >= 2
     assert _formula_signature(fixed) == {"formula_version": version}
     assert _formula_signature(pinned) == {}
-    assert _formula_signature(plain) == {}
+    # Session-local bar features carry their own key; the pin drops it (#1493).
+    assert _formula_signature(plain) == {"session_formula": 1}
+    pinned_plain = FeatureConfig(
+        name="r", feature_type="log_return", params={"legacy_session_formula": True}
+    )
+    assert _formula_signature(pinned_plain) == {}
 
 
 def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):

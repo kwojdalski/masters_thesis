@@ -8,6 +8,19 @@ from trading_rl.features.registry import register_feature
 from trading_rl.features.utils import session_local
 
 
+def _log_returns(df: pd.DataFrame, params: dict) -> pd.Series:
+    """Log returns whose undefined first value stays NaN (#1494).
+
+    A zero there is a fabricated observation that rolling statistics would
+    count; NaN is skipped. ``params.legacy_session_formula: true`` restores the
+    zero fill.
+    """
+    log_returns = np.log(df["close"] / df["close"].shift(1))
+    if params.get("legacy_session_formula", False):
+        return log_returns.fillna(0.0)
+    return log_returns
+
+
 @register_feature("realized_volatility")
 class RealizedVolatilityFeature(Feature):
     """Rolling realized volatility from log returns.
@@ -24,7 +37,7 @@ class RealizedVolatilityFeature(Feature):
     @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         window = int(self.config.params.get("window", 20))
-        log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
+        log_returns = _log_returns(df, self.config.params)
         # Keep realized volatility in per-period units (not annualized).
         return log_returns.rolling(window=window, min_periods=1).std().fillna(0.0)
 
@@ -52,7 +65,7 @@ class VolatilityRatioFeature(Feature):
         if short_window >= long_window:
             raise ValueError("short_window must be < long_window")
 
-        log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
+        log_returns = _log_returns(df, self.config.params)
         rv_short = log_returns.rolling(window=short_window, min_periods=1).std()
         rv_long = log_returns.rolling(window=long_window, min_periods=1).std()
         ratio = rv_short / (rv_long + 1e-8)

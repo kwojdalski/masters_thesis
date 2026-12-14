@@ -161,3 +161,49 @@ def test_default_pipeline_is_pinned():
         cls = FeatureRegistry._registry[fc.feature_type]
         if getattr(cls, "SESSION_FORMULA_VERSION", 0):
             assert fc.params.get("legacy_session_formula") is True
+
+
+def _constant_growth(n: int = 10) -> pd.DataFrame:
+    index = pd.date_range("2024-01-02 09:30", periods=n, freq="1min")
+    return pd.DataFrame(
+        {"close": 100.0 * 1.01 ** np.arange(n), "volume": np.full(n, 1000.0)},
+        index=index,
+    )
+
+
+def test_first_return_is_not_a_zero_observation_in_rolling_stats():
+    """#1494: constant +1% returns have zero volatility and constant Amihud."""
+    df = _constant_growth()
+    vol = _feature("realized_volatility", window=5).compute(df)
+    assert vol.iloc[2:].to_numpy() == pytest.approx(0.0, abs=1e-12)
+    assert vol.iloc[0] == 0.0  # the undefined first row is still filled at the end
+
+    amihud = _feature("amihud_illiquidity", window=5).compute(df)
+    expected = np.log(1.01) / 1000.0
+    assert amihud.iloc[1:].to_numpy() == pytest.approx(expected, rel=1e-12)
+    assert amihud.iloc[0] == 0.0
+
+    ratio = _feature("volatility_ratio", short_window=2, long_window=5).compute(df)
+    assert ratio.to_numpy() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_pinned_first_return_zero_fill_reproduces_old_values():
+    df = _constant_growth()
+    vol = _feature(
+        "realized_volatility", window=5, legacy_session_formula=True
+    ).compute(df)
+    # Old behavior: the zero first return inflates early windows.
+    assert vol.iloc[1] == pytest.approx(np.log(1.01) / np.sqrt(2), rel=1e-9)
+    amihud = _feature(
+        "amihud_illiquidity", window=5, legacy_session_formula=True
+    ).compute(df)
+    assert amihud.iloc[1] == pytest.approx(np.log(1.01) / 1000.0 / 2, rel=1e-9)
+
+
+def test_each_session_start_does_not_fabricate_a_zero_return():
+    df = _two_days()
+    both = _feature("realized_volatility", window=3).compute(df)
+    n = len(df) // 2
+    # Second row of day 2 has only one defined return, hence no spread.
+    assert both.iloc[n + 1] == 0.0
+    assert both.iloc[n + 2] > 0.0

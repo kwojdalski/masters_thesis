@@ -51,20 +51,20 @@ class TestRealizedVolatilityFeature:
         close = np.exp(
             np.cumsum(log_rets)
         )  # cumulative so pairwise diff = each log_ret
-        # After fillna(0), log_returns series = [0, 0.1, 0.2, 0.3]
-        # window=3, min_periods=1, ddof=1:
-        #   row 0: std([0]) = NaN → 0
-        #   row 1: std([0, 0.1]) = 0.1 / sqrt(2)
-        #   row 2: std([0, 0.1, 0.2]) — mean=0.1, deviations=[-0.1,0,+0.1], var=0.02/2=0.01, std=0.1
-        #   row 3: std([0.1, 0.2, 0.3]) — mean=0.2, same spread → std=0.1
+        # The undefined first return stays NaN (#1494), so the series is
+        # [NaN, 0.1, 0.2, 0.3]; window=3, min_periods=1, ddof=1:
+        #   row 0: no observation → 0
+        #   row 1: std([0.1]) = NaN → 0
+        #   row 2: std([0.1, 0.2]) = 0.1 / sqrt(2)
+        #   row 3: std([0.1, 0.2, 0.3]) = 0.1
         df = _close_df(close)
         result = RealizedVolatilityFeature(
             _cfg("realized_volatility", window=3)
         ).compute(df)
 
         assert result.iloc[0] == pytest.approx(0.0, abs=1e-12)
-        assert result.iloc[1] == pytest.approx(0.1 / np.sqrt(2), rel=1e-9)
-        assert result.iloc[2] == pytest.approx(0.1, rel=1e-9)
+        assert result.iloc[1] == pytest.approx(0.0, abs=1e-12)
+        assert result.iloc[2] == pytest.approx(0.1 / np.sqrt(2), rel=1e-9)
         assert result.iloc[3] == pytest.approx(0.1, rel=1e-9)
 
     def test_window_parameter_limits_lookback(self):

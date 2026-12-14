@@ -98,14 +98,19 @@ class AmihudIlliquidityFeature(Feature):
         window = int(self.config.params.get("window", 1))
 
         # Absolute log return
-        abs_log_return = np.abs(np.log(df["close"] / df["close"].shift(1))).fillna(0.0)
+        # The undefined first return stays NaN so the rolling mean skips it
+        # (#1494); the pin restores the zero observation.
+        legacy_session = self.config.params.get("legacy_session_formula", False)
+        abs_log_return = np.abs(np.log(df["close"] / df["close"].shift(1)))
+        if legacy_session:
+            abs_log_return = abs_log_return.fillna(0.0)
 
         # Basic illiquidity: |r| / Vol
         if self.config.params.get("legacy_formula", False):
             illiquidity = abs_log_return / (df["volume"] + 1e-8)
             if window > 1:
-                return illiquidity.rolling(window=window, min_periods=1).mean()
-            return illiquidity
+                illiquidity = illiquidity.rolling(window=window, min_periods=1).mean()
+            return illiquidity if legacy_session else illiquidity.fillna(0.0)
 
         # Undefined without volume; NaN lets the rolling mean skip the bar and
         # fillna keeps the row (the pipeline drops NaN rows).
