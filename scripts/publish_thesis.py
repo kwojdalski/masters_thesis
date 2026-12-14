@@ -42,6 +42,30 @@ def _run(
     )
 
 
+def _head_is_unpushed() -> bool:
+    """Whether HEAD has commits that ``origin/<branch>`` lacks.
+
+    The PDF is committed before the push, so a failed push leaves a local PDF
+    commit that a re-run's empty staged diff would otherwise never push.
+    A missing remote-tracking branch counts as unpushed.
+    """
+    branch = subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
+        [_GIT, "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=_REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    ahead = subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
+        [_GIT, "rev-list", "--count", f"origin/{branch}..HEAD", "--"],
+        cwd=_REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return ahead.returncode != 0 or int(ahead.stdout.strip() or 0) > 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(
         description="Render thesis PDF, commit, and push.",
@@ -91,12 +115,15 @@ def main() -> int:
         check=False,
     )
     if diff.returncode == 0:
-        print("Nothing changed in the PDF — skipping commit and push.")
-        return 0
-
-    timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    msg = f"Chore: update rendered thesis PDF ({timestamp})"
-    _run([_GIT, "commit", "-m", msg, "--only", "--", str(_PDF)])
+        if not _head_is_unpushed():
+            print("Nothing changed in the PDF — skipping commit and push.")
+            return 0
+        # A previous run committed but failed to push (#1714).
+        print("PDF unchanged, but HEAD is ahead of origin — pushing.")
+    else:
+        timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        msg = f"Chore: update rendered thesis PDF ({timestamp})"
+        _run([_GIT, "commit", "-m", msg, "--only", "--", str(_PDF)])
 
     # --- push ---
     push_flag = "--force" if args.force else "--force-with-lease"
