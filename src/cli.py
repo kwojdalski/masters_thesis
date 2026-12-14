@@ -1030,7 +1030,10 @@ def data_check(
         False, "--no-size-check", help="Skip split-size vs config check"
     ),
     lob_levels: int = typer.Option(
-        5, "--lob-levels", help="Number of LOB levels to check for deltas"
+        5,
+        "--lob-levels",
+        min=1,
+        help="Number of LOB levels to check for deltas",
     ),
     details: bool = typer.Option(
         False, "--details", help="Show description for each check"
