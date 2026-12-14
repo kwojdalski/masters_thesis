@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -13,6 +16,31 @@ from trading_rl.callbacks.artifacts import ArtifactPaths
 from trading_rl.ipc import IpcServer
 
 logger = get_logger(__name__)
+
+
+@contextmanager
+def preserved_global_rng() -> Iterator[None]:
+    """Restore the global torch, NumPy and ``random`` RNG states on exit.
+
+    Read-only diagnostics run mid-training (permutation importance shuffles
+    with ``torch.randperm``) draw from the same global generators as
+    exploration noise and replay sampling. Without this, enabling a
+    diagnostic changes the training trajectory for a fixed seed (#1727).
+    """
+    torch_state = torch.random.get_rng_state()
+    cuda_states = (
+        torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
+    )
+    np_state = np.random.get_state()
+    py_state = random.getstate()
+    try:
+        yield
+    finally:
+        torch.random.set_rng_state(torch_state)
+        if cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
+        np.random.set_state(np_state)
+        random.setstate(py_state)
 
 
 class RuntimeTracker(Protocol):
@@ -962,14 +990,15 @@ class TrainerRuntimeHooks:
                 max_steps=hook.max_steps,
             )
             artifact_prefix = f"explainability_temp/step_{step_number:08d}"
-            run_explainability_analysis(
-                config=hook.config,
-                trainer=self.trainer,
-                eval_ctx=eval_ctx,
-                train_df=hook.df,
-                logger=logger,
-                artifact_path_prefix=artifact_prefix,
-            )
+            with preserved_global_rng():
+                run_explainability_analysis(
+                    config=hook.config,
+                    trainer=self.trainer,
+                    eval_ctx=eval_ctx,
+                    train_df=hook.df,
+                    logger=logger,
+                    artifact_path_prefix=artifact_prefix,
+                )
             logger.info(
                 "Temporary explainability complete: plots saved to {}",
                 artifact_prefix,
