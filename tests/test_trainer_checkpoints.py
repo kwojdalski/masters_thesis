@@ -260,3 +260,79 @@ def test_td3_checkpoint_round_trip_restores_functional_params_and_syncs_modules(
     assert restored.total_count == 789
     assert restored.total_episodes == 9
     assert restored.logs["loss_value"] == [0.3]
+
+
+class _FakeBuffer:
+    """Replay buffer stub that records dumps/loads directories."""
+
+    _storage = SimpleNamespace(max_size=10)
+
+    def __init__(self) -> None:
+        self.loaded_from: str | None = None
+
+    def __len__(self) -> int:
+        return 3
+
+    def dumps(self, path) -> None:
+        import os
+
+        os.makedirs(path, exist_ok=True)
+
+    def loads(self, path) -> None:
+        self.loaded_from = str(path)
+
+
+def test_replay_buffer_restored_when_resuming_from_other_cwd(
+    tmp_path, monkeypatch
+) -> None:
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
+    save_dir = tmp_path / "a"
+    other_dir = tmp_path / "b"
+    save_dir.mkdir()
+    other_dir.mkdir()
+
+    trainer = DDPGTrainer.__new__(DDPGTrainer)
+    trainer.feature_pipeline_state = None
+    trainer.checkpoint_manager = CheckpointManager(
+        checkpoint_dir=None, checkpoint_prefix=None, interval=0, save_buffer=True
+    )
+    trainer.actor = _linear(0.1)
+    trainer.value_net = _linear(0.2)
+    trainer.optimizer_actor = torch.optim.Adam(trainer.actor.parameters(), lr=0.01)
+    trainer.optimizer_value = torch.optim.Adam(trainer.value_net.parameters(), lr=0.02)
+    trainer.ddpg_loss = _DdpgLoss()
+    trainer.env = SimpleNamespace(action_spec=None)
+    trainer.config = SimpleNamespace(save_buffer=True)
+    trainer.replay_buffer = _FakeBuffer()
+    trainer.total_count = 1
+    trainer.total_episodes = 1
+    trainer.logs = defaultdict(list)
+    trainer.n_obs = 2
+    trainer.n_act = 1
+    trainer.actor_hidden_dims = [8]
+    trainer.value_hidden_dims = [16]
+    trainer._replay_buffer_max_step_count = 0
+
+    monkeypatch.chdir(save_dir)
+    trainer.save_checkpoint("ckpt.pt")  # relative path, as with a relative log_dir
+
+    monkeypatch.chdir(other_dir)
+    restored = DDPGTrainer.__new__(DDPGTrainer)
+    restored.feature_pipeline_state = None
+    restored.logs = defaultdict(list)
+    restored.checkpoint_manager = _no_op_manager()
+    restored.actor = _linear(0.0)
+    restored.value_net = _linear(0.0)
+    restored.optimizer_actor = torch.optim.Adam(restored.actor.parameters(), lr=0.01)
+    restored.optimizer_value = torch.optim.Adam(
+        restored.value_net.parameters(), lr=0.02
+    )
+    restored.ddpg_loss = _DdpgLoss()
+    restored.replay_buffer = _FakeBuffer()
+
+    restored.load_checkpoint(str(save_dir / "ckpt.pt"))
+
+    assert restored.replay_buffer.loaded_from == str(save_dir / "ckpt_buffer")

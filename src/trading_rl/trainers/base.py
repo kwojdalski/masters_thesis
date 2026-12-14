@@ -1018,7 +1018,7 @@ class BaseTrainer(ABC):
                     "failed to save replay buffer; checkpoint will not include buffer"
                 )
             else:
-                snapshot.replay_buffer_path = str(buffer_dir)
+                snapshot.replay_buffer_path = str(buffer_dir.resolve())
                 snapshot.buffer_metadata = {
                     "buffer_size": len(self.replay_buffer),
                     "max_size": self.replay_buffer._storage.max_size,
@@ -1051,7 +1051,12 @@ class BaseTrainer(ABC):
 
         replay_buffer = getattr(self, "replay_buffer", None)
         if replay_buffer is not None:
+            # Prefer the buffer next to the checkpoint actually loaded: the stored
+            # path may be relative to the cwd at save time (legacy files).
             buffer_path = checkpoint.replay_buffer_path
+            sibling = self.checkpoint_manager.buffer_dir(path)
+            if sibling.exists():
+                buffer_path = str(sibling)
             if buffer_path and Path(buffer_path).exists():
                 try:
                     replay_buffer.loads(buffer_path)
