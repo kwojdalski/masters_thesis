@@ -6,7 +6,7 @@ across different components of the project.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -133,12 +133,15 @@ def create_component_logger_config(
     Returns:
         Configuration dictionary ready for logger setup
     """
-    base_config = get_component_config(component)
-
-    if override_config:
-        for key, value in override_config.items():
-            if hasattr(base_config, key):
-                setattr(base_config, key, value)
+    # dataclasses.replace builds a new object, so the shared COMPONENT_CONFIGS
+    # entry is not mutated for later callers, and __post_init__ re-validates
+    # the overridden values.
+    overrides = {
+        key: value
+        for key, value in (override_config or {}).items()
+        if key in LoggingConfig.__dataclass_fields__
+    }
+    base_config = replace(get_component_config(component), **overrides)
 
     logger_name = f"{component}.{submodule}" if submodule else component
 
