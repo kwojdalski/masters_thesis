@@ -64,6 +64,10 @@ class TrainingHealthMonitor:
     def enabled(self) -> bool:
         return self._stale_ratio > 0.0 or self._saturation_max > 0.0
 
+    @property
+    def saturation_enabled(self) -> bool:
+        return self._saturation_max > 0.0
+
     def record_episode(
         self,
         actions: list,

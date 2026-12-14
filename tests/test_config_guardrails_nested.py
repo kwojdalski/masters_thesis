@@ -192,3 +192,15 @@ def test_out_of_range_statistical_testing_params_are_rejected() -> None:
         with pytest.raises(ValueError, match=key):
             ExperimentConfig.from_dict({"statistical_testing": {key: value}})
     ExperimentConfig.from_dict({"statistical_testing": {"confidence_level": 0.99}})
+
+
+def test_saturation_guardrail_warns_on_anytrading_backend() -> None:
+    """#1660: gym_anytrading has no flat position to measure saturation against."""
+    config = ExperimentConfig()
+    config.env.backend = "gym_anytrading.stocks"
+    config.training.es_saturation_max_rate = 0.9
+    config.training.es_saturation_window = 10
+
+    findings = _findings_for(config, "training.es_saturation_max_rate")
+    assert len(findings) == 1
+    assert "no flat position" in findings[0].message

@@ -458,3 +458,22 @@ def test_warmup_episode_is_kept_out_of_both_guardrail_windows() -> None:
     assert spy.calls[0]["record_stale"] is False
     assert spy.calls[1]["record_saturation"] is True
     assert spy.calls[1]["record_stale"] is True
+
+
+def test_anytrading_episodes_are_kept_out_of_the_saturation_window() -> None:
+    """#1660: gym_anytrading has no flat position, so every policy scores a
+    saturation rate of 1.0 and the guardrail would always fire."""
+    from trading_rl.constants import EnvBackend
+    from trading_rl.trainers.health_monitor import TrainingHealthMonitor
+
+    monitor = TrainingHealthMonitor(saturation_max_rate=0.9, saturation_window=1)
+    cb = _Callback()
+    cb.action_backend = EnvBackend.GYM_ANYTRADING_STOCKS
+    env = type("Env", (), {"action_spec": None})()
+    tracker = _tracker(env, monitor)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4, actions=[1, -1, 1, 1], callback=cb
+    )
+
+    assert monitor.state_dict()["saturation_rates"] == []
+    assert monitor.check() is None

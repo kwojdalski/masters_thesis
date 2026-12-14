@@ -113,6 +113,7 @@ class EpisodeStatsTracker:
         self._policy_actions = policy_actions
         self._pending_policy_actions: list[Any] = []
         self._warned_policy_fallback = False
+        self._warned_no_flat_position = False
         self._pending_rewards: list[float] = []
         self._pending_actions: list[Any] = []
 
@@ -420,9 +421,31 @@ class EpisodeStatsTracker:
                 pct_extreme=pct_extreme,
                 action_bound=_action_bound(getattr(self._env, "action_spec", None)),
                 record_stale=not in_warmup,
-                record_saturation=not in_warmup,
+                record_saturation=not in_warmup
+                and self._backend_has_flat_position(callback),
                 **extra,
             )
+
+    def _backend_has_flat_position(self, callback: Any) -> bool:
+        """Return False for backends where every step is at full exposure.
+
+        gym_anytrading only offers Short and Long, so every episode of any
+        policy has a saturation rate of exactly 1.0 and the guardrail would
+        fire deterministically (#1660).
+        """
+        if getattr(callback, "action_backend", None) not in _ANYTRADING_BACKENDS:
+            return True
+        if (
+            self._health_monitor is not None
+            and getattr(self._health_monitor, "saturation_enabled", False)
+            and not self._warned_no_flat_position
+        ):
+            self._warned_no_flat_position = True
+            logger.warning(
+                "es_saturation_max_rate ignored backend={} reason=no_flat_position",
+                getattr(callback, "action_backend", None),
+            )
+        return False
 
     def log_sample_transitions(self, data: Any, n: int = 3) -> None:
         """Log n sample (s, a, r, s') tuples from a collected batch at DEBUG level."""
