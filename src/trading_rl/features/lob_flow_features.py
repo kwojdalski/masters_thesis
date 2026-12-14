@@ -69,7 +69,14 @@ class QueueDepletionFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def _side(self) -> str:
-        return self._p("side", "bid").lower()
+        # A typo such as "asks" used to read the bid columns with the ask-side
+        # price rule, silently inverting the feature (#1720).
+        side = str(self._p("side", "bid")).strip().lower()
+        if side not in ("bid", "ask"):
+            raise ValueError(
+                f"queue_depletion requires side='bid' or 'ask', got {side!r}"
+            )
+        return side
 
     def _sz_col(self) -> str:
         if self._side() == "ask":
@@ -94,8 +101,9 @@ class QueueDepletionFeature(LOBFeature):
             return same_level
         px = df[self._px_col()].astype(float)
         move = px.diff()
-        moved_away = move < 0 if self._side() == "bid" else move > 0
-        improved = move > 0 if self._side() == "bid" else move < 0
+        is_ask = self._side() == "ask"
+        moved_away = move > 0 if is_ask else move < 0
+        improved = move < 0 if is_ask else move > 0
         return same_level.mask(moved_away, 1.0).mask(improved, 0.0)
 
 

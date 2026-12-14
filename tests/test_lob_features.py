@@ -312,6 +312,15 @@ class TestQueueDepletion:
         result = _compute("queue_depletion", lob_df, side="bid")
         assert result.iloc[0] == 0.0
 
+    @pytest.mark.parametrize("side", ["asks", "b", "buy"])
+    def test_unknown_side_rejected(self, lob_df, side):
+        # #1720: a typo used to read bid columns with the ask price rule.
+        feat = FeatureRegistry.create(_make_config("queue_depletion", side=side))
+        with pytest.raises(ValueError, match="side='bid' or 'ask'"):
+            feat.required_columns()
+        with pytest.raises(ValueError, match="side='bid' or 'ask'"):
+            feat.compute(lob_df)
+
 
 class TestMidPriceFutureVelocity:
     def test_uses_next_mid_price_difference_shifted_back(self):
