@@ -62,3 +62,12 @@ def test_other_output_directory_is_not_skipped(tmp_path):
     )
     other = tmp_path / "dirB" / "AAPL.parquet"
     assert tracker.should_download(**request, expected_output_files=[str(other)])[0]
+
+
+def test_get_stats_empty_cache_has_download_bounds(tmp_path) -> None:
+    """An empty cache reports the same keys as a populated one (#1549)."""
+    stats = DownloadTracker(cache_dir=str(tmp_path)).get_stats()
+
+    assert stats["total_downloads"] == 0
+    assert stats["oldest_download"] is None
+    assert stats["newest_download"] is None

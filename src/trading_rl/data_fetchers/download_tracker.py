@@ -319,6 +319,10 @@ class DownloadTracker:
                 "total_symbols": 0,
                 "total_files": 0,
                 "total_size_mb": 0,
+                # Callers (fetch_stocks download-history) read these keys
+                # unconditionally, so an empty cache must still define them.
+                "oldest_download": None,
+                "newest_download": None,
             }
 
         total_symbols = sum(len(info["symbols"]) for info in self.cache.values())
