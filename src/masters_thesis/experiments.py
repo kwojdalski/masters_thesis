@@ -696,6 +696,11 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             extra.extend(_dev_overrides(args.dev_steps))
         if skip_guardrails:
             extra.append("training.skip_guardrails=true")
+        else:
+            # The pre-flight check above already showed any warnings. Without
+            # this, each training subprocess re-prompts on stdin, which hangs
+            # under --parallel (prompt lands in the log file) (#1525).
+            extra.append("training.skip_guardrail_prompts=true")
         args.trained_since = time.time()
         _train_all(scenarios, args, extra_overrides=extra)
         _con.print()

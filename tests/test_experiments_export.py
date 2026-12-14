@@ -60,3 +60,16 @@ def test_dev_run_output_root_is_separate_from_canonical():
     assert dev.output_root.parent.name == "dev"
     assert dev.output_root.name == canonical.output_root.name
 
+
+def test_training_extras_suppress_prompts_after_preflight(monkeypatch, tmp_path):
+    """Issue #1525: subprocesses must not re-prompt after pre-flight passed."""
+    seen = []
+    monkeypatch.setattr(ex, "_check_guardrails", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ex, "_train_all", lambda sc, args, extra_overrides: seen.extend(extra_overrides)
+    )
+    ex.run_hypothesis(
+        "h1", ex.RunArgs(skip_eval=True, experiment_set=_args(tmp_path).experiment_set)
+    )
+    assert "training.skip_guardrail_prompts=true" in seen
+    assert "training.skip_guardrails=true" not in seen
