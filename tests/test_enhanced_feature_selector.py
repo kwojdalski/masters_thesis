@@ -677,6 +677,27 @@ class TestConfigurationValidation:
             )
 
 
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"horizon": 0}, "horizon must be"),
+            ({"horizon": -1}, "horizon must be"),
+            ({"ic_decay_horizons": [1, 0, 5]}, "ic_decay_horizons"),
+            ({"top_k": 0}, "top_k must be"),
+            (
+                {
+                    "enable_hyperparameter_search": True,
+                    "hyperparameter_grid": {"horizon": [1, -1]},
+                },
+                "hyperparameter_grid",
+            ),
+        ],
+    )
+    def test_non_positive_horizon_or_top_k_is_rejected(self, kwargs, match):
+        """Issue #1591: horizon 0 emptied the selection, -1 used a past return."""
+        with pytest.raises(ValueError, match=match):
+            FeatureSelectorConfig(**kwargs)
+
 class TestWriteSelectedYaml:
     def test_write_selected_yaml_preserves_selected_config_fields(self, tmp_path):
         selected = [

@@ -114,6 +114,18 @@ class FeatureSelectorConfig:
 
     def __post_init__(self):
         """Validate configuration."""
+        # A forward horizon of 0 makes the target identically zero and a
+        # negative one turns it into a past return, so both silently produce
+        # a wrong selection rather than an error (#1591).
+        if self.horizon < 1:
+            raise ValueError(f"horizon must be >= 1, got {self.horizon}")
+        if any(h < 1 for h in self.ic_decay_horizons):
+            raise ValueError(
+                f"ic_decay_horizons must all be >= 1, got {self.ic_decay_horizons}"
+            )
+        if self.top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {self.top_k}")
+
         if self.use_multi_horizon:
             if not self.ic_decay_horizons:
                 raise ValueError(
@@ -153,6 +165,12 @@ class FeatureSelectorConfig:
                 if key not in valid_keys:
                     raise ValueError(
                         f"Invalid hyperparameter key '{key}'. Valid keys: {valid_keys}"
+                    )
+            for key in ("horizon", "top_k"):
+                bad = [v for v in self.hyperparameter_grid.get(key, []) if v < 1]
+                if bad:
+                    raise ValueError(
+                        f"hyperparameter_grid['{key}'] values must be >= 1, got {bad}"
                     )
 
 
