@@ -116,6 +116,11 @@ def _mean_numeric(entries: list[Any]) -> Any:
     return non_null[0] if non_null else None
 
 
+def _has_metrics(entry: object) -> bool:
+    """Return True when ``entry`` is a split entry with a metrics dict."""
+    return isinstance(entry, dict) and isinstance(entry.get("metrics"), dict)
+
+
 def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     """Resolve one split from a results.json, averaging per-symbol entries.
 
@@ -134,8 +139,13 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     except (json.JSONDecodeError, OSError):
         return SplitEntry({}, "", [])
 
+    # An entry counts only when it carries a metrics dict, matching
+    # export_eval_to_thesis._split_entries: `evaluate --only plots` merged into
+    # a results.json with per-symbol entries leaves a metrics-less pooled
+    # entry, which won here and gave the reports empty rows while the thesis
+    # snapshot averaged the per-symbol metrics (#1476).
     pooled = data.get(split)
-    if pooled:
+    if _has_metrics(pooled):
         generator = (load_asset_meta(results_json) or {}).get("generator")
         kind = "training" if generator == _TRAINING_RESULTS_GENERATOR else "pooled"
         return SplitEntry(pooled, kind, [])
@@ -146,7 +156,7 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
         # must name the same symbol or basis_warning flags comparable rows.
         (key[len(prefix) :].lstrip("_"), entry)
         for key, entry in data.items()
-        if key.startswith(prefix) and entry
+        if key.startswith(prefix) and _has_metrics(entry)
     ]
     if not per_symbol:
         return SplitEntry({}, "", [])
