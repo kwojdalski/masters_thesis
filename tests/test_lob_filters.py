@@ -192,3 +192,17 @@ def test_filter_unchanged_lob_keeps_empty_level_filling_in_1662() -> None:
 
     # Row 3 fills the level and row 4 empties it again: both are changes.
     assert len(filtered) == 3
+
+
+def test_get_lob_change_stats_always_empty_level_has_no_changes_1663() -> None:
+    stats = get_lob_change_stats(_stale_book_with_empty_level(), levels=2)
+    stats = stats.set_index("column")
+
+    assert stats.loc["ask_px_01", "n_changes"] == 0
+    assert stats.loc["ask_px_01", "pct_changes"] == 0.0
+
+
+def test_get_lob_change_stats_single_row_has_zero_pct_1663() -> None:
+    stats = get_lob_change_stats(_lob_frame().iloc[:1], levels=1)
+
+    assert (stats["pct_changes"] == 0.0).all()

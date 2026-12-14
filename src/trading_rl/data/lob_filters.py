@@ -341,7 +341,10 @@ def get_lob_change_stats(
             continue
 
         values = df[col]
-        changes = values != values.shift(1)
+        prev = values.shift(1)
+        # NaN != NaN is True: an always-empty level would count as changing on
+        # every row (#1663).
+        changes = (values != prev) & ~(values.isna() & prev.isna())
 
         # Exclude first row (no previous to compare)
         changes.iloc[0] = False
@@ -352,7 +355,8 @@ def get_lob_change_stats(
             {
                 "column": col,
                 "n_changes": changes.sum(),
-                "pct_changes": 100 * changes.sum() / (len(df) - 1),
+                # A single row has no transitions; avoid a 0/0 NaN.
+                "pct_changes": 100 * changes.sum() / max(len(df) - 1, 1),
                 "mean_abs_change": abs_changes[changes].mean() if changes.any() else 0,
                 "std_abs_change": abs_changes[changes].std() if changes.any() else 0,
             }
