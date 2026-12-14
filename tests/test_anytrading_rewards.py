@@ -56,7 +56,7 @@ def test_log_return_is_the_per_step_return_of_the_held_side(
     sides = [1, 1, 1, 0, 0, 1]
     rewards = _rollout(make(_config(backend), _df()), sides)
 
-    held = np.array([-1, 1, 1, 1, -1, -1])  # opens short; an action fills next
+    held = np.array([0, 1, 1, 1, -1, -1])  # starts flat (#1468); an action fills next
     prices = _PRICES.astype(np.float32)[window : window + len(sides) + 1].astype(float)
     expected = np.log1p(held * (prices[1:] / prices[:-1] - 1.0))
     assert rewards == pytest.approx(expected, abs=1e-7)
@@ -85,3 +85,29 @@ def test_unsupported_reward_scale_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="reward_scale"):
         _builder_env(config, _df())
+
+
+def _anytrading_wrapper(fee: float):
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    frame = _df().rename(columns={"close": "Close"})
+    base = gym.make(
+        "forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame)
+    )
+    return AnyTradingLogReturnWrapper(base, trading_fees=fee)
+
+
+def test_first_entry_pays_one_fee_on_either_side_1468() -> None:
+    fee = 1e-3
+    first = {}
+    for side in (0, 1):
+        env = _anytrading_wrapper(fee)
+        env.reset()
+        _obs, reward, *_ = env.step(side)
+        first[side] = reward
+    # Flat start: no forced short exposure, one entry fee whichever side is chosen.
+    assert first[0] == pytest.approx(np.log(1.0 - fee))
+    assert first[1] == pytest.approx(np.log(1.0 - fee))

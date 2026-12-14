@@ -16,32 +16,42 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
 
     An action is filled at the price it is followed by, as in the library, so
     the position held before the action earns the step's price move.
+
+    The library resets to a short position, but the agent has not chosen it.
+    The wrapper therefore starts each episode flat: the first step earns
+    nothing and the first entry pays ``fee`` once, whichever side is picked, so
+    a long agent no longer pays a flip fee an always-short agent never pays
+    (#1468). A later flip pays ``2 * fee``.
     """
 
     def __init__(self, env: gym.Env, trading_fees: float = 0.0):
         super().__init__(env)
         self.trading_fees = float(trading_fees)
         self._value = 1.0
+        self._held = 0.0  # signed exposure carried into the next step
         # Value path of the current episode, read by the evaluation.
         self.portfolio_values = [self._value]
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         self._value = 1.0
+        self._held = 0.0
         self.portfolio_values = [self._value]
         return obs, {**info, "portfolio_valuation": self._value}
 
     def step(self, action):
         base = self.env.unwrapped
-        held = 1.0 if base._position.value == 1 else -1.0
+        held = self._held
         previous_price = float(base.prices[base._current_tick])
 
         obs, _reward, terminated, truncated, info = self.env.step(action)
 
         price = float(base.prices[base._current_tick])
         growth = 1.0 + held * (price / previous_price - 1.0)
-        if (1.0 if base._position.value == 1 else -1.0) != held:
-            growth -= 2.0 * self.trading_fees  # a flip trades twice the portfolio
+        new_held = 1.0 if base._position.value == 1 else -1.0
+        # Fee on the traded fraction: 1 for the first entry, 2 for a flip.
+        growth -= abs(new_held - held) * self.trading_fees
+        self._held = new_held
         growth = max(growth, 1e-12)
         self._value *= growth
         self.portfolio_values.append(self._value)
