@@ -674,3 +674,62 @@ def test_reexport_rewrites_params_and_latest_metrics(
     assert export_eval_to_thesis.main() == 0
     assert json.loads((snapshot / "params.json").read_text()) == {}
     assert json.loads((snapshot / "latest_metrics.json").read_text()) == {}
+
+
+def _write_symbol_tables(eval_dir: Path, values: dict[str, float]) -> None:
+    for symbol, value in values.items():
+        path = eval_dir / "per_symbol" / symbol / f"test_{symbol}_benchmark_table.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "rows": [
+                        {"name": "Strategy", "is_strategy": True, "total_return": value}
+                    ]
+                }
+            )
+        )
+
+
+def test_benchmark_table_averages_only_the_metric_source_symbols(
+    tmp_path: Path,
+) -> None:
+    """#1436: a symbol the current evaluate dropped must not enter the mean."""
+    _write_symbol_tables(tmp_path, {"AAPL": 0.1, "MSFT": 0.2, "NVDA": 9.0})
+
+    table, split = export_eval_to_thesis._load_benchmark_table(
+        tmp_path, source_split="test", source_keys=["test_AAPL", "test_MSFT"]
+    )
+
+    assert split == "test"
+    row = table["benchmark_comparison_table"][0]
+    assert abs(row["total_return"] - 0.15) < 1e-12
+
+
+def test_pooled_metrics_use_the_pooled_benchmark_table(tmp_path: Path) -> None:
+    """#1436: pooled metrics pair with the pooled table, as #1413 does for tests."""
+    _write_symbol_tables(tmp_path, {"AAPL": 5.0})
+    (tmp_path / "test_benchmark_table.json").write_text(
+        json.dumps({"rows": [{"name": "Strategy", "total_return": 0.3}]})
+    )
+
+    table, _ = export_eval_to_thesis._load_benchmark_table(
+        tmp_path, source_split="test", source_keys=["test"]
+    )
+
+    assert table["benchmark_comparison_table"][0]["total_return"] == 0.3
+
+
+def test_strategy_row_mismatch_flags_stale_tables() -> None:
+    """#1436: a Strategy row from an earlier evaluation disagrees with metrics."""
+    table = {
+        "benchmark_comparison_table": [{"strategy": "Strategy", "total_return": 6.0}]
+    }
+
+    assert export_eval_to_thesis._strategy_row_mismatches(
+        table, {"total_return": 0.15}
+    ) == ["total_return"]
+    assert (
+        export_eval_to_thesis._strategy_row_mismatches(table, {"total_return": 6.0})
+        == []
+    )

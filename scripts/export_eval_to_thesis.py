@@ -217,8 +217,17 @@ def _load_statistical_tests(results: dict, source_split: str | None) -> dict | N
     }
 
 
+def _benchmark_file_symbol(path: Path, split: str) -> str:
+    """Symbol encoded in ``<split>_<SYMBOL>_benchmark_table.json``."""
+    return path.name[len(split) + 1 :].removesuffix("_benchmark_table.json")
+
+
 def _load_benchmark_table(
-    eval_dir: Path, *, include_training_tables: bool = False
+    eval_dir: Path,
+    *,
+    include_training_tables: bool = False,
+    source_split: str | None = None,
+    source_keys: list[str] | None = None,
 ) -> tuple[dict | None, str | None]:
     """Load benchmark table(s) and convert to the statistical_tests format.
 
@@ -240,6 +249,15 @@ def _load_benchmark_table(
     one pooled series. It is read only when ``include_training_tables`` is set,
     i.e. when results.json came from the same training run; beside evaluate
     output it is an older table describing different data.
+
+    ``source_split`` and ``source_keys`` name the results.json entries the
+    exported metric row was built from. When given, the table for that split is
+    built from the same entries with the same pooled-first precedence: a pooled
+    metric row reads only ``<split>_benchmark_table.json``, and a per-symbol one
+    averages only the files of its own symbols. Without this, files left by an
+    earlier evaluate (a symbol since dropped, or a pooled run beside a
+    per-symbol one) were averaged into a table published next to metrics that
+    never included them (#1436).
     """
 
     def _convert_rows(rows: list[dict]) -> list[dict]:
@@ -271,6 +289,16 @@ def _load_benchmark_table(
         per_symbol_files = sorted(
             eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
         ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
+        if split_prefix == source_split and source_keys is not None:
+            if source_keys == [source_split]:
+                per_symbol_files = []
+            else:
+                wanted = {key[len(source_split) :].lstrip("_") for key in source_keys}
+                per_symbol_files = [
+                    path
+                    for path in per_symbol_files
+                    if _benchmark_file_symbol(path, split_prefix) in wanted
+                ]
         if not per_symbol_files:
             # A pooled `evaluate` (no --per-symbol) writes
             # <eval_dir>/<split>_benchmark_table.json, which the per-symbol
@@ -331,6 +359,38 @@ def _load_benchmark_table(
                     return {"benchmark_comparison_table": _convert_rows(rows)}, split
 
     return None, None
+
+
+def _strategy_row_mismatches(
+    table: dict, metrics: dict, *, rel_tol: float = 1e-6
+) -> list[str]:
+    """Metric names on which the table's Strategy row disagrees with ``metrics``.
+
+    evaluate fills the Strategy row from the same metrics dict it writes to
+    results.json, so the two agree whenever they come from one evaluation.
+    """
+    row = next(
+        (
+            r
+            for r in table.get("benchmark_comparison_table", [])
+            if r.get("strategy") == "Strategy"
+        ),
+        None,
+    )
+    if row is None:
+        return []
+    mismatched = []
+    for key, value in row.items():
+        expected = metrics.get(key)
+        if (
+            isinstance(value, int | float)
+            and isinstance(expected, int | float)
+            and math.isfinite(value)
+            and math.isfinite(expected)
+            and not math.isclose(value, expected, rel_tol=rel_tol, abs_tol=1e-9)
+        ):
+            mismatched.append(key)
+    return sorted(mismatched)
 
 
 def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
@@ -964,7 +1024,10 @@ def main() -> int:
         )
 
     benchmark_table, benchmark_split = _load_benchmark_table(
-        eval_dir, include_training_tables=from_training
+        eval_dir,
+        include_training_tables=from_training,
+        source_split=source_split,
+        source_keys=source_keys,
     )
     if (
         benchmark_table is not None
@@ -1057,6 +1120,18 @@ def main() -> int:
                 "the comparison table and the metric row describe different data.",
                 benchmark_split,
                 source_split,
+            )
+        # An `evaluate --only metrics` re-run leaves the previous evaluation's
+        # benchmark tables in place; their Strategy row is the old agent, so
+        # disagreement with the metric row means the table is stale.
+        stale_keys = _strategy_row_mismatches(benchmark_table, metrics)
+        if stale_keys:
+            logger.warning(
+                "benchmark table Strategy row disagrees with the exported metrics "
+                "on {} — the benchmark tables in {} are likely left from an "
+                "earlier evaluation; re-run evaluate with benchmarks.",
+                ", ".join(stale_keys),
+                eval_dir,
             )
         benchmark_table["__source_split__"] = benchmark_split
         _write_json(snapshot_dir / "statistical_tests.json", benchmark_table)
