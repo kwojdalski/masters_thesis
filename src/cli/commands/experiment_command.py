@@ -23,6 +23,12 @@ class ExperimentParams:
     config_overrides: list[str] | None = None
     clear_cache: bool = False
 
+    def __post_init__(self) -> None:
+        # range(n_trials) runs nothing for 0 or negatives yet reports success.
+        # Checked here so the CLI and the MCP tool both reject it (#1433).
+        if self.n_trials < 1:
+            raise ValueError(f"n_trials must be >= 1, got {self.n_trials}")
+
 
 class ExperimentCommand(BaseCommand):
     """Command for running multiple experiments with MLflow tracking."""

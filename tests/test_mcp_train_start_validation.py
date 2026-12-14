@@ -22,3 +22,14 @@ def test_mcp_train_start_rejects_additional_steps_without_checkpoint(monkeypatch
     with pytest.raises(ValueError):
         server.train_start(scenario="x", additional_steps=100)
     assert started == []
+
+
+@pytest.mark.parametrize("n_trials", [0, -1])
+def test_mcp_experiment_start_rejects_non_positive_trials(monkeypatch, n_trials):
+    from mcp_server import server
+
+    started = []
+    monkeypatch.setattr(server.JOBS, "start", lambda *a, **k: started.append(a))
+    with pytest.raises(ValueError, match="n_trials"):
+        server.experiment_start(scenario="x", n_trials=n_trials)
+    assert started == []
