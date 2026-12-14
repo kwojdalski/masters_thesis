@@ -1283,8 +1283,9 @@ def create_price_plot(
 ) -> ggplot | None:
     """Line plot of the underlying close price for an evaluation split.
 
-    Downsampled to at most *max_points* rows so the PNG stays small.
-    Returns None when *price_column* is not present in *df*.
+    Downsampled to at most *max_points* rows (plus the final row, which is
+    always kept) so the PNG stays small. Returns None when *price_column* is
+    not present in *df*.
     """
     if price_column not in df.columns:
         return None
@@ -1292,8 +1293,10 @@ def create_price_plot(
     prices = df[price_column]
     n = len(prices)
     if n > max_points:
-        step = max(1, n // max_points)
-        prices = prices.iloc[::step]
+        # Ceiling stride and a kept last row, as for the rollout and equity
+        # plots (#934, #1363): floor overshot the cap up to 2x (#1620).
+        step = -(-n // max_points)
+        prices = prices.iloc[_strided_index(n, step)]
 
     use_datetime = isinstance(df.index, pd.DatetimeIndex)
     if use_datetime:
