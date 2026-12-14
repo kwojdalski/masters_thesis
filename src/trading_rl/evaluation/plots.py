@@ -1112,6 +1112,15 @@ def create_equity_curve_plot(
     )
 
 
+def _format_training_steps(vals) -> list[str]:
+    """Label training-step breaks compactly without merging adjacent ones.
+
+    Truncating to whole thousands printed 1,500 as "1k" and every step below
+    1,000 as "0k" (#1615).
+    """
+    return [f"{v / 1_000:g}k" if abs(v) >= 1_000 else f"{v:g}" for v in vals]
+
+
 def create_equity_progression_plot(
     history: list[tuple[int, ReturnSeries]],
     initial_portfolio_value: float = DEFAULT_INITIAL_PORTFOLIO_VALUE,
@@ -1176,7 +1185,7 @@ def create_equity_progression_plot(
             low="#f5cccc",
             high="#CC0000",
             name="Training Step",
-            labels=lambda vals: [f"{int(v / 1_000)}k" for v in vals],
+            labels=_format_training_steps,
         )
         + labs(
             title="Equity Curve Progression",

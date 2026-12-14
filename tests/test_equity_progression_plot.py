@@ -89,3 +89,17 @@ def test_train_val_progression_waits_for_two_checkpoints_in_a_split() -> None:
     ax = fig.axes[0]
     # The single val checkpoint is drawn as a marker beside the train line.
     assert len(ax.lines) + len(ax.collections) >= 2
+
+
+def test_training_step_labels_distinguish_adjacent_breaks() -> None:
+    """int(v / 1000) labelled 1,500 as "1k" and 500 as "0k" (#1615)."""
+    from trading_rl.evaluation.plots import _format_training_steps
+
+    assert _format_training_steps([0, 200, 500, 1000, 1500, 12_500]) == [
+        "0",
+        "200",
+        "500",
+        "1k",
+        "1.5k",
+        "12.5k",
+    ]
