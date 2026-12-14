@@ -79,6 +79,11 @@ def download_single_symbol(
     Returns:
         Dict with download status and info
     """
+    # The fetcher aggregates to 1h when no timeframe is given; resolve that
+    # here so the expected/tracked file is the one it writes (#1556).
+    if aggregate and not timeframe:
+        timeframe = "1h"
+
     # Determine output file
     if aggregate and timeframe:
         file_suffix = timeframe

@@ -418,3 +418,43 @@ def test_compare_equity_curves_keeps_every_benchmark_series(tmp_path: Path):
         "Max Profit (Unleveraged)",
         "TWAP",
     }
+
+
+def test_fetch_stocks_null_timeframe_tracks_the_written_1h_file(tmp_path):
+    """Issue #1556: aggregate with timeframe=None writes _1h, not _raw_."""
+    import types
+
+    import pandas as pd
+
+    from scripts import fetch_stocks
+
+    seen = {}
+    fetcher = types.SimpleNamespace(
+        output_dir=str(tmp_path),
+        fetch_stock_data=lambda **kw: seen.update(kw) or pd.DataFrame({"close": [1.0]}),
+    )
+    expected = []
+    tracker = types.SimpleNamespace(
+        should_download=lambda **kw: (
+            expected.extend(kw["expected_output_files"]) or True,
+            "new",
+        ),
+        record_download=lambda **kw: None,
+    )
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher,
+        tracker,
+        "AAPL",
+        "2024-01-02",
+        "2024-01-02",
+        "d",
+        "trades",
+        None,
+        True,
+        "x",
+    )
+
+    assert result["file"] == "AAPL_2024-01-02_2024-01-02_1h.parquet"
+    assert expected[0].endswith("_1h.parquet")
+    assert seen["timeframe"] == "1h"
