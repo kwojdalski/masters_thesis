@@ -701,6 +701,19 @@ def _validate_experiment_config(
         bad = [str(v) for v in values if str(v) not in valid]
         if bad:
             errors.append(f"{path} has unknown value(s) {bad}; allowed {sorted(valid)}")
+    # An out-of-range confidence_level (e.g. 95 for 0.95) makes every verdict
+    # "not significant" and the bootstrap percentiles invalid (#1488).
+    stat_cfg = cfg.statistical_testing
+    if not 0 < stat_cfg.confidence_level < 1:
+        errors.append(
+            "statistical_testing.confidence_level="
+            f"{stat_cfg.confidence_level!r} must be in (0, 1)"
+        )
+    for name in ("n_bootstrap_samples", "n_permutations"):
+        if int(getattr(stat_cfg, name)) < 1:
+            errors.append(
+                f"statistical_testing.{name}={getattr(stat_cfg, name)!r} must be >= 1"
+            )
     allowed_plots = {"rewards", "positions", "portfolio_value"}
     bad_plots = [str(v) for v in cfg.evaluation.eval_plots if v not in allowed_plots]
     if bad_plots:
