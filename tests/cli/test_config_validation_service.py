@@ -387,3 +387,22 @@ def test_hft_derived_close_still_checks_feature_columns(tmp_path: Path):
     config.env.feature_columns = ["feature_hft_bid_px_1", "ask_px_00"]
     codes = {i.code for i in validate_experiment_config(config).issues}
     assert "FEATURE_COLUMNS_NOT_FEATURE_PREFIXED" in codes
+
+
+def test_pooled_split_feasibility_checks_every_file(tmp_path: Path):
+    # Pooled training splits each file with the same train_size, so a short
+    # second file must be reported, not just the first (#1630).
+    long_path = _write_dataset(tmp_path / "AAA.parquet", rows=40)
+    short_path = _write_dataset(tmp_path / "BBB.parquet", rows=12)
+    feat_cfg = _write_feature_config(tmp_path / "features.yaml")
+    config = ExperimentConfig()
+    config.data.data_paths = [str(long_path), str(short_path)]
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = 20
+    config.data.validation_size = 5
+
+    report = validate_experiment_config(config)
+
+    errors = [i for i in report.issues if i.code == "TRAIN_SPLIT_INVALID"]
+    assert len(errors) == 1
+    assert "BBB.parquet" in errors[0].message

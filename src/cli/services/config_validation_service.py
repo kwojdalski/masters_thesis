@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
+
 from logger import get_logger
 from trading_rl import ExperimentConfig
 from trading_rl.constants import EnvMode, Severity
@@ -124,8 +126,16 @@ def _build_feature_pipeline(config: ExperimentConfig, report: ValidationReport):
 
 
 def _validate_split_feasibility(
-    config: ExperimentConfig, dataset_len: int, report: ValidationReport
+    config: ExperimentConfig,
+    dataset_len: int,
+    report: ValidationReport,
+    label: str | None = None,
 ) -> None:
+    """Report split sizes that preparation would reject for *dataset_len* rows.
+
+    *label* names the file in each message when several files are checked.
+    """
+    where = f"{label}: " if label else ""
     train_size = int(config.data.train_size)
     if train_size >= dataset_len:
         report.add(
@@ -133,7 +143,7 @@ def _validate_split_feasibility(
             severity=Severity.ERROR,
             check="split",
             message=(
-                f"train_size ({train_size}) must be smaller than dataset length "
+                f"{where}train_size ({train_size}) must be smaller than dataset length "
                 f"({dataset_len})"
             ),
         )
@@ -154,7 +164,7 @@ def _validate_split_feasibility(
             code="VALIDATION_SPLIT_NEGATIVE",
             severity=Severity.ERROR,
             check="split",
-            message=f"validation_size must be >= 0, got {validation_size}",
+            message=f"{where}validation_size must be >= 0, got {validation_size}",
         )
         return
     if validation_size >= remaining:
@@ -163,7 +173,7 @@ def _validate_split_feasibility(
             severity=Severity.ERROR,
             check="split",
             message=(
-                f"validation_size ({validation_size}) must be smaller than "
+                f"{where}validation_size ({validation_size}) must be smaller than "
                 f"remaining samples after train split ({remaining})"
             ),
         )
@@ -176,7 +186,7 @@ def _validate_split_feasibility(
                 severity=Severity.ERROR,
                 check="split",
                 message=(
-                    f"train_size + validation_size + test_size ({test_end}) "
+                    f"{where}train_size + validation_size + test_size ({test_end}) "
                     f"exceeds dataset length ({dataset_len})"
                 ),
             )
@@ -350,39 +360,28 @@ def _validate_feature_input_columns(
         )
 
 
-def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
-    """Validate experiment config with filesystem and data-aware checks."""
-    report = ValidationReport()
-    _validate_base_config(config, report)
-    _validate_paths(config, report)
+def _load_validation_frame(
+    config: ExperimentConfig, path: Path, report: ValidationReport
+) -> pd.DataFrame | None:
+    """Load *path* and apply the row steps preparation runs before splitting.
 
-    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
-    if max_rows_per_file is not None and max_rows_per_file <= 0:
-        report.add(
-            code="MAX_ROWS_PER_FILE_INVALID",
-            severity=Severity.ERROR,
-            check="base_config",
-            message="data.max_rows_per_file must be greater than zero",
-        )
-
-    pipeline = _build_feature_pipeline(config, report)
-
-    # For multi-symbol configs use the first path for schema/split validation
-    data_paths = getattr(config.data, "data_paths", None)
-    data_path = Path(data_paths[0]) if data_paths else Path(config.data.data_path)
-    if not data_path.exists():
-        return report
-
+    Returns
+    -------
+    pd.DataFrame or None
+        The frame after ``max_rows_per_file``, ``dropna`` and the optional LOB
+        filter, or None when it cannot be loaded or ends up empty (an error is
+        added to *report* in that case).
+    """
     try:
-        df = load_trading_data(str(data_path))
+        df = load_trading_data(str(path))
     except Exception as exc:
         report.add(
             code="DATA_LOAD_FAILED",
             severity=Severity.ERROR,
             check="dataset_load",
-            message=f"Failed to load dataset: {exc}",
+            message=f"Failed to load dataset {path}: {exc}",
         )
-        return report
+        return None
 
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
     if max_rows_per_file is not None:
@@ -405,23 +404,66 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
                 code="LOB_FILTER_FAILED",
                 severity=Severity.ERROR,
                 check="dataset_load",
-                message=f"filter_lob_levels cannot be applied: {exc}",
+                message=f"filter_lob_levels cannot be applied to {path}: {exc}",
             )
-            return report
-    dataset_len = len(df)
-    if dataset_len == 0:
+            return None
+    if len(df) == 0:
         report.add(
             code="DATASET_EMPTY",
             severity=Severity.ERROR,
             check="dataset_load",
-            message="Dataset is empty after dropping NaN rows.",
+            message=f"Dataset {path} is empty after dropping NaN rows.",
         )
+        return None
+    return df
+
+
+def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
+    """Validate experiment config with filesystem and data-aware checks."""
+    report = ValidationReport()
+    _validate_base_config(config, report)
+    _validate_paths(config, report)
+
+    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
+    if max_rows_per_file is not None and max_rows_per_file <= 0:
+        report.add(
+            code="MAX_ROWS_PER_FILE_INVALID",
+            severity=Severity.ERROR,
+            check="base_config",
+            message="data.max_rows_per_file must be greater than zero",
+        )
+
+    pipeline = _build_feature_pipeline(config, report)
+
+    # Schema/column checks use the first file; pooled split feasibility below
+    # covers every file.
+    data_paths = getattr(config.data, "data_paths", None)
+    paths = (
+        [Path(p) for p in data_paths] if data_paths else [Path(config.data.data_path)]
+    )
+    if not paths[0].exists():
+        return report
+
+    df = _load_validation_frame(config, paths[0], report)
+    if df is None:
         return report
 
     # Per-day configs use every row in data_paths for training and split the
     # separate validation files instead, so train_size is intentionally unset.
     if not getattr(config.data, "val_data_paths", None):
-        _validate_split_feasibility(config, dataset_len, report)
+        multi = len(paths) > 1
+        _validate_split_feasibility(
+            config, len(df), report, label=paths[0].name if multi else None
+        )
+        # Pooled training splits every file with the same train_size, so a
+        # short later file aborts the build after earlier symbols ran (#1630).
+        for path in paths[1:]:
+            if not path.exists():
+                continue
+            other = _load_validation_frame(config, path, report)
+            if other is not None:
+                _validate_split_feasibility(config, len(other), report, label=path.name)
+            del other
 
     raw_columns = set(df.columns)
     if pipeline is not None:
