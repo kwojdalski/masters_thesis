@@ -354,7 +354,7 @@ def _make_per_symbol_scores(
             pd.DataFrame(
                 {
                     "feature": ["feature_a"],
-                    "best_horizon": [1],
+                    "horizon": [1],
                     "mean_ic": [icir * 0.5],
                     "ic_std": [0.5 if abs(icir) > 0 else 0.0],
                     "icir": [icir],
@@ -375,57 +375,42 @@ class TestAggregateSymbolScores:
         agg = _aggregate_symbol_scores(per_sym)
         assert pytest.approx(agg.loc[0, "icir"], rel=1e-6) == np.mean(icirs)
 
-    def test_best_horizon_is_mode_across_files(self):
-        rows = [
-            pd.DataFrame(
+    def test_horizon_is_chosen_after_averaging_files(self):
+        """Issue #1408: average each horizon across files, then pick the best.
+
+        Per file, h=5 wins in two files and h=10 in one, but the h=5 ICIRs
+        have opposite signs, so the mean at h=5 is small. The reported ICIR
+        must be the h=10 mean, not a mix of per-file maxima at the mode.
+        """
+
+        def frame(icir5: float, icir10: float) -> pd.DataFrame:
+            return pd.DataFrame(
                 {
-                    "feature": ["f"],
-                    "best_horizon": [5],
-                    "mean_ic": [0.1],
-                    "ic_std": [0.1],
-                    "icir": [1.0],
-                    "ic_tstat": [2.0],
-                    "ic_positive_ratio": [0.6],
-                    "val_mean_ic": [0.08],
-                    "ic_stability": [0.02],
+                    "feature": ["f", "f"],
+                    "horizon": [5, 10],
+                    "mean_ic": [icir5 / 10, icir10 / 10],
+                    "ic_std": [0.1, 0.1],
+                    "icir": [icir5, icir10],
+                    "ic_tstat": [0.0, 0.0],
+                    "ic_positive_ratio": [0.5, 0.5],
+                    "val_mean_ic": [icir5 / 20, icir10 / 20],
+                    "ic_stability": [0.0, 0.0],
                 }
-            ),
-            pd.DataFrame(
-                {
-                    "feature": ["f"],
-                    "best_horizon": [5],
-                    "mean_ic": [0.1],
-                    "ic_std": [0.1],
-                    "icir": [1.0],
-                    "ic_tstat": [2.0],
-                    "ic_positive_ratio": [0.6],
-                    "val_mean_ic": [0.08],
-                    "ic_stability": [0.02],
-                }
-            ),
-            pd.DataFrame(
-                {
-                    "feature": ["f"],
-                    "best_horizon": [10],
-                    "mean_ic": [0.1],
-                    "ic_std": [0.1],
-                    "icir": [1.0],
-                    "ic_tstat": [2.0],
-                    "ic_positive_ratio": [0.6],
-                    "val_mean_ic": [0.08],
-                    "ic_stability": [0.02],
-                }
-            ),
-        ]
-        agg = _aggregate_symbol_scores(rows)
-        assert int(agg.loc[0, "best_horizon"]) == 5
+            )
+
+        files = [frame(0.9, 0.5), frame(-0.9, 0.4), frame(0.1, 0.6)]
+        agg = _aggregate_symbol_scores(files)
+        assert int(agg.loc[0, "best_horizon"]) == 10
+        assert agg.loc[0, "icir"] == pytest.approx(0.5)
+        assert agg.loc[0, "mean_ic"] == pytest.approx(0.05)
+        assert agg.loc[0, "val_mean_ic"] == pytest.approx(0.025)
 
     def test_sorted_by_abs_icir_descending(self):
         rows = [
             pd.DataFrame(
                 {
                     "feature": ["low", "high"],
-                    "best_horizon": [1, 1],
+                    "horizon": [1, 1],
                     "mean_ic": [0.1, 0.4],
                     "ic_std": [0.1, 0.1],
                     "icir": [0.3, 0.8],
@@ -786,7 +771,7 @@ class TestUnscorableFeatures:
             return pd.DataFrame(
                 {
                     "feature": ["a"],
-                    "best_horizon": pd.array([horizon], dtype="Int64"),
+                    "horizon": pd.array([horizon], dtype="Int64"),
                     **{
                         col: [icir]
                         for col in (

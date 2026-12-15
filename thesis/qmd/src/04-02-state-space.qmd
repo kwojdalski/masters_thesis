@@ -245,15 +245,16 @@ $$
 {\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
 $$ {#eq-icir}
 
-For each feature, the implementation retains the horizon with the largest
-absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
-$0.02$ are dropped.
-
 In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
-trading days). The per-file scores are then averaged across files before the
-redundancy filter is applied, so the final ranking reflects cross-symbol, cross-day
-average predictive content rather than a single symbol's idiosyncratic regime.
+trading days). The per-file ICIRs are averaged across files separately at each
+horizon, and only after averaging does the implementation retain, for each
+feature, the horizon with the largest absolute mean ICIR. The reported IC
+statistics all refer to that one horizon, and the final ranking reflects
+cross-symbol, cross-day average predictive content rather than a single
+symbol's idiosyncratic regime. Features whose representative
+$|\operatorname{ICIR}|$ is below $0.02$ are dropped before the redundancy
+filter is applied.
 Scoring and the conditional IC redundancy filter both operate exclusively on the
 training files so that the evaluation day (March 2, 2026) remains clean for model
 comparison. The validation IC is computed separately and reported as an
