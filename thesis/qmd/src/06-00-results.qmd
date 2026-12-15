@@ -107,8 +107,10 @@ from thesis_mlflow_results import load_scenario_metrics
 from thesis_tables import (
     RESULTS_TABLE_COLS,
     display_df,
+    fmt_metric,
     fmt_val,
     missing_data_notice,
+    seed_count_label,
     table_note,
 )
 
@@ -128,9 +130,11 @@ _H1_COLS = RESULTS_TABLE_COLS
 rows = []
 for exp_name, label in _H1_AGENTS:
     m = load_scenario_metrics(exp_name)
-    row = {"Algorithm": label}
+    # A multi-seed snapshot renders as "mean (std)" with the seed count in the
+    # label; a single-run snapshot renders as before.
+    row = {"Algorithm": seed_count_label(label, m)}
     for key, col, fmt in _H1_COLS:
-        row[col] = fmt_val(m.get(key), fmt)
+        row[col] = fmt_metric(m, key, fmt)
     rows.append(row)
 
 # The benchmarks are not agents, so they are not their own
