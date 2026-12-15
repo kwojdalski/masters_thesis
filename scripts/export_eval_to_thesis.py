@@ -15,6 +15,14 @@ Usage:
         --input logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
         --experiment-name pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr
 
+    # Multi-seed sweep (cli.py train --trials N, each seed_<N>/ evaluated):
+    # point --input at the sweep directory. The snapshot keeps the reference
+    # (lowest) seed in the usual fields and adds __seed_distribution__ with
+    # per-seed values and per-metric n, mean, std, min, max and a 95% t-interval.
+    uv run python scripts/export_eval_to_thesis.py \\
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
+        --input output/experiments/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+
     # Include plots from a specific directory (produced by evaluate without --only)
     uv run python scripts/export_eval_to_thesis.py \\
         pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
@@ -39,6 +47,12 @@ from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import load_asset_meta
+from trading_rl.evaluation.results_io import (
+    latest_sweep_seed_files,
+    seed_label,
+    seed_sort_key,
+    summarize_seed_metrics,
+)
 from trading_rl.trainers.checkpointing import _read_checkpoint, evaluated_steps
 
 _RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
@@ -168,6 +182,116 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
         )
 
     return aggregated, source_split, sorted(entries)
+
+
+# Key of the multi-seed block in evaluation_report.json. Like __per_symbol__,
+# consumers address it explicitly, so it is inert for every other reader.
+SEED_DISTRIBUTION_KEY = "__seed_distribution__"
+_SEED_CONFIDENCE_LEVEL = 0.95
+
+
+class SeedSweepError(Exception):
+    """A seed of a sweep cannot be exported on the reference seed's basis."""
+
+
+def _seed_sweep_files(directories: tuple[Path, ...]) -> list[Path]:
+    """``seed_*/results.json`` of the sweep to export, reference seed first.
+
+    ``cli.py train --trials N`` writes one ``seed_<N>`` directory per seed and
+    no results.json of its own, so a sweep directory used to fail the export
+    with "results.json not found". The sweep wins over a single-run
+    results.json in the same directory only when it was evaluated later, the
+    rule ``results_io.seed_result_files`` applies for the report scripts, so
+    the snapshot and the reports describe the same runs.
+
+    Returns an empty list when the single-run results.json (or nothing) is
+    what should be exported; the caller then keeps its single-run path.
+    """
+    for directory in dict.fromkeys(directories):
+        seed_files = latest_sweep_seed_files(directory)
+        single = directory / "results.json"
+        if seed_files and not (
+            single.exists()
+            and single.stat().st_mtime > max(f.stat().st_mtime for f in seed_files)
+        ):
+            return sorted(seed_files, key=lambda f: seed_sort_key(seed_label(f)))
+        if single.exists():
+            return []
+    return []
+
+
+def _seed_value(label: str) -> int | str:
+    return int(label) if label.lstrip("-").isdigit() else label
+
+
+def _seed_distribution(
+    sweep_files: list[Path],
+    source_split: str,
+    source_keys: list[str],
+    *,
+    allow_stale: bool,
+    allow_training: bool,
+) -> dict:
+    """Per-seed metric values and their per-metric summary across the sweep.
+
+    Every seed is aggregated exactly as the reference seed (the first file):
+    same split, same symbols. A seed on another basis would make the spread a
+    mix of basis and seed effects, so it is refused rather than summarized.
+
+    Args:
+        sweep_files: ``seed_*/results.json`` paths, reference seed first.
+        source_split: Split the reference seed's metrics were resolved from.
+        source_keys: results.json entries the reference metrics average.
+        allow_stale: Accept a seed whose results.json predates a checkpoint.
+        allow_training: Accept a training-written seed results.json.
+
+    Returns:
+        The ``__seed_distribution__`` block.
+
+    Raises:
+        SeedSweepError: When a seed is stale, training-written, unreadable or
+            resolved on a different split or symbol set.
+    """
+    per_seed: dict[str, dict] = {}
+    for index, path in enumerate(sweep_files):
+        label = seed_label(path)
+        # The reference seed has already passed these checks in main().
+        if index > 0:
+            newer = _newer_checkpoint(path, _evaluated_checkpoint(path.parent))
+            if newer is not None and not allow_stale:
+                raise SeedSweepError(
+                    f"seed {label}: {path} predates checkpoint {newer}; re-run "
+                    "evaluate for that seed or pass --allow-stale-results"
+                )
+            generator = (load_asset_meta(path) or {}).get("generator")
+            if generator == _TRAINING_RESULTS_GENERATOR and not allow_training:
+                raise SeedSweepError(
+                    f"seed {label}: {path} was written by training, not evaluate; "
+                    "run evaluate for that seed or pass --allow-training-results"
+                )
+        try:
+            results = _load_results_json(path)
+        except json.JSONDecodeError as exc:
+            raise SeedSweepError(f"seed {label}: cannot parse {path}: {exc}") from exc
+        metrics, split, keys = _aggregate_split_metrics(results)
+        if split != source_split or keys != source_keys:
+            raise SeedSweepError(
+                f"seed {label} resolves {split!r} from {keys}, but the reference "
+                f"seed resolves {source_split!r} from {source_keys}; evaluate "
+                "every seed with the same --split and --per-symbol settings"
+            )
+        per_seed[label] = metrics
+    labels = list(per_seed)
+    return {
+        "n_seeds": len(labels),
+        "seeds": [_seed_value(label) for label in labels],
+        "reference_seed": _seed_value(labels[0]),
+        "source_split": source_split,
+        "source_keys": source_keys,
+        "confidence_level": _SEED_CONFIDENCE_LEVEL,
+        "per_seed": per_seed,
+        "summary": summarize_seed_metrics(per_seed, _SEED_CONFIDENCE_LEVEL),
+    }
 
 
 def _per_symbol_summary(results: dict) -> dict:
@@ -915,11 +1039,26 @@ def main() -> int:
     # Locate results.json
     # --------------------------------------------------------------------------
     results_file: Path | None = None
+    sweep_files = _seed_sweep_files((primary_dir, fallback_dir))
+    if sweep_files:
+        # Everything a single-run export reads (plots, benchmark tables,
+        # hyperparams, per-symbol entries) comes from one reference seed, so
+        # those fields stay mutually consistent; the other seeds contribute
+        # only their metrics to the seed-distribution block.
+        results_file = sweep_files[0]
+        eval_dir = results_file.parent
+        logger.info(
+            "seed sweep of {} seed(s) in {}; reference seed {}",
+            len(sweep_files),
+            eval_dir.parent,
+            seed_label(results_file),
+        )
     for candidate in (primary_dir / "results.json", fallback_dir / "results.json"):
+        if results_file is not None:
+            break
         if candidate.exists():
             results_file = candidate
             eval_dir = candidate.parent
-            break
 
     if results_file is None:
         logger.error("results.json not found")
@@ -1047,6 +1186,20 @@ def main() -> int:
             experiment_name,
         )
 
+    seed_distribution: dict | None = None
+    if len(sweep_files) > 1 and source_split is not None:
+        try:
+            seed_distribution = _seed_distribution(
+                sweep_files,
+                source_split,
+                source_keys,
+                allow_stale=args.allow_stale_results,
+                allow_training=args.allow_training_results,
+            )
+        except SeedSweepError as exc:
+            logger.error("{}; refusing to export the seed sweep", exc)
+            return 1
+
     # Provenance travels with the numbers so downstream readers can tell which
     # split produced them. Consumers address metrics by explicit key, so the
     # extra entries are inert for the result tables.
@@ -1072,6 +1225,12 @@ def main() -> int:
         }
         if per_symbol:
             metrics["__per_symbol__"] = per_symbol
+        # Added only for a real sweep, so a single-run snapshot is unchanged.
+        # The fields above stay the reference seed's: Table 4 reads the seed
+        # mean and spread from this block, the benchmark rows and Table 5 keep
+        # reading the one rollout the plots and benchmark tables come from.
+        if seed_distribution is not None:
+            metrics[SEED_DISTRIBUTION_KEY] = seed_distribution
 
     # --------------------------------------------------------------------------
     # Find plots
@@ -1281,6 +1440,13 @@ def main() -> int:
         "evaluation_plots": plot_relpaths,
         "per_symbol_results": _per_symbol_summary(results),
     }
+    if seed_distribution is not None:
+        run_json["seed_sweep"] = {
+            "n_seeds": seed_distribution["n_seeds"],
+            "seeds": seed_distribution["seeds"],
+            "reference_seed": seed_distribution["reference_seed"],
+            "results_files": [str(path) for path in sweep_files],
+        }
     _write_json(snapshot_dir / "run.json", run_json)
 
     manifest: dict = {
