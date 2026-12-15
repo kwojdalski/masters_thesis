@@ -537,6 +537,7 @@ class BaseTrainer(ABC):
             compute_exploration_ratio=self._compute_exploration_ratio,
             get_last_episode_final_nlv=self._get_last_episode_final_nlv,
             get_current_episode_context=self._get_current_episode_context,
+            get_episode_latency_ticks=self._get_episode_latency_ticks,
             health_monitor=self.health_monitor,
             policy_actions=self._deterministic_policy_actions,
             is_warmup=self._in_warmup,
@@ -1241,6 +1242,24 @@ class BaseTrainer(ABC):
             if obj is None:
                 break
         return None, None, None
+
+    def _get_episode_latency_ticks(self) -> int | None:
+        """Pop and return the resolved latency row offset of the next
+        unconsumed completed training episode, in completion order.
+
+        Popped in lockstep with _get_current_episode_context, for the same
+        reason: the live attribute already describes the next episode. Returns
+        None when the env does not record it (non-streaming backends).
+        """
+        obj = self.env
+        for _ in range(10):
+            queue = getattr(obj, "_episode_latency_queue", None)
+            if queue is not None:
+                return queue.pop(0) if queue else None
+            obj = getattr(obj, "_env", None) or getattr(obj, "env", None)
+            if obj is None:
+                break
+        return None
 
     def create_action_probabilities_plot(
         self,

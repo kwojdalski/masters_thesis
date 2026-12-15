@@ -87,6 +87,9 @@ class EpisodeStatsTracker:
             last completed episode.
         get_current_episode_context: Callable returning (symbol, start_ts, end_ts)
             for the next unconsumed completed episode, in completion order.
+        get_episode_latency_ticks: Optional callable returning the resolved
+            latency row offset of the next unconsumed completed episode, or
+            None when the env does not record it.
     """
 
     def __init__(
@@ -99,6 +102,7 @@ class EpisodeStatsTracker:
         get_current_episode_context: Callable[
             [], tuple[str | None, str | None, str | None]
         ],
+        get_episode_latency_ticks: Callable[[], int | None] | None = None,
         health_monitor: Any = None,
         policy_actions: Callable[[Any], Any] | None = None,
         is_warmup: Callable[[], bool] | None = None,
@@ -111,6 +115,7 @@ class EpisodeStatsTracker:
         self._compute_exploration_ratio = compute_exploration_ratio
         self._get_last_episode_final_nlv = get_last_episode_final_nlv
         self._get_current_episode_context = get_current_episode_context
+        self._get_episode_latency_ticks = get_episode_latency_ticks
         self._health_monitor = health_monitor
         # Maps a batch of observations to the policy's noise-free actions; None
         # when the trainer cannot (recurrent policies, failures).
@@ -370,6 +375,19 @@ class EpisodeStatsTracker:
         episode_ctx = (
             f" symbol={symbol} start_ts={start_ts} end_ts={end_ts}" if symbol else ""
         )
+        # A microsecond latency resolves per window and can be 0 for a sub-gap
+        # delay (#1390), so the applied offset is logged and kept with the
+        # trainer logs rather than inferred from the configured value.
+        latency_ticks = (
+            self._get_episode_latency_ticks()
+            if self._get_episode_latency_ticks is not None
+            else None
+        )
+        if latency_ticks is not None:
+            episode_ctx += f" latency_ticks={latency_ticks}"
+            self._logs.setdefault("episode_latency_ticks", []).append(
+                int(latency_ticks)
+            )
         pct_extreme: float | None = None
         if actions:
             arr = np.asarray(actions, dtype=float)

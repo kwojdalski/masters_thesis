@@ -63,6 +63,9 @@ def _bare_xy_env(
     env._current_episode_symbol = None
     env._current_episode_start_ts = None
     env._current_episode_end_ts = None
+    env._current_episode_latency_ticks = 0
+    env._episode_latency_queue = []
+    env._warned_latency_vanished = False
     env._obs_clip = None
     env._obs_latency = None
     env._exec_latency = None

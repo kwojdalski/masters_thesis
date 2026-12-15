@@ -42,6 +42,10 @@ import math
 import numpy as np
 import pandas as pd
 
+from logger import get_logger
+
+logger = get_logger(__name__)
+
 
 class LatencyModel:
     """Abstract base for all latency models.
@@ -322,10 +326,52 @@ def make_combined_latency_models(
     return make_latency_model(obs_ticks, obs_us), make_latency_model(exe_ticks, exe_us)
 
 
+def timed_latency_us(model: LatencyModel | None) -> float:
+    """Return the configured microsecond delay of a fixed time-based model.
+
+    Returns 0.0 for ``None``, tick-based models and stochastic timed models,
+    whose per-episode duration is drawn rather than configured.
+    """
+    if isinstance(model, FixedTimedLatency):
+        return float(model.latency_us)
+    return 0.0
+
+
+def warn_if_timed_latency_vanished(latency_us: float, k: int, *, context: str) -> bool:
+    """Warn when a non-zero microsecond latency resolved to zero rows.
+
+    ``_us_to_ticks`` fills against the last event at or before arrival, so a
+    delay shorter than the window's typical inter-event gap resolves to k=0 and
+    the run is a zero-latency run under a non-zero name (#1390). The scenario
+    is still valid, but its results must not be read as a delayed arm.
+
+    Args:
+        latency_us: Configured delay in microseconds.
+        k: Row offset it resolved to on the window.
+        context: Where the resolution happened, for the log line.
+
+    Returns:
+        True if the warning was emitted.
+    """
+    if latency_us <= 0.0 or k > 0:
+        return False
+    logger.warning(
+        "latency_us={} resolved to k=0 rows on the {} window: the delay is "
+        "shorter than the typical inter-event gap, so this runs as a "
+        "zero-latency arm. Use env.exec_latency_ticks for a guaranteed "
+        "non-zero delay.",
+        latency_us,
+        context,
+    )
+    return True
+
+
 def resolve_total_latency_ticks(
     env_config: object,
     index: pd.Index,
     rng: np.random.Generator | None = None,
+    *,
+    warn_context: str | None = None,
 ) -> int:
     """Resolve the combined observation + execution latency to a row offset.
 
@@ -335,6 +381,11 @@ def resolve_total_latency_ticks(
     at, which is the only quantity that affects P&L.
 
     Returns 0 when no latency is configured, so callers can skip the shift.
+
+    When ``warn_context`` is given, a configured microsecond delay that
+    resolves to zero rows is logged as a warning (see
+    ``warn_if_timed_latency_vanished``). Callers that resolve the same window
+    repeatedly (benchmark frames) leave it ``None`` to avoid duplicate lines.
     """
     obs, exe = make_combined_latency_models(
         int(getattr(env_config, "obs_latency_ticks", 0) or 0),
@@ -346,10 +397,15 @@ def resolve_total_latency_ticks(
         return 0
     rng = rng if rng is not None else np.random.default_rng(0)
     k = 0
-    if obs is not None:
-        k += obs.resolve(rng, index)
-    if exe is not None:
-        k += exe.resolve(rng, index)
+    for model in (obs, exe):
+        if model is None:
+            continue
+        k_part = model.resolve(rng, index)
+        if warn_context is not None:
+            warn_if_timed_latency_vanished(
+                timed_latency_us(model), k_part, context=warn_context
+            )
+        k += k_part
     return int(k)
 
 

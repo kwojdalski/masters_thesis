@@ -528,7 +528,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             # the evaluation path is DataFrame-backed and must apply the
             # same information-to-fill shift, or every latency scenario is
             # silently scored at zero delay.
-            latency_ticks=resolve_total_latency_ticks(params.streaming, df.index),
+            latency_ticks=resolve_total_latency_ticks(
+                params.streaming, df.index, warn_context="in-memory"
+            ),
             action_every_n_steps=params.streaming.action_every_n_steps,
         )
 

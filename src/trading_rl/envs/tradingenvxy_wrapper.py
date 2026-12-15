@@ -31,6 +31,8 @@ from trading_rl.envs.latency import (
     LatencyModel,
     resolve_total_latency_ticks,
     split_for_latency,
+    timed_latency_us,
+    warn_if_timed_latency_vanished,
 )
 from trading_rl.envs.trading_envs import BaseTradingEnvironmentFactory
 from trading_rl.rewards import DifferentialSharpeRatio, ruin_reward
@@ -668,7 +670,9 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         if latency_ticks_override is not None:
             latency_k = int(latency_ticks_override)
         elif config is not None and getattr(config, "env", None) is not None:
-            latency_k = resolve_total_latency_ticks(config.env, df.index)
+            latency_k = resolve_total_latency_ticks(
+                config.env, df.index, warn_context="in-memory"
+            )
         else:
             latency_k = 0
         df = _naive_utc_index(df)
@@ -933,6 +937,17 @@ class StreamingTradingEnvXY(gym.Env):
         self._current_episode_symbol: str | None = None
         self._current_episode_start_ts: str | None = None
         self._current_episode_end_ts: str | None = None
+        # Resolved latency row offset (obs + exec, the shift actually applied)
+        # of the current episode and a FIFO of the offsets of completed
+        # episodes, kept in lockstep with _episode_context_queue. A microsecond
+        # latency is resolved against each window's own timestamps, so the
+        # applied k varies by episode and can be 0 for a sub-gap delay (#1390);
+        # recording it makes that visible in the training log.
+        self._current_episode_latency_ticks: int = 0
+        self._episode_latency_queue: list[int] = []
+        # Warn once per env, not per episode: a sub-gap delay resolves to 0 on
+        # nearly every window and would otherwise flood the log.
+        self._warned_latency_vanished = False
 
         # DSR state management.
         # dsr_persist_across_symbols=False (default): one DifferentialSharpeRatio
@@ -1179,6 +1194,7 @@ class StreamingTradingEnvXY(gym.Env):
                         self._current_episode_end_ts,
                     )
                 )
+                self._episode_latency_queue.append(self._current_episode_latency_ticks)
                 # The broker's NLV now, after the last step's price move;
                 # the last record's context_post stops one move short.
                 final_nlv = float(broker.net_liquidation_value(raise_if_broke=False))
@@ -1237,6 +1253,19 @@ class StreamingTradingEnvXY(gym.Env):
             else 0
         )
         total_k = k_obs + k_exec
+        self._current_episode_latency_ticks = int(total_k)
+        if not self._warned_latency_vanished:
+            context = f"{self._current_episode_symbol} training episode"
+            # Checked per model: two timed delays are merged into the obs model
+            # by make_combined_latency_models, leaving exec None.
+            for model, k_part in (
+                (self._obs_latency, k_obs),
+                (self._exec_latency, k_exec),
+            ):
+                if warn_if_timed_latency_vanished(
+                    timed_latency_us(model), k_part, context=context
+                ):
+                    self._warned_latency_vanished = True
         self._inner_env = self._build_inner_env(
             window_df,
             symbol=self._current_episode_symbol,

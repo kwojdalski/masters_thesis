@@ -119,20 +119,26 @@ _H4_SCENARIOS = [
 # different physical delay per symbol. FixedTimedLatency resolves the value
 # against each episode's own timestamps at reset.
 #
-# Measured row offsets over episode-sized windows of the real memmap data
-# (median across five windows per symbol): 10 us resolves to k=1 on every
-# symbol -- the smallest possible non-zero delay -- while 100 us gives k=1-5,
-# 1 ms k=2-11 and 5 ms k=2-13. Inter-event gaps are heavy-tailed, so the tick
-# offset grows far more slowly than median-gap arithmetic suggests; the ladder
-# spans 500x in microseconds but only about k=1 to k=13 in ticks. The 10 us arm
-# is the control for "does any non-zero latency prevent convergence".
+# FixedTimedLatency fills an order against the last event at or before its
+# arrival time (`_us_to_ticks`, side="right" stepped back one row, median over
+# probe start points). A delay shorter than the typical inter-event gap
+# therefore resolves to k=0: nothing happened while the order was in flight.
+# Measured on random 10,000-row windows of the real memmap data (#1390): 10 us
+# is sub-gap and resolves to k=0 on 53 of 54 windows across the six symbols,
+# so the 0 us and 10 us arms are near-duplicates, not a "smallest non-zero
+# delay" control. 100 us also resolves to k=0 on many AMZN/AVGO/META/MSFT
+# windows; 1 ms and 5 ms give single-digit k. Inter-event gaps are
+# heavy-tailed, so the tick offset grows far more slowly than median-gap
+# arithmetic suggests. The streaming env logs the resolved k per episode and
+# warns when a non-zero exec_latency_us resolves to k=0. A guaranteed one-event
+# delay is the H5e tick ladder's job (`env.exec_latency_ticks`).
 #
 # Latency requires the `tradingenv` streaming backend -- the gym_trading
 # backends raise on non-zero latency params rather than silently ignoring them
 # (envs/builder.py). Every H5 arm inherits `backend: tradingenv` from H1.
 _H5_SCENARIOS = [
     "pooled/td3_h5_latency_0_dsr",  # 0 us; byte-identical to the H1 scenario
-    "pooled/td3_h5_latency_10us_dsr",  # k=1 tick on every symbol
+    "pooled/td3_h5_latency_10us_dsr",  # sub-gap: usually resolves to k=0
     "pooled/td3_h5_latency_100us_dsr",
     "pooled/td3_h5_latency_1ms_dsr",
     "pooled/td3_h5_latency_5ms_dsr",
