@@ -26,11 +26,16 @@ Every fact below cites the code that establishes it.
   `:196-226`, `:246-257`). It returns a **mean only**. `h1_performance_report.py:59` and
   `sensitivity_report.py:40` use it. Only `h3_feature_sensitivity_report.py:71-99` also reports a
   std across seeds.
-- **The exporter is single-run.** `scripts/export_eval_to_thesis.py:915-923` reads exactly one
-  `<input>/results.json`. Thesis tables read the exported `latest_finished/evaluation_report.json`
-  (`thesis/qmd/src/thesis_mlflow_results.py:1266-1281`). **Gap:** no code path puts a multi-seed
-  distribution (mean, sd, range) into Table 4. #859 needs a small exporter or table change before
-  its results can appear in the thesis.
+- **The exporter handles seed sweeps (gap closed).** Pointed at a sweep directory
+  (`--input output/experiments/$N`), `scripts/export_eval_to_thesis.py` exports the latest sweep's
+  `seed_*/results.json` (manifest-filtered, as `results_io` does). The usual snapshot fields come
+  from the lowest seed (the reference seed, so plots, benchmarks and Table 5 stay one rollout).
+  `evaluation_report.json` gains `__seed_distribution__`: per-seed values and, per metric, `n`,
+  mean, sample std, min, max and a 95% t-interval. `run.json` gains `seed_sweep`. Both appear only
+  when there are two or more seeds, so single-run snapshots are unchanged. Seeds on a different
+  split or symbol set are refused. Table 4 and `build_comparison_rows` (`thesis_tables.fmt_metric`)
+  render `mean (std)` with "(N seeds)" in the row label. The prose macros still read the
+  top-level (reference seed) fields.
 - **Pipeline.** `uv run thesis-experiments <h1..h5|h5e|all>` (entry point `pyproject.toml:88`) runs
   guardrails, train, evaluate, report and export (`src/masters_thesis/experiments.py:691-751`).
   Train output goes to `<output_root>/<scenario name without "pooled/">` (`:544-559`). Evaluate adds
@@ -103,11 +108,14 @@ keeps each seed's own benchmark and eval-symbol seeds (#1427). `--split test` sk
 Tables 4-8 read test (`thesis_mlflow_results.py:1266`).
 
 **Aggregate:** `uv run python scripts/h1_performance_report.py --results-root output/experiments`
-gives seed means and labels them "N seeds" (`results_io.py:67-71`).
+gives seed means and labels them "N seeds" (`results_io.py:67-71`). It also prints a per-agent
+seed-distribution table (n, mean, std, 95% CI, min, max).
+**Export:** `uv run python scripts/export_eval_to_thesis.py pooled/$N --input output/experiments/$N
+--experiment-name pooled_$N`.
 **Output:**
 `output/experiments/$N/seed_{42..51}/{results.json,per_symbol/<SYM>/test_<SYM>_rollout.parquet}`.
-**Thesis:** after the exporter/table gap is closed, update Table 4 (`06-00-results.qmd:100`) and
-Table 5 (`:216`), the single-run disclaimer at `06-00-results.qmd:64-67`, and the limitation at
+**Thesis:** Table 4 (`06-00-results.qmd:100`) re-renders as `mean (std)` from the exported sweep.
+Table 5 (`:216`) still shows the reference seed. Update the single-run disclaimer at `06-00-results.qmd:64-67`, and the limitation at
 `07-02-limitations-and-future-research.qmd:127-130`.
 
 ## #1390: H5 10 us and 5 ms arms under the current latency rule
@@ -252,7 +260,7 @@ time allows) so that DDPG and PPO are not left single-seed beside a 10-seed TD3.
    10 us arm, export, rewrite `07-02:74-83`, commit.
 6. #859 Tier 1: TD3 and Random sweeps (seeds 42..51) and per-seed evaluation. These evaluations
    already use the current `_RETURN_EPS`, so the #1259 numbers come out of them consistently.
-7. Close the exporter/table gap (seed mean and sd, or a range, in Table 4). Run
+7. Export the sweeps (the exporter/table gap is closed, see Facts). Run
    `h1_performance_report.py`. Update `06-00:64-67` and `07-02:127-130`.
 8. #859 Tier 2: DDPG and PPO sweeps if budget allows. Re-export and commit.
 
