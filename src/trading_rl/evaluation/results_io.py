@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -243,12 +244,122 @@ def seeds_basis(entries: list[SplitEntry]) -> SplitEntry:
     return SplitEntry(first.entry, "mixed", bases, first.n_seeds)
 
 
+def seed_label(results_json: Path) -> str:
+    """Seed label of a results.json: ``"42"`` for ``seed_42/results.json``.
+
+    A results.json outside a ``seed_<N>`` directory is a single run and is
+    labelled by its directory name.
+    """
+    name = results_json.parent.name
+    return name.removeprefix("seed_") if name.startswith("seed_") else name
+
+
+def seed_sort_key(label: str) -> tuple[int, int | str]:
+    """Order seed labels numerically, so seed 100 follows seed 99, not seed 1."""
+    return (0, int(label)) if label.lstrip("-").isdigit() else (1, label)
+
+
+def load_seed_entries(log_dir: Path, split: str) -> list[tuple[str, SplitEntry]]:
+    """Resolve a split for every run of the latest evaluation, one per seed.
+
+    Returns ``(seed_label, entry)`` pairs in seed order, skipping runs without
+    the split. A single run (no ``seed_*`` directories) yields one pair.
+    """
+    pairs = [
+        (seed_label(path), load_split_entry(path, split))
+        for path in seed_result_files(log_dir, split)
+    ]
+    pairs = [(label, entry) for label, entry in pairs if entry.entry]
+    return sorted(pairs, key=lambda pair: seed_sort_key(pair[0]))
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number):
+            return number
+    return None
+
+
+def metric_distribution(
+    values: Sequence[object], confidence: float = 0.95
+) -> dict[str, float | int | None]:
+    """Summary statistics of one metric across seeds.
+
+    Non-numeric and non-finite values are dropped, and ``n`` counts the values
+    that remain, so a seed that produced no value for the metric is visible as
+    ``n`` below the sweep's seed count rather than silently shrinking it.
+
+    Parameters
+    ----------
+    values : sequence
+        One value per seed.
+    confidence : float, default 0.95
+        Coverage of the two-sided Student-t interval for the mean.
+
+    Returns
+    -------
+    dict
+        ``n``, ``mean``, ``std`` (sample, ddof=1), ``min``, ``max``,
+        ``ci_low`` and ``ci_high``. ``std`` and the interval are None for
+        fewer than two values, since one seed says nothing about dispersion.
+    """
+    numbers = [n for n in (_finite_number(v) for v in values) if n is not None]
+    n = len(numbers)
+    result: dict[str, float | int | None] = {
+        "n": n,
+        "mean": None,
+        "std": None,
+        "min": None,
+        "max": None,
+        "ci_low": None,
+        "ci_high": None,
+    }
+    if n == 0:
+        return result
+    mean = sum(numbers) / n
+    result.update(mean=mean, min=min(numbers), max=max(numbers))
+    if n < 2:
+        return result
+    # Deferred: scipy is only needed here, and the report scripts that import
+    # this module for split resolution alone should not pay for loading it.
+    from scipy import stats
+
+    std = math.sqrt(sum((x - mean) ** 2 for x in numbers) / (n - 1))
+    # A t rather than a normal quantile: with ten seeds the normal interval
+    # would understate the uncertainty of the mean by about 15 percent.
+    half_width = float(stats.t.ppf(0.5 + confidence / 2, n - 1)) * std / math.sqrt(n)
+    result.update(std=std, ci_low=mean - half_width, ci_high=mean + half_width)
+    return result
+
+
+def summarize_seed_metrics(
+    per_seed: dict[str, dict[str, Any]], confidence: float = 0.95
+) -> dict[str, dict[str, float | int | None]]:
+    """Per-metric :func:`metric_distribution` over ``{seed: {metric: value}}``.
+
+    Only metrics that are numeric in at least one seed are summarized; labels
+    and provenance strings have no distribution.
+    """
+    keys = sorted(
+        {
+            key
+            for metrics in per_seed.values()
+            for key, value in metrics.items()
+            if _finite_number(value) is not None
+        }
+    )
+    return {
+        key: metric_distribution(
+            [metrics.get(key) for metrics in per_seed.values()], confidence
+        )
+        for key in keys
+    }
+
+
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
     """Resolve a split of a run directory, averaging over seeds when present."""
-    entries = [
-        load_split_entry(path, split) for path in seed_result_files(log_dir, split)
-    ]
-    entries = [entry for entry in entries if entry.entry]
+    entries = [entry for _, entry in load_seed_entries(log_dir, split)]
     if not entries:
         return SplitEntry({}, "", [])
     if len(entries) == 1:

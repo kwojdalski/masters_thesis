@@ -3,9 +3,14 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from trading_rl.evaluation.results_io import (
     SEED_SWEEP_MANIFEST,
     load_run_entry,
+    load_seed_entries,
+    metric_distribution,
+    summarize_seed_metrics,
 )
 
 
@@ -164,3 +169,41 @@ def test_h3_seeds_on_different_bases_are_flagged_mixed(tmp_path):
     _, _, n_seeds, basis = h3.load_metrics_with_seeds(tmp_path, "test")
     assert n_seeds == 2
     assert basis.kind == "mixed"
+
+
+def test_seed_entries_are_returned_per_seed_in_numeric_order(tmp_path):
+    for seed, value in ((100, 3.0), (42, 1.0), (99, 2.0)):
+        _write_seed(tmp_path, seed, value)
+
+    pairs = load_seed_entries(tmp_path, "test")
+
+    assert [label for label, _ in pairs] == ["42", "99", "100"]
+    assert [e.entry["metrics"]["total_return"] for _, e in pairs] == [1.0, 2.0, 3.0]
+
+
+def test_metric_distribution_matches_a_hand_computed_t_interval():
+    dist = metric_distribution([1.0, 2.0, 3.0, 4.0, None, float("nan"), "x"])
+
+    assert dist["n"] == 4
+    assert dist["mean"] == pytest.approx(2.5)
+    assert dist["std"] == pytest.approx(1.2909944487358056)
+    assert (dist["min"], dist["max"]) == (1.0, 4.0)
+    # t(0.975, 3) = 3.182446305284263
+    half = 3.182446305284263 * 1.2909944487358056 / 2.0
+    assert dist["ci_low"] == pytest.approx(2.5 - half)
+    assert dist["ci_high"] == pytest.approx(2.5 + half)
+
+
+def test_metric_distribution_of_one_value_has_no_dispersion():
+    dist = metric_distribution([0.3])
+    assert dist["n"] == 1 and dist["mean"] == 0.3
+    assert dist["std"] is None and dist["ci_low"] is None and dist["ci_high"] is None
+    assert metric_distribution([])["mean"] is None
+
+
+def test_summarize_seed_metrics_skips_non_numeric_fields():
+    summary = summarize_seed_metrics(
+        {"1": {"a": 1.0, "label": "x"}, "2": {"a": 3.0, "label": "y"}}
+    )
+    assert list(summary) == ["a"]
+    assert summary["a"]["mean"] == 2.0 and summary["a"]["n"] == 2
