@@ -565,6 +565,7 @@ class EvaluateCommand(BaseCommand):
                         position_probs=_probs,
                         every_n=getattr(config.env, "action_every_n_steps", 1),
                         broker_returns=is_broker_backend(config.env.backend),
+                        flat_start=is_anytrading_backend(config.env.backend),
                     )
                 except Exception as _rand_err:
                     self.console.print(
@@ -582,6 +583,7 @@ class EvaluateCommand(BaseCommand):
                     periods_py,
                     random_trials=random_trials,
                     broker_returns=is_broker_backend(config.env.backend),
+                    flat_start=is_anytrading_backend(config.env.backend),
                 )
                 _enabled = getattr(
                     getattr(config, "metrics", None), "enabled_set", None
@@ -627,6 +629,7 @@ class EvaluateCommand(BaseCommand):
                     periods_per_year=periods_py,
                     status_fn=lambda msg: self.console.print(f"[dim]  {msg}[/dim]"),
                     broker_returns=is_broker_backend(config.env.backend),
+                    flat_start=is_anytrading_backend(config.env.backend),
                 )
                 split_output["statistical_tests"] = stat_results
                 if mlflow_run_id:

@@ -10,7 +10,10 @@ from logger import get_logger
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
 from trading_rl.evaluation.metrics import _RETURN_EPS
-from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
+from trading_rl.evaluation.returns import (
+    align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
+)
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
     compute_buy_and_hold_returns,
@@ -54,6 +57,7 @@ def run_all_statistical_tests(
     periods_per_year: int = 252,
     status_fn: Any | None = None,
     broker_returns: bool = False,
+    flat_start: bool = False,
 ) -> dict[str, Any]:
     """Run all configured statistical significance tests against pre-built benchmarks.
 
@@ -71,6 +75,9 @@ def run_all_statistical_tests(
             which record each price move one step later; the benchmarks are then
             shifted to the same step before the paired tests. See
             ``align_benchmark_to_broker_returns``.
+        flat_start: Strategy returns come from a gym_anytrading rollout, which
+            starts flat; the benchmarks' first return is zeroed for the paired
+            tests and the table row. See ``align_benchmark_to_flat_start``.
 
     Returns:
         Dict with all test results organised by baseline.
@@ -104,6 +111,8 @@ def run_all_statistical_tests(
                 # Paired tests are only meaningful when both series hold the same
                 # price move at the same index.
                 baseline_returns = align_benchmark_to_broker_returns(baseline_returns)
+            elif flat_start:
+                baseline_returns = align_benchmark_to_flat_start(baseline_returns)
             # The table row uses the aligned series too (as build_bench_out does):
             # the unshifted one holds one more price move than the agent (#1646).
             benchmark_returns_map[spec.name] = baseline_returns

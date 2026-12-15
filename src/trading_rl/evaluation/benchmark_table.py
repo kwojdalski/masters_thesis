@@ -14,7 +14,10 @@ from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.metric_meta import METRIC_META_BY_KEY
 from trading_rl.evaluation.metrics import build_metric_report
-from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
+from trading_rl.evaluation.returns import (
+    align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
+)
 
 # Columns shown in both JSON and the rendered PNG — derived from the shared registry.
 _PERF_KEYS = [
@@ -101,6 +104,7 @@ def build_bench_out(
     *,
     random_trials: list[np.ndarray] | None = None,
     broker_returns: bool = False,
+    flat_start: bool = False,
 ) -> dict[str, Any]:
     """Compute per-benchmark metrics and relative metrics vs strategy.
 
@@ -120,6 +124,10 @@ def build_bench_out(
             metrics and the relative ones: over ``n`` steps the agent holds only
             ``n - 1`` moves, and a row with one more move would differ from an
             identical agent (#1646).
+        flat_start: Strategy returns come from a gym_anytrading rollout, which
+            starts flat and so earns no price move at step 0. The benchmarks'
+            first return is zeroed for both their own and relative metrics, so
+            they cover the same moves as the agent (#1646).
 
     Returns a bench_out dict compatible with save_benchmark_table_artifact
     and with _print_benchmark_table in the evaluate command.
@@ -128,11 +136,12 @@ def build_bench_out(
     def _entry(
         returns: np.ndarray, positions: np.ndarray | None, *, aligned: bool = False
     ) -> dict[str, Any]:
-        paired = (
-            align_benchmark_to_broker_returns(returns)
-            if broker_returns and not aligned
-            else returns
-        )
+        paired = returns
+        if not aligned:
+            if broker_returns:
+                paired = align_benchmark_to_broker_returns(returns)
+            elif flat_start:
+                paired = align_benchmark_to_flat_start(returns)
         n = min(len(strategy_simple_returns), len(paired))
         side = getattr(returns, "benchmark_position_side", None)
         if positions is None and side is not None:

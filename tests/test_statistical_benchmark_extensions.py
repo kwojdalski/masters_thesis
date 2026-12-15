@@ -478,6 +478,22 @@ def test_random_price_baseline_uses_broker_timing_on_request() -> None:
         np.testing.assert_allclose(b, np.r_[0.0, gross[:-1]] - fees, atol=1e-6)
 
 
+def test_random_price_baseline_starts_flat_on_request() -> None:
+    """Flat-start trials earn no move at step 0 but keep the entry fee (#1646)."""
+    prices = pd.Series(np.linspace(100.0, 110.0, 31))
+    plain = compute_random_returns_from_prices(
+        prices, 30, n_trials=2, seed=1, trading_fees=0.001
+    )
+    flat = compute_random_returns_from_prices(
+        prices, 30, n_trials=2, seed=1, trading_fees=0.001, flat_start=True
+    )
+    free = compute_random_returns_from_prices(prices, 30, n_trials=2, seed=1)
+    for p, f, g in zip(plain, flat, free, strict=True):
+        fees = g.astype(float) - p
+        np.testing.assert_allclose(f[0], -fees[0], atol=1e-6)
+        np.testing.assert_allclose(f[1:], p[1:], atol=1e-6)
+
+
 def test_vwap_volume_prefers_per_bar_trade_volume_over_last_trade_size() -> None:
     """Downsampled bars keep the last trade's size; weight by trade_volume (#1486)."""
     from trading_rl.evaluation.statistical_benchmarks import (

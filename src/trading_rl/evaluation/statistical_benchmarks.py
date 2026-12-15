@@ -426,6 +426,7 @@ def compute_random_returns_from_prices(
     position_probs: Sequence[float] | None = None,
     every_n: int = 1,
     broker_returns: bool = False,
+    flat_start: bool = False,
 ) -> list[np.ndarray]:
     """Compute random-policy returns directly from a price series.
 
@@ -455,6 +456,10 @@ def compute_random_returns_from_prices(
     earns its price move in return ``t``, while each fee stays on the step of
     its rebalance. A rollout of ``n`` steps then holds the same ``n - 1`` price
     moves as the agent (see ``align_benchmark_to_broker_returns``).
+
+    ``flat_start`` gives the trials the timing of a gym_anytrading rollout,
+    which starts flat: return 0 earns no price move but still pays the entry
+    fee (see ``align_benchmark_to_flat_start``).
     """
     rng = np.random.default_rng(seed)
     every_n = max(int(every_n or 1), 1)
@@ -481,6 +486,8 @@ def compute_random_returns_from_prices(
         gross = draws * price_returns
         if broker_returns:
             gross = np.r_[0.0, gross[:-1]] if gross.size else gross
+        elif flat_start and gross.size:
+            gross[0] = 0.0
         trials.append((gross - trading_fees * turnover).astype(np.float32))
     return trials
 

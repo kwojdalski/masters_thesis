@@ -262,6 +262,7 @@ def _random_baseline_trials(
         position_probs=position_probs,
         every_n=getattr(config.env, "action_every_n_steps", 1),
         broker_returns=is_broker_backend(getattr(config.env, "backend", None)),
+        flat_start=is_anytrading_backend(getattr(config.env, "backend", None)),
     )
 
 
@@ -319,6 +320,7 @@ def run_statistical_tests_for_split(
             random_baseline_trials=random_trials,
             periods_per_year=periods_per_year,
             broker_returns=is_broker_backend(config.env.backend),
+            flat_start=is_anytrading_backend(config.env.backend),
         )
         MLflowTrainingCallback.log_statistical_tests(
             statistical_test_results,
@@ -403,6 +405,7 @@ def _save_benchmark_table_for_split(
         periods_per_year=periods_per_year,
         random_trials=random_trials,
         broker_returns=is_broker_backend(config.env.backend),
+        flat_start=is_anytrading_backend(config.env.backend),
     )
     enabled_metrics = enabled_metric_names(config)
     if enabled_metrics is not None:

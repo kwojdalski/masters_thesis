@@ -252,6 +252,22 @@ def align_benchmark_to_broker_returns(benchmark_returns: np.ndarray) -> np.ndarr
     )
 
 
+def align_benchmark_to_flat_start(benchmark_returns: np.ndarray) -> np.ndarray:
+    """Zero the first benchmark return for an agent that starts flat.
+
+    AnyTradingLogReturnWrapper starts each episode flat, so strategy return 0
+    earns no price move and return ``t`` holds move ``t`` only from ``t = 1``.
+    A benchmark that keeps move 0 covers one more price move than the agent,
+    and an always-long agent would trail buy-and-hold by that bar (#1646).
+    """
+    benchmark_returns = np.asarray(benchmark_returns, dtype=float)
+    return (
+        np.r_[0.0, benchmark_returns[1:]]
+        if benchmark_returns.size
+        else benchmark_returns
+    )
+
+
 def _find_broker(env, max_depth: int = 8):
     """Traverse a TorchRL env stack to find the tradingenv broker.
 
