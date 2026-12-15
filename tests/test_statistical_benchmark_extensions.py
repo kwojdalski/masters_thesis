@@ -510,3 +510,32 @@ def test_vwap_volume_prefers_per_bar_trade_volume_over_last_trade_size() -> None
     raw = bars.drop(columns="trade_volume")
     vol, source = resolve_vwap_volume_series(raw)
     assert vol.tolist() == [300.0, 5.0]
+
+
+def test_vwap_volume_skips_per_event_volume_of_mbp10_rows() -> None:
+    """MBP-10 'volume' counts add/cancel events; never use it as traded (#1375)."""
+    from trading_rl.evaluation.statistical_benchmarks import (
+        resolve_vwap_volume_series,
+    )
+
+    rows = pd.DataFrame(
+        {
+            "bid_px_00": [99.0, 99.0],
+            "size": [500.0, 7.0],
+            "volume": [500.0, 7.0],
+            "bid_sz_00": [10.0, 20.0],
+            "ask_sz_00": [5.0, 5.0],
+        }
+    )
+    vol, source = resolve_vwap_volume_series(rows)
+    assert source is not None and "proxy" in source
+    assert vol.tolist() == [15.0, 25.0]
+
+    vol, source = resolve_vwap_volume_series(
+        rows.drop(columns=["bid_sz_00", "ask_sz_00"])
+    )
+    assert vol is None and source is None
+
+    # Bar data without book columns still uses its aggregated volume.
+    vol, source = resolve_vwap_volume_series(pd.DataFrame({"volume": [1.0, 2.0]}))
+    assert source == "volume"

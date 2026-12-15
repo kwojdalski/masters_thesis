@@ -558,6 +558,7 @@ def _per_symbol_worker(
                 "n_rows": mp.n_rows,
                 "columns": mp.columns,
                 "symbol": mp.symbol,
+                "format_version": mp.format_version,
             }
         else:
             # Without memmaps the parent trains on this frame directly, so it
@@ -905,6 +906,7 @@ def _build_per_day_splits(
                     n_rows=entry["n_rows"],
                     columns=entry["columns"],
                     symbol=entry.get("symbol", ""),
+                    format_version=entry.get("format_version", 1),
                 )
             )
 

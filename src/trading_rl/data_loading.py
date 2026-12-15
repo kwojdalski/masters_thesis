@@ -238,6 +238,14 @@ class MemmapPaths:
     n_rows: int
     columns: list[str]
     symbol: str = ""  # human-readable ticker, e.g. "AAPL"; empty for legacy caches
+    # Layout version (see MEMMAP_FORMAT_VERSION); 1 for files without a marker.
+    format_version: int = 1
+
+
+# Bumped when save_symbol_memmap changes what a file holds, so the prepared
+# cache check rebuilds older directories. 2: MBP-10 files carry trade_volume,
+# without which train-split VWAP was weighted by every add/cancel event (#1375).
+MEMMAP_FORMAT_VERSION = 2
 
 
 def _replace_array(path: Path, array: np.ndarray) -> None:
@@ -289,6 +297,10 @@ def save_symbol_memmap(
     - ``{prefix}_train_data.npy``: float32 array of shape (N, C).
     - ``{prefix}_train_index.npy``: int64 nanosecond timestamps of shape (N,).
     - ``{prefix}_columns.json``: ordered list of column names.
+    - ``{prefix}_format.txt``: :data:`MEMMAP_FORMAT_VERSION` of the layout.
+
+    When ``action`` and ``size`` exist, a numeric ``trade_volume`` column
+    (``size`` on trade events, else 0) is stored as well.
 
     Args:
         df: DataFrame to serialise (training split for one symbol).
@@ -300,6 +312,21 @@ def save_symbol_memmap(
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # The string 'action' column is dropped below, and the raw MBP-10 'volume'
+    # equals 'size' for every event type, so without this column the VWAP
+    # benchmark on the train split would weight add/cancel events like trades
+    # while val/test (parquet, which keep 'action') use traded volume (#1375).
+    if (
+        "action" in df.columns
+        and "size" in df.columns
+        and "trade_volume" not in df.columns
+    ):
+        df = df.assign(
+            trade_volume=df["size"]
+            .where(df["action"].astype(str) == "T", 0)
+            .astype(np.float64)
+        )
 
     # Drop non-numeric columns — they cannot be stored as float32 and are not
     # needed by the streaming environment (e.g. ticker symbol string columns).
@@ -325,6 +352,7 @@ def save_symbol_memmap(
     _replace_array(index_path, index_ns)
 
     (output_dir / f"{prefix}_columns.json").write_text(json.dumps(columns) + "\n")
+    (output_dir / f"{prefix}_format.txt").write_text(str(MEMMAP_FORMAT_VERSION))
     symbol_file = output_dir / f"{prefix}_symbol.txt"
     if symbol:
         symbol_file.write_text(symbol)
@@ -345,6 +373,7 @@ def save_symbol_memmap(
         n_rows=len(df),
         columns=columns,
         symbol=symbol,
+        format_version=MEMMAP_FORMAT_VERSION,
     )
 
 
@@ -409,6 +438,11 @@ def load_memmap_paths(
         columns = json.loads(cols_file.read_text())
         symbol_file = output_dir / f"{prefix}_symbol.txt"
         symbol = symbol_file.read_text().strip() if symbol_file.exists() else ""
+        format_file = output_dir / f"{prefix}_format.txt"
+        try:
+            format_version = int(format_file.read_text().strip())
+        except (FileNotFoundError, ValueError):
+            format_version = 1
         results.append(
             MemmapPaths(
                 data_path=data_file,
@@ -416,6 +450,7 @@ def load_memmap_paths(
                 n_rows=n_rows,
                 columns=columns,
                 symbol=symbol,
+                format_version=format_version,
             )
         )
 

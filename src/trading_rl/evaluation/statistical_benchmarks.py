@@ -203,7 +203,9 @@ def resolve_vwap_volume_series(
     """Resolve volume input for VWAP with explicit provenance.
 
     Order: per-bar ``trade_volume`` → action+size T-events (true traded
-    volume) → other volume columns → top-of-book size proxy.
+    volume) → other volume columns → top-of-book size proxy. Raw MBP-10 rows
+    without trade information skip the other volume columns, whose ``volume``
+    is the size of every book event, not traded volume (#1375).
     """
     if market_data is None or market_data.empty:
         return None, None
@@ -222,12 +224,27 @@ def resolve_vwap_volume_series(
         trade_volume = market_data["size"].where(trade_mask, other=0.0).astype(float)
         return trade_volume, "size[action=='T'] (traded volume)"
 
-    # 'volume' here means a pre-aggregated bar-level volume (e.g. OHLCV data),
-    # not the raw per-event size field that appears in MBP-10 LOB data.
-    direct_candidates = ["trade_volume", "volume", "last_size", "qty"]
-    for col in direct_candidates:
-        if col in market_data.columns:
-            return market_data[col], col
+    # Per-event MBP-10 rows (book levels plus a per-event 'size') without trade
+    # information, e.g. a memmap built before trade_volume was stored (#1375).
+    # Their 'volume' is the size of every add/cancel event, so it would pass for
+    # traded volume while weighting quotes. The top-of-book proxy below is no
+    # better a schedule, but it is labeled as a proxy and warned about.
+    raw_event_rows = "size" in market_data.columns and any(
+        str(col).startswith("bid_px_") for col in market_data.columns
+    )
+    if raw_event_rows:
+        logger.warning(
+            "VWAP volume: MBP-10 rows carry no trade information (no action or "
+            "trade_volume column); not using per-event 'volume', which counts "
+            "add/cancel events"
+        )
+    else:
+        # 'volume' here means a pre-aggregated bar-level volume (e.g. OHLCV
+        # data), not the raw per-event size field of MBP-10 LOB data.
+        direct_candidates = ["volume", "last_size", "qty"]
+        for col in direct_candidates:
+            if col in market_data.columns:
+                return market_data[col], col
 
     if {"bid_sz_00", "ask_sz_00"}.issubset(market_data.columns):
         proxy_volume = market_data["bid_sz_00"].fillna(0.0) + market_data[

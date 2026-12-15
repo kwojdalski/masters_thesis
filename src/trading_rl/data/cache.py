@@ -12,7 +12,12 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EvalSymbolSelection, SplitName
-from trading_rl.data_loading import MemmapPaths, load_memmap_paths, memmap_limits
+from trading_rl.data_loading import (
+    MEMMAP_FORMAT_VERSION,
+    MemmapPaths,
+    load_memmap_paths,
+    memmap_limits,
+)
 from trading_rl.features.base import NormalizationMethod
 
 logger = get_logger(__name__)
@@ -345,6 +350,19 @@ def _memmap_cache_compatible(
             "memmap cache mismatch expected_symbols={} actual_symbols={}",
             expected_count,
             len(paths),
+        )
+        return False
+
+    # Older files lack columns later code relies on (trade_volume for the
+    # train-split VWAP, #1375); serving them would silently fall back.
+    stale = [
+        p.data_path.name for p in paths if p.format_version < MEMMAP_FORMAT_VERSION
+    ]
+    if stale:
+        logger.info(
+            "memmap cache outdated format expected={} stale_files={}",
+            MEMMAP_FORMAT_VERSION,
+            stale,
         )
         return False
 

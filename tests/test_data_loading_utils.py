@@ -232,3 +232,53 @@ def test_save_symbol_memmap_without_symbol_drops_stale_symbol_file(tmp_path) -> 
 
     assert not (tmp_path / "0_symbol.txt").exists()
     assert load_memmap_paths(tmp_path)[0].symbol != "AAPL"
+
+
+def test_save_symbol_memmap_stores_trade_volume_for_vwap(tmp_path) -> None:
+    """The string action column is dropped; traded volume must survive (#1375)."""
+    from trading_rl.data.preparation import _train_sample_from_memmap
+    from trading_rl.evaluation.statistical_benchmarks import (
+        resolve_vwap_volume_series,
+    )
+
+    df = pd.DataFrame(
+        {
+            "bid_px_00": [99.0, 99.0, 99.0],
+            "action": ["A", "T", "C"],
+            "size": [500.0, 7.0, 300.0],
+            "volume": [500.0, 7.0, 300.0],
+        },
+        index=pd.date_range("2024-01-01", periods=3, freq="min"),
+    )
+    paths = save_symbol_memmap(df, tmp_path, prefix="0")
+
+    assert "action" not in paths.columns
+    sample = _train_sample_from_memmap(load_memmap_paths(tmp_path)[0])
+    volumes, source = resolve_vwap_volume_series(sample)
+    assert source == "trade_volume"
+    assert volumes.tolist() == [0.0, 7.0, 0.0]
+
+
+def test_memmap_cache_rejects_files_without_format_marker(tmp_path) -> None:
+    """A memmap built before trade_volume was stored must be rebuilt (#1375)."""
+    from types import SimpleNamespace
+
+    from loguru import logger
+
+    from trading_rl.data.cache import _memmap_cache_compatible
+    from trading_rl.data_loading import MEMMAP_FORMAT_VERSION
+
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            data_paths=["AAPL_day.parquet"],
+            val_data_paths=["AAPL_val.parquet"],
+            train_size=None,
+        )
+    )
+    save_symbol_memmap(_frame(), tmp_path, prefix="0", symbol="AAPL")
+    assert load_memmap_paths(tmp_path)[0].format_version == MEMMAP_FORMAT_VERSION
+    assert _memmap_cache_compatible(config, tmp_path, logger)
+
+    (tmp_path / "0_format.txt").unlink()
+    assert load_memmap_paths(tmp_path)[0].format_version == 1
+    assert not _memmap_cache_compatible(config, tmp_path, logger)
