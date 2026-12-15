@@ -16,6 +16,7 @@ from trading_rl.feature_research.service import (
     _score_feature_at_horizon,
     _score_single_symbol,
     _select_features,
+    _SelectionRows,
     run_feature_research,
 )
 
@@ -260,6 +261,11 @@ class TestTargetAlignment:
         assert scores.loc[0, "val_mean_ic"] > 0.95
 
 
+def _one_file(features: pd.DataFrame, target: pd.Series, horizon: int = 1):
+    """Wrap one file's training rows for _select_features."""
+    return [_SelectionRows(features=features, targets={horizon: target})]
+
+
 class TestSelectFeatures:
     def test_linear_duplicate_is_skipped_after_residualization(self):
         rng = np.random.default_rng(123)
@@ -284,10 +290,10 @@ class TestSelectFeatures:
             }
         )
 
+        scores["best_horizon"] = 1
         selected = _select_features(
             scores=scores,
-            feature_data=feature_data,
-            target=target,
+            per_file_rows=_one_file(feature_data, target),
             top_k=2,
             icir_threshold=0.05,
         )
@@ -327,16 +333,70 @@ class TestSelectFeatures:
             }
         )
 
+        scores["best_horizon"] = 1
         selected = _select_features(
             scores=scores,
-            feature_data=feature_data,
-            target=target,
+            per_file_rows=_one_file(feature_data, target),
             top_k=3,
             icir_threshold=0.05,
         )
 
         assert selected == ["feature_primary", "feature_incremental"]
         assert "feature_near_duplicate" not in selected
+
+    def test_residual_gate_uses_rolling_icir_on_training_rows(self):
+        """Issue #1316: later candidates are gated on a rolling ICIR.
+
+        ``b`` is independent of the selected ``a`` and has a small but steady
+        IC (about 0.017, below the 0.02 threshold). Its rolling-window ICIR is
+        far above 0.02, so it must survive the residual gate, which a single
+        full-sample IC compared with an ICIR threshold would not let it do.
+        """
+        rng = np.random.default_rng(3)
+        n = 3000
+        a = rng.standard_normal(n)
+        b = rng.standard_normal(n)
+        target = pd.Series(a + 0.012 * b)
+        features = pd.DataFrame({"a": a, "b": b})
+        scores = pd.DataFrame(
+            {"feature": ["a", "b"], "icir": [5.0, 0.5], "best_horizon": [10, 10]}
+        )
+        rows = _one_file(features, target, horizon=10)
+
+        full_sample_ic = features["b"].corr(target, method="spearman")
+        assert abs(full_sample_ic) < 0.02
+        assert _select_features(scores, rows, top_k=2, window_size=1000) == [
+            "a",
+            "b",
+        ]
+
+    def test_residual_icir_is_averaged_across_files_at_best_horizon(self):
+        """Issue #1316: each file is residualized on its own rows and the
+        residual ICIR at the candidate's best horizon is averaged across files.
+        """
+        rng = np.random.default_rng(0)
+        n = 400
+        files = []
+        for sign in (1.0, -1.0):
+            a = rng.standard_normal(n)
+            b = rng.standard_normal(n)
+            # At h=5 b's sign flips between files, so its mean residual IC
+            # cancels; at h=1 it agrees and is strong.
+            files.append(
+                _SelectionRows(
+                    features=pd.DataFrame({"a": a, "b": b}),
+                    targets={1: pd.Series(a + b), 5: pd.Series(a + sign * b)},
+                )
+            )
+        scores = pd.DataFrame(
+            {"feature": ["a", "b"], "icir": [3.0, 0.5], "best_horizon": [1, 5]}
+        )
+        assert _select_features(scores, files, top_k=2, icir_threshold=0.05) == ["a"]
+        scores["best_horizon"] = [1, 1]
+        assert _select_features(scores, files, top_k=2, icir_threshold=0.05) == [
+            "a",
+            "b",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -761,10 +821,12 @@ class TestUnscorableFeatures:
         assert pd.isna(row["val_mean_ic"])
 
     def test_nan_icir_is_never_selected(self):
-        scores = pd.DataFrame({"feature": ["a"], "icir": [float("nan")]})
+        scores = pd.DataFrame(
+            {"feature": ["a"], "icir": [float("nan")], "best_horizon": [None]}
+        )
         data = pd.DataFrame({"a": np.arange(20.0)})
         target = pd.Series(np.arange(20.0))
-        assert _select_features(scores, data, target, top_k=1) == []
+        assert _select_features(scores, _one_file(data, target), top_k=1) == []
 
     def test_aggregate_skips_unscored_files(self):
         def frame(horizon, icir):
@@ -806,14 +868,14 @@ class TestUnscorableFeatures:
             run_feature_research(config=config)
 
 
-def test_empty_val_pool_falls_back_to_train_icir_ranking():
-    """Issue #1613: an empty val pool must not empty the selection."""
+def test_empty_selection_rows_fall_back_to_train_icir_ranking():
+    """Issue #1613: no usable rows for the filter must not empty the selection."""
     scores = pd.DataFrame(
         {"feature": ["a", "b", "c", "d"], "icir": [0.01, -0.5, 0.3, float("nan")]}
     )
     empty = pd.DataFrame(columns=["a", "b", "c", "d"], dtype=float)
     selected = _select_features(
-        scores, empty, pd.Series(dtype=float), top_k=2, icir_threshold=0.02
+        scores, _one_file(empty, pd.Series(dtype=float)), top_k=2, icir_threshold=0.02
     )
     assert selected == ["b", "c"]
 
