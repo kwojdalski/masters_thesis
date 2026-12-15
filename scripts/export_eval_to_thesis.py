@@ -127,6 +127,9 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
     used on its own -- the two are never mixed, because a pooled figure is
     already an aggregate over the same symbols and averaging it alongside its
     own components double-counts them.
+
+    A metric is None unless every entry carries a finite value for it, so the
+    mean always covers the symbols listed in ``source_keys``.
     """
     entries: dict = {}
     source_split: str | None = None
@@ -155,10 +158,14 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
             for entry in entries.values()
             if key in entry["metrics"]
             and isinstance(entry["metrics"][key], int | float)
-            and entry["metrics"][key] is not None
             and math.isfinite(entry["metrics"][key])
         ]
-        aggregated[key] = (sum(vals) / len(vals)) if vals else None
+        # The snapshot is read as a mean over every source key. Averaging only
+        # the finite subset published e.g. one symbol's Sortino as the mean of
+        # six (#1320), so a metric missing or non-finite anywhere is None.
+        aggregated[key] = (
+            sum(vals) / len(vals) if vals and len(vals) == len(entries) else None
+        )
 
     return aggregated, source_split, sorted(entries)
 

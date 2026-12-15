@@ -923,3 +923,42 @@ def test_main_refuses_stale_results_in_a_separate_eval_dir(
 
     assert export_eval_to_thesis.main() == 1
     assert not results_root.exists()
+
+
+def test_partially_finite_metric_is_not_averaged_over_a_subset(tmp_path: Path) -> None:
+    """#1320: a per-symbol mean must cover every symbol it is labelled with.
+
+    Sortino is NaN (or null) on symbols with no losing bar; averaging the
+    finite remainder published one symbol's value as the mean of three.
+    """
+    from trading_rl.evaluation.results_io import load_split_entry
+
+    results = {
+        "test_AAPL": {
+            "metrics": {"total_return": 0.1, "sortino_ratio": None},
+            "benchmarks": {"buy_and_hold": {"total_return": 0.2}},
+        },
+        "test_META": {
+            "metrics": {"total_return": 0.2, "sortino_ratio": 0.774},
+            "benchmarks": {"buy_and_hold": {"total_return": 0.4}},
+        },
+        "test_MSFT": {
+            "metrics": {"total_return": 0.3, "sortino_ratio": float("nan")},
+            "benchmarks": {},
+        },
+    }
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+
+    metrics, split, keys = export_eval_to_thesis._aggregate_split_metrics(results)
+
+    assert (split, len(keys)) == ("test", 3)
+    assert abs(metrics["total_return"] - 0.2) < 1e-12
+    assert metrics["sortino_ratio"] is None
+
+    resolved = load_split_entry(path, "test")
+    assert resolved.symbols == ["AAPL", "META", "MSFT"]
+    assert abs(resolved.entry["metrics"]["total_return"] - 0.2) < 1e-12
+    assert "sortino_ratio" not in resolved.entry["metrics"]
+    # A nested leaf missing on one symbol is just as partial.
+    assert "total_return" not in resolved.entry["benchmarks"].get("buy_and_hold", {})

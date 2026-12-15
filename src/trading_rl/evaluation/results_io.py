@@ -92,13 +92,23 @@ class SplitEntry(NamedTuple):
         return self.kind
 
 
-def _mean_numeric(entries: list[Any]) -> Any:
+def _mean_numeric(entries: list[Any], *, require_all: bool = False) -> Any:
     """Recursively average a list of identically-shaped metric structures.
 
     Numeric leaves are averaged over the finite values; non-numeric leaves
     (labels, provenance strings) keep the first non-null value. Nested dicts
     are walked so an entry's ``benchmarks`` sub-tree is averaged alongside its
     ``metrics``.
+
+    Parameters
+    ----------
+    entries : list
+        Structures to average.
+    require_all : bool, default False
+        When True, a numeric leaf is averaged only if every entry carries a
+        finite value for it, and is dropped otherwise. Per-symbol means use
+        this so a row labelled as the mean of N symbols never holds the mean
+        of a finite subset (#1320).
     """
     if not entries:
         return None
@@ -106,7 +116,15 @@ def _mean_numeric(entries: list[Any]) -> Any:
         dicts = [e for e in entries if isinstance(e, dict)]
         merged: dict[str, Any] = {}
         for key in {k for d in dicts for k in d}:
-            value = _mean_numeric([d[key] for d in dicts if key in d])
+            if require_all:
+                # Keep one slot per entry: an entry lacking the key must count
+                # against the leaf, not silently shrink the denominator.
+                children = [
+                    e.get(key) if isinstance(e, dict) else None for e in entries
+                ]
+            else:
+                children = [d[key] for d in dicts if key in d]
+            value = _mean_numeric(children, require_all=require_all)
             if value is not None:
                 merged[key] = value
         return merged
@@ -116,6 +134,8 @@ def _mean_numeric(entries: list[Any]) -> Any:
         if isinstance(e, int | float) and not isinstance(e, bool) and math.isfinite(e)
     ]
     if numbers:
+        if require_all and len(numbers) < len(entries):
+            return None
         return sum(numbers) / len(numbers)
     non_null = [e for e in entries if e is not None]
     return non_null[0] if non_null else None
@@ -169,7 +189,7 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     symbols = sorted(symbol for symbol, _ in per_symbol)
     if len(per_symbol) == 1:
         return SplitEntry(per_symbol[0][1], "per_symbol", symbols)
-    averaged = _mean_numeric([entry for _, entry in per_symbol])
+    averaged = _mean_numeric([entry for _, entry in per_symbol], require_all=True)
     return SplitEntry(averaged or {}, "per_symbol", symbols)
 
 
