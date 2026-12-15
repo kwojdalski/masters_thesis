@@ -461,6 +461,45 @@ class TestFeatureSelector:
 
         assert len(result.selected_names) > 2
 
+    def test_hyperparameter_search_six_predictive_features_not_smallest_top_k(self):
+        """#1341: six truly predictive, independently noised features.
+
+        The old objective (mean |ICIR| of the selected set) fell as top_k grew
+        and always picked top_k=2 here.
+        """
+        rng = np.random.default_rng(11)
+        n_train, n_val = 4000, 1000
+        n = n_train + n_val
+        ret = rng.normal(0, 0.001, n)
+        future = np.roll(ret, -1)  # h=1 forward log return
+        cols = {f"s{i}": future + rng.normal(0, 0.001, n) for i in range(6)}
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        feature_configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in cols
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"top_k": [2, 4, 6]},
+            )
+        )
+
+        result = selector.select(
+            feature_configs, train_df=df.iloc[:n_train], val_df=df.iloc[n_train:]
+        )
+
+        assert result.top_k != 2
+        assert len(result.selected_names) > 2
+
     def test_hyperparameter_search_never_reads_validation_data(self):
         """#1498: the objective is computed from the training rows only."""
         rng = np.random.default_rng(3)
