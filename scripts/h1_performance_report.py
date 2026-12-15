@@ -24,7 +24,13 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from trading_rl.evaluation.results_io import SplitEntry, basis_warning, load_run_entry
+from trading_rl.evaluation.results_io import (
+    SplitEntry,
+    basis_warning,
+    load_run_entry,
+    load_seed_entries,
+    metric_distribution,
+)
 
 _DEFAULT_CONFIG = Path("src/configs/h1_performance.yaml")
 
@@ -152,6 +158,51 @@ def build_agent_table(
     return t
 
 
+def build_seed_table(
+    agent_label: str, seed_entries: list[tuple[str, SplitEntry]]
+) -> Table:
+    """Distribution of the agent metrics across the seeds of a sweep.
+
+    The agent table above reports the seed mean only, which hides whether the
+    seeds agree; #859 asks for the spread of every metric, not one number.
+
+    Args:
+        agent_label: Row label of the agent.
+        seed_entries: ``(seed_label, entry)`` pairs from ``load_seed_entries``.
+
+    Returns:
+        One row per metric with n, mean, sample std, 95% t-interval, min, max.
+    """
+    seeds = ", ".join(label for label, _ in seed_entries)
+    t = Table(
+        title=f"{agent_label} seed distribution ({len(seed_entries)} seeds: {seeds})",
+        show_header=True,
+        header_style="bold",
+    )
+    t.add_column("Metric", style="cyan", no_wrap=True)
+    for col in ("n", "Mean", "Std", "95% CI", "Min", "Max"):
+        t.add_column(col, justify="right")
+    for key, col, f in _AGENT_METRICS:
+        dist = metric_distribution(
+            [(entry.entry.get("metrics") or {}).get(key) for _, entry in seed_entries]
+        )
+        ci = (
+            f"[{fmt(key, dist['ci_low'], f)}, {fmt(key, dist['ci_high'], f)}]"
+            if dist["ci_low"] is not None
+            else "—"
+        )
+        t.add_row(
+            col,
+            str(dist["n"]),
+            fmt(key, dist["mean"], f),
+            fmt(key, dist["std"], f),
+            ci,
+            fmt(key, dist["min"], f),
+            fmt(key, dist["max"], f),
+        )
+    return t
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="H1 performance vs benchmarks report")
     parser.add_argument("--config", "-c", type=Path, default=_DEFAULT_CONFIG)
@@ -201,6 +252,10 @@ def main() -> None:
         table = build_agent_table(label, resolved, bench_specs)
         console.print(table)
         console.print()
+        seed_entries = load_seed_entries(log_dir, split)
+        if len(seed_entries) > 1:
+            console.print(build_seed_table(label, seed_entries))
+            console.print()
 
     if not found_any:
         console.print(
