@@ -16,7 +16,7 @@ Features:
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -542,6 +542,36 @@ def _job_symbols(symbols: object, job_name: str) -> list[str]:
     return cleaned
 
 
+def _job_date(value: object, key: str, job_name: str) -> str:
+    """Normalize a batch job date to a ``YYYY-MM-DD`` string.
+
+    ``yaml.safe_load`` turns an unquoted ``2024-01-01`` into a
+    ``datetime.date``. The fetcher parses dates with ``strptime``, which would
+    fail every symbol of the job with an unrelated ``TypeError``, so the date
+    is converted here and any other type is rejected once, naming the key.
+
+    Args:
+        value: Raw date value from the job.
+        key: Job key the value came from, used in the error message.
+        job_name: Job name, used in the error message.
+
+    Returns:
+        The date as a ``YYYY-MM-DD`` string.
+
+    Raises:
+        typer.BadParameter: If the value is missing, a timestamp, or not a
+            date or string.
+    """
+    # datetime is a date subclass; its time part would be silently dropped.
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    raise typer.BadParameter(
+        f"job '{job_name}': '{key}' must be a date (YYYY-MM-DD), got {value!r}"
+    )
+
+
 @app.command()
 def batch(
     config_file: Annotated[
@@ -604,9 +634,13 @@ def batch(
     for i, job in enumerate(downloads, 1):
         job_name = job.get("name", f"job_{i}")
         symbols = _job_symbols(job.get("symbols", []), job_name)
-        start_date = job.get("start_date")
+        start_date = _job_date(job.get("start_date"), "start_date", job_name)
         # Resolved here so that the tracker records the file that is written.
-        end_date = job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        end_date = _job_date(
+            job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d"),
+            "end_date",
+            job_name,
+        )
         dataset = job.get("dataset", "XNAS.ITCH")
         schema = job.get("schema", "trades")
         timeframe = job.get("timeframe", "1h")

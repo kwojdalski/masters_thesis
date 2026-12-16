@@ -140,3 +140,39 @@ def test_run_random_experiments_rejects_bad_trial_count(
     assert "positive integer" in result.stdout
     assert not log.exists()
     assert not (tmp_path / "experiments").exists()
+
+
+def test_fetch_stocks_batch_accepts_unquoted_yaml_dates(monkeypatch, tmp_path: Path):
+    """Issue #1798: an unquoted YAML date failed every symbol in strptime."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_stocks
+
+    calls = _stub_batch(monkeypatch)
+    cfg = tmp_path / "batch.yaml"
+    cfg.write_text(
+        "downloads:\n"
+        "  - symbols: [AAPL]\n"
+        "    start_date: 2024-01-01\n"
+        "    end_date: 2024-01-31\n"
+    )
+    result = CliRunner().invoke(fetch_stocks.app, ["batch", "--config", str(cfg)])
+
+    assert result.exit_code == 0, result.output
+    assert calls == [{"symbol": "AAPL", "start": "2024-01-01", "end": "2024-01-31"}]
+
+
+def test_fetch_stocks_batch_rejects_missing_start_date(monkeypatch, tmp_path: Path):
+    """Issue #1798: a missing start_date was passed on as None."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_stocks
+
+    calls = _stub_batch(monkeypatch)
+    cfg = tmp_path / "batch.yaml"
+    cfg.write_text("downloads:\n  - name: nodate\n    symbols: [AAPL]\n")
+    result = CliRunner().invoke(fetch_stocks.app, ["batch", "--config", str(cfg)])
+
+    assert result.exit_code != 0
+    assert "start_date" in result.output
+    assert not calls
