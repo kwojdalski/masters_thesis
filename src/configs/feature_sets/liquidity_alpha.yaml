@@ -18,11 +18,13 @@ pipeline:
   - feature_type: "relative_volume"
     name: "feature_rvol_20h" # Breaking volume indicator
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1767)
       legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
   - feature_type: "relative_volume"
     name: "feature_rvol_5h" # Faster reaction to volume surges
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1767)
       legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 5
 

@@ -90,10 +90,10 @@ def test_pinned_config_matches_old_whole_frame_values(feature_type):
         expected = (volume / volume.shift(1) - 1).fillna(0.0)
     elif feature_type == "volume_ma_ratio":
         ma = volume.rolling(3, min_periods=1).mean()
-        expected = (volume / (ma + 1e-8) - 1).fillna(0)
+        expected = (volume / ma.where(ma > 0) - 1).fillna(0.0)
     elif feature_type == "relative_volume":
         avg = volume.rolling(3, min_periods=1).mean()
-        expected = (volume / (avg + 1e-8)).fillna(1.0)
+        expected = (volume / avg.where(avg > 0)).fillna(1.0)
     else:  # amihud_illiquidity
         # The old v2 formula kept the zero first return as an observation.
         expected = (

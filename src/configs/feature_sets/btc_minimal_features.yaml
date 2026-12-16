@@ -55,6 +55,7 @@ features:
     name: "volume_ma_ratio_24"
     feature_type: "volume_ma_ratio"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1767)
       legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 24
 

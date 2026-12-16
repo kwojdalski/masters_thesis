@@ -54,9 +54,16 @@ class VolumeChangeFeature(Feature):
 class VolumeMAFeature(Feature):
     """Volume relative to moving average.
 
-    Detects unusual trading activity relative to recent history.
+    Detects unusual trading activity relative to recent history. Where the
+    moving average is zero the ratio is undefined and reads the neutral 0.
+
+    Parameters:
+        window: Lookback window for the moving average (default: 20)
+        legacy_formula: divide by ``volume_ma + 1e-8``, which gives the
+            extreme -1 for a zero-volume bar whose average is also zero
     """
 
+    FORMULA_VERSION = 2  # 2: neutral 0 where the moving average is 0 (#1767)
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
     def required_columns(self) -> list[str]:
@@ -68,7 +75,11 @@ class VolumeMAFeature(Feature):
         window = self.config.params.get("window", 20)
 
         volume_ma = df["volume"].rolling(window=window, min_periods=1).mean()
-        return (df["volume"] / (volume_ma + 1e-8) - 1).fillna(0)
+        if self.config.params.get("legacy_formula", False):
+            return (df["volume"] / (volume_ma + 1e-8) - 1).fillna(0)
+        # 0 / (0 + eps) - 1 = -1 claimed "far below average" for a bar that
+        # is exactly at its (zero) average; leave 0/0 undefined, then neutral.
+        return (df["volume"] / volume_ma.where(volume_ma > 0) - 1).fillna(0.0)
 
 
 @register_feature("amihud_illiquidity")
@@ -127,10 +138,16 @@ class RelativeVolumeFeature(Feature):
     Identifies breakout sessions where activity is significantly higher
     than the recent baseline.
 
+    Where the average volume is zero the ratio is undefined and reads the
+    neutral 1.
+
     Parameters:
         window: Lookback window for average (default: 20)
+        legacy_formula: divide by ``avg_volume + 1e-8``, which gives the
+            extreme 0 for a zero-volume bar whose average is also zero
     """
 
+    FORMULA_VERSION = 2  # 2: neutral 1 where the average volume is 0 (#1767)
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
     def required_columns(self) -> list[str]:
@@ -142,6 +159,9 @@ class RelativeVolumeFeature(Feature):
         window = int(self.config.params.get("window", 20))
 
         avg_volume = df["volume"].rolling(window=window, min_periods=1).mean()
-        rvol = df["volume"] / (avg_volume + 1e-8)
+        if self.config.params.get("legacy_formula", False):
+            rvol = df["volume"] / (avg_volume + 1e-8)
+        else:
+            rvol = df["volume"] / avg_volume.where(avg_volume > 0)
 
         return rvol.fillna(1.0)
