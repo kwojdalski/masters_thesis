@@ -102,6 +102,8 @@ _audit = audit_plots_enabled()
 #| warning: false
 #| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO, Random and the Linear baseline, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
 
+import math
+
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
 from thesis_tables import (
@@ -166,8 +168,15 @@ for _key, _label in _BENCHMARKS:
         continue
     row = {"Algorithm": _label}
     for key, col, fmt in _H1_COLS:
-        vals = [b[key] for b in _scored if isinstance(b.get(key), int | float)]
-        row[col] = fmt_val(sum(vals) / len(vals) if vals else None, fmt)
+        vals = [
+            b[key]
+            for b in _scored
+            if isinstance(b.get(key), int | float) and math.isfinite(b[key])
+        ]
+        # A cell averages every symbol or shows a gap, the rule the agent rows
+        # follow; a finite subset would pass one symbol off as the mean (#1756).
+        complete = vals and len(vals) == len(_per_symbol)
+        row[col] = fmt_val(sum(vals) / len(vals) if complete else None, fmt)
     rows.append(row)
 
 h1_df = pd.DataFrame(rows)

@@ -482,11 +482,13 @@ def _load_benchmark_table(
         # Collect rows keyed by strategy name, accumulating numeric values
         strategy_accum: dict[str, dict[str, list[float]]] = {}
         strategy_order: list[str] = []
+        n_files = 0
 
         for path in per_symbol_files:
             data = _load_json(path)
             if not data:
                 continue
+            n_files += 1
             for row in data.get("rows", []):
                 name = row.get("name", "?")
                 if name not in strategy_accum:
@@ -495,12 +497,13 @@ def _load_benchmark_table(
                 for k, v in row.items():
                     if k in ("name", "is_strategy"):
                         continue
-                    if (
-                        isinstance(v, int | float)
-                        and v is not None
-                        and math.isfinite(v)
-                    ):
-                        strategy_accum[name].setdefault(k, []).append(float(v))
+                    # A null (NaN/inf parse to None) still names the metric,
+                    # so it counts against the cell below; labels do not.
+                    if v is not None and not isinstance(v, int | float):
+                        continue
+                    vals = strategy_accum[name].setdefault(k, [])
+                    if v is not None and math.isfinite(v):
+                        vals.append(float(v))
 
         if not strategy_accum:
             continue
@@ -509,7 +512,10 @@ def _load_benchmark_table(
         for name in strategy_order:
             row_out: dict = {"strategy": name}
             for k, vals in strategy_accum[name].items():
-                row_out[k] = sum(vals) / len(vals) if vals else None
+                # Same rule as the metric row (_aggregate_split_metrics): a
+                # cell is the mean over every symbol file or None, never one
+                # symbol's value published as the cross-symbol mean (#1756).
+                row_out[k] = sum(vals) / len(vals) if len(vals) == n_files else None
             converted.append(row_out)
 
         return {"benchmark_comparison_table": converted}, split_prefix

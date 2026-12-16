@@ -490,6 +490,24 @@ def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> N
     assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
 
 
+def test_benchmark_cell_missing_in_one_symbol_is_none(tmp_path: Path) -> None:
+    """#1756: one symbol's Sortino was published as the cross-symbol mean."""
+    rows = {
+        "AAPL": [{"name": "Strategy", "sortino_ratio": None, "sharpe_ratio": 1.0}],
+        "META": [{"name": "Strategy", "sortino_ratio": 0.774, "sharpe_ratio": 3.0}],
+    }
+    for sym, sym_rows in rows.items():
+        path = tmp_path / "per_symbol" / sym / f"test_{sym}_benchmark_table.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"rows": sym_rows}))
+
+    table, _ = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert table["benchmark_comparison_table"] == [
+        {"strategy": "Strategy", "sortino_ratio": None, "sharpe_ratio": 2.0}
+    ]
+
+
 def test_pooled_evaluate_benchmark_table_is_loaded(tmp_path: Path) -> None:
     """#1323: a pooled evaluate writes <out>/test_benchmark_table.json."""
     (tmp_path / "test_benchmark_table.json").write_text(
