@@ -229,3 +229,15 @@ def test_disabling_values_still_load_1808() -> None:
     assert cfg.training.max_grad_norm == 0
     assert cfg.training.eval_interval == 0
     assert cfg.profiling.level == 0
+
+
+@pytest.mark.parametrize("value", [-1, 2**32])
+def test_out_of_range_statistical_testing_seed_is_rejected_1811(value: int) -> None:
+    with pytest.raises(ValueError, match=r"statistical_testing\.random_seed="):
+        ExperimentConfig.from_dict({"statistical_testing": {"random_seed": value}})
+
+
+@pytest.mark.parametrize("value", [0, 42, None])
+def test_valid_statistical_testing_seed_loads_1811(value: int | None) -> None:
+    cfg = ExperimentConfig.from_dict({"statistical_testing": {"random_seed": value}})
+    assert cfg.statistical_testing.random_seed == value

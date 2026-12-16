@@ -793,6 +793,14 @@ def _validate_experiment_config(
             "statistical_testing.confidence_level="
             f"{stat_cfg.confidence_level!r} must be in (0, 1)"
         )
+    # The bootstrap and permutation tests pass this to np.random.default_rng,
+    # which rejects negative seeds; each test then failed on its own and the
+    # run finished without them (#1811).
+    if stat_cfg.random_seed is not None and not 0 <= stat_cfg.random_seed <= MAX_SEED:
+        errors.append(
+            f"statistical_testing.random_seed={stat_cfg.random_seed!r} must be "
+            "null or in [0, 2**32 - 1]"
+        )
     for name in ("n_bootstrap_samples", "n_permutations"):
         if int(getattr(stat_cfg, name)) < 1:
             errors.append(
