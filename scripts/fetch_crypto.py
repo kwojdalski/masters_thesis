@@ -67,8 +67,10 @@ async def _download_symbol(
 ):
     """Corrected copy of ``gym_trading_env.downloader._download_symbol`` (#1717).
 
-    Identical paging and cleaning, except the candle length comes from
-    :func:`timeframe_ms` instead of the library's pandas-2-only arithmetic.
+    Identical paging, except the candle length comes from :func:`timeframe_ms`
+    instead of the library's pandas-2-only arithmetic. The row filter also
+    differs: the candle that opens exactly at ``since`` is kept, and only
+    candles that have closed by ``until`` are kept (#1795).
     """
     import asyncio
 
@@ -91,8 +93,14 @@ async def _download_symbol(
     if tasks:
         results.extend(await asyncio.gather(*tasks))
     final_df = pd.concat(results, ignore_index=True)
+    # ccxt returns candles opening at or after `since`, so a strict bound
+    # dropped the first candle of the start date. `until` is "now" in the
+    # library, so the still-open current candle (partial volume, provisional
+    # close) must be excluded rather than saved as a complete bar.
     final_df = final_df.loc[
-        (since < final_df["timestamp_open"]) & (final_df["timestamp_open"] < until), :
+        (final_df["timestamp_open"] >= since)
+        & (final_df["timestamp_open"] + step_ms <= until),
+        :,
     ]
     del final_df["timestamp_open"]
     final_df = final_df.set_index("date_open", drop=True).sort_index()

@@ -546,8 +546,9 @@ def test_fetch_crypto_download_pages_in_milliseconds(tmp_path: Path, monkeypatch
     start_ms = int(since.timestamp() * 1000)
     assert calls == [start_ms, start_ms + 24 * 3_600_000]
     df = pd.read_pickle(tmp_path / "binance-BTCUSDT-1h.pkl")  # noqa: S301
-    # The first candle opens exactly at `since`, which the filter excludes.
-    assert len(df) == 47
+    # Both days in full: the candle opening at `since` is kept (#1795), and the
+    # last one closes exactly at `until`.
+    assert len(df) == 48
     assert (df["date_close"] - df.index == pd.Timedelta("1h")).all()
 
 

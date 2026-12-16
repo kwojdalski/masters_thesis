@@ -297,3 +297,30 @@ def test_skip_guardrail_prompts_override_is_accepted():
         overrides=["training.skip_guardrail_prompts=true"],
     )
     assert cfg.training.skip_guardrail_prompts is True
+
+
+def test_fetch_crypto_keeps_first_candle_and_drops_unfinished_one():
+    """Issue #1795: the start candle was dropped and the open candle was kept."""
+    import asyncio
+
+    from scripts import fetch_crypto
+
+    hour = 3_600_000
+
+    class FakeExchange:
+        """Return hourly candles from ``since`` inclusive, as ccxt does."""
+
+        async def fetch_ohlcv(self, symbol, timeframe, limit, since):
+            return [[since + i * hour, 1, 2, 0.5, 1.5, 10] for i in range(limit)]
+
+    since = int(pd.Timestamp("2024-01-01", tz="UTC").timestamp() * 1000)
+    # "Now" is 30 minutes into the 05:00 candle, which has not closed yet.
+    until = since + 5 * hour + hour // 2
+    df = asyncio.run(
+        fetch_crypto._download_symbol(
+            FakeExchange(), "BTC/USDT", "1h", since, until, limit=10
+        )
+    )
+
+    hours = [ts.hour for ts in df.index]
+    assert hours == [0, 1, 2, 3, 4]
