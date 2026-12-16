@@ -1285,6 +1285,19 @@ def _validate_experiment_config(
             "training.td3.delay_actor and training.td3.delay_qvalue cannot both "
             "be false: TD3 needs at least one target network"
         )
+    # Same rule as reject_throttled_env in the PPO trainers, which only runs
+    # after data preparation (#1819); that check stays as a backstop.
+    if (
+        cfg.training.algorithm.upper() in {Algorithm.PPO, Algorithm.RECURRENT_PPO}
+        and isinstance(every_n, int)
+        and not isinstance(every_n, bool)
+        and every_n > 1
+    ):
+        errors.append(
+            f"env.action_every_n_steps={every_n} is not supported by PPO trainers: "
+            "held actions keep the log-prob of the proposed action. Use 1, or an "
+            "off-policy algorithm (TD3, DDPG, SAC)."
+        )
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):

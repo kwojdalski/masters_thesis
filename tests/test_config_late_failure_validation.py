@@ -63,3 +63,19 @@ def test_td3_with_one_target_network_is_allowed() -> None:
         {"training": {"algorithm": "TD3", "td3": {"delay_actor": False}}}
     )
     assert config.training.td3.delay_qvalue is True
+
+
+@pytest.mark.parametrize("algorithm", ["PPO", "RECURRENT_PPO"])
+def test_ppo_with_throttled_env_is_rejected(algorithm: str) -> None:
+    # The PPO trainers refused this only after data preparation (#1819).
+    with pytest.raises(ValueError, match="action_every_n_steps=5"):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": algorithm}, "env": {"action_every_n_steps": 5}}
+        )
+
+
+def test_off_policy_with_throttled_env_is_allowed() -> None:
+    config = ExperimentConfig.from_dict(
+        {"training": {"algorithm": "TD3"}, "env": {"action_every_n_steps": 5}}
+    )
+    assert config.env.action_every_n_steps == 5
