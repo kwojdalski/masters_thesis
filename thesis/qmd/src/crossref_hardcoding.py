@@ -57,7 +57,9 @@ as an editorial list, not a pass/fail signal.
 
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +73,9 @@ _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 # lines in front of a comment, shifting every later reported line (#1801).
 _LATEX_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*%.*$")
 _FENCE_OPTION_LINE_RE = re.compile(r"(?m)^#\|.*$")
+# Cell options whose value Quarto prints into the document as a caption.
+_CAPTION_OPTION_RE = re.compile(r"#\|\s*(?:tbl|fig)-(?:cap|subcap)\s*:")
+_STRING_BODY_RE = re.compile(r"[a-zA-Z]*(\"\"\"|\'\'\'|\"|\')(.*)\1", re.S)
 
 # Body chapters render as Arabic numbers in prose ("Section 5.2") even though
 # the chapter heading itself displays as a Roman numeral ("CHAPTER V.") -- the
@@ -102,8 +107,62 @@ _BODY_END_MARKERS = {
 }
 
 
-def _strip_fence(match: re.Match[str]) -> str:
-    """Drop Python/LaTeX/HTML code cells; keep pseudocode captions scannable.
+def _python_rendered_text(body: str) -> str:
+    """Blank a Python cell except the text it prints into the document.
+
+    Caption options (`#| tbl-cap:`, `#| fig-cap:`) and string literals --
+    `table_note(note=...)`, `fig_cap=`, `missing_data_notice(...)` messages --
+    reach the PDF verbatim, so a hardcoded "Section N.M" there drifts exactly
+    like one in prose (#1802). Code and comments are still dropped. Every
+    character keeps its line, so reported line numbers stay aligned.
+
+    Parameters
+    ----------
+    body : str
+        Source of the cell, without its fence lines.
+
+    Returns
+    -------
+    str
+        ``body`` with every character outside caption options and string
+        contents replaced by a space (newlines kept).
+    """
+    lines = body.splitlines(keepends=True)
+    out = [[ch if ch == "\n" else " " for ch in line] for line in lines]
+
+    def keep(row: int, col: int, text: str) -> None:
+        for ch in text:
+            if ch != "\n":
+                out[row][col] = ch
+                col += 1
+            else:
+                row, col = row + 1, 0
+
+    for row, line in enumerate(lines):
+        if _CAPTION_OPTION_RE.match(line):
+            keep(row, 0, line.rstrip("\n"))
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(body).readline))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        # Unparseable cell: fall back to dropping it, as before.
+        tokens = []
+    for tok in tokens:
+        (row, col), text = tok.start, tok.string
+        if tok.type == tokenize.STRING:
+            inner = _STRING_BODY_RE.fullmatch(text)
+            if inner is None:
+                continue
+            # Skip the prefix and opening quotes, so adjacent literals that
+            # continue one sentence read as contiguous prose.
+            opening = text[: inner.start(2)]
+            keep(row - 1, col + len(opening), inner.group(2))
+        elif tok.type == getattr(tokenize, "FSTRING_MIDDLE", None):
+            keep(row - 1, col, text)
+    return "".join("".join(chars) for chars in out)
+
+
+def _strip_fence(match: re.Match[str], keep_python_text: bool = False) -> str:
+    """Drop code cells; keep pseudocode and Python-printed text scannable.
 
     The algorithm captions and \\REQUIRE lines that actually carry hardcoded
     "Algorithm N" references live inside ```pseudocode fences, so those fences
@@ -120,12 +179,20 @@ def _strip_fence(match: re.Match[str]) -> str:
         # stripped, so it is the only place a `%` line is a real comment.
         body = _LATEX_COMMENT_LINE_RE.sub("", body)
         return "\n" + _FENCE_OPTION_LINE_RE.sub("", body)
+    if keep_python_text and info.startswith("{python"):
+        return "\n" + _python_rendered_text(body)
     return "\n" * match.group(0).count("\n")
 
 
-def _strip_non_prose(text: str) -> str:
-    """Remove non-pseudocode fenced blocks and comments so they cannot match as prose."""
-    text = _FENCE_RE.sub(_strip_fence, text)
+def _strip_non_prose(text: str, keep_python_text: bool = False) -> str:
+    """Remove non-pseudocode fenced blocks and comments so they cannot match as prose.
+
+    ``keep_python_text`` keeps the captions and string literals of {python}
+    cells (see `_python_rendered_text`). Only the reference scan wants them:
+    the heading, algorithm and appendix counters must not count a
+    ``"\\begin{algorithm}"`` or ``"# Heading"`` that sits in a string (#1570).
+    """
+    text = _FENCE_RE.sub(lambda m: _strip_fence(m, keep_python_text), text)
     # A Markdown prose line starting with `%` is not a comment: Pandoc escapes
     # and prints it (hard-wrapped "50\n% of the time"), so it must be scanned.
     text = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
@@ -338,7 +405,7 @@ def find_violations() -> list[Violation]:
     for fname in _include_order():
         path = _SRC / fname
         raw = path.read_text()
-        prose = _strip_non_prose(raw)
+        prose = _strip_non_prose(raw, keep_python_text=True)
         file_violations: list[Violation] = []
         # Scan the whole file rather than each physical line: the prose is
         # hard-wrapped and Pandoc renders a single newline as a space, so a

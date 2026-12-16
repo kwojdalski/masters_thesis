@@ -208,8 +208,9 @@ else:
         note=(
             "All figures use mid-price execution with zero transaction cost and "
             "represent frictionless gross performance, not net-of-cost "
-            "performance; transaction-cost sensitivity is in Section 6.2 "
-            "(@tbl-h2-transaction-costs). Every agent is evaluated over the same "
+            "performance; transaction-cost sensitivity is in "
+            "@sec-h2-transaction-cost-sensitivity (@tbl-h2-transaction-costs). "
+            "Every agent is evaluated over the same "
             "full per-symbol test window. Cumulative return over a fixed session "
             "reflects event frequency as much as skill; the per-step figures in "
             "@tbl-h1-per-symbol are the unit comparable across instruments. "

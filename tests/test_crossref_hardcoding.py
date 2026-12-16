@@ -248,3 +248,29 @@ def test_percent_leading_prose_line_is_scanned(tmp_path: Path, monkeypatch) -> N
 
     found = [(v.text, v.line) for v in crossref_hardcoding.find_violations()]
     assert found == [("Section 9.9", 4), ("Section 9.8", 11)]
+
+
+def test_python_cell_printed_text_is_scanned(tmp_path: Path, monkeypatch) -> None:
+    """#1802: captions and string literals of {python} cells were never checked."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n```{python}\n"
+            '#| label: tbl-x\n#| tbl-cap: "Cost sensitivity is in Section 9.9."\n'
+            "# A comment naming Section 9.7 is not printed.\n"
+            'table_note(source="x", note="sensitivity is in Section "\n'
+            '           "9.8 and " f"{n} rows")\n'
+            "x = Section_9_6 = 1\n"
+            "```\n\nText.\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    found = [
+        (v.text.split()[-1], v.line) for v in crossref_hardcoding.find_violations()
+    ]
+    assert found == [("9.9", 5), ("9.8", 7)]
