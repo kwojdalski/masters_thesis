@@ -687,6 +687,7 @@ class EvaluateCommand(BaseCommand):
         config: Any,
         checkpoint_path: Path | None = None,
         allow_fit: bool = True,
+        anchor_test_half: bool = False,
     ) -> pd.DataFrame:
         """Load a raw parquet file, apply the scenario's feature pipeline, and return a prepared DataFrame.
 
@@ -701,6 +702,9 @@ class EvaluateCommand(BaseCommand):
             allow_fit: Fit a fresh pipeline on this data when the checkpoint has no
                 pipeline state. Only meant for explicit ``--input`` sanity checks;
                 val/test splits must not leak their own statistics.
+            anchor_test_half: The caller cuts the frame at its midpoint into
+                val and test halves. Split-anchored features (trend) then restart
+                at the midpoint, as training-time per-day preparation does (#1763).
         """
         import hashlib
 
@@ -757,6 +761,14 @@ class EvaluateCommand(BaseCommand):
             # Normalizer changes (#1394) must not hit old entries either (#1597).
             norms = pipeline_normalization_signature(_key_configs)
             formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
+            # Entries built before the midpoint anchor (#1763) must not be served
+            # to the per-symbol path; other keys stay unchanged.
+            from trading_rl.data.cache import pipeline_anchors_to_splits
+
+            if anchor_test_half and pipeline_anchors_to_splits(
+                _key_pipeline, feature_config
+            ):
+                formula_sig += "|anchor_mid"
             sig = hashlib.md5(
                 f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}{formula_sig}".encode(),
                 usedforsecurity=False,
@@ -823,6 +835,10 @@ class EvaluateCommand(BaseCommand):
             pipeline.fit(df)
             eval_fit = True
 
+        if anchor_test_half:
+            # After the LOB filter, on the rows the caller cuts; the HFT steps
+            # below keep the row count, so the midpoint stays the test start.
+            df.attrs["episode_starts"] = [len(df) // 2]
         features = pipeline.transform(df)
         df = pd.concat([df, features], axis=1)
         self.console.print(
@@ -947,6 +963,7 @@ class EvaluateCommand(BaseCommand):
                         getattr(getattr(config, "training", None), "algorithm", "")
                     ).upper()
                     == "RANDOM",
+                    anchor_test_half=True,
                 )
                 mid = len(df) // 2
                 # Training strips the cold-start rows from each val file before

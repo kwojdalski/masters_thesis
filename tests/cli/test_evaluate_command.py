@@ -38,7 +38,7 @@ def test_resolve_per_symbol_splits_keeps_each_symbol_separate(monkeypatch) -> No
         "MSFT_2026-03-02_raw.parquet": _df(200.0),
     }
 
-    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True):
+    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True, **_kw):
         return frames[path.name]
 
     monkeypatch.setattr(command, "_prepare_arbitrary_df", fake_prepare)
@@ -66,7 +66,9 @@ def test_resolve_per_symbol_splits_can_select_test_only(monkeypatch) -> None:
     monkeypatch.setattr(
         command,
         "_prepare_arbitrary_df",
-        lambda path, config, checkpoint_path=None, allow_fit=True: frames[path.name],
+        lambda path, config, checkpoint_path=None, allow_fit=True, **_kw: frames[
+            path.name
+        ],
     )
 
     splits, split_dfs = command._resolve_per_symbol_splits(
@@ -447,7 +449,7 @@ def test_resolve_per_symbol_splits_skips_warmup_rows_like_training(
     monkeypatch.setattr(
         command,
         "_prepare_arbitrary_df",
-        lambda path, config, checkpoint_path=None, allow_fit=True: frame,
+        lambda path, config, checkpoint_path=None, allow_fit=True, **_kw: frame,
     )
     config = SimpleNamespace(
         data=SimpleNamespace(
@@ -471,7 +473,7 @@ def test_per_symbol_allow_fit_only_for_random(monkeypatch, algorithm, expected) 
     command = _command()
     seen: list[bool] = []
 
-    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True):
+    def fake_prepare(path, config, checkpoint_path=None, allow_fit=True, **_kw):
         seen.append(allow_fit)
         return _df(100.0)
 
@@ -517,3 +519,54 @@ def test_resolve_splits_streaming_without_val_paths_labels_one_symbol(
 
     assert train_symbols == ["AAA"]
     assert val_symbols == ["AAA"]
+
+
+def test_per_symbol_recompute_anchors_test_trend_at_midpoint(tmp_path) -> None:
+    # Training prepares the val file with the trend anchored at the val/test
+    # cut; the recompute path must too, or the test half sees other
+    # observations than at training time (#1763).
+    from trading_rl.config import ExperimentConfig
+
+    rng = np.random.default_rng(2)
+    n = 400
+    close = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 1e-3, n)))
+    raw = pd.DataFrame(
+        {
+            "open": close,
+            "high": close * 1.0005,
+            "low": close * 0.9995,
+            "close": close,
+            "volume": rng.integers(1, 100, n).astype(float),
+        },
+        index=pd.date_range("2026-03-02 14:30", periods=n, freq="1s"),
+    )
+    val_path = tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet"
+    val_path.parent.mkdir()
+    raw.to_parquet(val_path)
+    feature_file = tmp_path / "trend.yaml"
+    feature_file.write_text(
+        "features:\n  - name: trend\n    feature_type: trend\n    normalize: false\n"
+    )
+    config = ExperimentConfig.from_dict(
+        {
+            "training": {"algorithm": "RANDOM"},
+            "data": {
+                "data_paths": [str(val_path)],
+                "val_data_paths": [str(val_path)],
+                "data_path": str(val_path),
+                "feature_config": str(feature_file),
+                "prepared_data_dir": None,
+                "feature_cache_dir": None,
+                "warmup_rows": 50,
+            },
+            "env": {"backend": "tradingenv", "mode": "mft"},
+            "logging": {"log_dir": str(tmp_path / "log")},
+        }
+    )
+
+    _, split_dfs = _command()._resolve_per_symbol_splits(
+        config, EvaluateParams(split="all", per_symbol=True), [str(val_path)]
+    )
+
+    # The val half starts after the warm-up skip, so its trend is not 1.0.
+    assert split_dfs["test_AAPL"]["feature_trend"].iloc[0] == pytest.approx(1.0)
