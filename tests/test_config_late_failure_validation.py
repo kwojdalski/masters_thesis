@@ -34,3 +34,12 @@ def test_zero_weight_decay_is_allowed() -> None:
         {"training": {"actor_weight_decay": 0.0, "value_weight_decay": 0.0}}
     )
     assert config.training.actor_weight_decay == 0.0
+
+
+@pytest.mark.parametrize("value", [0.0, -0.001])
+def test_non_positive_sac_alpha_lr_is_rejected(value: float) -> None:
+    # < 0 crashed in Adam after data prep; 0 froze alpha silently (#1814).
+    with pytest.raises(ValueError, match="alpha_lr"):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": "SAC", "sac": {"alpha_lr": value}}}
+        )

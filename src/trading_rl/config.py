@@ -1267,6 +1267,15 @@ def _validate_experiment_config(
         decay = getattr(cfg.training, name)
         if decay < 0:
             errors.append(f"training.{name} must be >= 0, got {decay}")
+    # SAC always tunes alpha: a negative lr crashes Adam after data prep, and 0
+    # freezes alpha while the run is reported as auto-tuned (#1814).
+    if (
+        cfg.training.algorithm.upper() == Algorithm.SAC
+        and cfg.training.sac.alpha_lr <= 0
+    ):
+        errors.append(
+            f"training.sac.alpha_lr must be > 0, got {cfg.training.sac.alpha_lr}"
+        )
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
