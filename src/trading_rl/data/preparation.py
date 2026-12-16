@@ -157,6 +157,9 @@ class PrepareDataConfig:
     filter_lob_levels: int | None = None
     max_rows_per_file: int | None = None
     filter_lob_keep_trades: bool = False
+    # Rows _finalize_splits drops from the train split; the train episode
+    # starts after them, so split-anchored features anchor there (#1863).
+    warmup_rows: int = 0
 
     @classmethod
     def from_config(cls, cfg: Any) -> PrepareDataConfig:
@@ -178,6 +181,7 @@ class PrepareDataConfig:
             filter_lob_levels=getattr(cfg, "filter_lob_levels", None),
             max_rows_per_file=getattr(cfg, "max_rows_per_file", None),
             filter_lob_keep_trades=getattr(cfg, "filter_lob_keep_trades", False),
+            warmup_rows=getattr(cfg, "warmup_rows", 0) or 0,
         )
 
 
@@ -1508,6 +1512,13 @@ def prepare_data(
     # differ only in split sizes.
     _cache_entry: Path | None = None
     _cache_key: str | None = None
+    # The train episode starts after the warm-up rows; anchor there too, else
+    # the train trend starts at close[warmup] / close[0] instead of 1.0 (#1863).
+    warmup_anchor = (
+        int(cfg.warmup_rows)
+        if cfg.train_size is not None and 0 < (cfg.warmup_rows or 0) < cfg.train_size
+        else 0
+    )
     if cfg.feature_cache_dir and Path(data_path).exists():
         _cache_key = _feature_cache_key(
             data_path,
@@ -1518,7 +1529,10 @@ def prepare_data(
             max_rows_per_file=cfg.max_rows_per_file,
             filter_lob_keep_trades=cfg.filter_lob_keep_trades,
             episode_starts=(
-                (cfg.train_size, cfg.validation_size, cfg.test_size)
+                # Warm-up is keyed only when set, so caches without it keep
+                # their keys.
+                ((warmup_anchor,) if warmup_anchor else ())
+                + (cfg.train_size, cfg.validation_size, cfg.test_size)
                 if pipeline_anchors_to_splits(feature_pipeline, cfg.feature_config_path)
                 else None
             ),
@@ -1647,8 +1661,13 @@ def prepare_data(
     # so a truncated frame would be served to configs asking for more.
     full_df_raw = df.copy()
     # Contiguous frames have no session gap, so tell split-anchored features
-    # (trend) where val and test begin; 0 is the frame start anyway.
-    full_df_raw.attrs["episode_starts"] = [train_size, val_end]
+    # (trend) where the post-warm-up train episode, val and test begin; 0 is
+    # the frame start anyway.
+    full_df_raw.attrs["episode_starts"] = [
+        *([warmup_anchor] if warmup_anchor else []),
+        train_size,
+        val_end,
+    ]
     logger.info("transform full dataset n_rows={}", len(full_df_raw))
     full_features = pipeline.transform(full_df_raw)
     full_df = pd.concat([full_df_raw, full_features], axis=1)
