@@ -1166,3 +1166,49 @@ def test_transform_split_returns_kept_positions():
     np.testing.assert_array_equal(train_pos, [0, 2])
     np.testing.assert_array_equal(val_pos, [0, 2])
     assert len(train) == 2 and len(val) == 2
+
+
+def test_multi_horizon_oof_objective_ignores_horizon():
+    """Issue #1771: multi-horizon candidates are scored on ic_decay_horizons."""
+    rng = np.random.default_rng(3)
+    n = 6000
+    index = pd.date_range("2024-01-01 09:00", periods=n, freq="1s")
+    slow = pd.Series(rng.normal(size=n)).rolling(20, min_periods=1).mean().to_numpy()
+    fast = rng.normal(size=n)
+    ret = 0.15 * fast + 0.05 * slow + rng.normal(size=n)
+    close = 100 * np.exp(np.cumsum(np.r_[0, ret[:-1]] * 1e-3))
+    df = pd.DataFrame({"close": close, "slow": slow, "fast": fast}, index=index)
+    configs = [
+        FeatureConfig(
+            name=k, feature_type="column_value", params={"column": k}, normalize=False
+        )
+        for k in ["slow", "fast"]
+    ]
+    folds = _build_oof_folds(configs, df, purge=20)
+    scores = [
+        _nested_composite_ic(
+            FeatureSelector(
+                FeatureSelectorConfig(
+                    top_k=2,
+                    horizon=h,
+                    use_multi_horizon=True,
+                    ic_decay_horizons=[5, 10, 20],
+                )
+            ),
+            configs,
+            folds,
+        )
+        for h in (1, 20)
+    ]
+    assert np.isfinite(scores[0])
+    assert scores[0] == pytest.approx(scores[1])
+
+
+def test_horizon_grid_is_rejected_in_multi_horizon_mode():
+    """Issue #1771: a horizon grid key would only change the scoring target."""
+    with pytest.raises(ValueError, match="use_multi_horizon"):
+        FeatureSelectorConfig(
+            use_multi_horizon=True,
+            enable_hyperparameter_search=True,
+            hyperparameter_grid={"horizon": [1, 5]},
+        )

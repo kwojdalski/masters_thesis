@@ -166,6 +166,14 @@ class FeatureSelectorConfig:
                     raise ValueError(
                         f"Invalid hyperparameter key '{key}'. Valid keys: {valid_keys}"
                     )
+            # Multi-horizon selection reads ic_decay_horizons, never horizon, so
+            # a horizon grid would leave the selection unchanged and only move
+            # the scoring target (#1771).
+            if self.use_multi_horizon and "horizon" in self.hyperparameter_grid:
+                raise ValueError(
+                    "hyperparameter_grid['horizon'] has no effect when "
+                    "use_multi_horizon=True; tune ic_decay_horizons instead"
+                )
             for key in ("horizon", "top_k"):
                 bad = [v for v in self.hyperparameter_grid.get(key, []) if v < 1]
                 if bad:
@@ -683,11 +691,21 @@ def _nested_composite_ic(
             if "mean_ic" in scores.columns
             else {}
         )
-        ic = _fold_composite_ic(
-            fold, list(fold_result.selected_names), signs, cfg.horizon
-        )
-        if ic is not None:
-            fold_ics.append(ic)
+        # Score on the target the selection optimized: in multi-horizon mode
+        # the weighted composite over ic_decay_horizons, not horizon (#1771).
+        if cfg.use_multi_horizon:
+            horizons = list(cfg.ic_decay_horizons)
+            weights = list(cfg.horizon_weights or [1.0] * len(horizons))
+        else:
+            horizons, weights = [cfg.horizon], [1.0]
+        weighted_ic = total_weight = 0.0
+        for h, weight in zip(horizons, weights, strict=True):
+            ic = _fold_composite_ic(fold, list(fold_result.selected_names), signs, h)
+            if ic is not None:
+                weighted_ic += weight * ic
+                total_weight += weight
+        if total_weight > 0:
+            fold_ics.append(weighted_ic / total_weight)
     return float(np.mean(fold_ics)) if fold_ics else float("-inf")
 
 
@@ -1702,8 +1720,13 @@ class FeatureSelector:
         # (never val_df): ``train_df`` in train/val mode, ``df`` in
         # cross-validated mode, matching what ``select`` reads.
         oof_source = df if cfg.use_cross_validation else train_df
+        # Purge past the longest horizon any candidate is scored on.
         max_horizon = max(
-            [cfg.horizon, *[int(h) for h in cfg.hyperparameter_grid.get("horizon", [])]]
+            [
+                cfg.horizon,
+                *[int(h) for h in cfg.hyperparameter_grid.get("horizon", [])],
+                *(cfg.ic_decay_horizons if cfg.use_multi_horizon else []),
+            ]
         )
         oof_folds = (
             _build_oof_folds(feature_configs, oof_source, purge=max_horizon)
