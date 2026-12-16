@@ -190,3 +190,42 @@ def test_non_integral_float_in_int_list_is_rejected_1809() -> None:
         ValueError, match=r"network\.value_hidden_dims must be an integer"
     ):
         ExperimentConfig.from_dict({"network": {"value_hidden_dims": [64.5, 32]}})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "key"),
+    [
+        ({"training": {"max_grad_norm": None}}, "training.max_grad_norm="),
+        ({"training": {"max_grad_norm": -1.0}}, "training.max_grad_norm="),
+        ({"training": {"log_interval": None}}, "training.log_interval="),
+        ({"training": {"log_interval": 0}}, "training.log_interval="),
+        ({"training": {"eval_interval": None}}, "training.eval_interval="),
+        ({"training": {"eval_interval": -1}}, "training.eval_interval="),
+        (
+            {"training": {"algorithm": "TD3", "td3": {"exploration_noise_std": None}}},
+            "training.td3.exploration_noise_std=",
+        ),
+        ({"profiling": {"level": None}}, "profiling.level="),
+        ({"profiling": {"level": 3}}, "profiling.level="),
+        ({"logging": {"log_level": None}}, "logging.log_level="),
+        ({"logging": {"log_level": "verbose"}}, "logging.log_level="),
+    ],
+)
+def test_null_or_invalid_runtime_setting_is_rejected_1808(
+    overrides: dict, key: str
+) -> None:
+    with pytest.raises(ValueError, match=key):
+        ExperimentConfig.from_dict(overrides)
+
+
+def test_disabling_values_still_load_1808() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {
+            "training": {"max_grad_norm": 0, "eval_interval": 0},
+            "profiling": {"level": 0},
+            "logging": {"log_level": "debug"},
+        }
+    )
+    assert cfg.training.max_grad_norm == 0
+    assert cfg.training.eval_interval == 0
+    assert cfg.profiling.level == 0

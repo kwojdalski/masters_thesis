@@ -694,6 +694,21 @@ class StatisticalTestingConfig:
 # Largest seed np.random.seed accepts.
 MAX_SEED = 2**32 - 1
 
+# Level names setup_logging accepts (case-insensitive); TRACE and SUCCESS are
+# loguru levels.
+_LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
+
+
+def _is_int(value: Any) -> bool:
+    """Return True for an int that is not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    """Return True for an int or float that is not a bool."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 # Top-level scenario sections read by other tools, not by ExperimentConfig.
 _NON_CONFIG_SECTIONS = frozenset({"data_generator"})
 
@@ -874,6 +889,32 @@ def _validate_experiment_config(
             "env.continuous_action_thresholds must not be null; give "
             "len(env.positions) - 1 increasing thresholds in (-1, 1)"
         )
+    # These are compared or taken modulo at run time, so null or a typo passed
+    # loading and only crashed after data preparation and warm-up (#1808).
+    # Every trainer reads max_grad_norm <= 0 as "no clipping"; only 0 says so.
+    grad_norm = cfg.training.max_grad_norm
+    if not _is_number(grad_norm) or grad_norm < 0:
+        errors.append(
+            f"training.max_grad_norm={grad_norm!r} must be a number >= 0 "
+            "(0 disables clipping)"
+        )
+    eval_interval = cfg.training.eval_interval
+    if not _is_int(eval_interval) or eval_interval < 0:
+        errors.append(
+            f"training.eval_interval={eval_interval!r} must be an integer >= 0 "
+            "(0 disables periodic evaluation)"
+        )
+    log_interval = cfg.training.log_interval
+    if not _is_int(log_interval) or log_interval < 1:
+        errors.append(f"training.log_interval={log_interval!r} must be an integer >= 1")
+    profiling_level = cfg.profiling.level
+    if not _is_int(profiling_level) or not 0 <= profiling_level <= 2:
+        errors.append(f"profiling.level={profiling_level!r} must be 0 (off), 1 or 2")
+    log_level = cfg.logging.log_level
+    if not isinstance(log_level, str) or log_level.upper() not in _LOG_LEVELS:
+        errors.append(
+            f"logging.log_level={log_level!r} must be one of {list(_LOG_LEVELS)}"
+        )
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
     if cfg.training.value_lr <= 0:
@@ -1003,6 +1044,12 @@ def _validate_experiment_config(
         if cfg.training.td3.policy_noise < 0:
             errors.append(
                 f"training.td3.policy_noise must be >= 0, got {cfg.training.td3.policy_noise}"
+            )
+        noise_std = cfg.training.td3.exploration_noise_std
+        if not _is_number(noise_std) or noise_std < 0:
+            errors.append(
+                f"training.td3.exploration_noise_std={noise_std!r} must be a "
+                "number >= 0"
             )
 
     if cfg.training.algorithm.upper() == Algorithm.SAC:
