@@ -7,6 +7,7 @@ import gym_trading_env  # noqa: F401
 import gymnasium as gym
 import numpy as np
 import pandas as pd
+from gym_trading_env.utils.portfolio import Portfolio
 from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
 
@@ -68,6 +69,28 @@ def validate_actions(backend: Backend, positions: list[int] | None) -> None:
         logger.debug("validate actions backend={} positions={}", backend, positions)
 
 
+class _AccruingPortfolio(Portfolio):
+    """gym_trading_env portfolio whose borrow interest accrues every step.
+
+    gym_trading_env 0.3.5 ``Portfolio.update_interest`` overwrites the owed
+    interest with a single step's worth on every step, so a short held for
+    any number of steps owed one step of interest in total (#1853).
+    """
+
+    def update_interest(self, borrow_interest_rate: float) -> None:
+        self.interest_asset += max(0, -self.asset) * borrow_interest_rate
+        self.interest_fiat += max(0, -self.fiat) * borrow_interest_rate
+
+    @classmethod
+    def from_portfolio(cls, portfolio: Portfolio) -> "_AccruingPortfolio":
+        return cls(
+            asset=portfolio.asset,
+            fiat=portfolio.fiat,
+            interest_asset=portfolio.interest_asset,
+            interest_fiat=portfolio.interest_fiat,
+        )
+
+
 class BankruptcyPenaltyWrapper(gym.Wrapper):
     """Give a ruined gym_trading_env step the invalid-valuation penalty.
 
@@ -75,6 +98,9 @@ class BankruptcyPenaltyWrapper(gym.Wrapper):
     then skips ``reward_function`` for that step, leaving the pre-filled reward
     of 0. Ruin therefore paid more than any losing step (log return < 0) and
     the penalty branch of ``reward_function`` was unreachable for it (#1063).
+
+    It also makes borrow interest accrue on every step a borrow is held,
+    which the library charges only once (#1853).
     """
 
     def __init__(self, env: gym.Env, *, flat_start: bool = False) -> None:
@@ -113,6 +139,9 @@ class BankruptcyPenaltyWrapper(gym.Wrapper):
         if self._flat_start:
             obs = self._make_flat()
             info = self.env.unwrapped.historical_info[0]
+        # The library builds a fresh portfolio on every reset.
+        u = self.env.unwrapped
+        u._portfolio = _AccruingPortfolio.from_portfolio(u._portfolio)
         # The library returns a view of its persistent obs array, which the next
         # episode rewrites in place; stored transitions would change (#1535).
         return np.array(obs, copy=True), info

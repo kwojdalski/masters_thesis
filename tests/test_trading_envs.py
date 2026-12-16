@@ -344,6 +344,36 @@ def test_bankruptcy_step_gets_penalty_not_zero_1063() -> None:
     assert reward == _INVALID_VALUATION_PENALTY
 
 
+@pytest.mark.parametrize("flat_start", [False, True])
+def test_borrow_interest_accrues_every_step_1853(flat_start: bool) -> None:
+    from trading_rl.envs.trading_envs import BankruptcyPenaltyWrapper
+
+    rate, n_steps = 1e-3, 50
+    df = pd.DataFrame(
+        {"close": np.full(n_steps + 2, 100.0)},
+        index=pd.date_range("2024-01-01", periods=n_steps + 2, freq="min"),
+    )
+    env = BankruptcyPenaltyWrapper(
+        gym.make(
+            "TradingEnv",
+            df=df,
+            positions=[-1, 1] if flat_start else [-1, 0, 1],
+            initial_position=1 if flat_start else 0,
+            borrow_interest_rate=rate,
+            reward_function=reward_function,
+        ),
+        flat_start=flat_start,
+    )
+    env.reset()
+    for _ in range(n_steps):
+        _, _, _, _, info = env.step(0)  # hold a -1 short at a constant price
+
+    # The short borrows a fixed number of shares worth the whole initial value.
+    initial = env.unwrapped.portfolio_initial_value
+    expected = initial * (1.0 - n_steps * rate)
+    assert info["portfolio_valuation"] == pytest.approx(expected)
+
+
 @pytest.mark.parametrize(
     "override",
     [
