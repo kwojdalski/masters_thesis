@@ -865,6 +865,14 @@ def _validate_experiment_config(
     ):
         if getattr(cfg.training, name, 0) is None:
             errors.append(f"training.{name} must not be null; {hint}")
+    # The action wrapper silently swapped a null list for [-0.33, 0.33] and the
+    # MLflow callback and evaluator call list()/tuple() on it, so a null only
+    # failed after data preparation, quoting values the user never set (#1788).
+    if cfg.env.continuous_action_thresholds is None:
+        errors.append(
+            "env.continuous_action_thresholds must not be null; give "
+            "len(env.positions) - 1 increasing thresholds in (-1, 1)"
+        )
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
     if cfg.training.value_lr <= 0:

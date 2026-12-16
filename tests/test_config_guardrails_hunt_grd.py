@@ -339,3 +339,15 @@ def test_short_streaming_episodes_do_not_warn_about_warmup_rows() -> None:
         "streaming_episode_length" in f.parameter and "warmup_rows" in f.parameter
         for f in findings
     )
+
+
+# ---------------------------------------------------------------------------
+# #1788 - continuous_action_thresholds: null
+# ---------------------------------------------------------------------------
+
+
+def test_null_action_thresholds_rejected_at_load() -> None:
+    with pytest.raises(ValueError, match="continuous_action_thresholds must not"):
+        ExperimentConfig.load(
+            _SCENARIO, overrides=["env.continuous_action_thresholds=null"]
+        )
