@@ -150,3 +150,53 @@ def test_sweep_of_one_seed_exports_without_a_block(tmp_path: Path, monkeypatch) 
 
     assert _export(monkeypatch, sweep, results_root) == 0
     assert _KEY not in _snapshot(results_root, "evaluation_report.json")
+
+
+def _test_results(total_return: float) -> dict:
+    return {"test": {"metrics": {"total_return": total_return}}}
+
+
+def test_newer_sweep_in_the_fallback_dir_beats_an_older_single_run(
+    tmp_path: Path,
+) -> None:
+    """#1753: the export took primary/results.json whatever its age."""
+    from trading_rl.evaluation.results_io import seed_result_files
+
+    primary = tmp_path / "td3_x"
+    pooled = tmp_path / "pooled_td3_x"
+    _write(primary / "results.json", _test_results(0.1), 1_000)
+    for seed, value in ((1, 0.5), (2, 0.7)):
+        _write(pooled / f"seed_{seed}" / "results.json", _test_results(value), 2_000)
+
+    files, is_sweep = export_eval_to_thesis._results_group((primary, pooled))
+
+    assert is_sweep
+    assert files == seed_result_files(primary, "test")
+
+
+def test_newer_single_run_in_the_fallback_dir_beats_an_older_sweep(
+    tmp_path: Path,
+) -> None:
+    primary = tmp_path / "td3_x"
+    pooled = tmp_path / "pooled_td3_x"
+    for seed in (1, 2):
+        _write(primary / f"seed_{seed}" / "results.json", _test_results(0.5), 1_000)
+    _write(pooled / "results.json", _test_results(0.1), 2_000)
+
+    files, is_sweep = export_eval_to_thesis._results_group((primary, pooled))
+
+    assert (files, is_sweep) == ([pooled / "results.json"], False)
+
+
+def test_newer_train_only_results_do_not_hide_the_test_sweep(tmp_path: Path) -> None:
+    sweep = tmp_path / "sweep"
+    for seed, value in ((1, 0.5), (2, 0.7)):
+        _write(sweep / f"seed_{seed}" / "results.json", _test_results(value), 1_000)
+    _write(
+        sweep / "results.json", {"train": {"metrics": {"total_return": 9.0}}}, 2_000
+    )
+
+    files, is_sweep = export_eval_to_thesis._results_group((sweep, sweep))
+
+    assert is_sweep
+    assert [f.parent.name for f in files] == ["seed_1", "seed_2"]

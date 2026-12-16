@@ -49,6 +49,7 @@ from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import load_asset_meta
 from trading_rl.evaluation.results_io import (
     latest_sweep_seed_files,
+    load_split_entry,
     seed_label,
     seed_sort_key,
     summarize_seed_metrics,
@@ -194,30 +195,49 @@ class SeedSweepError(Exception):
     """A seed of a sweep cannot be exported on the reference seed's basis."""
 
 
-def _seed_sweep_files(directories: tuple[Path, ...]) -> list[Path]:
-    """``seed_*/results.json`` of the sweep to export, reference seed first.
+def _results_group(directories: tuple[Path, ...]) -> tuple[list[Path], bool]:
+    """Results files of the evaluation to export and whether they are a sweep.
 
     ``cli.py train --trials N`` writes one ``seed_<N>`` directory per seed and
     no results.json of its own, so a sweep directory used to fail the export
-    with "results.json not found". The sweep wins over a single-run
-    results.json in the same directory only when it was evaluated later, the
-    rule ``results_io.seed_result_files`` applies for the report scripts, so
-    the snapshot and the reports describe the same runs.
+    with "results.json not found". The candidate groups (each directory's
+    manifest sweep and its single-run results.json) are compared across all
+    directories and the most recently written one wins, the rule
+    ``results_io.seed_result_files`` applies for the report scripts, so the
+    snapshot and the reports describe the same runs (#1753). Groups holding a
+    test split are preferred, as the reports resolve the test split: a later
+    ``evaluate --split train`` must not hide the test-evaluated runs (#1379).
 
-    Returns an empty list when the single-run results.json (or nothing) is
-    what should be exported; the caller then keeps its single-run path.
+    Returns
+    -------
+    tuple[list[Path], bool]
+        The chosen files, reference seed first for a sweep, and True when they
+        are ``seed_*`` results of a sweep. ``([], False)`` when nothing exists.
     """
+    groups: list[tuple[list[Path], bool]] = []
     for directory in dict.fromkeys(directories):
         seed_files = latest_sweep_seed_files(directory)
+        if seed_files:
+            groups.append((seed_files, True))
         single = directory / "results.json"
-        if seed_files and not (
-            single.exists()
-            and single.stat().st_mtime > max(f.stat().st_mtime for f in seed_files)
-        ):
-            return sorted(seed_files, key=lambda f: seed_sort_key(seed_label(f)))
         if single.exists():
-            return []
-    return []
+            groups.append(([single], False))
+    with_test = [
+        group
+        for group in groups
+        if any(load_split_entry(f, "test").entry for f in group[0])
+    ]
+    # Without any test-split group the export's own split-fallback check
+    # decides whether the best available split may be published.
+    groups = with_test or groups
+    if not groups:
+        return [], False
+    files, is_sweep = max(
+        groups, key=lambda group: max(f.stat().st_mtime for f in group[0])
+    )
+    if is_sweep:
+        files = sorted(files, key=lambda f: seed_sort_key(seed_label(f)))
+    return files, is_sweep
 
 
 def _seed_value(label: str) -> int | str:
@@ -1039,7 +1059,8 @@ def main() -> int:
     # Locate results.json
     # --------------------------------------------------------------------------
     results_file: Path | None = None
-    sweep_files = _seed_sweep_files((primary_dir, fallback_dir))
+    group, is_sweep = _results_group((primary_dir, fallback_dir))
+    sweep_files = group if is_sweep else []
     if sweep_files:
         # Everything a single-run export reads (plots, benchmark tables,
         # hyperparams, per-symbol entries) comes from one reference seed, so
@@ -1053,12 +1074,9 @@ def main() -> int:
             eval_dir.parent,
             seed_label(results_file),
         )
-    for candidate in (primary_dir / "results.json", fallback_dir / "results.json"):
-        if results_file is not None:
-            break
-        if candidate.exists():
-            results_file = candidate
-            eval_dir = candidate.parent
+    elif group:
+        results_file = group[0]
+        eval_dir = results_file.parent
 
     if results_file is None:
         logger.error("results.json not found")
