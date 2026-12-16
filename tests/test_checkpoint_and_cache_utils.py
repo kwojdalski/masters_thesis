@@ -653,3 +653,75 @@ def test_progression_history_absent_in_old_checkpoint():
     )
     hooks.resume_at(500, {"evaluation": 400})
     assert hooks._progression_history == {}
+
+
+def _hooks_with_split_enum_history():
+    """Hooks whose eval history is keyed by SplitName, as temp eval writes it."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.constants import SplitName
+    from trading_rl.evaluation.returns import ReturnSeries
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=100, dense_enabled=True)
+        )
+    )
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks._evaluation = PeriodicEvaluationHook(
+        splits=[], config=cfg, algorithm="td3", effective_interval=100
+    )
+    hooks._evaluation.dense_reward_history = {SplitName.VAL: [(100, 0.1)]}
+    hooks._progression_history = {
+        SplitName.VAL: [(100, ReturnSeries(np.array([0.01, -0.02]), "simple"))]
+    }
+    return hooks
+
+
+def test_schedule_state_with_split_enum_keys_uses_plain_str_keys(tmp_path):
+    """#1816: SplitName keys must not reach the checkpoint (weights_only=True)."""
+    import torch
+
+    hooks = _hooks_with_split_enum_history()
+    state = hooks.schedule_state()
+    for name in ("dense_history", "progression_history"):
+        assert [type(k) for k in state[name]] == [str]
+
+    path = tmp_path / "state.pt"
+    torch.save({"schedule_state": state}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+    resumed = _hooks_with_split_enum_history()
+    resumed.resume_at(100, saved)
+    assert list(resumed._progression_history) == ["val"]
+    assert resumed._evaluation.dense_reward_history == {"val": [(100, 0.1)]}
+
+
+def test_checkpoint_with_legacy_split_enum_keys_still_loads(tmp_path):
+    """#1816: checkpoints written with SplitName keys load with weights_only=True."""
+    import torch
+
+    import trading_rl  # noqa: F401  # registers SplitName as a safe global
+    from trading_rl.constants import SplitName
+
+    hooks = _hooks_with_split_enum_history()
+    state = hooks.schedule_state()
+    legacy = {
+        "dense_history": {SplitName.VAL: state["dense_history"]["val"]},
+        "progression_history": {SplitName.VAL: state["progression_history"]["val"]},
+    }
+    path = tmp_path / "legacy.pt"
+    torch.save({"schedule_state": legacy}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+
+    resumed = _hooks_with_split_enum_history()
+    resumed.resume_at(100, saved)
+    assert [type(k) for k in resumed._progression_history] == [str]
+    assert resumed._evaluation.dense_reward_history == {"val": [(100, 0.1)]}

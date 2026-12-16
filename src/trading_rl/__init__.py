@@ -1,6 +1,7 @@
 """Trading RL package with modular components for DDPG, PPO, and TD3 trading."""
 
 import pandas as pd
+import torch
 from torchrl.envs import TransformedEnv
 
 from trading_rl.config import (
@@ -12,6 +13,7 @@ from trading_rl.config import (
     NetworkConfig,
     TrainingConfig,
 )
+from trading_rl.constants import SplitName
 from trading_rl.data import (
     PrepareDataConfig,
     download_trading_data,
@@ -39,6 +41,10 @@ from .train_trading_agent import (
     setup_mlflow_experiment,
 )
 from .training import DDPGTrainer, PPOTrainer, TD3Trainer
+
+# Checkpoints written before #1816 keyed the periodic-eval history by SplitName
+# members; allowing the enum keeps them loadable with weights_only=True.
+torch.serialization.add_safe_globals([SplitName])
 
 # Backwards-compatible convenience function for environment creation
 _env_builder = AlgorithmicEnvironmentBuilder()

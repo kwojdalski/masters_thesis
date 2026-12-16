@@ -185,7 +185,8 @@ class TrainerRuntimeHooks:
         if not saved:
             return
         hook.dense_reward_history = {
-            split: [(int(step), float(signal)) for step, signal in entries]
+            # Checkpoints written before #1816 hold SplitName keys.
+            str(split): [(int(step), float(signal)) for step, signal in entries]
             for split, entries in saved.items()
         }
 
@@ -202,7 +203,8 @@ class TrainerRuntimeHooks:
         from trading_rl.evaluation.returns import ReturnSeries
 
         self._progression_history = {
-            split: [
+            # Checkpoints written before #1816 hold SplitName keys.
+            str(split): [
                 (
                     int(entry["step"]),
                     ReturnSeries(
@@ -220,7 +222,9 @@ class TrainerRuntimeHooks:
     def _progression_history_state(self) -> dict[str, list[dict[str, Any]]]:
         """Progression history as plain types, readable with weights_only=True."""
         return {
-            split: [
+            # str keys: in memory they are SplitName members, which
+            # weights_only=True refuses to unpickle (#1816).
+            str(split): [
                 {
                     "step": int(step),
                     # A float64 tensor keeps the values exact and loads under
@@ -254,9 +258,10 @@ class TrainerRuntimeHooks:
             if base:
                 state["base_interval"] = int(base)
             if self._evaluation.dense_reward_history:
-                # Lists, not tuples: checkpoints are read with weights_only=True.
+                # Lists, not tuples, and str keys, not SplitName members:
+                # checkpoints are read with weights_only=True (#1816).
                 state["dense_history"] = {
-                    split: [[int(step), float(signal)] for step, signal in entries]
+                    str(split): [[int(step), float(signal)] for step, signal in entries]
                     for split, entries in self._evaluation.dense_reward_history.items()
                 }
         if self._explainability is not None:
