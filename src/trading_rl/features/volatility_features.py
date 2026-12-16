@@ -26,7 +26,7 @@ class RealizedVolatilityFeature(Feature):
     """Rolling realized volatility from log returns.
 
     Parameters:
-        window: Lookback window (default: 20)
+        window: Lookback window, at least 2 (default: 20)
     """
 
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
@@ -37,6 +37,10 @@ class RealizedVolatilityFeature(Feature):
     @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         window = int(self.config.params.get("window", 20))
+        # A sample std needs two returns; window 1 is NaN on every row and
+        # would be filled to a constant-zero feature (#1772).
+        if window < 2:
+            raise ValueError(f"window must be >= 2, got {window}")
         log_returns = _log_returns(df, self.config.params)
         # Keep realized volatility in per-period units (not annualized).
         return log_returns.rolling(window=window, min_periods=1).std().fillna(0.0)
@@ -50,7 +54,7 @@ class VolatilityRatioFeature(Feature):
     the session) or zero (a fully flat window), the ratio is the neutral 1.0.
 
     Parameters:
-        short_window: Short lookback window (default: 5)
+        short_window: Short lookback window, at least 2 (default: 5)
         long_window: Long lookback window (default: 60)
         legacy_formula: divide by ``rv_long + 1e-8`` and fill undefined rows
             with 0, the calm extreme, instead of the neutral 1.0
@@ -66,8 +70,10 @@ class VolatilityRatioFeature(Feature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         short_window = int(self.config.params.get("short_window", 5))
         long_window = int(self.config.params.get("long_window", 60))
-        if short_window <= 0 or long_window <= 0:
-            raise ValueError("short_window and long_window must be > 0")
+        # A sample std needs two returns; a one-return window is NaN on every
+        # row and would turn the feature into a constant (#1772).
+        if short_window < 2 or long_window < 2:
+            raise ValueError("short_window and long_window must be >= 2")
         if short_window >= long_window:
             raise ValueError("short_window must be < long_window")
 

@@ -30,6 +30,14 @@ def _close_df(close) -> pd.DataFrame:
 
 
 class TestRealizedVolatilityFeature:
+    @pytest.mark.parametrize("window", [0, 1])
+    def test_raises_when_window_below_two(self, window):
+        """Issue #1772: window 1 produced a constant-zero feature."""
+        with pytest.raises(ValueError, match="window must be >= 2"):
+            RealizedVolatilityFeature(
+                _cfg("realized_volatility", window=window)
+            ).compute(_close_df([100.0, 101.0, 102.0]))
+
     def test_constant_price_gives_zero_everywhere(self):
         df = _close_df([100.0, 100.0, 100.0, 100.0])
         result = RealizedVolatilityFeature(
@@ -143,15 +151,22 @@ class TestVolatilityRatioFeature:
             ).compute(_close_df([100.0] * 25))
 
     def test_raises_when_short_window_zero(self):
-        with pytest.raises(ValueError, match="must be > 0"):
+        with pytest.raises(ValueError, match="must be >= 2"):
             VolatilityRatioFeature(
                 _cfg("volatility_ratio", short_window=0, long_window=10)
             ).compute(_close_df([100.0] * 15))
 
     def test_raises_when_long_window_zero(self):
-        with pytest.raises(ValueError, match="must be > 0"):
+        with pytest.raises(ValueError, match="must be >= 2"):
             VolatilityRatioFeature(
                 _cfg("volatility_ratio", short_window=2, long_window=0)
+            ).compute(_close_df([100.0] * 10))
+
+    def test_raises_when_short_window_is_one(self):
+        """Issue #1772: a one-return window has no sample std."""
+        with pytest.raises(ValueError, match="must be >= 2"):
+            VolatilityRatioFeature(
+                _cfg("volatility_ratio", short_window=1, long_window=60)
             ).compute(_close_df([100.0] * 10))
 
     def test_constant_price_gives_neutral_ratio(self):
