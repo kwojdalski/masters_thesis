@@ -429,8 +429,6 @@ class EvaluateCommand(BaseCommand):
             split_out_dir = params.output_dir
         split_out_dir.mkdir(parents=True, exist_ok=True)
 
-        periods_py = _periods_per_year_from_index(split_df) or timeframe_ppy
-
         split_ctx = build_evaluation_context_for_split(
             split=split,
             df=split_df,
@@ -452,6 +450,9 @@ class EvaluateCommand(BaseCommand):
             return None
         # Without the rows the environment only uses as its first observation.
         split_df = split_ctx.df
+        # From the trimmed frame, as the evaluator annualizes the strategy row;
+        # the untrimmed one put benchmark rows and tests on another factor (#1855).
+        periods_py = _periods_per_year_from_index(split_df) or timeframe_ppy
         sample_path = save_observation_sample_artifact(
             split=split,
             df=split_ctx.df,

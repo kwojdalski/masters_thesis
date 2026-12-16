@@ -441,6 +441,69 @@ def test_benchmarks_component_enables_strategy_metrics(
     assert seen == [expected]
 
 
+def test_periods_per_year_comes_from_the_trimmed_frame(monkeypatch, tmp_path) -> None:
+    """#1855: benchmark rows were annualized from the untrimmed split."""
+    import cli.commands.evaluate_command as mod
+    import trading_rl.evaluation as evaluation_pkg
+    import trading_rl.evaluation.report as report_mod
+    import trading_rl.pipeline.evaluation as pipeline_eval
+
+    monkeypatch.setattr(
+        pipeline_eval,
+        "build_evaluation_context_for_split",
+        lambda split, df, config: SimpleNamespace(
+            df=df.iloc[10:], max_steps=5, env=None
+        ),
+    )
+    monkeypatch.setattr(
+        mod, "save_observation_sample_artifact", lambda **kw: tmp_path / "s.parquet"
+    )
+    # Stand-in that tells the two frames apart by their length.
+    monkeypatch.setattr(
+        report_mod, "_periods_per_year_from_index", lambda df: float(len(df))
+    )
+    seen: list[float] = []
+
+    class _Evaluator:
+        def __init__(self, *, config, **kwargs):
+            seen.append(config.periods_per_year)
+            raise _StopAfterEvaluatorBuilt
+
+    monkeypatch.setattr(evaluation_pkg, "StrategyEvaluator", _Evaluator)
+    env = SimpleNamespace(
+        name="",
+        positions=[0, 1],
+        trading_fees=0.0,
+        borrow_interest_rate=0.0,
+        initial_portfolio_value=10_000.0,
+        continuous_action_thresholds=[-0.33, 0.33],
+        action_every_n_steps=1,
+    )
+    config = SimpleNamespace(env=env, evaluation=SimpleNamespace(), benchmarks=None)
+    df = _df(100.0, n_rows=25)
+
+    with pytest.raises(_StopAfterEvaluatorBuilt):
+        _command()._evaluate_one_split(
+            "test",
+            df,
+            config=config,
+            params=EvaluateParams(output_dir=tmp_path),
+            components=frozenset({"metrics"}),
+            policy=None,
+            is_random=False,
+            meta={},
+            price_column="close",
+            backend="gym_anytrading.forex",
+            reward_type="log_return",
+            timeframe_ppy=252.0,
+            train_symbols=["X"],
+            val_symbols=["X"],
+            mlflow_run_id=None,
+        )
+
+    assert seen == [float(len(df) - 10)]
+
+
 def test_resolve_per_symbol_splits_skips_warmup_rows_like_training(
     monkeypatch,
 ) -> None:
