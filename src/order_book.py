@@ -314,16 +314,7 @@ if __name__ == "__main__":
         include_console=_env_flag("ORDER_BOOK_CONSOLE_OUTPUT", True),
     )
 
-    # First, create a historical client
-    _api_key = os.getenv("DATABENTO_API_KEY")
-    if not _api_key:
-        raise RuntimeError(
-            "DATABENTO_API_KEY environment variable is not set. "
-            "Export it before running this script."
-        )
-    client = db.Historical(_api_key)
-
-    # Next, we will request MBO data starting from the beginning of pre-market trading hours
+    # Request MBO data starting from the beginning of pre-market trading hours
     # or load the file if we've already downloaded it.
     _script_dir = os.path.dirname(os.path.abspath(__file__))
     data_path = os.getenv(
@@ -338,6 +329,14 @@ if __name__ == "__main__":
             "Fetching MBO data from Databento for symbols {}",
             FETCH_SYMBOLS,
         )
+        # The key is needed only to fetch: a cached file replays offline (#1786).
+        _api_key = os.getenv("DATABENTO_API_KEY")
+        if not _api_key:
+            raise RuntimeError(
+                "DATABENTO_API_KEY environment variable is not set. "
+                "Export it before running this script."
+            )
+        client = db.Historical(_api_key)
         os.makedirs(os.path.dirname(data_path), exist_ok=True)
         data = client.timeseries.get_range(
             dataset=FETCH_DATASET,
