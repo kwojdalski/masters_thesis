@@ -57,9 +57,9 @@ def test_log_return_is_the_per_step_return_of_the_held_side(
     rewards = _rollout(make(_config(backend), _df()), sides)
 
     held = np.array([0, 1, 1, 1, -1, -1])  # starts flat (#1468); an action fills next
-    prices = _PRICES.astype(np.float32)[window : window + len(sides) + 1].astype(float)
+    prices = _PRICES[window : window + len(sides) + 1]
     expected = np.log1p(held * (prices[1:] / prices[:-1] - 1.0))
-    assert rewards == pytest.approx(expected, abs=1e-7)
+    assert rewards == pytest.approx(expected, abs=1e-7)  # rewards stored as float32
 
 
 def test_dsr_responds_while_the_position_is_unchanged() -> None:
@@ -145,3 +145,24 @@ def test_ruin_ends_the_episode_at_zero_value_1852(reward_type: str) -> None:
     values = (env if reward_type == "log_return" else env.env).portfolio_values
     assert values[-1] == 0.0
     assert all(v > 0 for v in values[:-1])
+
+
+def test_returns_use_float64_prices_1854() -> None:
+    """A cent move at 60,000 must not be rounded to the float32 grid."""
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    prices = 60_123.45 + 0.01 * np.arange(60)
+    frame = pd.DataFrame({"Close": prices})
+    env = AnyTradingLogReturnWrapper(
+        gym.make("forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame))
+    )
+    env.reset()
+    start = env.unwrapped._current_tick
+    env.step(1)  # enter long; the first step is flat
+    _obs, reward, *_ = env.step(1)
+
+    expected = np.log(prices[start + 2] / prices[start + 1])
+    assert reward == pytest.approx(expected, rel=1e-9)

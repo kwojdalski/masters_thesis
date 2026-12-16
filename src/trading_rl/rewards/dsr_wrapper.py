@@ -6,6 +6,26 @@ import numpy as np
 from trading_rl.rewards import _RUIN_GROWTH_FLOOR, ruin_reward
 
 
+def _float64_prices(base: gym.Env) -> np.ndarray:
+    """The library's price array, rebuilt in float64.
+
+    gym_anytrading's ``_process_data`` casts Close to float32, whose spacing
+    at a price of 60,000 is about a cent, so returns computed from it are off
+    by up to 22% per step against the float64 benchmarks (#1854). Sliced the
+    same way the library slices it; falls back to its array if that fails.
+    """
+    library_prices = np.asarray(base.prices, dtype=np.float64)
+    try:
+        start = base.frame_bound[0] - base.window_size
+        prices = base.df.loc[:, "Close"].to_numpy(dtype=np.float64)
+        prices = prices[start : base.frame_bound[1]]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return library_prices
+    if len(prices) != len(library_prices):
+        return library_prices
+    return prices
+
+
 class AnyTradingLogReturnWrapper(gym.Wrapper):
     """Mark a gym_anytrading position to market at every step.
 
@@ -33,6 +53,8 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
     def __init__(self, env: gym.Env, trading_fees: float = 0.0):
         super().__init__(env)
         self.trading_fees = float(trading_fees)
+        # Built on reset: the library's prices exist once the env is set up.
+        self._prices: np.ndarray | None = None
         self._value = 1.0
         self._held = 0.0  # signed exposure carried into the next step
         # Value path of the current episode, read by the evaluation.
@@ -40,6 +62,8 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
+        if self._prices is None:
+            self._prices = _float64_prices(self.env.unwrapped)
         self._value = 1.0
         self._held = 0.0
         self.portfolio_values = [self._value]
@@ -48,11 +72,11 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
     def step(self, action):
         base = self.env.unwrapped
         held = self._held
-        previous_price = float(base.prices[base._current_tick])
+        previous_price = float(self._prices[base._current_tick])
 
         obs, _reward, terminated, truncated, info = self.env.step(action)
 
-        price = float(base.prices[base._current_tick])
+        price = float(self._prices[base._current_tick])
         growth = 1.0 + held * (price / previous_price - 1.0)
         new_held = 1.0 if base._position.value == 1 else -1.0
         # Fee on the traded fraction: 1 for the first entry, 2 for a flip.
