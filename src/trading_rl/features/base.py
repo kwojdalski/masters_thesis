@@ -125,9 +125,13 @@ class RollingWindowScaler:
         rolling_mean = (
             s.rolling(window=self.window, min_periods=self.min_periods).mean().shift(1)
         )
-        rolling_std = (
-            s.rolling(window=self.window, min_periods=self.min_periods).std().shift(1)
-        )
+        rolling = s.rolling(window=self.window, min_periods=self.min_periods)
+        rolling_std = rolling.std().shift(1)
+        # pandas updates the rolling variance online (add/remove), so a window
+        # that has become constant after large values left it reads ~1e-10
+        # instead of 0, scaled by the departed values rather than the current
+        # mean; _is_flat then misses it. max == min detects it exactly (#1833).
+        constant_window = (rolling.max() == rolling.min()).shift(1, fill_value=False)
 
         # Normalize: (x - rolling_mean) / sqrt(rolling_std^2 + epsilon)
         # epsilon prevents inf/NaN on flat windows (rolling_std == 0), which
@@ -137,7 +141,8 @@ class RollingWindowScaler:
         normalized = (s - rolling_mean) / denom
         # No prior variance (flat history): the first move would be scaled by
         # 1/sqrt(epsilon); treat it like the warm-up instead (#1394).
-        normalized = normalized.where(~_is_flat(rolling_std**2, rolling_mean))
+        flat = _is_flat(rolling_std**2, rolling_mean) | constant_window.to_numpy()
+        normalized = normalized.where(~flat)
 
         n_zero_std = int((rolling_std == 0.0).sum())
         if n_zero_std:
