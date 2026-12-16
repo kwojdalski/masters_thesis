@@ -48,3 +48,17 @@ def test_explicit_output_equal_to_input_is_refused(tmp_path: Path) -> None:
         gen.copy_data("x.parquet")
 
     assert len(pd.read_parquet(tmp_path / "x.parquet")) == 100
+
+
+def test_config_pattern_type_is_case_insensitive(tmp_path: Path) -> None:
+    """Issue #1821: "Mean_Reversion" crashed while "Sine_Wave" worked in the CLI."""
+    config = tmp_path / "mr.yaml"
+    config.write_text(
+        "data_generator:\n  pattern_type: Mean_Reversion\n  n_samples: 50\n  seed: 1\n"
+    )
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    df = gen.generate_from_config(str(config))
+
+    assert len(df) == 50
+    assert (tmp_path / "mean_reversion_validation.parquet").exists()

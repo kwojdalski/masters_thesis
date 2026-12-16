@@ -43,7 +43,11 @@ def dispatch_from_config(
     """Parse a YAML config and delegate to the matching generator method."""
     config = load_config(config_path)
     cfg = config.get("data_generator", {})
-    pattern_type = PatternType(cfg.get("pattern_type", PatternType.UPWARD_DRIFT))
+    # Case-insensitive, matching the CLI's own normalization: "Sine_Wave"
+    # worked there while "Mean_Reversion" crashed here (#1821).
+    pattern_type = PatternType(
+        str(cfg.get("pattern_type") or PatternType.UPWARD_DRIFT).lower()
+    )
 
     if output_file is None:
         output_file = f"{pattern_type}_validation.parquet"
