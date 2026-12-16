@@ -241,3 +241,16 @@ def test_out_of_range_statistical_testing_seed_is_rejected_1811(value: int) -> N
 def test_valid_statistical_testing_seed_loads_1811(value: int | None) -> None:
     cfg = ExperimentConfig.from_dict({"statistical_testing": {"random_seed": value}})
     assert cfg.statistical_testing.random_seed == value
+
+
+@pytest.mark.parametrize("value", [0, -5, None])
+def test_non_positive_allocation_ma_window_is_rejected_1812(value: int | None) -> None:
+    with pytest.raises(ValueError, match=r"training\.allocation_ma_window="):
+        ExperimentConfig.from_dict({"training": {"allocation_ma_window": value}})
+
+
+def test_allocation_ma_window_ignored_when_line_hidden_1812() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"training": {"show_allocation_ma": False, "allocation_ma_window": 0}}
+    )
+    assert cfg.training.allocation_ma_window == 0

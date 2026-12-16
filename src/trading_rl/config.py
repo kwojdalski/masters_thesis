@@ -915,6 +915,14 @@ def _validate_experiment_config(
     log_interval = cfg.training.log_interval
     if not _is_int(log_interval) or log_interval < 1:
         errors.append(f"training.log_interval={log_interval!r} must be an integer >= 1")
+    # The allocation plot is drawn in the post-training evaluation, so a bad
+    # window discarded a finished run's results (#1812).
+    ma_window = cfg.training.allocation_ma_window
+    if cfg.training.show_allocation_ma and (not _is_int(ma_window) or ma_window < 1):
+        errors.append(
+            f"training.allocation_ma_window={ma_window!r} must be an integer >= 1 "
+            "(set training.show_allocation_ma: false to hide the line)"
+        )
     profiling_level = cfg.profiling.level
     if not _is_int(profiling_level) or not 0 <= profiling_level <= 2:
         errors.append(f"profiling.level={profiling_level!r} must be 0 (off), 1 or 2")
