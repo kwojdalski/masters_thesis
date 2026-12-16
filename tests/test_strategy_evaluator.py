@@ -151,3 +151,28 @@ def test_extract_last_positions_scalar_portfolio_stays_flat() -> None:
     positions = evaluator._extract_last_positions(actions, max_steps=2)
 
     assert positions == pytest.approx([0.8, -0.5], abs=1e-6)
+
+
+def test_anytrading_buy_and_hold_agent_has_no_alpha_against_buy_and_hold() -> None:
+    # gym_anytrading starts flat, so an always-long agent earns no move at
+    # step 0. Its relative metrics must pair it with a flat-start buy-and-hold,
+    # as the benchmark table does, or it reports alpha and an IR (#1762).
+    rng = np.random.default_rng(0)
+    close = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.01, 200)))
+    df = pd.DataFrame({"close": close})
+    moves = df["close"].pct_change().iloc[1:].to_numpy()
+    agent = np.r_[0.0, moves[1:]]
+    evaluator = StrategyEvaluator(
+        env_factory=lambda _df, _cfg: None,
+        policy=object(),
+        config=StrategyEvaluatorConfig(
+            backend="gym_anytrading.stocks",
+            enable_plots=False,
+        ),
+    )
+
+    report = evaluator._compute_metrics(agent, df, positions=[1.0] * len(agent))
+
+    assert report.beta == pytest.approx(1.0)
+    assert report.tracking_error == pytest.approx(0.0, abs=1e-12)
+    assert report.alpha == pytest.approx(0.0, abs=1e-12)

@@ -35,6 +35,7 @@ from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
     align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
     discrete_indices_to_positions,
     extract_tradingenv_return_series,
 )
@@ -737,6 +738,7 @@ def build_equity_plot_data(
     value_source: str | None = None,
     broker_returns: bool = False,
     policy_name: str = "Deterministic",
+    flat_start: bool = False,
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -755,8 +757,20 @@ def build_equity_plot_data(
     ``broker_returns`` marks the agent series as broker NLV, which books each
     price move one step later; benchmark curves are then shifted the same way
     (``align_benchmark_to_broker_returns``), as the metrics already do.
+
+    ``flat_start`` marks the agent series as a gym_anytrading rollout, which
+    starts flat and earns no price move at step 0; benchmark curves then have
+    their first return zeroed (``align_benchmark_to_flat_start``) so they cover
+    the same moves as the agent and as the agent's relative metrics (#1762).
     """
     from trading_rl.constants import BenchmarkName
+
+    def _align(returns: np.ndarray) -> np.ndarray:
+        if broker_returns:
+            return align_benchmark_to_broker_returns(returns)
+        if flat_start:
+            return align_benchmark_to_flat_start(returns)
+        return returns
 
     if benchmarks is None:
         benchmarks = frozenset({BenchmarkName.BUY_AND_HOLD})
@@ -881,9 +895,9 @@ def build_equity_plot_data(
 
     if df_prices is not None:
         price_window = price_series.iloc[: n_obs + 1]
-        benchmark_returns = price_window.pct_change().iloc[1:].to_numpy(dtype=float)
-        if broker_returns:
-            benchmark_returns = align_benchmark_to_broker_returns(benchmark_returns)
+        benchmark_returns = _align(
+            price_window.pct_change().iloc[1:].to_numpy(dtype=float)
+        )
         n_bad = int(np.sum(~np.isfinite(benchmark_returns)))
         if n_bad > 0:
             logger.warning(
@@ -917,9 +931,7 @@ def build_equity_plot_data(
                 )
 
                 if show_twap:
-                    twap_simple = compute_twap_returns(price_series, n_obs)
-                    if broker_returns:
-                        twap_simple = align_benchmark_to_broker_returns(twap_simple)
+                    twap_simple = _align(compute_twap_returns(price_series, n_obs))
                     twap_values = initial_portfolio_value * np.cumprod(
                         1.0 + twap_simple
                     )
@@ -931,9 +943,9 @@ def build_equity_plot_data(
                         )
                         show_vwap = False
                     else:
-                        vwap_simple = compute_vwap_returns(price_series, volumes, n_obs)
-                        if broker_returns:
-                            vwap_simple = align_benchmark_to_broker_returns(vwap_simple)
+                        vwap_simple = _align(
+                            compute_vwap_returns(price_series, volumes, n_obs)
+                        )
                         vwap_values = initial_portfolio_value * np.cumprod(
                             1.0 + vwap_simple
                         )
@@ -1073,10 +1085,12 @@ def create_equity_curve_plot(
     reward_type: str | None = None,
     value_source: str | None = None,
     broker_returns: bool = False,
+    flat_start: bool = False,
 ):
     """Create a plot showing actual portfolio returns, not training rewards.
 
-    ``broker_returns`` is forwarded to ``build_equity_plot_data``; see there.
+    ``broker_returns`` and ``flat_start`` are forwarded to
+    ``build_equity_plot_data``; see there.
     """
     data = build_equity_plot_data(
         rollouts,
@@ -1096,6 +1110,7 @@ def create_equity_curve_plot(
         reward_type=reward_type,
         value_source=value_source,
         broker_returns=broker_returns,
+        flat_start=flat_start,
     )
     return plot_equity_curve(
         data["returns"],

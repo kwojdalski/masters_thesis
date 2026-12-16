@@ -44,6 +44,7 @@ from trading_rl.evaluation.returns import (
     ReturnSeries,
     RewardSeries,
     align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
     discrete_indices_to_positions,
     extract_anytrading_return_series,
     extract_tradingenv_return_series,
@@ -670,6 +671,12 @@ class StrategyEvaluator:
             benchmark_simple_returns = align_benchmark_to_broker_returns(
                 benchmark_simple_returns
             )
+        elif is_anytrading_backend(self.config.backend):
+            # Same pairing as the benchmark table (#1646): otherwise an agent
+            # identical to buy-and-hold reports alpha and an IR against it (#1762).
+            benchmark_simple_returns = align_benchmark_to_flat_start(
+                benchmark_simple_returns
+            )
 
         actions_array = np.asarray(positions, dtype=float) if positions else None
 
@@ -904,6 +911,7 @@ class StrategyEvaluator:
                             max_steps,
                             df_prices=bench_df,
                             broker_returns=is_broker_backend(self.config.backend),
+                            flat_start=is_anytrading_backend(self.config.backend),
                             actual_returns_list=[plot_series],
                             initial_portfolio_value=self.config.env.initial_portfolio_value,
                             benchmark_price_column=self.config.price_column,

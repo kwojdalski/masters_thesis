@@ -23,9 +23,11 @@ from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
     align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
     cross_validate_nlv,
     discrete_indices_to_positions,
     extract_tradingenv_return_series,
+    is_anytrading_backend,
     is_broker_backend,
 )
 
@@ -273,6 +275,11 @@ def build_evaluation_report_for_trainer(
     )
     if is_broker_backend(backend):
         benchmark_simple_returns = align_benchmark_to_broker_returns(
+            benchmark_simple_returns
+        )
+    elif is_anytrading_backend(backend):
+        # gym_anytrading starts flat; pair it as the benchmark table does (#1762).
+        benchmark_simple_returns = align_benchmark_to_flat_start(
             benchmark_simple_returns
         )
 
