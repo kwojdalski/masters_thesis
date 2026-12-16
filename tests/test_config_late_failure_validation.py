@@ -43,3 +43,23 @@ def test_non_positive_sac_alpha_lr_is_rejected(value: float) -> None:
         ExperimentConfig.from_dict(
             {"training": {"algorithm": "SAC", "sac": {"alpha_lr": value}}}
         )
+
+
+def test_td3_without_any_target_network_is_rejected() -> None:
+    # TD3Trainer raised this only after data preparation (#1818).
+    with pytest.raises(ValueError, match="delay_actor"):
+        ExperimentConfig.from_dict(
+            {
+                "training": {
+                    "algorithm": "TD3",
+                    "td3": {"delay_actor": False, "delay_qvalue": False},
+                }
+            }
+        )
+
+
+def test_td3_with_one_target_network_is_allowed() -> None:
+    config = ExperimentConfig.from_dict(
+        {"training": {"algorithm": "TD3", "td3": {"delay_actor": False}}}
+    )
+    assert config.training.td3.delay_qvalue is True

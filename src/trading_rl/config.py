@@ -1276,6 +1276,15 @@ def _validate_experiment_config(
         errors.append(
             f"training.sac.alpha_lr must be > 0, got {cfg.training.sac.alpha_lr}"
         )
+    # TD3Trainer refuses to build without a target network; checking here keeps
+    # the error ahead of data preparation (#1818). The trainer check stays.
+    if cfg.training.algorithm.upper() == Algorithm.TD3 and not (
+        cfg.training.td3.delay_actor or cfg.training.td3.delay_qvalue
+    ):
+        errors.append(
+            "training.td3.delay_actor and training.td3.delay_qvalue cannot both "
+            "be false: TD3 needs at least one target network"
+        )
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
