@@ -1,0 +1,21 @@
+"""Config errors that used to surface only after data preparation (#1813-#1819)."""
+
+from __future__ import annotations
+
+import pytest
+
+from trading_rl.config import ExperimentConfig
+
+
+@pytest.mark.parametrize("value", [0, -50])
+def test_non_positive_temp_eval_max_steps_is_rejected(value: int) -> None:
+    # 0 ran empty eval rollouts; a negative cap aborted training (#1815).
+    with pytest.raises(ValueError, match=r"temp_eval\.max_steps"):
+        ExperimentConfig.from_dict(
+            {"training": {"temp_eval": {"interval": 200, "max_steps": value}}}
+        )
+
+
+def test_temp_eval_max_steps_is_ignored_when_temp_eval_is_off() -> None:
+    config = ExperimentConfig.from_dict({"training": {"temp_eval": {"max_steps": 0}}})
+    assert config.training.temp_eval.interval is None

@@ -1251,6 +1251,16 @@ def _validate_experiment_config(
     if isinstance(every_n, bool) or not isinstance(every_n, int) or every_n < 1:
         errors.append(f"env.action_every_n_steps={every_n!r} must be an integer >= 1")
 
+    # Settings the trainers or periodic hooks reject (or silently misuse) only
+    # after data preparation; caught here so a bad config costs nothing.
+    # A non-positive cap runs empty eval rollouts (0) or slices the split from
+    # the end and aborts training after three failed evals (< 0) (#1815).
+    if temp_eval.interval and temp_eval.max_steps < 1:
+        errors.append(
+            f"training.temp_eval.max_steps={temp_eval.max_steps!r} must be >= 1 "
+            "when training.temp_eval.interval is set"
+        )
+
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
         errors.append(
