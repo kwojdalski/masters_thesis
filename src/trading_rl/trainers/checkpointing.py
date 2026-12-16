@@ -33,19 +33,51 @@ def _read_checkpoint(path: Path) -> dict[str, Any]:
         return {}
 
 
-def experiment_checkpoints(directory: Path, experiment_name: str) -> list[Path]:
+def checkpoint_algorithm_matches(stored: Any, algorithm: str | None) -> bool:
+    """Whether a checkpoint's stored ``algorithm`` agrees with *algorithm*.
+
+    Trainers store lower-case labels (``"td3"``) while configs use the upper-case
+    enum values (``"TD3"``). A missing value on either side is not a conflict.
+    """
+    if algorithm is None or stored is None:
+        return True
+    return str(stored).upper() == str(algorithm).upper()
+
+
+def experiment_checkpoints(
+    directory: Path, experiment_name: str, algorithm: str | None = None
+) -> list[Path]:
     """Checkpoints of one experiment under *directory*.
 
     Periodic files carry the experiment name. Final ones are named after the
     MLflow run, so the experiment is read from inside them; the directory may be
     shared with other experiments.
+
+    Args:
+        directory: Directory searched recursively.
+        experiment_name: Experiment the checkpoints must belong to.
+        algorithm: If given, drop checkpoints trained with another algorithm.
+            The experiment name does not include the algorithm, so a run made
+            with ``training.algorithm=LINEAR`` on a TD3 scenario lands in the
+            same directory under the same name (#1841).
+
+    Returns:
+        Matching checkpoint paths.
     """
-    return [
-        path
-        for path in directory.rglob("*_checkpoint*.pt")
-        if path.name.startswith(f"{experiment_name}_checkpoint")
-        or _read_checkpoint(path).get("mlflow_experiment_name") == experiment_name
-    ]
+    matches = []
+    for path in directory.rglob("*_checkpoint*.pt"):
+        raw: dict[str, Any] | None = None
+        if not path.name.startswith(f"{experiment_name}_checkpoint"):
+            raw = _read_checkpoint(path)
+            if raw.get("mlflow_experiment_name") != experiment_name:
+                continue
+        if algorithm is not None:
+            if raw is None:
+                raw = _read_checkpoint(path)
+            if not checkpoint_algorithm_matches(raw.get("algorithm"), algorithm):
+                continue
+        matches.append(path)
+    return matches
 
 
 def latest_run_checkpoint(candidates: list[Path]) -> Path:

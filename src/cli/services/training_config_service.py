@@ -180,7 +180,12 @@ class TrainingConfigService:
                 latest_run_checkpoint,
             )
 
-            matches = experiment_checkpoints(log_dir, config.experiment_name)
+            # Another algorithm's run can share the experiment name (#1841).
+            matches = experiment_checkpoints(
+                log_dir,
+                config.experiment_name,
+                algorithm=getattr(config.training, "algorithm", None),
+            )
             if not matches:
                 raise FileNotFoundError(
                     f"No checkpoints found for {config.experiment_name} in {log_dir}"

@@ -593,3 +593,57 @@ def test_evaluate_adopts_the_seed_stored_in_the_checkpoint(tmp_path) -> None:
         EvaluateParams(config_file=None, checkpoint=ckpt, config_overrides=["seed=5"]),
     )
     assert config.seed == 5
+
+
+def test_auto_checkpoint_skips_other_algorithm_of_same_experiment(tmp_path) -> None:
+    """#1841: a LINEAR run on a TD3 scenario shares its experiment name."""
+    import os
+
+    import torch
+
+    td3 = tmp_path / "opal-matrix-charlie_checkpoint.pt"
+    linear = tmp_path / "golden-atlas-mike_checkpoint.pt"
+    for path, algo, mtime in ((td3, "td3", 1_000), (linear, "linear", 2_000)):
+        torch.save(
+            {"mlflow_experiment_name": "exp", "algorithm": algo, "total_count": 300},
+            path,
+        )
+        os.utime(path, (mtime, mtime))
+    config = SimpleNamespace(
+        experiment_name="exp",
+        logging=SimpleNamespace(log_dir=str(tmp_path)),
+        training=SimpleNamespace(algorithm="TD3"),
+    )
+
+    chosen = _command()._resolve_checkpoint(
+        config, EvaluateParams(config_file=None, checkpoint=None)
+    )
+
+    assert chosen == td3
+
+
+def test_evaluate_refuses_checkpoint_of_other_algorithm(monkeypatch, tmp_path) -> None:
+    """#1841: an explicit LINEAR checkpoint must not be scored as the TD3 scenario."""
+    from trading_rl.evaluation import PolicyLoader
+
+    command = _command()
+    config = SimpleNamespace(
+        experiment_name="exp",
+        tracking=SimpleNamespace(tracking_uri="sqlite:///x.db"),
+        training=SimpleNamespace(algorithm="TD3"),
+        env=SimpleNamespace(backend="tradingenv"),
+    )
+    monkeypatch.setattr(command, "_load_config", lambda p: config)
+    monkeypatch.setattr(
+        command, "_resolve_checkpoint", lambda c, p: tmp_path / "x_checkpoint.pt"
+    )
+    monkeypatch.setattr(
+        PolicyLoader, "from_checkpoint", staticmethod(lambda *a, **k: None)
+    )
+    monkeypatch.setattr(
+        PolicyLoader, "inspect", staticmethod(lambda p: {"algorithm": "linear"})
+    )
+
+    with pytest.raises(ValueError, match="trained with algorithm 'linear'"):
+        command._run(EvaluateParams(output_dir=tmp_path / "out"))
+    assert not (tmp_path / "out" / "results.json").exists()

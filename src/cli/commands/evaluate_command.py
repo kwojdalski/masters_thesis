@@ -39,7 +39,10 @@ from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backe
 from trading_rl.evaluation.statistical_benchmarks import (
     resolve_random_benchmark_seed,
 )
-from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+from trading_rl.trainers.checkpointing import (
+    checkpoint_algorithm_matches,
+    record_evaluated_checkpoint,
+)
 
 from .base_command import BaseCommand
 
@@ -128,6 +131,19 @@ class EvaluateCommand(BaseCommand):
                 obs_ndim=2 if is_anytrading_backend(config.env.backend) else 1,
             )
             meta = PolicyLoader.inspect(str(checkpoint_path))
+            # Results are written under the scenario's experiment, so scoring a
+            # checkpoint of another algorithm would be recorded as this
+            # scenario's result (#1841).
+            if not checkpoint_algorithm_matches(
+                meta.get("algorithm"), algorithm or None
+            ):
+                raise ValueError(
+                    f"Checkpoint {checkpoint_path} was trained with algorithm "
+                    f"{meta.get('algorithm')!r}, but scenario "
+                    f"'{config.experiment_name}' is configured for {algorithm!r}. "
+                    "Pass a checkpoint of the configured algorithm, or override "
+                    "training.algorithm to match the checkpoint."
+                )
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
                 f"n_obs={meta.get('n_obs')}  n_act={meta.get('n_act')}[/dim]"
@@ -1107,10 +1123,14 @@ class EvaluateCommand(BaseCommand):
 
         # Step counts only compare within one run; the directory may hold older
         # runs, other seeds of a sweep, or other experiments.
-        matches = experiment_checkpoints(log_dir, config.experiment_name)
+        algorithm = getattr(getattr(config, "training", None), "algorithm", None)
+        matches = experiment_checkpoints(
+            log_dir, config.experiment_name, algorithm=algorithm
+        )
         if not matches:
             raise FileNotFoundError(
-                f"No checkpoints found for '{config.experiment_name}' in {log_dir}. "
+                f"No {algorithm or ''} checkpoints found for "
+                f"'{config.experiment_name}' in {log_dir}. "
                 "Provide --checkpoint explicitly."
             )
         chosen = latest_run_checkpoint(matches)
