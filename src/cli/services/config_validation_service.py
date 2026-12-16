@@ -9,7 +9,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl import ExperimentConfig
-from trading_rl.constants import RUN_MODES, EnvMode, Severity
+from trading_rl.constants import RUN_MODES, EnvBackend, EnvMode, Severity
 from trading_rl.data.preparation import resolve_feature_pipeline
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
@@ -17,8 +17,9 @@ from trading_rl.features import FeaturePipeline, create_default_pipeline
 logger = get_logger(__name__)
 
 # Mirrors trading_rl.envs.tradingenvxy_wrapper.RUNTIME_POSITION_FEATURE; that
-# module pulls in tradingenv/torchrl, too heavy for a config check. The env
-# builders exempt it from their own column checks because the env appends it.
+# module pulls in tradingenv/torchrl, too heavy for a config check. Only the
+# tradingenv builders exempt it, because only that env appends it; the other
+# backends reject it at build time (#1730, #1750).
 _RUNTIME_FEATURES = frozenset({"feature_position"})
 
 
@@ -283,9 +284,12 @@ def _validate_env_columns(
 
     feature_columns = getattr(config.env, "feature_columns", None)
     if feature_columns:
-        missing_feat = sorted(
-            set(feature_columns) - available_columns - _RUNTIME_FEATURES
+        runtime = (
+            _RUNTIME_FEATURES
+            if str(getattr(config.env, "backend", "")) == EnvBackend.TRADINGENV
+            else frozenset()
         )
+        missing_feat = sorted(set(feature_columns) - available_columns - runtime)
         if missing_feat:
             report.add(
                 code="FEATURE_COLUMNS_MISSING",

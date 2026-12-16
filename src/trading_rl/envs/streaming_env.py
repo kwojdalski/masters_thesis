@@ -65,10 +65,22 @@ class StreamingTradingEnv(TradingEnv):
         self._symbol_rng = np.random.default_rng(seed)
 
         if feature_columns:
-            # A typo would otherwise drop every feature column silently (#1466);
-            # feature_position is supplied by the env at runtime.
+            # A typo would otherwise drop every feature column silently (#1466).
             known = set.intersection(*(set(mp.columns) for mp in memmap_paths))
-            missing = sorted(set(feature_columns) - {"feature_position"} - known)
+            if (
+                "feature_position" in feature_columns
+                and "feature_position" not in known
+            ):
+                # Same rule as the in-memory builder (#1730): this env serves
+                # gym_trading_env only, which never supplies feature_position,
+                # so _load_window would drop it silently (#1750).
+                raise ValueError(
+                    "env.feature_columns lists 'feature_position', the runtime "
+                    "position feature of the tradingenv backends. gym_trading_env "
+                    "does not supply it (its dynamic features already carry the "
+                    "position); remove it from env.feature_columns."
+                )
+            missing = sorted(set(feature_columns) - known)
             if missing:
                 raise ValueError(
                     f"env.feature_columns missing from memmap data: {missing}"

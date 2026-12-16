@@ -380,8 +380,8 @@ def test_split_feasibility_uses_length_after_lob_filter(tmp_path: Path):
 
 
 def test_runtime_position_feature_is_not_reported_missing(tmp_path: Path):
-    # The env appends feature_position at runtime, so it is never a data or
-    # pipeline column; the env builders accept it and so must validation.
+    # The tradingenv env appends feature_position at runtime, so it is never a
+    # data or pipeline column; its builders accept it and so must validation.
     data_path = _write_dataset(tmp_path / "data.parquet")
     feat_cfg = _write_feature_config(tmp_path / "features.yaml")
     config = ExperimentConfig()
@@ -389,12 +389,32 @@ def test_runtime_position_feature_is_not_reported_missing(tmp_path: Path):
     config.data.feature_config = str(feat_cfg)
     config.data.train_size = 10
     config.data.validation_size = 5
+    config.env.backend = "tradingenv"
     config.env.feature_columns = ["feature_f1", "feature_position"]
     config.env.include_position_feature = True
 
     report = validate_experiment_config(config)
 
     assert not any(i.code == "FEATURE_COLUMNS_MISSING" for i in report.issues)
+
+
+def test_position_feature_is_missing_for_gym_trading_env(tmp_path: Path):
+    # gym_trading_env never supplies feature_position and its builders reject
+    # it, so config check must report it before a run starts (#1750).
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    feat_cfg = _write_feature_config(tmp_path / "features.yaml")
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.feature_config = str(feat_cfg)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    config.env.backend = "gym_trading_env.discrete"
+    config.env.feature_columns = ["feature_f1", "feature_position"]
+
+    report = validate_experiment_config(config)
+
+    missing = [i for i in report.issues if i.code == "FEATURE_COLUMNS_MISSING"]
+    assert missing and "feature_position" in missing[0].message
 
 
 def test_hft_derived_close_still_checks_feature_columns(tmp_path: Path):
@@ -424,6 +444,8 @@ def test_hft_derived_close_still_checks_feature_columns(tmp_path: Path):
     config.data.validation_size = 5
     config.env.mode = "hft"
     config.env.price_column = "close"
+    # feature_position is exempt only where the env supplies it (#1750).
+    config.env.backend = "tradingenv"
 
     config.env.feature_columns = ["feature_hft_bid_px_1", "feature_position"]
     codes = {i.code for i in validate_experiment_config(config).issues}

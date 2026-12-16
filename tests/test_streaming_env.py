@@ -392,3 +392,15 @@ def test_streaming_rejects_unknown_feature_columns_1466(tmp_path):
     mp = _make_memmap(tmp_path, 20)
     with pytest.raises(ValueError, match="feature_typo"):
         StreamingTradingEnv([mp], 10, feature_columns=["feature_typo"])
+
+
+def test_streaming_rejects_runtime_position_feature_1750(tmp_path):
+    # gym_trading_env never supplies feature_position; the in-memory builder
+    # rejects it (#1730), and the streaming env must not drop it silently.
+    df = pd.DataFrame(
+        {"close": np.full(20, 100.0), "feature_a": np.full(20, 1.0)},
+        index=pd.date_range("2024-01-01", periods=20, freq="s"),
+    )
+    mp = save_symbol_memmap(df, tmp_path, "pos")
+    with pytest.raises(ValueError, match="feature_position"):
+        StreamingTradingEnv([mp], 10, feature_columns=["feature_a", "feature_position"])
