@@ -1387,6 +1387,23 @@ def _input_symbol(data_path: Path) -> str:
     return data_path.stem.split("_", 1)[0] or data_path.stem
 
 
+def _same_checkpoint(recorded: str | None, checkpoint_path: Path | None) -> bool:
+    """Whether a recorded checkpoint path names the file being evaluated.
+
+    Auto-selection yields paths relative to the default log_dir, while an
+    explicit ``--checkpoint`` is often absolute; comparing the strings as
+    written refused to merge two spellings of one file (#1842).
+    """
+    if recorded is None or checkpoint_path is None:
+        return recorded is None and checkpoint_path is None
+    if recorded == str(checkpoint_path):
+        return True
+    try:
+        return Path(recorded).resolve() == Path(checkpoint_path).resolve()
+    except OSError:
+        return False
+
+
 def _merge_earlier_splits(
     out_json: Path,
     new_results: dict[str, Any],
@@ -1405,8 +1422,7 @@ def _merge_earlier_splits(
     try:
         earlier_ckpt = json.loads(record.read_text())
         same = (
-            earlier_ckpt.get("checkpoint")
-            == (str(checkpoint_path) if checkpoint_path else None)
+            _same_checkpoint(earlier_ckpt.get("checkpoint"), checkpoint_path)
             and earlier_ckpt.get("trained_steps") == trained_steps
             and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )

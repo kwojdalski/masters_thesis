@@ -717,3 +717,30 @@ def test_merge_drops_split_evaluated_under_other_config_hash(tmp_path) -> None:
 
     assert set(kept) == {"val", "test"}
     assert set(dropped) == {"test"}
+
+
+def test_merge_keeps_splits_when_checkpoint_spelled_relative_then_absolute(
+    tmp_path, monkeypatch
+) -> None:
+    """#1842: one file named once relatively and once absolutely is one checkpoint."""
+    from pathlib import Path
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    monkeypatch.chdir(tmp_path)
+    relative = Path("runs/td3/opal_checkpoint.pt")
+    relative.parent.mkdir(parents=True)
+    relative.write_bytes(b"")
+    out_dir = tmp_path / "ev"
+    out_dir.mkdir()
+    out = out_dir / "results.json"
+    out.write_text(json.dumps({"test": {"metrics": {"total_return": 0.1}}}))
+    record_evaluated_checkpoint(out_dir, relative, 300)
+    new = {"val": {"metrics": {"total_return": 0.2}}}
+
+    merged = _merge_earlier_splits(out, new, tmp_path / relative, 300)
+    other = _merge_earlier_splits(out, new, tmp_path / "runs/td3/other.pt", 300)
+
+    assert set(merged) == {"test", "val"}
+    assert set(other) == {"val"}
