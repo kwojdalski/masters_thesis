@@ -43,6 +43,13 @@ class TestBuildMetricReportEdgeCases:
         assert report["annualized_return_cagr"] == pytest.approx(0.05, rel=1e-9)
         assert report["max_drawdown"] == pytest.approx(0.0, abs=1e-10)
 
+    def test_single_return_volatility_is_undefined(self):
+        """Issue #1860: one return reported 0.0 annualized volatility."""
+        report = _report([-0.01], ppy=8760)
+
+        assert np.isnan(report["annualized_volatility"])
+        assert np.isnan(report["sharpe_ratio"])
+
     def test_all_losses_max_drawdown_correct(self):
         """All-losses series should have max_drawdown = total_return."""
         returns = [-0.01] * 10  # Constant -1% each period

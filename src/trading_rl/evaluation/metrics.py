@@ -500,7 +500,8 @@ def build_metric_report(
 
     rf_per_period = risk_free_rate_annual / max(periods_per_year, 1)
     mu = float(np.mean(r))
-    sigma = float(np.std(r, ddof=1)) if r.size > 1 else 0.0
+    # One return has no sample std: 0.0 read as a riskless strategy (#1860).
+    sigma = float(np.std(r, ddof=1)) if r.size > 1 else np.nan
 
     # Sample length in trading years, used to decide whether annualising is
     # defensible at all (see _MIN_ANNUALIZATION_YEARS).
