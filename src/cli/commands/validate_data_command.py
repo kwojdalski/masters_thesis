@@ -17,6 +17,7 @@ from .base_command import BaseCommand
 _CHECK_DESCRIPTIONS: dict[str, str] = {
     "empty splits": "Each split (train/val/test) must contain at least two rows: the reset row plus one step.",
     "close column": "A 'close' column must be present — used as the pricing signal by the environment.",
+    "positive prices": "Price columns (close, env.price_column, and bid/ask with execution_price=bid_ask) must be positive in every split.",
     "feature columns": "At least one 'feature_*' column must exist in the prepared data.",
     "env feature prefix": "All columns listed in env.feature_columns must start with 'feature_'.",
     "NaN values": "No NaN (missing) values are allowed in any split — they break normalisation and cause silent gradient corruption.",
@@ -64,6 +65,7 @@ def per_symbol_eval_frames(config) -> list[tuple[str, object, object]]:
 # Checks that look at one frame at a time, so they apply to a lone train shard.
 _TRAIN_SHARD_CHECKS = frozenset(
     {
+        "positive prices",
         "NaN values",
         "inf values",
         "duplicate index",
@@ -235,7 +237,7 @@ class ValidateDataCommand(BaseCommand):
         frames, so only the per-frame checks in ``_TRAIN_SHARD_CHECKS`` run;
         split-relation checks would compare against empty frames.
         """
-        from trading_rl.data.validation import splits_pool_symbols
+        from trading_rl.data.validation import price_columns, splits_pool_symbols
 
         lob_label = f"LOB deltas (L{params.lob_levels})"
         checks: list[tuple[str, str, object]] = [
@@ -250,6 +252,16 @@ class ValidateDataCommand(BaseCommand):
                 "close column",
                 "close column",
                 lambda: validator.check_close_column(dataset.train_df),
+            ),
+            (
+                "positive prices",
+                "positive prices",
+                lambda: validator.check_positive_prices(
+                    dataset.train_df,
+                    dataset.val_df,
+                    dataset.test_df,
+                    price_columns(config),
+                ),
             ),
             (
                 "feature columns",

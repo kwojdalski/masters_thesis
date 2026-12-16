@@ -60,3 +60,32 @@ def test_pooled_splits_skip_the_within_split_order_check() -> None:
         )
     )
     assert splits_pool_symbols(config)
+
+
+@pytest.mark.parametrize("bad", [0.0, -5.0])
+def test_non_positive_price_is_rejected(bad: float) -> None:
+    # #1862: zero/negative prices passed and failed only after preparation.
+    val = _frame("2024-01-02", 5)
+    val.iloc[2, 0] = bad
+    with pytest.raises(ValueError, match=r"val data has 1 non-positive value"):
+        DataValidator().check_positive_prices(
+            _frame("2024-01-01", 5), val, _frame("2024-01-03", 5)
+        )
+
+
+def test_bid_ask_columns_are_price_columns_when_filling_at_them() -> None:
+    from types import SimpleNamespace
+
+    from trading_rl.data.validation import price_columns
+
+    env = SimpleNamespace(
+        price_column=None,
+        execution_price="bid_ask",
+        bid_column="bid_px_00",
+        ask_column="ask_px_00",
+    )
+    assert price_columns(SimpleNamespace(env=env)) == [
+        "close",
+        "bid_px_00",
+        "ask_px_00",
+    ]

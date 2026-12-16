@@ -42,7 +42,11 @@ from trading_rl.data.loading import (
     restore_pipeline_state,
     with_symbol_states,
 )
-from trading_rl.data.validation import MIN_SPLIT_ROWS, validate_prepared_data
+from trading_rl.data.validation import (
+    MIN_SPLIT_ROWS,
+    DataValidator,
+    validate_prepared_data,
+)
 from trading_rl.data_loading import (
     LazyDataFrame,
     MemmapPaths,
@@ -1633,6 +1637,15 @@ def prepare_data(
         len(val_df_raw),
         len(test_df_raw),
     )
+    # Before the feature transform: a zero close otherwise fails inside a
+    # log-return feature with no mention of the split (#1862). The transform
+    # runs on every row, so rows past the test split are checked as well.
+    DataValidator().check_positive_prices(train_df_raw, val_df_raw, test_df_raw)
+    if "close" in df.columns and (df["close"].iloc[test_end:] <= 0).any():
+        raise ValueError(
+            f"{data_path} has non-positive 'close' values after the test split "
+            "(rows the feature transform still reads). Prices must be positive."
+        )
 
     # Create feature pipeline
     from trading_rl.features import FeaturePipeline, create_default_pipeline

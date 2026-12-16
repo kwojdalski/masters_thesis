@@ -98,6 +98,45 @@ class DataValidator:
                 f"Found columns: {list(train_df.columns)}"
             )
 
+    def check_positive_prices(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        price_columns: list[str] | tuple[str, ...] = ("close",),
+    ) -> None:
+        """Raise ValueError if a price column holds a zero or negative value.
+
+        A local file never goes through ``BaseDataSource.validate_ohlcv``, so
+        non-positive prices passed validation and failed only after data
+        preparation, in the env or in a log-return feature (#1862).
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            price_columns: Columns to check; those missing from a split are
+                skipped.
+        """
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            for col in dict.fromkeys(price_columns):
+                if col not in split_df.columns:
+                    continue
+                values = pd.to_numeric(split_df[col], errors="coerce")
+                bad = (values <= 0).to_numpy()
+                if bad.any():
+                    pos = int(np.flatnonzero(bad)[0])
+                    raise ValueError(
+                        f"{split_name} data has {int(bad.sum())} non-positive "
+                        f"value(s) in price column {col!r}; the first is "
+                        f"{values.iloc[pos]} at {split_df.index[pos]}. Prices "
+                        "must be positive."
+                    )
+
     def check_feature_columns(self, train_df: pd.DataFrame) -> None:
         """Raise ValueError if no feature_* columns are present."""
         feature_cols = [
@@ -412,6 +451,7 @@ class DataValidator:
         # Always-on structural checks
         self.check_empty_splits(train_df, val_df, test_df)
         self.check_close_column(train_df)
+        self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
         self.check_feature_columns(train_df)
         self.check_env_feature_columns_prefix(config)
 
@@ -460,6 +500,19 @@ class DataValidator:
             self.check_split_sizes(
                 val_df, test_df, expected_val_size, expected_test_size
             )
+
+
+def price_columns(config: Any) -> list[str]:
+    """Price columns that must be positive: close, the env price column, and
+    the bid/ask columns when trades fill at them."""
+    env = getattr(config, "env", None)
+    cols = ["close"]
+    if getattr(env, "price_column", None):
+        cols.append(str(env.price_column))
+    if str(getattr(env, "execution_price", "mid")) == "bid_ask":
+        cols.append(str(getattr(env, "bid_column", "bid_px_00")))
+        cols.append(str(getattr(env, "ask_column", "ask_px_00")))
+    return list(dict.fromkeys(cols))
 
 
 def splits_pool_symbols(config: Any) -> bool:

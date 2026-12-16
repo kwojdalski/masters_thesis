@@ -12,7 +12,7 @@ from logger import get_logger
 from trading_rl import ExperimentConfig
 from trading_rl.constants import RUN_MODES, EnvBackend, EnvMode, Severity
 from trading_rl.data.preparation import resolve_feature_pipeline
-from trading_rl.data.validation import MIN_SPLIT_ROWS
+from trading_rl.data.validation import MIN_SPLIT_ROWS, price_columns
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
 
@@ -512,7 +512,37 @@ def _load_validation_frame(
         )
         return None
     _validate_index_order(df, path, report)
+    _validate_positive_prices(config, df, path, report)
     return df
+
+
+def _validate_positive_prices(
+    config: ExperimentConfig, df: pd.DataFrame, path: Path, report: ValidationReport
+) -> None:
+    """Report zero or negative values in the price columns (#1862).
+
+    Same rule as ``DataValidator.check_positive_prices``: a local file skips
+    the download-path OHLCV validation, so training failed only after data
+    preparation. Checks the whole file, not only the rows a split uses.
+    """
+    for col in price_columns(config):
+        if col not in df.columns:
+            continue
+        values = pd.to_numeric(df[col], errors="coerce")
+        bad = (values <= 0).to_numpy()
+        if not bad.any():
+            continue
+        pos = int(np.flatnonzero(bad)[0])
+        report.add(
+            code="DATA_PRICE_NON_POSITIVE",
+            severity=Severity.ERROR,
+            check="dataset_load",
+            message=(
+                f"Dataset {path} has {int(bad.sum())} non-positive value(s) in "
+                f"price column {col!r}; the first is {values.iloc[pos]} at row "
+                f"{pos} ({df.index[pos]}). Prices must be positive."
+            ),
+        )
 
 
 def _validate_index_order(

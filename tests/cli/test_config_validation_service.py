@@ -567,3 +567,17 @@ def test_unsorted_dataset_index_is_error(tmp_path: Path):
     config.data.validation_size = 5
     codes = {i.code for i in validate_experiment_config(config).issues}
     assert "DATA_INDEX_UNSORTED" in codes
+
+
+def test_non_positive_price_is_error(tmp_path: Path):
+    # #1862: a zero close passed config check and crashed training later.
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    df = pd.read_parquet(data_path)
+    df.iloc[12, df.columns.get_loc("close")] = 0.0
+    df.to_parquet(data_path)
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "DATA_PRICE_NON_POSITIVE" in codes
