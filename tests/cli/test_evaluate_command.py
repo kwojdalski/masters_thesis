@@ -680,3 +680,40 @@ def test_standard_split_refuses_refit_unlike_checkpoint_state(tmp_path) -> None:
     _check_feature_state_matches_checkpoint(None, None)  # RANDOM: no checkpoint
     with pytest.raises(ValueError, match="feature_high"):
         _check_feature_state_matches_checkpoint(None, ckpt)
+
+
+def test_config_hash_tracks_scenario_settings_not_log_paths() -> None:
+    """#1849: a fee edited in train.yaml must block merging earlier splits."""
+    from cli.commands.evaluate_command import _evaluation_config_hash
+    from trading_rl import ExperimentConfig
+
+    base = ExperimentConfig()
+    moved = ExperimentConfig()
+    moved.logging.log_dir = "elsewhere/seed_3"
+    moved.tracking.tracking_uri = "sqlite:///other.db"
+    moved.seed = 3
+    fees = ExperimentConfig()
+    fees.env.trading_fees = base.env.trading_fees + 0.009
+
+    assert _evaluation_config_hash(base) == _evaluation_config_hash(moved)
+    assert _evaluation_config_hash(base) != _evaluation_config_hash(fees)
+
+
+def test_merge_drops_split_evaluated_under_other_config_hash(tmp_path) -> None:
+    from pathlib import Path
+
+    from cli.commands.evaluate_command import _merge_earlier_splits
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    out = tmp_path / "results.json"
+    out.write_text(json.dumps({"val": {"metrics": {"total_return": 0.1}}}))
+    old = {"experiment_name": "e", "seed": 1, "config_hash": "fees_0.001"}
+    record_evaluated_checkpoint(tmp_path, Path("/c.pt"), 10, identity=old)
+    new = {"test": {"metrics": {"total_return": 0.2}}}
+
+    kept = _merge_earlier_splits(out, new, Path("/c.pt"), 10, identity=old)
+    other = {**old, "config_hash": "fees_0.01"}
+    dropped = _merge_earlier_splits(out, new, Path("/c.pt"), 10, identity=other)
+
+    assert set(kept) == {"val", "test"}
+    assert set(dropped) == {"test"}

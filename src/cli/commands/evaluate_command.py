@@ -149,6 +149,9 @@ class EvaluateCommand(BaseCommand):
                 f"n_obs={meta.get('n_obs')}  n_act={meta.get('n_act')}[/dim]"
             )
 
+        # Taken before evaluation runs, so only the loaded scenario and its
+        # overrides (and the adopted trial seed/log_dir) go into it.
+        config_hash = _evaluation_config_hash(config)
         self.console.print("[dim]Loading data...[/dim]")
 
         params.output_dir.mkdir(parents=True, exist_ok=True)
@@ -199,10 +202,14 @@ class EvaluateCommand(BaseCommand):
             out_json = params.output_dir / "results.json"
             # Checkpoint and steps are both None for RANDOM, so they alone let
             # any two RANDOM scenarios/seeds merge (#1293).
+            # Settings edited in the scenario YAML do not show in the override
+            # list; without the hash, splits evaluated under different fees
+            # were merged into one results.json (#1849).
             policy_identity = {
                 "experiment_name": config.experiment_name,
                 "seed": config.seed,
                 "config_overrides": sorted(params.config_overrides or []),
+                "config_hash": config_hash,
             }
             all_results = _merge_earlier_splits(
                 out_json,
@@ -1340,6 +1347,41 @@ def _check_feature_state_matches_checkpoint(
         )
 
 
+# Where results go, not what is evaluated; the seed is its own identity key.
+_CONFIG_HASH_EXCLUDED = frozenset({"logging", "tracking", "seed"})
+
+
+def _evaluation_config_hash(config: Any) -> str:
+    """Hash of the resolved config that decides what an evaluation measures.
+
+    Covers every setting that can change the numbers (fees, reward, features,
+    data paths, benchmarks), whether it came from the scenario files or from
+    ``--config-override``. Logging and tracking paths are left out so the same
+    evaluation written from another log_dir still matches.
+
+    Args:
+        config: Loaded experiment config (a dataclass or a plain namespace).
+
+    Returns:
+        Hex SHA-256 digest of the canonical JSON of the config.
+    """
+    import dataclasses
+    import hashlib
+
+    if dataclasses.is_dataclass(config) and not isinstance(config, type):
+        payload = dataclasses.asdict(config)
+    else:
+        payload = dict(vars(config))
+    payload = {k: v for k, v in payload.items() if k not in _CONFIG_HASH_EXCLUDED}
+    data = payload.get("data")
+    if isinstance(data, dict):
+        # Defaults to now minus one day, so it would differ on every launch
+        # (as in #1839); data_path already names the evaluated data.
+        payload["data"] = {k: v for k, v in data.items() if k != "download_since"}
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _input_symbol(data_path: Path) -> str:
     """Symbol of an ``--input`` file: its stem up to the first underscore."""
     return data_path.stem.split("_", 1)[0] or data_path.stem
@@ -1354,7 +1396,7 @@ def _merge_earlier_splits(
 ) -> dict[str, Any]:
     """Add splits from an earlier results.json of the same checkpoint.
 
-    ``identity`` (experiment name, seed, overrides) must match the recorded
+    ``identity`` (experiment name, seed, overrides, config hash) must match the recorded
     one too; a record written without it never matches a non-empty identity.
     """
     record = out_json.parent / "evaluated_checkpoint.json"
