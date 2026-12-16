@@ -86,6 +86,11 @@ def test_resume_of_deleted_run_starts_a_new_linked_run(
     tags = mlflow.get_run(active.info.run_id).data.tags
     assert tags[RESUMED_FROM_RUN_TAG] == finished_run
     assert tags[RESUMED_FROM_STEP_TAG] == "300"
+    # Issue #1847: the deleted run's files may survive, so the new run must
+    # not write periodic checkpoints under their names.
+    assert trainer.checkpoint_prefix == "exp_from_step_300"
+    assert tags[CHECKPOINT_PREFIX_TAG] == "exp_from_step_300"
+    assert trainer.checkpoint_manager._last_periodic_path is None
 
 
 def test_resume_of_missing_run_starts_a_new_linked_run(

@@ -93,6 +93,51 @@ def _run_progressed_past(run: Any, step: int, trainer: Any) -> bool:
     return False
 
 
+def _start_branch_run(
+    trainer: Any, resume_run_id: str, original_steps: int, run_name: str
+) -> Any:
+    """Start a new MLflow run that continues another run's checkpoint.
+
+    The new run is linked to ``resume_run_id`` by tags and writes its periodic
+    checkpoints under a prefix of its own, so it never overwrites files that
+    belong to the run it was resumed from.
+
+    Parameters
+    ----------
+    trainer : Any
+        Trainer whose checkpoint prefix, manager and run id are updated.
+    resume_run_id : str
+        Run id stored in the resumed checkpoint.
+    original_steps : int
+        Step of the resumed checkpoint.
+    run_name : str
+        MLflow run name of the new run.
+
+    Returns
+    -------
+    Any
+        The started MLflow run.
+    """
+    tags = {
+        RESUMED_FROM_RUN_TAG: resume_run_id,
+        RESUMED_FROM_STEP_TAG: str(original_steps),
+    }
+    prefix = getattr(trainer, "checkpoint_prefix", None)
+    if prefix is not None:
+        branch_prefix = f"{prefix}_from_step_{original_steps}"
+        trainer.checkpoint_prefix = branch_prefix
+        tags[CHECKPOINT_PREFIX_TAG] = branch_prefix
+    manager = getattr(trainer, "checkpoint_manager", None)
+    if manager is not None and hasattr(manager, "forget_last_periodic"):
+        # The loaded file belongs to the original run; its replay buffer must
+        # survive the branch's first periodic save.
+        manager.forget_last_periodic()
+
+    new_run = mlflow.start_run(run_name=run_name, tags=tags)
+    trainer.mlflow_run_id = new_run.info.run_id
+    return new_run
+
+
 def _start_mlflow_run_for_resumption(
     trainer: Any,
     original_steps: int,
@@ -126,14 +171,11 @@ def _start_mlflow_run_for_resumption(
         # start_run(run_id=...) refuses a missing or deleted run (removed by
         # `experiment remove`/`prune`, or a checkpoint moved to another store),
         # so the resume continues in a new run linked to the old one by tags.
-        new_run = mlflow.start_run(
-            run_name=f"resumed_step_{original_steps}",
-            tags={
-                RESUMED_FROM_RUN_TAG: resume_run_id,
-                RESUMED_FROM_STEP_TAG: str(original_steps),
-            },
+        # Its checkpoint files may still be on disk, so the new run gets a
+        # prefix of its own like any other branch (#1847).
+        new_run = _start_branch_run(
+            trainer, resume_run_id, original_steps, f"resumed_step_{original_steps}"
         )
-        trainer.mlflow_run_id = new_run.info.run_id
         logger.warning(
             "mlflow run missing or deleted; create mlflow run run_id={} "
             "resumed_from_run_id={} from_step={}",
@@ -160,25 +202,12 @@ def _start_mlflow_run_for_resumption(
         return
 
     base_name = run.data.tags.get("mlflow.runName") or run.info.run_name or "run"
-    tags = {
-        RESUMED_FROM_RUN_TAG: resume_run_id,
-        RESUMED_FROM_STEP_TAG: str(original_steps),
-    }
-    prefix = getattr(trainer, "checkpoint_prefix", None)
-    if prefix is not None:
-        branch_prefix = f"{prefix}_from_step_{original_steps}"
-        trainer.checkpoint_prefix = branch_prefix
-        tags[CHECKPOINT_PREFIX_TAG] = branch_prefix
-    manager = getattr(trainer, "checkpoint_manager", None)
-    if manager is not None and hasattr(manager, "forget_last_periodic"):
-        # The loaded file belongs to the original run; its replay buffer must
-        # survive the branch's first periodic save.
-        manager.forget_last_periodic()
-
-    new_run = mlflow.start_run(
-        run_name=f"{base_name}_from_step_{original_steps}", tags=tags
+    new_run = _start_branch_run(
+        trainer,
+        resume_run_id,
+        original_steps,
+        f"{base_name}_from_step_{original_steps}",
     )
-    trainer.mlflow_run_id = new_run.info.run_id
     logger.info(
         "run trained past checkpoint; create branch mlflow run run_id={} "
         "resumed_from_run_id={} from_step={}",
