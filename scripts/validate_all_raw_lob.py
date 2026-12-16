@@ -40,11 +40,15 @@ def validate_raw_file(file_path: Path) -> dict:
         duplicates = df.index.duplicated().sum()
         result["duplicates"] = int(duplicates)
         result["dup_pct"] = float(duplicates / len(df) * 100)
-        result["time_span"] = str(df.index[-1] - df.index[0])
+        # Positional first/last rows give a short or negative span when the
+        # file is out of order; min/max matches validate_raw_lob_data.py.
+        result["time_span"] = str(df.index.max() - df.index.min())
+        result["monotonic"] = bool(df.index.is_monotonic_increasing)
     else:
         result["duplicates"] = None
         result["dup_pct"] = None
         result["time_span"] = None
+        result["monotonic"] = None
 
     # Check key LOB columns
     key_columns = ["bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
@@ -98,6 +102,8 @@ def main():
         if result["duplicates"] is not None:
             print(f"   Duplicates: {result['duplicates']:,} ({result['dup_pct']:.2f}%)")
             print(f"   Time span: {result['time_span']}")
+            if not result["monotonic"]:
+                print("   ⚠️  Timestamps not monotonically increasing")
 
         key_cols = result["key_columns"]
         if len(key_cols) == 4:
@@ -123,6 +129,13 @@ def main():
     if incomplete:
         issues.append(
             f"Missing LOB columns in: {len(incomplete)} files ({', '.join(incomplete)})"
+        )
+
+    out_of_order = [r["file"] for r in valid_files if r["monotonic"] is False]
+    if out_of_order:
+        issues.append(
+            f"Out-of-order timestamps in: {len(out_of_order)} files "
+            f"({', '.join(out_of_order)})"
         )
 
     print(f"Total files: {len(results)}")

@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 
@@ -176,3 +177,44 @@ def test_fetch_stocks_batch_rejects_missing_start_date(monkeypatch, tmp_path: Pa
     assert result.exit_code != 0
     assert "start_date" in result.output
     assert not calls
+
+
+def _write_lob(path: Path, index: pd.DatetimeIndex) -> None:
+    """Write a minimal raw LOB parquet with the four key columns."""
+    n = len(index)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "bid_px_00": [1.0] * n,
+            "ask_px_00": [1.1] * n,
+            "bid_sz_00": [1] * n,
+            "ask_sz_00": [1] * n,
+        },
+        index=pd.DatetimeIndex(index),
+    ).to_parquet(path)
+
+
+def test_validate_all_raw_lob_flags_out_of_order_timestamps(
+    tmp_path: Path, monkeypatch, capsys
+):
+    """Issue #1792: positional span was wrong and disorder passed the summary."""
+    import sys
+
+    from scripts import validate_all_raw_lob
+
+    index = pd.date_range("2026-03-02 14:30", periods=100, freq="10ms")
+    shuffled = index[[50, *range(50), *range(51, 100)]]
+    path = tmp_path / "AAPL_raw_mbp-10_us_hours.parquet"
+    _write_lob(path, shuffled)
+
+    result = validate_all_raw_lob.validate_raw_file(path)
+    assert result["time_span"] == str(index[-1] - index[0])
+    assert result["monotonic"] is False
+
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "Out-of-order timestamps" in out
+    assert "NO SYSTEMATIC ISSUES" not in out
