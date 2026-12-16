@@ -134,6 +134,45 @@ def _align_feature_frames(
     )
 
 
+# Fewest non-overlapping IC windows a file needs before its rolling IC series
+# is trusted. With fewer, the series is a handful of near-identical windows:
+# its std is close to zero and mean/std explodes (#1774). Shorter samples are
+# scored by one full-sample IC instead.
+_MIN_IC_BLOCKS = 5
+
+
+def _trusted_ic_window(n_rows: int, window_size: int | None) -> int | None:
+    """Rolling IC window to use on ``n_rows`` rows, or None for full-sample IC.
+
+    Args:
+        n_rows: Usable (aligned, non-NaN) rows.
+        window_size: Configured rolling IC window; None or <= 1 means
+            full-sample IC.
+
+    Returns:
+        ``window_size`` when at least ``_MIN_IC_BLOCKS`` non-overlapping
+        windows fit in ``n_rows``, otherwise None.
+    """
+    if window_size is None or window_size <= 1:
+        return None
+    if n_rows < _MIN_IC_BLOCKS * window_size:
+        return None
+    return int(window_size)
+
+
+def _full_sample_ic_tstat(ic: float, n_rows: int) -> float:
+    """t-statistic of one full-sample rank correlation ``ic`` on ``n_rows`` rows.
+
+    Uses the usual ``r * sqrt((n - 2) / (1 - r^2))``. NaN when undefined.
+    """
+    if not np.isfinite(ic) or n_rows <= 2:
+        return float("nan")
+    denom = 1.0 - ic * ic
+    if denom <= 0.0:
+        return float("nan")
+    return float(ic * np.sqrt((n_rows - 2) / denom))
+
+
 def _score_feature_at_horizon(
     feat_train: pd.Series,
     feat_val: pd.Series,
@@ -247,20 +286,24 @@ def _build_horizon_table(
         # long horizons fewer rows, and scoring them by full-sample IC while the
         # short ones get a rolling ICIR would compare a bounded IC with an
         # unbounded ICIR when picking the best horizon (#1606).
-        effective_window = window_size
         min_rows = min(len(tr) for tr, _ in aligned.values())
-        if window_size and window_size > 1 and min_rows < window_size:
-            # No full rolling window fits: every ICIR would be 0 and the
-            # selection silently empty (#1289). Score on the full sample.
+        effective_window = _trusted_ic_window(min_rows, window_size)
+        if window_size and window_size > 1 and effective_window is None:
+            # Below window_size rows every ICIR would be 0 and the selection
+            # silently empty (#1289). Just above it, the rolling IC is a few
+            # near-identical windows whose tiny std made ICIR explode and
+            # picked the horizon with the fewest rows (#1774). Score on the
+            # full sample until _MIN_IC_BLOCKS non-overlapping windows fit.
             logger.warning(
-                "window_size={} exceeds {} usable train rows (feature={} "
-                "horizons={}); falling back to full-sample IC at every horizon",
-                window_size,
+                "{} usable train rows hold fewer than {} windows of {} "
+                "(feature={} horizons={}); falling back to full-sample IC at "
+                "every horizon",
                 min_rows,
+                _MIN_IC_BLOCKS,
+                window_size,
                 feat,
                 list(aligned),
             )
-            effective_window = None
 
         for h, (train_aligned, val_aligned) in aligned.items():
             if len(val_aligned) < 10:
@@ -410,45 +453,6 @@ def _selection_rows(
             for h, t in targets.items()
         },
     )
-
-
-# Fewest non-overlapping IC windows a file needs before its rolling IC series
-# is trusted. With fewer, the series is a handful of near-identical windows:
-# its std is close to zero and mean/std explodes (#1774). Shorter samples are
-# scored by one full-sample IC instead.
-_MIN_IC_BLOCKS = 5
-
-
-def _trusted_ic_window(n_rows: int, window_size: int | None) -> int | None:
-    """Rolling IC window to use on ``n_rows`` rows, or None for full-sample IC.
-
-    Args:
-        n_rows: Usable (aligned, non-NaN) rows.
-        window_size: Configured rolling IC window; None or <= 1 means
-            full-sample IC.
-
-    Returns:
-        ``window_size`` when at least ``_MIN_IC_BLOCKS`` non-overlapping
-        windows fit in ``n_rows``, otherwise None.
-    """
-    if window_size is None or window_size <= 1:
-        return None
-    if n_rows < _MIN_IC_BLOCKS * window_size:
-        return None
-    return int(window_size)
-
-
-def _full_sample_ic_tstat(ic: float, n_rows: int) -> float:
-    """t-statistic of one full-sample rank correlation ``ic`` on ``n_rows`` rows.
-
-    Uses the usual ``r * sqrt((n - 2) / (1 - r^2))``. NaN when undefined.
-    """
-    if not np.isfinite(ic) or n_rows <= 2:
-        return float("nan")
-    denom = 1.0 - ic * ic
-    if denom <= 0.0:
-        return float("nan")
-    return float(ic * np.sqrt((n_rows - 2) / denom))
 
 
 def _residual_tstat(

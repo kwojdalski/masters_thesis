@@ -245,6 +245,12 @@ $$
 {\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
 $$ {#eq-icir}
 
+The rolling windows overlap, so a file with only a few rows more than $W$
+yields a handful of near-identical ICs whose standard deviation is close to
+zero. When fewer than five non-overlapping windows ($5W$ rows) are available
+at any horizon, the feature is therefore scored at every horizon by its
+full-sample IC instead.
+
 In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
 trading days). The per-file ICIRs are averaged across files separately at each

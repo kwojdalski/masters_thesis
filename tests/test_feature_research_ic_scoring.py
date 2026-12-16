@@ -8,6 +8,7 @@ from scipy.stats import spearmanr
 from trading_rl.feature_research.config import FeatureResearchConfig, TargetType
 from trading_rl.feature_research.service import (
     _aggregate_symbol_scores,
+    _build_horizon_table,
     _build_return_target,
     _build_score_table,
     _build_sharpe_proxy_target,
@@ -838,6 +839,28 @@ def test_window_fallback_is_shared_by_every_horizon():
     assert scores.loc["B", "best_horizon"] == 200
     assert scores.loc["B", "icir"] > 0.9
     assert scores["icir"].abs().max() <= 1.0
+
+
+@pytest.mark.parametrize("n_train", [60, 120, 240])
+def test_rolling_icir_needs_five_non_overlapping_windows(n_train):
+    """Issue #1774: a rolling IC series a few rows longer than one window is a
+    handful of near-identical windows whose std is close to zero, and its ICIR
+    exploded. Below five windows of rows the score falls back to full-sample IC.
+    """
+    rng = np.random.default_rng(1)
+    close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 1e-3, n_train + 1))))
+    raw = pd.DataFrame({"close": close})
+    fwd = np.log(close.shift(-1) / close)
+    feats = pd.DataFrame({"a": (fwd.fillna(0.0) / 1e-3 + rng.normal(0, 3, len(raw)))})
+    table = _build_horizon_table(
+        feats, feats, raw, raw, [1], 50, 50, TargetType.RETURN
+    ).set_index("feature")
+    row = table.loc["a"]
+    aligned = pd.concat([feats["a"], fwd], axis=1).dropna()
+    full_ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
+    if n_train < 5 * 50:
+        assert row["icir"] == pytest.approx(full_ic)
+    assert abs(row["icir"]) < 5.0
 
 
 class TestUnscorableFeatures:
