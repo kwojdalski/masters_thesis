@@ -33,8 +33,21 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+def _mtime_iso(path: Path) -> str:
+    """Return the file's modification time as an ISO 8601 UTC string."""
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+    except OSError:
+        return "unknown"
+
+
 def _git_provenance(path: Path, repo_root: Path) -> dict[str, str]:
-    """Return the latest committed revision and date for *path*."""
+    """Return the latest committed revision and date for *path*.
+
+    A tracked file with working-tree changes is not the committed revision,
+    so it is reported as ``<hash>+dirty`` with its modification time rather
+    than with the last commit's date (#1804).
+    """
     git_bin = shutil.which("git") or "git"
     try:
         relative = path.relative_to(repo_root)
@@ -48,6 +61,20 @@ def _git_provenance(path: Path, repo_root: Path) -> dict[str, str]:
         if result.returncode == 0 and "\0" in result.stdout:
             commit, generated = result.stdout.strip().split("\0", 1)
             if commit and generated:
+                status = subprocess.run(  # noqa: S603 -- fixed git arguments
+                    [git_bin, "status", "--porcelain", "--", str(relative)],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                # An unknown status must not pass for a clean file.
+                if status.returncode != 0 or status.stdout.strip():
+                    return {
+                        "commit": f"{commit[:8]}+dirty",
+                        "datetime": _mtime_iso(path),
+                        "generator": "file mtime",
+                    }
                 return {
                     "commit": commit,
                     "datetime": generated,
@@ -56,11 +83,11 @@ def _git_provenance(path: Path, repo_root: Path) -> dict[str, str]:
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
 
-    try:
-        generated = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
-    except OSError:
-        generated = "unknown"
-    return {"commit": "untracked", "datetime": generated, "generator": "file mtime"}
+    return {
+        "commit": "untracked",
+        "datetime": _mtime_iso(path),
+        "generator": "file mtime",
+    }
 
 
 def _load_sidecar(path: Path) -> dict[str, str] | None:
