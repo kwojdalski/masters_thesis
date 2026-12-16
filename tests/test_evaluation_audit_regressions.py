@@ -66,7 +66,9 @@ def test_evaluate_picks_the_most_trained_checkpoint(tmp_path: Path) -> None:
         logging=SimpleNamespace(log_dir=str(tmp_path)), experiment_name="run"
     )
 
-    chosen = command._resolve_checkpoint(config, SimpleNamespace(checkpoint=None))
+    chosen = command._resolve_checkpoint(
+        config, SimpleNamespace(checkpoint=None, config_overrides=None)
+    )
 
     assert chosen == final
 
