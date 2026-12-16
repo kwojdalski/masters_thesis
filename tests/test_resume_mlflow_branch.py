@@ -54,10 +54,26 @@ def test_resume_from_earlier_checkpoint_starts_a_linked_run(
     tags = mlflow.get_run(active.info.run_id).data.tags
     assert tags[RESUMED_FROM_RUN_TAG] == finished_run
     assert tags[RESUMED_FROM_STEP_TAG] == "100"
-    assert tags[CHECKPOINT_PREFIX_TAG] == "exp_from_step_100"
+    assert tags[CHECKPOINT_PREFIX_TAG].startswith("exp_from_step_100_")
     # Periodic files of the branch must not reuse the original run's names.
-    assert trainer.checkpoint_prefix == "exp_from_step_100"
+    assert trainer.checkpoint_prefix == tags[CHECKPOINT_PREFIX_TAG]
     assert trainer.checkpoint_manager._last_periodic_path is None
+
+
+def test_two_resumes_of_one_checkpoint_get_distinct_names(
+    tmp_path: Path, finished_run: str
+) -> None:
+    """Issue #1846: a second branch must not overwrite the first one's files."""
+    first = _trainer(tmp_path, finished_run)
+    _start_mlflow_run_for_resumption(first, 100, _LOG)
+    first_name = mlflow.active_run().info.run_name
+    mlflow.end_run()
+    second = _trainer(tmp_path, finished_run)
+    _start_mlflow_run_for_resumption(second, 100, _LOG)
+
+    assert second.checkpoint_prefix != first.checkpoint_prefix
+    assert mlflow.active_run().info.run_name != first_name
+    assert first_name.startswith("orig_from_step_100_")
 
 
 def test_resume_from_latest_checkpoint_reopens_the_run(
@@ -88,8 +104,8 @@ def test_resume_of_deleted_run_starts_a_new_linked_run(
     assert tags[RESUMED_FROM_STEP_TAG] == "300"
     # Issue #1847: the deleted run's files may survive, so the new run must
     # not write periodic checkpoints under their names.
-    assert trainer.checkpoint_prefix == "exp_from_step_300"
-    assert tags[CHECKPOINT_PREFIX_TAG] == "exp_from_step_300"
+    assert trainer.checkpoint_prefix.startswith("exp_from_step_300_")
+    assert tags[CHECKPOINT_PREFIX_TAG] == trainer.checkpoint_prefix
     assert trainer.checkpoint_manager._last_periodic_path is None
 
 

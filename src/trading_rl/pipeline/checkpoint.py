@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -111,20 +112,25 @@ def _start_branch_run(
     original_steps : int
         Step of the resumed checkpoint.
     run_name : str
-        MLflow run name of the new run.
+        Base MLflow run name of the new run; a unique suffix is appended.
 
     Returns
     -------
     Any
         The started MLflow run.
     """
+    # Two resumes of the same checkpoint share the resume step, so a random
+    # suffix keeps one branch from overwriting the other's files (#1846). It
+    # is chosen before the run starts because the final checkpoint is named
+    # after the active run's cached name.
+    suffix = uuid.uuid4().hex[:8]
     tags = {
         RESUMED_FROM_RUN_TAG: resume_run_id,
         RESUMED_FROM_STEP_TAG: str(original_steps),
     }
     prefix = getattr(trainer, "checkpoint_prefix", None)
     if prefix is not None:
-        branch_prefix = f"{prefix}_from_step_{original_steps}"
+        branch_prefix = f"{prefix}_from_step_{original_steps}_{suffix}"
         trainer.checkpoint_prefix = branch_prefix
         tags[CHECKPOINT_PREFIX_TAG] = branch_prefix
     manager = getattr(trainer, "checkpoint_manager", None)
@@ -133,7 +139,7 @@ def _start_branch_run(
         # survive the branch's first periodic save.
         manager.forget_last_periodic()
 
-    new_run = mlflow.start_run(run_name=run_name, tags=tags)
+    new_run = mlflow.start_run(run_name=f"{run_name}_{suffix}", tags=tags)
     trainer.mlflow_run_id = new_run.info.run_id
     return new_run
 
