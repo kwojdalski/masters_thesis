@@ -12,3 +12,29 @@ def test_latex_sci_renders_zero() -> None:
 
 def test_latex_sci_still_renders_nonzero() -> None:
     assert macros._latex_sci(2e-06) == r"2 \times 10^{-6}"
+
+
+def test_multi_seed_snapshot_quotes_the_seed_mean(monkeypatch) -> None:
+    """#1754: the macros quoted the reference seed, Table 4 the seed mean."""
+    snapshot = {
+        "total_return": 3.05,
+        "__seed_distribution__": {
+            "n_seeds": 3,
+            "summary": {"total_return": {"n": 3, "mean": 1.0833, "std": 1.73}},
+        },
+    }
+    monkeypatch.setattr(macros, "load_scenario_metrics", lambda _name: snapshot)
+
+    lines, _missing = macros.build_definitions()
+
+    assert r"\newcommand{\valTdThreeReturn}{108.3\%}" in lines
+
+
+def test_single_run_snapshot_quotes_its_own_value(monkeypatch) -> None:
+    monkeypatch.setattr(
+        macros, "load_scenario_metrics", lambda _name: {"total_return": 3.05}
+    )
+
+    lines, _missing = macros.build_definitions()
+
+    assert r"\newcommand{\valTdThreeReturn}{305.0\%}" in lines
