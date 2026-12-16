@@ -3,6 +3,8 @@
 import gymnasium as gym
 import numpy as np
 
+from trading_rl.rewards import _RUIN_GROWTH_FLOOR, ruin_reward
+
 
 class AnyTradingLogReturnWrapper(gym.Wrapper):
     """Mark a gym_anytrading position to market at every step.
@@ -22,6 +24,10 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
     nothing and the first entry pays ``fee`` once, whichever side is picked, so
     a long agent no longer pays a flip fee an always-short agent never pays
     (#1468). A later flip pays ``2 * fee``.
+
+    A step that wipes out the account (growth <= 0) ends the episode with
+    value 0 and ``info["bankrupt"] = True``, as tradingenv and gym_trading_env
+    do; the library itself would keep trading on nothing (#1852).
     """
 
     def __init__(self, env: gym.Env, trading_fees: float = 0.0):
@@ -52,7 +58,13 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
         # Fee on the traded fraction: 1 for the first entry, 2 for a flip.
         growth -= abs(new_held - held) * self.trading_fees
         self._held = new_held
-        growth = max(growth, 1e-12)
+        if growth <= 0.0:
+            self._value = 0.0
+            self.portfolio_values.append(self._value)
+            info = {**info, "portfolio_valuation": self._value, "bankrupt": True}
+            return obs, ruin_reward("log_return"), True, False, info
+        # Guard the log against a growth that rounds to a tiny positive value.
+        growth = max(growth, _RUIN_GROWTH_FLOOR)
         self._value *= growth
         self.portfolio_values.append(self._value)
         info = {**info, "portfolio_valuation": self._value}
@@ -139,7 +151,15 @@ class StatefulRewardWrapper(gym.Wrapper):
 
         # Replace reward with custom reward function
         # gym_anytrading exposes _get_info() method
-        if isinstance(self.env, AnyTradingLogReturnWrapper):
+        if info.get("bankrupt") and isinstance(self.env, AnyTradingLogReturnWrapper):
+            # DSR scores a zero valuation as 0.0, so ruin would cost nothing;
+            # pay the DSR floor as the other backends do (#1852).
+            custom_reward = ruin_reward(
+                "differential_sharpe",
+                getattr(self.reward_fn, "scale", 1.0),
+                clip_reward=getattr(self.reward_fn, "clip_reward", 10.0),
+            )
+        elif isinstance(self.env, AnyTradingLogReturnWrapper):
             # Two values, so DSR's first call can seed _prev_nlv with the
             # reset value instead of dropping the first step's return.
             custom_reward = float(

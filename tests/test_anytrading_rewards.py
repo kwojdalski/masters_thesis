@@ -111,3 +111,37 @@ def test_first_entry_pays_one_fee_on_either_side_1468() -> None:
     # Flat start: no forced short exposure, one entry fee whichever side is chosen.
     assert first[0] == pytest.approx(np.log(1.0 - fee))
     assert first[1] == pytest.approx(np.log(1.0 - fee))
+
+
+def _ruin_wrapper(reward_type: str = "log_return"):
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
+
+    prices = np.full(80, 100.0)
+    prices[40:] *= 2.3  # a short loses 130% on this move
+    frame = pd.DataFrame({"Close": prices})
+    base = gym.make(
+        "forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame)
+    )
+    return apply_anytrading_reward(base, reward_type, eta=0.01, scale=1.0)
+
+
+@pytest.mark.parametrize("reward_type", ["log_return", "differential_sharpe"])
+def test_ruin_ends_the_episode_at_zero_value_1852(reward_type: str) -> None:
+    from trading_rl.rewards import ruin_reward
+
+    env = _ruin_wrapper(reward_type)
+    env.reset()
+    for _ in range(200):
+        _obs, reward, terminated, truncated, info = env.step(0)  # always short
+        if terminated or truncated:
+            break
+
+    assert terminated and not truncated
+    assert info["bankrupt"] is True
+    assert reward == pytest.approx(ruin_reward(reward_type))
+    values = (env if reward_type == "log_return" else env.env).portfolio_values
+    assert values[-1] == 0.0
+    assert all(v > 0 for v in values[:-1])
