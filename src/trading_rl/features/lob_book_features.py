@@ -383,8 +383,39 @@ class PriceVampFeature(LOBFeature):
 
     FORMULA_VERSION = 2  # 2: an empty side falls back to the other (#1163)
 
+    def _side_notionals(self) -> tuple[float, float]:
+        """Resolve the (bid, ask) notionals, falling back to ``notional``.
+
+        A side notional of 0 (the default) means "use ``notional``". A
+        resolved notional <= 0 walks no book: 0 gave a zero price and a
+        negative one returned the level-0 price whatever its size (#1784).
+
+        Raises
+        ------
+        ValueError
+            If a side notional is negative or a resolved notional is <= 0.
+        """
+        notional = float(self._p("notional", 1000))
+        bid_notional = float(self._p("bid_notional", 0))
+        ask_notional = float(self._p("ask_notional", 0))
+        if bid_notional < 0 or ask_notional < 0:
+            raise ValueError(
+                "price_vamp: params.bid_notional/ask_notional must be >= 0, "
+                f"got {bid_notional}/{ask_notional}"
+            )
+        bid_notional = bid_notional if bid_notional > 0 else notional
+        ask_notional = ask_notional if ask_notional > 0 else notional
+        if bid_notional <= 0 or ask_notional <= 0:
+            raise ValueError(
+                "price_vamp: params.notional (or bid_notional/ask_notional) "
+                f"must be > 0, got bid {bid_notional}, ask {ask_notional}"
+            )
+        return bid_notional, ask_notional
+
     def required_columns(self) -> list[str]:
         n = self._levels("levels", 5)
+        # Validate here so a bad notional fails when the pipeline is built.
+        self._side_notionals()
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -402,11 +433,7 @@ class PriceVampFeature(LOBFeature):
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         n = self._levels("levels", 5)
-        notional = float(self._p("notional", 1000))
-        bid_notional = float(self._p("bid_notional", 0))
-        ask_notional = float(self._p("ask_notional", 0))
-        bid_notional = bid_notional if bid_notional > 0 else notional
-        ask_notional = ask_notional if ask_notional > 0 else notional
+        bid_notional, ask_notional = self._side_notionals()
 
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")

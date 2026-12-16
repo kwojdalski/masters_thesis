@@ -746,3 +746,31 @@ def test_too_few_levels_rejected(lob_df, feature_type, params, key):
         feat.required_columns()
     with pytest.raises(ValueError, match=rf"params\.{key} must be >="):
         feat.compute(lob_df)
+
+
+# ---------------------------------------------------------------------------
+# price_vamp notional validation (#1784)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"notional": 0},
+        {"notional": -1000},
+        {"notional": 0, "bid_notional": 1000},
+        {"notional": 1000, "ask_notional": -5},
+    ],
+)
+def test_price_vamp_rejects_non_positive_notional(lob_df, params):
+    feat = FeatureRegistry.create(_make_config("price_vamp", **params))
+    with pytest.raises(ValueError, match="price_vamp"):
+        feat.required_columns()
+    with pytest.raises(ValueError, match="price_vamp"):
+        feat.compute(lob_df)
+
+
+def test_price_vamp_accepts_side_notionals_with_default_notional(lob_df):
+    vamp = _compute("price_vamp", lob_df, bid_notional=500, ask_notional=2000)
+    mid = (lob_df["bid_px_00"] + lob_df["ask_px_00"]) / 2.0
+    assert (vamp - mid).abs().max() < 1.0
