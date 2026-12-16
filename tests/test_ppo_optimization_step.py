@@ -221,3 +221,67 @@ def test_ppo_skips_batch_with_non_finite_reward() -> None:
     assert skipped == ["nan/inf in reward"]
     assert trainer.optimizer.step_calls == 0
     assert trainer.ppo_loss.value_estimator_calls == []
+
+
+class _RealLinearPpoLoss(_FakePpoLoss):
+    """Loss that depends on real actor/critic parameters, so backward fills grads."""
+
+    def __init__(self, actor: torch.nn.Module, critic: torch.nn.Module) -> None:
+        super().__init__()
+        self._actor = actor
+        self._critic = critic
+
+    def __call__(self, sample):
+        obs = sample["observation"]
+        return {
+            "loss_objective": self._actor(obs).pow(2).mean(),
+            "loss_critic": self._critic(obs).pow(2).mean(),
+            "loss_entropy": torch.tensor(0.0),
+        }
+
+
+def test_ppo_network_stats_see_gradients_of_applied_update(monkeypatch) -> None:
+    """#1790: TRACE network_stats ran after zero_grad and always reported 0."""
+    import trading_rl.trainers.ppo as ppo_module
+
+    torch.manual_seed(0)
+    actor = torch.nn.Linear(1, 1)
+    critic = torch.nn.Linear(1, 1)
+    trainer = PPOTrainer.__new__(PPOTrainer)
+    trainer.config = SimpleNamespace(
+        ppo=SimpleNamespace(epochs=1),
+        frames_per_batch=4,
+        sample_size=4,
+        log_interval=1,
+        eval_interval=0,
+        max_grad_norm=0,
+    )
+    trainer._current_batch = _ppo_batch()
+    trainer.ppo_loss = _RealLinearPpoLoss(actor, critic)
+    trainer.optimizer = torch.optim.SGD(
+        [*actor.parameters(), *critic.parameters()], lr=0.1
+    )
+    trainer.actor = actor
+    trainer.value_net = critic
+    trainer.logs = defaultdict(list)
+    trainer.callback = _FakeCallback()
+    trainer._log_step_offset = 0
+
+    seen: list[float] = []
+
+    def _capture(_log, _algo, net_actor, net_critic) -> None:
+        seen.append(
+            sum(
+                float(p.grad.pow(2).sum())
+                for net in (net_actor, net_critic)
+                for p in net.parameters()
+                if p.grad is not None
+            )
+        )
+
+    monkeypatch.setattr(ppo_module, "is_level_enabled", lambda _level: True)
+    monkeypatch.setattr(ppo_module, "_log_network_stats", _capture)
+
+    trainer._optimization_step(batch_idx=0, max_length=4, buffer_len=4)
+
+    assert seen and all(g > 0 for g in seen)
