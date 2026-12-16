@@ -402,7 +402,11 @@ class TrainerRuntimeHooks:
         if step_number - hook.last_step < hook.effective_interval:
             return
 
-        self._run_temporary_evaluation(step_number, hook)
+        # Evaluation diagnostics (e.g. PPO's action-probability rollout) sample
+        # from the global generators the collector also uses; without this,
+        # enabling temp_eval changes training for a fixed seed (#1817, #1727).
+        with preserved_global_rng():
+            self._run_temporary_evaluation(step_number, hook)
         hook.last_step = step_number
 
     def _maybe_run_explainability(self, step_number: int) -> None:

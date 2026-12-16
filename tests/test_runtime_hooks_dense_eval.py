@@ -112,3 +112,41 @@ def test_periodic_explainability_leaves_global_rng_untouched(monkeypatch):
     assert hooks._explainability_consecutive_failures == 0
     assert torch.equal(actual[0], expected[0])
     assert actual[1:] == expected[1:]
+
+
+def test_periodic_evaluation_leaves_global_rng_untouched(monkeypatch):
+    # PPO's action-probability plot samples actions from the global torch
+    # generator; temp eval must not shift the training random stream (#1817).
+    import random
+
+    import numpy as np
+    import torch
+
+    hooks, hook = _hooks()
+    hook.last_step = 0
+    hooks._evaluation = hook
+
+    def _consume_rng(_step, _hook):
+        torch.randn(5)
+        np.random.rand()
+        random.random()  # noqa: S311
+
+    monkeypatch.setattr(hooks, "_run_temporary_evaluation", _consume_rng)
+
+    def _draws():
+        return torch.randn(3), np.random.rand(), random.random()  # noqa: S311
+
+    torch.manual_seed(7)
+    np.random.seed(7)
+    random.seed(7)
+    expected = _draws()
+
+    torch.manual_seed(7)
+    np.random.seed(7)
+    random.seed(7)
+    hooks._maybe_run_evaluation(hook.effective_interval)
+    actual = _draws()
+
+    assert hook.last_step == hook.effective_interval
+    assert torch.equal(actual[0], expected[0])
+    assert actual[1:] == expected[1:]
