@@ -34,10 +34,15 @@ _PERMUTATION_TIE_RTOL = 1e-12
 
 
 def _two_sided_bootstrap_p_value(samples: np.ndarray) -> float:
-    """Return the empirical two-sided probability of crossing zero."""
-    lower_tail = float(np.mean(samples <= 0))
-    upper_tail = float(np.mean(samples >= 0))
-    return min(1.0, 2.0 * min(lower_tail, upper_tail))
+    """Return the two-sided bootstrap probability of crossing zero.
+
+    Uses the (k + 1) / (B + 1) finite-simulation correction (Phipson and
+    Smyth 2010), as the permutation test does (#927): B draws cannot support
+    a p-value of exactly zero (#1831).
+    """
+    n_le = int(np.sum(samples <= 0))
+    n_ge = int(np.sum(samples >= 0))
+    return min(1.0, 2.0 * (min(n_le, n_ge) + 1) / (samples.size + 1))
 
 
 def _sharpe_ratio(returns: np.ndarray, risk_free_rate: float = 0.0) -> float:

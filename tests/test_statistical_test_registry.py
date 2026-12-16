@@ -25,9 +25,20 @@ BASELINE = np.array([0.005, -0.002, 0.0, 0.004, -0.003])
 
 
 def test_bootstrap_p_value_counts_both_tails() -> None:
-    bootstrap_differences = np.array([-2.0, -1.0, 1.0, 2.0, 3.0])
+    bootstrap_differences = np.array([-1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
 
-    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(0.8)
+    # One draw at or below zero out of nine: 2 * (1 + 1) / (9 + 1).
+    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(0.4)
+
+
+def test_bootstrap_p_value_is_never_zero() -> None:
+    # No draw crosses zero: the smallest supportable p-value is 2 / (B + 1),
+    # not 0 (#1831).
+    bootstrap_differences = np.arange(1.0, 2000.0 + 1.0)
+
+    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(
+        2 / 2001
+    )
 
 
 def test_get_test_returns_registered_test_instance() -> None:
