@@ -72,6 +72,7 @@ class RandomTrainer(BaseTrainer):
                 "n_obs": self.n_obs,
                 "n_act": self.n_act,
                 "feature_pipeline_state": feature_pipeline_state,
+                "seed": getattr(self, "seed", None),
                 "mlflow_run_id": mlflow_meta.get("run_id"),
                 "mlflow_run_name": mlflow_meta.get("run_name"),
                 "mlflow_tracking_uri": mlflow_meta.get("tracking_uri"),

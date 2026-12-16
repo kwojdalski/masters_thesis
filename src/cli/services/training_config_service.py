@@ -6,9 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from logger import get_logger
 from trading_rl import ExperimentConfig
 
 from .config_validation_service import ValidationReport, validate_experiment_config
+
+logger = get_logger(__name__)
 
 ConfigLoader = Callable[[str | Path, str, list[str] | None], ExperimentConfig]
 SeedResolver = Callable[[int | None], int]
@@ -18,14 +21,29 @@ SeedResolver = Callable[[int | None], int]
 # "{prefix}_checkpoint_interrupt_step_<N>_<timestamp>.pt".
 
 
-def adopt_trial_dir_seed(config: ExperimentConfig, checkpoint: str | Path) -> None:
-    """Adopt the seed and log_dir of the sweep trial that owns a checkpoint.
+def overrides_seed(config_overrides: list[str] | None) -> bool:
+    """Whether a ``--config-override`` dotlist sets the top-level ``seed``."""
+    return any(
+        item.split("=", 1)[0].strip().lstrip("+~") == "seed"
+        for item in config_overrides or []
+    )
+
+
+def adopt_trial_dir_seed(
+    config: ExperimentConfig,
+    checkpoint: str | Path,
+    *,
+    seed_overridden: bool = False,
+) -> None:
+    """Adopt the seed (and sweep log_dir) a checkpoint was trained with.
 
     A sweep stores trial ``N`` under ``<log_dir>/seed_<seed>``. The seed drives
     the rotated/random eval symbol and benchmark seeds, so a checkpoint from a
     trial must run with that trial's seed, not the YAML default. Checkpoints
-    outside a ``seed_<N>`` directory directly under ``log_dir`` leave the config
-    untouched.
+    outside a ``seed_<N>`` directory directly under ``log_dir`` use the seed
+    stored in the checkpoint instead, unless the user set one explicitly
+    (#1845); a run trained with ``--config-override seed=N`` writes into the
+    normal log_dir.
 
     Parameters
     ----------
@@ -33,6 +51,9 @@ def adopt_trial_dir_seed(config: ExperimentConfig, checkpoint: str | Path) -> No
         Configuration mutated in place (``seed`` and ``logging.log_dir``).
     checkpoint : str or Path
         Checkpoint file that will be loaded.
+    seed_overridden : bool, default False
+        Whether the user passed a seed explicitly; it then wins over the
+        checkpoint's stored seed, which only triggers a warning.
     """
     log_dir = Path(config.logging.log_dir)
     trial_dir = Path(checkpoint).parent
@@ -40,6 +61,24 @@ def adopt_trial_dir_seed(config: ExperimentConfig, checkpoint: str | Path) -> No
     if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
         config.logging.log_dir = str(trial_dir)
         config.seed = int(seed)
+        return
+
+    from trading_rl.trainers.checkpointing import _read_checkpoint
+
+    stored = _read_checkpoint(Path(checkpoint)).get("seed")
+    if stored is None or int(stored) == config.seed:
+        return
+    if seed_overridden:
+        logger.warning(
+            "seed override differs from checkpoint seed seed={} checkpoint_seed={}",
+            config.seed,
+            int(stored),
+        )
+        return
+    logger.info(
+        "adopt checkpoint seed seed={} config_seed={}", int(stored), config.seed
+    )
+    config.seed = int(stored)
 
 
 @dataclass(frozen=True)
@@ -148,5 +187,10 @@ class TrainingConfigService:
                 )
             chosen = latest_run_checkpoint(matches)
 
-        adopt_trial_dir_seed(config, chosen)
+        adopt_trial_dir_seed(
+            config,
+            chosen,
+            seed_overridden=request.seed is not None
+            or overrides_seed(request.config_overrides),
+        )
         return chosen

@@ -496,6 +496,9 @@ class BaseTrainer(ABC):
         # Scaler state of the training features. Set before training so periodic
         # and interrupt checkpoints can be evaluated like the final one.
         self.feature_pipeline_state: dict[str, dict[str, float]] | None = None
+        # Experiment seed stored in checkpoints; it picks the rotated eval
+        # symbol and benchmark seeds when the checkpoint is evaluated (#1845).
+        self.seed: int | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -1015,6 +1018,7 @@ class BaseTrainer(ABC):
             mlflow_experiment_id=mlflow_meta.get("experiment_id"),
             mlflow_experiment_name=mlflow_meta.get("experiment_name"),
             feature_pipeline_state=feature_pipeline_state,
+            seed=getattr(self, "seed", None),
             network_state=self._get_checkpoint_network_state(),
         )
 

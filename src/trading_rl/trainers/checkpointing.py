@@ -176,6 +176,8 @@ class TrainingCheckpoint:
     schedule_state: dict | None = None
     # Cross-episode reward moments of the training env (streaming DSR A_t/B_t).
     env_reward_state: dict | None = None
+    # Experiment seed of the run, so evaluate/resume can use it (#1845).
+    seed: int | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

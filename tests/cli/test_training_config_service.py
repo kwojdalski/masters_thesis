@@ -149,3 +149,54 @@ def test_prepare_falls_back_to_mtime_when_no_checkpoint_has_a_parseable_step(
     )
 
     assert prepared.checkpoint_path == newer
+
+
+def _seeded_checkpoint(tmp_path: Path, seed: int) -> Path:
+    import torch
+
+    path = tmp_path / "trial_checkpoint_step_5.pt"
+    torch.save({"algorithm": "TD3", "seed": seed}, path)
+    return path
+
+
+def test_resume_adopts_the_seed_stored_in_the_checkpoint(tmp_path: Path) -> None:
+    """#1845: a run trained with seed=7 outside a seed_<N> dir resumes with 7."""
+    config = ExperimentConfig()
+    config.experiment_name = "trial"
+    config.logging.log_dir = str(tmp_path)
+    config.seed = 42
+    _seeded_checkpoint(tmp_path, 7)
+
+    prepared = _service().prepare(
+        TrainingConfigRequest(scenario="demo", from_last_checkpoint=True),
+        load_config=lambda *_args: config,
+        resolve_seed=lambda seed: seed or 1,
+    )
+
+    assert prepared.config.seed == 7
+    assert prepared.config.logging.log_dir == str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [{"seed": 3}, {"config_overrides": ["seed=3"]}],
+)
+def test_explicit_seed_wins_over_the_checkpoint_seed(
+    tmp_path: Path, request_kwargs: dict
+) -> None:
+    config = ExperimentConfig()
+    config.experiment_name = "trial"
+    config.logging.log_dir = str(tmp_path)
+    # The stub loader ignores overrides; this is what seed=3 would produce.
+    config.seed = 3
+    _seeded_checkpoint(tmp_path, 7)
+
+    prepared = _service().prepare(
+        TrainingConfigRequest(
+            scenario="demo", from_last_checkpoint=True, **request_kwargs
+        ),
+        load_config=lambda *_args: config,
+        resolve_seed=lambda seed: seed or 1,
+    )
+
+    assert prepared.config.seed == 3

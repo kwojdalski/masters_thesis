@@ -570,3 +570,26 @@ def test_per_symbol_recompute_anchors_test_trend_at_midpoint(tmp_path) -> None:
 
     # The val half starts after the warm-up skip, so its trend is not 1.0.
     assert split_dfs["test_AAPL"]["feature_trend"].iloc[0] == pytest.approx(1.0)
+
+
+def test_evaluate_adopts_the_seed_stored_in_the_checkpoint(tmp_path) -> None:
+    """#1845: a seed=7 run in the scenario's log_dir is evaluated with seed 7."""
+    import torch
+
+    ckpt = tmp_path / "exp_checkpoint_step_10.pt"
+    torch.save({"algorithm": "TD3", "seed": 7}, ckpt)
+    config = SimpleNamespace(
+        seed=42, experiment_name="exp", logging=SimpleNamespace(log_dir=str(tmp_path))
+    )
+
+    _command()._resolve_checkpoint(
+        config, EvaluateParams(config_file=None, checkpoint=None)
+    )
+    assert config.seed == 7
+
+    config.seed = 5
+    _command()._resolve_checkpoint(
+        config,
+        EvaluateParams(config_file=None, checkpoint=ckpt, config_overrides=["seed=5"]),
+    )
+    assert config.seed == 5

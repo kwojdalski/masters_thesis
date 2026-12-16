@@ -170,7 +170,7 @@ def _build_trainer(
         config, n_obs, n_act, effective_experiment_name
     )
     actor, value_net = trainer_cls.build_models(n_obs, n_act, config, env)
-    return trainer_cls(
+    trainer = trainer_cls(
         actor=actor,
         value_net=value_net,
         env=env,
@@ -185,6 +185,8 @@ def _build_trainer(
         checkpoint_dir=trainer_params.checkpoint_dir,
         checkpoint_prefix=trainer_params.checkpoint_prefix,
     )
+    trainer.seed = config.seed
+    return trainer
 
 
 def _build_mlflow_callback(

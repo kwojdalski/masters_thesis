@@ -268,6 +268,26 @@ def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):
     assert ckpt.episode_log_count == 0
 
 
+def test_checkpoint_round_trips_the_training_seed(tmp_path):
+    """Issue #1845: evaluate/resume need the seed the run was trained with."""
+    from trading_rl.trainers.checkpointing import TrainingCheckpoint
+
+    path = tmp_path / "seeded.pt"
+    manager = CheckpointManager(None, None, 0)
+    manager.save(
+        str(path),
+        TrainingCheckpoint(
+            algorithm="td3",
+            total_count=1,
+            total_episodes=0,
+            logs={},
+            network_state={"actor_params_state": {}, "value_params_state": {}},
+            seed=7,
+        ),
+    )
+    assert manager.load(str(path)).seed == 7
+
+
 def test_runtime_hooks_count_cadence_from_the_resumed_step():
     """Issue #938: hooks must not fire on the first batch after a resume."""
     from types import SimpleNamespace

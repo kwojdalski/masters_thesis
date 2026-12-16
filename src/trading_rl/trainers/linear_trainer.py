@@ -404,6 +404,7 @@ class LinearTrainer(BaseTrainer):
                 "total_count": int(self.total_count),
                 "total_episodes": int(self.total_episodes),
                 "feature_pipeline_state": feature_pipeline_state,
+                "seed": getattr(self, "seed", None),
                 "mlflow_run_id": mlflow_meta.get("run_id"),
                 "mlflow_run_name": mlflow_meta.get("run_name"),
                 "mlflow_tracking_uri": mlflow_meta.get("tracking_uri"),
