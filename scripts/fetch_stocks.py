@@ -509,6 +509,39 @@ def download_stocks(
     _exit_if_any_failed(results)
 
 
+def _job_symbols(symbols: object, job_name: str) -> list[str]:
+    """Normalize the ``symbols`` value of a batch job to a list of tickers.
+
+    A YAML job written as ``symbols: AAPL`` or ``symbols: "AAPL,MSFT"`` loads
+    as a str. Iterating it directly would request one-letter tickers (A, P, L),
+    which are real, different US symbols, so the string is split on commas the
+    same way ``download-stocks --symbols`` does.
+
+    Args:
+        symbols: Raw ``symbols`` value from the job.
+        job_name: Job name, used in the error message.
+
+    Returns:
+        Upper-cased, de-duplicated tickers in their original order.
+
+    Raises:
+        typer.BadParameter: If ``symbols`` is not a str or list, or is empty.
+    """
+    if isinstance(symbols, str):
+        symbols = symbols.split(",")
+    if not isinstance(symbols, list):
+        raise typer.BadParameter(
+            f"job '{job_name}': 'symbols' must be a list or a comma-separated "
+            f"string, got {type(symbols).__name__}"
+        )
+    cleaned = list(
+        dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip())
+    )
+    if not cleaned:
+        raise typer.BadParameter(f"job '{job_name}': 'symbols' is empty")
+    return cleaned
+
+
 @app.command()
 def batch(
     config_file: Annotated[
@@ -570,7 +603,7 @@ def batch(
 
     for i, job in enumerate(downloads, 1):
         job_name = job.get("name", f"job_{i}")
-        symbols = job.get("symbols", [])
+        symbols = _job_symbols(job.get("symbols", []), job_name)
         start_date = job.get("start_date")
         # Resolved here so that the tracker records the file that is written.
         end_date = job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d")
