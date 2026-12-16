@@ -1198,6 +1198,22 @@ def build_prepared_dataset(
     # memmap_dir, so a cache hit without memmaps would train on the cached
     # train sample, which a memmap build fills with one day only (#1758).
     data_paths = getattr(config.data, "data_paths", None)
+    if data_paths:
+        # A repeated day gets its own memmap and is fitted twice, so the
+        # streaming env would sample it twice as often, without any warning
+        # (#1760).
+        seen: set[Path] = set()
+        repeated = []
+        for p in data_paths:
+            resolved = Path(p).resolve()
+            if resolved in seen:
+                repeated.append(str(p))
+            seen.add(resolved)
+        if repeated:
+            raise ValueError(
+                "data.data_paths lists the same file more than once: "
+                f"{sorted(set(repeated))}"
+            )
     if data_paths and len(data_paths) > 1 and not memmap_dir:
         raise ValueError(
             f"Multi-symbol pooled training requires data.memmap_dir to be set. "

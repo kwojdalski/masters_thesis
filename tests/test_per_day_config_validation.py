@@ -189,3 +189,21 @@ def test_null_train_size_requires_per_day_mode() -> None:
 
     with pytest.raises(ValueError, match=r"data\.train_size is required"):
         _split_bounds(PrepareDataConfig(train_size=None), 1000)
+
+
+def test_repeated_training_file_is_rejected(tmp_path: Path) -> None:
+    """Issue #1760: a repeated day was streamed and fitted twice."""
+    from trading_rl.data.preparation import build_prepared_dataset
+
+    val = [str(tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet")]
+    day = str(tmp_path / "AAPL" / "AAPL_2026-02-25_x.parquet")
+    other = str(tmp_path / "AAPL" / "AAPL_2026-02-26_x.parquet")
+    cfg = _per_day_config(tmp_path, val, memmap_dir=str(tmp_path / "mm"))
+    # The second spelling resolves to the same file.
+    cfg.data.data_paths = [
+        day,
+        other,
+        str(tmp_path / "AAPL" / ".." / "AAPL" / Path(day).name),
+    ]
+    with pytest.raises(ValueError, match="same file more than once"):
+        build_prepared_dataset(cfg, logger)
