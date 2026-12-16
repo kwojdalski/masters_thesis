@@ -87,10 +87,17 @@ def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | Non
     clusters rows at the open and close, and equal row weights would turn TWAP
     into an activity-weighted schedule (#1675).
 
+    Only open-market time counts: a gap that crosses a calendar day (overnight,
+    weekend, holiday, or the boundary between pooled sessions) gets the median
+    intra-day gap instead of its clock length. Otherwise session-hour and
+    business-day bars, which are regular in trading time, would build about a
+    fifth of the position in one closed-market row (#1761).
+
     ``None`` means "use equal row weights". That is returned for anything that
     is not a usable irregular time grid -- no ``DatetimeIndex``, NaT, too few
-    rows, zero total span, or a regular grid -- so regular bar data keeps the
-    exact equal-weight computation it always had.
+    rows, zero total span, or a grid that is regular in trading time (daily
+    bars, regular session bars) -- so regular bar data keeps the exact
+    equal-weight computation it always had.
     """
     if n_steps <= 0 or not isinstance(index, pd.DatetimeIndex):
         return None
@@ -100,6 +107,14 @@ def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | Non
     # Out-of-order timestamps (e.g. pooled sessions) contribute no time
     # rather than negative exposure.
     gaps = np.clip(np.diff(window.asi8).astype(float), 0.0, None)
+    day = window.normalize().asi8
+    crosses_day = day[1:] != day[:-1]
+    if crosses_day.any():
+        intra = gaps[~crosses_day]
+        # Daily bars have no intra-day gap: every row is one trading period.
+        if intra.size == 0:
+            return None
+        gaps = np.where(crosses_day, float(np.median(intra)), gaps)
     if float(gaps.sum()) <= 0.0 or np.all(gaps == gaps[0]):
         return None
     return gaps

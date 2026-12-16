@@ -110,6 +110,40 @@ def test_twap_irregular_time_index_builds_exposure_with_elapsed_time() -> None:
     np.testing.assert_allclose(spec.compute_positions(n), positions)
 
 
+def test_twap_closed_market_gaps_keep_equal_row_weights() -> None:
+    # Session-hour and business-day bars are regular in trading time; an
+    # overnight or weekend gap must not count as open-market time (#1761).
+    session = []
+    for day in pd.bdate_range("2024-03-04", periods=5):
+        start = day + pd.Timedelta(hours=9, minutes=30)
+        session += [start + pd.Timedelta(hours=h) for h in range(7)]
+    session_idx = pd.DatetimeIndex(session)
+    n = len(session_idx) - 1
+    np.testing.assert_array_equal(
+        compute_twap_positions(n, session_idx), compute_twap_positions(n)
+    )
+
+    daily_idx = pd.bdate_range("2024-01-01", periods=11)
+    np.testing.assert_array_equal(
+        compute_twap_positions(10, daily_idx), compute_twap_positions(10)
+    )
+
+
+def test_twap_event_time_gaps_still_weight_intraday_time_across_days() -> None:
+    # Two event-time sessions: intra-day gaps still drive the schedule, and
+    # the overnight gap counts as one typical intra-day gap.
+    day1 = pd.DatetimeIndex(["2024-01-02 09:30:00", "2024-01-02 09:30:01"])
+    day2 = pd.DatetimeIndex(
+        ["2024-01-03 09:30:00", "2024-01-03 09:30:01", "2024-01-03 09:30:04"]
+    )
+    idx = day1.append(day2)
+
+    positions = compute_twap_positions(4, idx)
+
+    # Gaps 1 s, overnight -> median(1, 1, 3) = 1 s, 1 s, 3 s; total 6 s.
+    np.testing.assert_allclose(positions, [0.0, 1 / 6, 2 / 6, 3 / 6])
+
+
 def test_vwap_returns_use_volume_schedule() -> None:
     prices = pd.Series(np.linspace(100.0, 110.0, 11))
     volumes = pd.Series([1000, 900, 800, 700, 600, 500, 400, 300, 200, 100])
