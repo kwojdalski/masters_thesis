@@ -231,17 +231,25 @@ def main() -> int:
     frames: dict[str, tuple[str, pd.DataFrame]] = {}
     for frame in FRAMES:
         parts: list[pd.DataFrame] = []
-        stem = None
+        ref_dir, _, _, ref_prefix = found[REFERENCE]
+        stem = f"{ref_prefix}_{frame}_data.parquet"
+        if not (ref_dir / stem).exists():
+            # Without the reference arm there is no frame to compare against;
+            # it is left out for every arm alike.
+            continue
         for algo in ALGORITHMS:
             split_dir, _, _, prefix = found[algo]
             frame_path = split_dir / f"{prefix}_{frame}_data.parquet"
-            if not frame_path.exists():
-                continue
-            if algo == REFERENCE:
-                stem = frame_path.name
-            df = pd.read_parquet(frame_path)
-            if "Run" not in df.columns:
-                continue
+            df = pd.read_parquet(frame_path) if frame_path.exists() else None
+            if df is None or "Run" not in df.columns:
+                # Skipping this arm would publish a figure without it while
+                # the caption and provenance still name it (#1781).
+                reason = "missing" if df is None else "has no Run column"
+                print(
+                    f"\n  {algo}: {frame} frame {reason} ({frame_path})",
+                    file=sys.stderr,
+                )
+                return 1
             policy = _select_policy(df, algo)
             if policy.empty:
                 # Dropping an arm silently would publish a figure whose
@@ -259,8 +267,6 @@ def main() -> int:
                 passive = df[~df["Run"].isin(NON_PASSIVE)]
                 if not passive.empty:
                     parts.append(passive)
-        if not parts or stem is None:
-            continue
         merged = _downsample(pd.concat(parts, ignore_index=True), args.stride)
         frames[frame] = (stem, merged)
 

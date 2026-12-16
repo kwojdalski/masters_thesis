@@ -262,3 +262,25 @@ def test_rollout_resolve_requires_the_requested_split(tmp_path: Path, monkeypatc
     assert module.main() == 0
     root = tmp_path / "thesis" / "qmd" / "results" / "exp" / "evaluation_plots"
     assert json.loads((root / "provenance.json").read_text())["run_id"] == "trainrun"
+
+
+def test_comparison_fails_when_an_arm_lacks_a_frame(tmp_path: Path, monkeypatch):
+    """Issue #1781: a missing frame must not drop that arm from the figure."""
+    module = export_algo_comparison_plots
+    out = _stub_comparison_rollouts(tmp_path, monkeypatch, "Random")
+    other = next(a for a in module.ALGORITHMS if a != module.REFERENCE)
+    (tmp_path / "runs" / other / "p_equity_data.parquet").unlink()
+
+    assert module.main() == 1
+    assert not out.exists()
+
+
+def test_comparison_skips_a_frame_the_reference_lacks(tmp_path: Path, monkeypatch):
+    """Issue #1781: a frame the reference arm lacks is left out for every arm."""
+    module = export_algo_comparison_plots
+    out = _stub_comparison_rollouts(tmp_path, monkeypatch, "Random")
+    (tmp_path / "runs" / module.REFERENCE / "p_equity_data.parquet").unlink()
+
+    assert module.main() == 0
+    assert not (out / "p_equity_data.parquet").exists()
+    assert (out / "p_rewards_data.parquet").exists()
