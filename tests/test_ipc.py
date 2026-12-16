@@ -262,6 +262,12 @@ class TestIpcServerClientRoundtrip:
         int(server.run_id, 16)  # is valid hex
 
 
+class TestIpcDir:
+    def test_default_dir_is_per_user(self):
+        """Issue #1838: one user's socket dir must not block another user."""
+        assert ipc_module._default_ipc_dir().name == f"thesis_rl_ipc_{os.getuid()}"
+
+
 class TestListRegistered:
     def test_no_ipc_dir_returns_empty_list(self):
         assert list_registered() == []

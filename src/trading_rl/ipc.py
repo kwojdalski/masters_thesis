@@ -28,12 +28,21 @@ from logger import get_logger
 
 logger = get_logger(__name__)
 
+
 # AF_UNIX socket paths are capped at ~104 bytes on macOS (108 on Linux).
 # tempfile.gettempdir() resolves to a long per-user path on macOS
 # (/var/folders/.../T, already 40+ chars) that leaves no room for a
 # meaningful run_id, so this deliberately hardcodes /tmp rather than using
 # it — the same workaround other tools reach for with Unix sockets on macOS.
-IPC_DIR = Path("/tmp/thesis_rl_ipc")  # noqa: S108
+# Per user: a shared directory is owned by whoever trained first, and every
+# other user on the machine then fails to bind in it (#1838).
+def _default_ipc_dir() -> Path:
+    """Return this user's socket directory (no uid suffix where unsupported)."""
+    uid = os.getuid() if hasattr(os, "getuid") else ""
+    return Path(f"/tmp/thesis_rl_ipc_{uid}")  # noqa: S108
+
+
+IPC_DIR = _default_ipc_dir()
 
 
 def _to_picklable(value: Any, *, _depth: int = 0) -> Any:
@@ -134,7 +143,7 @@ class IpcServer:
         self._started_at = time.time()
 
     def start(self) -> None:
-        IPC_DIR.mkdir(parents=True, exist_ok=True)
+        IPC_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.sock_path.exists():
             self.sock_path.unlink()
         self._listener = Listener(str(self.sock_path), family="AF_UNIX")
@@ -224,7 +233,8 @@ class IpcServer:
         for path in (self.sock_path, self.meta_path):
             try:
                 path.unlink()
-            except FileNotFoundError:
+            except OSError:
+                # Missing, or left by another user after a failed start().
                 pass
         logger.debug("ipc server stopped run_id={}", self.run_id)
 

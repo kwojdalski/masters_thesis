@@ -119,7 +119,14 @@ class TrainerRuntimeHooks:
         self._ipc: IpcServer | None = None
         if getattr(getattr(trainer, "config", None), "ipc_enabled", False):
             self._ipc = IpcServer(trainer)
-            self._ipc.start()
+            try:
+                self._ipc.start()
+            except OSError as exc:
+                # IPC is a read-only convenience; a socket that cannot be
+                # bound (permissions, full /tmp) must not abort training.
+                logger.warning("ipc server disabled err={}", exc)
+                self._ipc.stop()
+                self._ipc = None
 
     def _current_step(self) -> int:
         return int(getattr(self.trainer, "total_count", 0) or 0)
