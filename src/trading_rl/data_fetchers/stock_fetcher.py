@@ -444,6 +444,44 @@ class StockDataFetcher(BaseMarketDataFetcher):
             return df.tz_convert(cls._EXCHANGE_TZ)
         return df
 
+    @classmethod
+    def _needs_wall_clock_bins(cls, index: pd.Index, timeframe: str) -> bool:
+        """Whether sub-day bins must follow the exchange wall clock.
+
+        pandas bins a tz-aware index in absolute time, so 2h/3h/4h bins sit
+        on the UTC grid and shift by an hour against the session at each DST
+        change: winter days got a 3-hour first bar and a 1-hour "4h" stub
+        (#1826). Widths that divide one hour land on the same grid in UTC and
+        New York time, so they keep the plain resample.
+        """
+        if not (isinstance(index, pd.DatetimeIndex) and index.tz is not None):
+            return False
+        if cls._spans_exchange_days(timeframe):
+            return False
+        try:
+            offset = pd.tseries.frequencies.to_offset(cls._pandas_frequency(timeframe))
+        except (ValueError, TypeError):
+            return False
+        if not isinstance(offset, pd.offsets.Tick):
+            return False
+        return pd.Timedelta(hours=1) % pd.Timedelta(offset) != pd.Timedelta(0)
+
+    @classmethod
+    def _to_exchange_wall_clock(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Drop the zone after moving to exchange time (naive local clock)."""
+        return df.tz_convert(cls._EXCHANGE_TZ).tz_localize(None)
+
+    @classmethod
+    def _from_exchange_wall_clock(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Re-attach the exchange zone to bins labeled on the local clock.
+
+        The ambiguous and missing DST hours (01:00-03:00 ET) are outside every
+        US equity session, so their resolution only has to be well defined.
+        """
+        return df.tz_localize(
+            cls._EXCHANGE_TZ, ambiguous=False, nonexistent="shift_forward"
+        )
+
     @staticmethod
     def _bars_span_days(index: pd.Index) -> bool:
         """Whether the input bars are at least one day wide (median spacing)."""
@@ -476,9 +514,16 @@ class StockDataFetcher(BaseMarketDataFetcher):
             if schema is not None
             else cls._bars_span_days(bars.index)
         )
+        wall_clock = False
         if not day_bars:
-            bars = cls._to_exchange_time(bars, timeframe)
+            wall_clock = cls._needs_wall_clock_bins(bars.index, timeframe)
+            if wall_clock:
+                bars = cls._to_exchange_wall_clock(bars)
+            else:
+                bars = cls._to_exchange_time(bars, timeframe)
         result = cls._resample_bars_in_index_tz(bars, timeframe)
+        if wall_clock:
+            result = cls._from_exchange_wall_clock(result)
         if original_tz is not None and result.index.tz is not None:
             result = result.tz_convert(original_tz)
         return result
@@ -516,8 +561,14 @@ class StockDataFetcher(BaseMarketDataFetcher):
         max_flat_fill: pd.Timedelta | None = None,
     ) -> pd.DataFrame:
         original_tz = getattr(df.index, "tz", None)
-        df = cls._to_exchange_time(df, timeframe)
+        wall_clock = cls._needs_wall_clock_bins(df.index, timeframe)
+        if wall_clock:
+            df = cls._to_exchange_wall_clock(df)
+        else:
+            df = cls._to_exchange_time(df, timeframe)
         result = cls._resample_ohlcv_in_index_tz(df, timeframe, max_flat_fill)
+        if wall_clock:
+            result = cls._from_exchange_wall_clock(result)
         if original_tz is not None and result.index.tz is not None:
             result = result.tz_convert(original_tz)
         return result

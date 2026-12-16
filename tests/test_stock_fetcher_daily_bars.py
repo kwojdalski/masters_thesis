@@ -229,3 +229,33 @@ def test_ohlcv_1d_download_returns_requested_days(monkeypatch) -> None:
     )
 
     assert list(out["open"]) == [3, 4, 5]
+
+
+def _extended_hours_trades(days: list[str]) -> pd.DataFrame:
+    # One trade every 30 minutes over the 04:00-20:00 ET session, stored in UTC.
+    stamps: list[pd.Timestamp] = []
+    for day in days:
+        start = pd.Timestamp(f"{day} 04:00", tz="America/New_York")
+        stamps += list(pd.date_range(start, periods=32, freq="30min"))
+    index = pd.DatetimeIndex(stamps).tz_convert("UTC")
+    return pd.DataFrame({"price": 100.0, "volume": 1.0}, index=index)
+
+
+def test_four_hour_bars_follow_exchange_session_in_both_seasons() -> None:
+    # On the UTC grid winter days got a 3-hour first bar and a 1-hour stub
+    # stamped the next UTC date (#1826).
+    for days in (["2024-01-09", "2024-01-10"], ["2024-07-09", "2024-07-10"]):
+        trades = _extended_hours_trades(days)
+        for out in (
+            StockDataFetcher._resample_ohlcv(trades, "4h"),
+            StockDataFetcher._resample_bars(
+                trades.assign(open=100.0, high=100.0, low=100.0, close=100.0)[
+                    ["open", "high", "low", "close", "volume"]
+                ],
+                "4h",
+            ),
+        ):
+            local = out.index.tz_convert("America/New_York")
+            assert str(out.index.tz) == "UTC"
+            assert list(local.hour) == [4, 8, 12, 16] * 2
+            assert (out["volume"] == 8.0).all()
