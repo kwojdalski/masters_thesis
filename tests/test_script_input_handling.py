@@ -268,3 +268,32 @@ def test_download_thesis_data_skip_existing_outside_repo_root(
     assert result.exit_code == 0, result.output
     assert not [c for c in commands if "download-stocks" in c]
     assert "missing" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("script", "args"),
+    [
+        ("quick_tradingenv_test.sh", []),
+        ("run_all_scenarios.sh", ["--filter", "sine_wave/ppo_no_trend_tradingenv"]),
+    ],
+)
+def test_training_scripts_do_not_prompt_on_guardrail_warnings(
+    tmp_path: Path, script: str, args: list[str]
+):
+    """Issue #1800: the scripts blocked at the guardrail "Proceed anyway?" prompt."""
+    env, log = _fake_uv(tmp_path)
+    result = _run_script(script, args, tmp_path, env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "training.skip_guardrail_prompts=true" in _overrides(log)
+
+
+def test_skip_guardrail_prompts_override_is_accepted():
+    """Issue #1800: the override the scripts pass resolves on a real scenario."""
+    from trading_rl.config import ExperimentConfig
+
+    cfg = ExperimentConfig.from_scenario(
+        REPO_ROOT / "src/configs/scenarios/sine_wave/ppo_no_trend_tradingenv",
+        overrides=["training.skip_guardrail_prompts=true"],
+    )
+    assert cfg.training.skip_guardrail_prompts is True
