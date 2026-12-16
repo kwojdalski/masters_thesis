@@ -102,3 +102,49 @@ def test_resume_of_missing_run_starts_a_new_linked_run(
     assert trainer.mlflow_run_id == active.info.run_id
     tags = mlflow.get_run(active.info.run_id).data.tags
     assert tags[RESUMED_FROM_RUN_TAG] == missing
+
+
+class _PrefixForwardingTrainer(SimpleNamespace):
+    """Forwards checkpoint_prefix to its manager, as the real trainer does."""
+
+    @property
+    def checkpoint_prefix(self) -> str | None:
+        return self.checkpoint_manager.prefix
+
+    @checkpoint_prefix.setter
+    def checkpoint_prefix(self, value: str | None) -> None:
+        self.checkpoint_manager.prefix = value
+
+
+def test_reopened_branch_run_tracks_its_resumed_periodic_checkpoint(
+    tmp_path: Path,
+) -> None:
+    """Issue #1840: the resumed-from periodic file must count as the run's last."""
+    previous_uri = mlflow.get_tracking_uri()
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow.db'}")
+    mlflow.set_experiment("exp")
+    try:
+        with mlflow.start_run(
+            run_name="orig_from_step_100",
+            tags={CHECKPOINT_PREFIX_TAG: "exp_from_step_100"},
+        ) as run:
+            mlflow.log_metric("total_env_steps", 300)
+        manager = CheckpointManager(tmp_path / "logs", "exp", interval=100)
+        path = tmp_path / "logs" / "exp_from_step_100_checkpoint_step_300.pt"
+        # As load_checkpoint leaves it: the experiment-name prefix does not
+        # match the branch file, so no last periodic checkpoint is known yet.
+        manager.continue_from(path)
+        assert manager._last_periodic_path is None
+        trainer = _PrefixForwardingTrainer(
+            mlflow_run_id=run.info.run_id, checkpoint_manager=manager
+        )
+
+        _start_mlflow_run_for_resumption(trainer, 300, _LOG, checkpoint_path=path)
+
+        assert mlflow.active_run().info.run_id == run.info.run_id
+        assert manager.prefix == "exp_from_step_100"
+        assert manager._last_periodic_path == path
+    finally:
+        while mlflow.active_run():
+            mlflow.end_run()
+        mlflow.set_tracking_uri(previous_uri)

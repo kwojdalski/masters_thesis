@@ -97,6 +97,7 @@ def _start_mlflow_run_for_resumption(
     trainer: Any,
     original_steps: int,
     logger: Any,
+    checkpoint_path: str | Path | None = None,
 ) -> None:
     """Start or resume the MLflow run for checkpoint resumption.
 
@@ -105,6 +106,9 @@ def _start_mlflow_run_for_resumption(
     its final metrics with the branch's and overwrite its later periodic files
     (#1732), so such a resume starts a new run linked to the original by tags
     and writes its periodic checkpoints under a prefix of its own.
+
+    ``checkpoint_path`` is the file being resumed; on a reopen of a branch run
+    it becomes the run's last periodic checkpoint under the restored prefix.
     """
     resume_run_id = getattr(trainer, "mlflow_run_id", None)
     if not resume_run_id:
@@ -145,6 +149,12 @@ def _start_mlflow_run_for_resumption(
         trainer.checkpoint_prefix = branch_prefix
 
     if not _run_progressed_past(run, int(original_steps), trainer):
+        manager = getattr(trainer, "checkpoint_manager", None)
+        if branch_prefix and checkpoint_path is not None and manager is not None:
+            # load_checkpoint matched the file against the experiment-name
+            # prefix, which a branch run's files never carry; without this the
+            # resumed-from checkpoint's buffer is never dropped (#1840).
+            manager.continue_from(checkpoint_path)
         logger.info("resume mlflow run run_id={}", resume_run_id)
         mlflow.start_run(run_id=resume_run_id)
         return
@@ -373,7 +383,9 @@ def setup_checkpoint_resumption(
     setup_mlflow_experiment_fn(
         effective_experiment_name, tracking_uri or config.tracking.tracking_uri
     )
-    _start_mlflow_run_for_resumption(trainer, original_steps, logger)
+    _start_mlflow_run_for_resumption(
+        trainer, original_steps, logger, checkpoint_path=checkpoint_path
+    )
 
     mlflow_callback = _create_resumption_callback(
         trainer, config, train_df, effective_experiment_name, tracking_uri
