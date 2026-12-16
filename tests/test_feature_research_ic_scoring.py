@@ -863,6 +863,22 @@ def test_rolling_icir_needs_five_non_overlapping_windows(n_train):
     assert abs(row["icir"]) < 5.0
 
 
+def test_constant_feature_windows_count_as_zero_ic():
+    """Issue #1778: windows where the feature is constant score IC 0.
+
+    Dropping them left only the few windows that straddle the step, so a
+    piecewise-constant feature's ICIR came from a small overlapping subsample.
+    """
+    rng = np.random.default_rng(0)
+    n, window = 1000, 50
+    step = pd.Series(np.where(np.arange(n) < n // 2, 0.0, 1.0))
+    target = pd.Series(rng.standard_normal(n))
+    ic = _compute_ic_series(step, target, window_size=window)
+    assert len(ic) == n - window + 1
+    # Only the window - 1 windows that straddle the change carry ranks.
+    assert int((ic != 0.0).sum()) == window - 1
+
+
 class TestUnscorableFeatures:
     """Issue #1608: horizons without 10 usable train rows are not scored as 0."""
 

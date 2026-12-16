@@ -261,7 +261,8 @@ def _compute_ic_series(
         Series of IC values. If window_size is None, returns a single-element
         series. If window_size is set, returns a rolling series. Fewer than 10
         aligned rows give an empty series: there is no IC to report, and a
-        made-up 0.0 would read as a measurement (#1595).
+        made-up 0.0 would read as a measurement (#1595). Windows where the
+        feature is constant count as IC 0.0 (#1778).
     """
     aligned = pd.concat([feature, target], axis=1).dropna()
     if len(aligned) < 10:
@@ -288,6 +289,14 @@ def _compute_ic_series(
     rolling_ic = feat.rolling(window_size).apply(
         lambda w: w.rank().corr(tgt.loc[w.index].rank()), raw=False
     )
+    # A window where the feature is constant has no rank information: score it
+    # as IC 0 rather than dropping it. Dropping kept only the few overlapping
+    # windows that straddle a value change, so a piecewise-constant feature
+    # (hour_sin on event-level data) got an ICIR from a tiny, autocorrelated
+    # subsample, about 3x that of pure noise (#1778). max == min is exact,
+    # where a rolling std can leave round-off on a constant window.
+    constant = feat.rolling(window_size).max() == feat.rolling(window_size).min()
+    rolling_ic = rolling_ic.mask(constant.to_numpy(), 0.0)
     rolling_ic.index = aligned.index
     return rolling_ic.dropna()
 
