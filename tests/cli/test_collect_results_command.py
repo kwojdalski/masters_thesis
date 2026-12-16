@@ -195,3 +195,42 @@ def test_source_inside_previous_output_is_kept(tmp_path: Path) -> None:
         (tmp_path / "out" / "comparison" / "metrics_table.json").read_text()
     )
     assert {r["algorithm"] for r in rows} == {"TD3", "PPO"}
+
+
+@pytest.mark.parametrize("label", ["..", ".", "TD3/dsr", ""])
+def test_path_like_algorithm_names_are_rejected(tmp_path: Path, label: str) -> None:
+    """#1823: the label is a folder name; ".." wrote into the parent folder."""
+    _run(tmp_path, ["ppo"], overwrite=False)
+    before = (tmp_path / "out" / "manifest.json").read_text()
+    src = tmp_path / "a"
+    src.mkdir()
+    (src / "results.json").write_text(json.dumps({"test": {"metrics": {}}}))
+
+    with pytest.raises(typer.Exit):
+        CollectResultsCommand(Console()).execute(
+            CollectResultsParams(
+                algorithms=[label],
+                dirs=[str(src)],
+                output_dir=tmp_path / "out",
+                overwrite=True,
+            )
+        )
+    assert (tmp_path / "out" / "manifest.json").read_text() == before
+    assert not (tmp_path / "results.json").exists()
+
+
+def test_overwrite_ignores_manifest_entries_outside_output(tmp_path: Path) -> None:
+    """#1823: an old manifest naming ".." made --overwrite delete the parent."""
+    _run(tmp_path, ["ppo"], overwrite=False)
+    manifest_path = tmp_path / "out" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["algorithms"] = ["..", ".", "ppo"]
+    manifest_path.write_text(json.dumps(manifest))
+    notes = tmp_path / "user_notes.txt"
+    notes.write_text("keep me")
+
+    _run(tmp_path, ["dqn"], overwrite=True)
+
+    assert notes.read_text() == "keep me"
+    assert (tmp_path / "out" / "dqn").is_dir()
+    assert not (tmp_path / "out" / "ppo").exists()

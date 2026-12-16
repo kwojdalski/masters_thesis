@@ -68,6 +68,24 @@ class CollectResultsCommand(BaseCommand):
                 ),
                 "result collect",
             )
+        # The label becomes a folder name under the output dir and is later
+        # passed to rmtree by --overwrite, so "..", "." or "a/b" would write
+        # outside the collection and then delete the parent folder (#1823).
+        bad = sorted(
+            {
+                a
+                for a, k in zip(params.algorithms, keys, strict=False)
+                if k in {"", ".", ".."} or "/" in k or "\\" in k or Path(k).name != k
+            }
+        )
+        if bad:
+            self.handle_error(
+                ValueError(
+                    "--algorithm names must be a single folder name without path "
+                    f"separators and not '.' or '..'; invalid: {bad}"
+                ),
+                "result collect",
+            )
 
         out = params.output_dir
         if out.exists() and not params.overwrite:
@@ -260,8 +278,14 @@ class CollectResultsCommand(BaseCommand):
             old_algos = json.loads(manifest.read_text()).get("algorithms", [])
         except (OSError, ValueError):
             old_algos = []
+        out_resolved = out.resolve()
         for name in [*old_algos, "comparison"]:
-            shutil.rmtree(out / name, ignore_errors=True)
+            target = out / str(name)
+            # A manifest written before #1823 (or edited by hand) may name
+            # "..", "." or a nested path; only ever delete direct children.
+            if not str(name) or target.resolve().parent != out_resolved:
+                continue
+            shutil.rmtree(target, ignore_errors=True)
         manifest.unlink(missing_ok=True)
         manifest.with_name(manifest.name + ".meta.json").unlink(missing_ok=True)
 
