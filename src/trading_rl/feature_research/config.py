@@ -37,7 +37,7 @@ class FeatureResearchDataConfig:
     max_rows_per_file: int | None = None
     # Leading train rows skipped before scoring, as in training (the running
     # normaliser's cold start). 0 keeps standalone configs scoring every row.
-    warmup_rows: int = 0
+    warmup_rows: int | None = 0
 
     def resolve_paths(self) -> list[str]:
         """Return the effective list of data paths.
@@ -96,6 +96,10 @@ class FeatureResearchConfig:
                 f"data.max_rows_per_file={self.data.max_rows_per_file!r} must be "
                 "null or greater than zero"
             )
+        # null means no warm-up, as the experiment config and training read
+        # it (#1511); comparing None with 0 raised a TypeError (#1775).
+        if self.data.warmup_rows is None:
+            self.data.warmup_rows = 0
         if self.data.warmup_rows < 0:
             errors.append(f"data.warmup_rows must be >= 0, got {self.data.warmup_rows}")
         if not (self.data.feature_config or self.data.feature_groups):
@@ -279,7 +283,7 @@ class FeatureResearchConfig:
                 "max_rows_per_file": getattr(
                     experiment_config.data, "max_rows_per_file", None
                 ),
-                "warmup_rows": getattr(experiment_config.data, "warmup_rows", 0),
+                "warmup_rows": getattr(experiment_config.data, "warmup_rows", 0) or 0,
             },
             "research": {
                 "output_dir": default_output_dir,

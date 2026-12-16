@@ -976,3 +976,9 @@ def test_research_config_accepts_null_window_size():
         {"data": {"feature_config": "f.yaml"}, "research": {"window_size": None}}
     )
     assert cfg.research.window_size is None
+
+
+def test_research_config_treats_null_warmup_rows_as_zero():
+    """Issue #1775: data.warmup_rows null means no warm-up, as in training."""
+    raw = {"data": {"feature_config": "f.yaml", "warmup_rows": None}, "research": {}}
+    assert FeatureResearchConfig.from_dict(raw).data.warmup_rows == 0
