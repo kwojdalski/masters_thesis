@@ -94,3 +94,81 @@ def test_rerun_pushes_a_commit_whose_push_failed(tmp_path: Path, monkeypatch) ->
     assert publish_thesis.main() == 0
     assert _git(repo, "rev-parse", "HEAD") == head
     assert _git(remote, "rev-parse", "main") == head
+
+
+def _clone_pair(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A bare origin, a local clone with a pushed PDF, and a collaborator clone."""
+    remote, repo, other = tmp_path / "remote.git", tmp_path / "repo", tmp_path / "other"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "thesis.pdf").write_bytes(b"%PDF")
+    _git(repo, "add", "thesis.pdf")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "origin", "main")
+    _git(tmp_path, "clone", "-q", str(remote), str(other))
+    _git(other, "config", "user.email", "c@example.com")
+    _git(other, "config", "user.name", "c")
+    return remote, repo, other
+
+
+def _patch_main(repo: Path, monkeypatch) -> list[list[str]]:
+    monkeypatch.setattr(publish_thesis, "_REPO_ROOT", repo)
+    monkeypatch.setattr(publish_thesis, "_PDF", repo / "thesis.pdf")
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, *, env=None, check=True):
+        calls.append(cmd)
+        if "quarto" in cmd:
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, cwd=repo, check=check)
+
+    monkeypatch.setattr(publish_thesis, "_run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["publish_thesis.py"])
+    return calls
+
+
+def test_unchanged_pdf_never_pushes_unrelated_commits(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1751: an unchanged PDF must not publish or force over origin."""
+    remote, repo, other = _clone_pair(tmp_path)
+    (other / "collab.txt").write_text("c")
+    _git(other, "add", "collab.txt")
+    _git(other, "commit", "-qm", "collaborator commit")
+    _git(other, "push", "-q", "origin", "main")
+    collab_head = _git(remote, "rev-parse", "main")
+    (repo / "wip.txt").write_text("w")
+    _git(repo, "add", "wip.txt")
+    _git(repo, "commit", "-qm", "local wip")
+    calls = _patch_main(repo, monkeypatch)
+
+    assert publish_thesis.main() == 0
+    assert _git(remote, "rev-parse", "main") == collab_head
+    assert not any("push" in c for c in calls)
+
+
+def test_diverged_origin_aborts_without_force(tmp_path: Path, monkeypatch) -> None:
+    """Issue #1751: a new PDF commit on a diverged branch is not force-pushed."""
+    remote, repo, other = _clone_pair(tmp_path)
+    (other / "collab.txt").write_text("c")
+    _git(other, "add", "collab.txt")
+    _git(other, "commit", "-qm", "collaborator commit")
+    _git(other, "push", "-q", "origin", "main")
+    collab_head = _git(remote, "rev-parse", "main")
+    (repo / "thesis.pdf").write_bytes(b"%PDF new")
+    calls = _patch_main(repo, monkeypatch)
+
+    assert publish_thesis.main() == 1
+    assert _git(remote, "rev-parse", "main") == collab_head
+    assert not any("push" in c for c in calls)
+
+    # After integrating origin, a re-run recovers the PDF commit as a fast-forward.
+    _git(repo, "pull", "-q", "--rebase", "origin", "main")
+    assert publish_thesis.main() == 0
+    assert _git(remote, "rev-parse", "main") == _git(repo, "rev-parse", "HEAD")
+    pushes = [c for c in calls if "push" in c]
+    assert pushes and all(not any(a.startswith("--force") for a in c) for c in pushes)

@@ -6,14 +6,13 @@ Steps
 1. ``uv run quarto render … --to pdf``  (optionally with AUDIT_PLOTS=1)
 2. ``git add thesis/qmd/src/masters_thesis.pdf``
 3. ``git commit`` with an auto-generated timestamped message
-4. ``git push --force-with-lease`` (or ``--force`` with --hard-force)
+4. plain ``git push`` (never forced); aborts if ``origin/<branch>`` has
+   commits that HEAD lacks
 
 Usage
 -----
     uv run python scripts/publish_thesis.py
     uv run python scripts/publish_thesis.py --audit
-    uv run python scripts/publish_thesis.py --force
-    uv run python scripts/publish_thesis.py --audit --force
 """
 
 from __future__ import annotations
@@ -42,28 +41,51 @@ def _run(
     )
 
 
-def _head_is_unpushed() -> bool:
-    """Whether HEAD has commits that ``origin/<branch>`` lacks.
-
-    The PDF is committed before the push, so a failed push leaves a local PDF
-    commit that a re-run's empty staged diff would otherwise never push.
-    A missing remote-tracking branch counts as unpushed.
-    """
-    branch = subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
-        [_GIT, "rev-parse", "--abbrev-ref", "HEAD"],
-        cwd=_REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    ahead = subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
-        [_GIT, "rev-list", "--count", f"origin/{branch}..HEAD", "--"],
+def _git_quiet(*args: str) -> subprocess.CompletedProcess:
+    """Run a read-only git query in the repo without raising on failure."""
+    return subprocess.run(  # noqa: S603 -- resolved via shutil.which, fixed args
+        [_GIT, *args],
         cwd=_REPO_ROOT,
         check=False,
         capture_output=True,
         text=True,
     )
-    return ahead.returncode != 0 or int(ahead.stdout.strip() or 0) > 0
+
+
+def _current_branch() -> str:
+    return _git_quiet("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+
+
+def _has_remote_branch(branch: str) -> bool:
+    return (
+        _git_quiet(
+            "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"
+        ).returncode
+        == 0
+    )
+
+
+def _remote_is_ancestor(branch: str) -> bool:
+    """Whether a push of HEAD to ``origin/<branch>`` is a fast-forward."""
+    return (
+        _git_quiet("merge-base", "--is-ancestor", f"origin/{branch}", "HEAD").returncode
+        == 0
+    )
+
+
+def _has_unpushed_pdf_commit(branch: str) -> bool:
+    """Whether an earlier run's PDF commit is on HEAD but not on origin (#1714).
+
+    The PDF is committed before the push, so a failed push leaves a local PDF
+    commit that a re-run's empty staged diff would otherwise never push. Only
+    that case justifies a push with an unchanged PDF: other unpushed commits
+    are not ours to publish (#1751). A missing remote-tracking branch means
+    there is nothing to recover, so it does not count.
+    """
+    if not _has_remote_branch(branch):
+        return False
+    log = _git_quiet("log", "--format=%H", f"origin/{branch}..HEAD", "--", str(_PDF))
+    return log.returncode == 0 and bool(log.stdout.strip())
 
 
 def main() -> int:
@@ -76,13 +98,6 @@ def main() -> int:
         "--audit",
         action="store_true",
         help="Set AUDIT_PLOTS=1 during the Quarto render.",
-    )
-    p.add_argument(
-        "--force",
-        "--hard-force",
-        dest="force",
-        action="store_true",
-        help="Use --force instead of --force-with-lease on git push.",
     )
     args = p.parse_args()
 
@@ -114,20 +129,32 @@ def main() -> int:
         cwd=_REPO_ROOT,
         check=False,
     )
+    branch = _current_branch()
+    # Refresh origin/<branch> so the recovery and divergence checks below
+    # see what the push will actually meet.
+    _git_quiet("fetch", "--quiet", "origin", branch)
     if diff.returncode == 0:
-        if not _head_is_unpushed():
+        if not _has_unpushed_pdf_commit(branch):
             print("Nothing changed in the PDF — skipping commit and push.")
             return 0
         # A previous run committed but failed to push (#1714).
-        print("PDF unchanged, but HEAD is ahead of origin — pushing.")
+        print("PDF unchanged, but an earlier PDF commit is not on origin — pushing.")
     else:
         timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
         msg = f"Chore: update rendered thesis PDF ({timestamp})"
         _run([_GIT, "commit", "-m", msg, "--only", "--", str(_PDF)])
 
     # --- push ---
-    push_flag = "--force" if args.force else "--force-with-lease"
-    _run([_GIT, "push", push_flag, "origin", "HEAD"])
+    # Never force: a diverged origin holds commits (e.g. a collaborator's)
+    # that a forced push would delete (#1751).
+    if _has_remote_branch(branch) and not _remote_is_ancestor(branch):
+        print(
+            f"ERROR: origin/{branch} has commits that HEAD lacks; refusing to "
+            "push. Integrate them (git pull --rebase) and re-run.",
+            file=sys.stderr,
+        )
+        return 1
+    _run([_GIT, "push", "origin", "HEAD"])
 
     print("Done — thesis PDF published.")
     return 0
