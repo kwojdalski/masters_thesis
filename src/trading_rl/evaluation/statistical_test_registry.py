@@ -420,8 +420,14 @@ class MannWhitneyTest(StatisticalTest):
             if np.all(diff == 0):
                 u_stat, p_value = 0.0, 1.0
             else:
+                # Tick data has exact-zero differences on most steps (no price
+                # move). zsplit keeps the full n(n+1)(2n+1)/24 null variance
+                # for those ranks, so with ~88% zeros its p-values were far too
+                # large: 0.3% size and 30% power in a 2000-step simulation.
+                # Dropping zeros ("wilcox") gave 5.5% size and 88% power, and
+                # beat "pratt" (6.5% size, 74% power), see #1832.
                 u_stat, p_value = stats.wilcoxon(
-                    diff, zero_method="zsplit", alternative="two-sided"
+                    diff, zero_method="wilcox", alternative="two-sided"
                 )
         else:
             u_stat, p_value = stats.mannwhitneyu(
