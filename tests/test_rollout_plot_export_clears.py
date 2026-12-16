@@ -209,3 +209,56 @@ def test_comparison_fails_when_an_arm_has_no_policy(tmp_path: Path, monkeypatch)
     out = _stub_comparison_rollouts(tmp_path, monkeypatch, "Something-else")
     assert export_algo_comparison_plots.main() == 1
     assert not out.exists()
+
+
+def test_rollout_resolve_requires_the_requested_split(tmp_path: Path, monkeypatch):
+    """Issue #1780: a val-only run with more n_obs must not beat the test run."""
+    import json
+    import sys
+
+    import pandas as pd
+    import thesis_mlflow_results as tmr
+
+    module = export_rollout_plots_to_thesis
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    def make_run(run_id: str, split: str, n_obs: int) -> str:
+        artifacts = tmp_path / "mlruns" / "7" / run_id / "artifacts"
+        d = artifacts / "evaluation_plots" / split
+        d.mkdir(parents=True)
+        pd.DataFrame(
+            {"Steps": range(n_obs), "Cumulative_Reward": 0.0, "Run": "X"}
+        ).to_parquet(d / "p_rewards_data.parquet")
+        meta = {"n_obs": n_obs, "training_steps": 3_000_000}
+        (d / "p_plot_meta.json").write_text(json.dumps(meta))
+        return str(artifacts)
+
+    runs = pd.DataFrame(
+        [
+            {
+                "run_id": "valonly",
+                "status": "FINISHED",
+                "artifact_uri": make_run("valonly", "val", 60),
+            },
+            {
+                "run_id": "trainrun",
+                "status": "FINISHED",
+                "artifact_uri": make_run("trainrun", "test", 40),
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        tmr, "get_experiment_by_name", lambda name: {"experiment_id": 7}
+    )
+    monkeypatch.setattr(tmr, "get_runs", lambda eid: runs)
+
+    assert module._resolve_run("exp", 3_000_000, ["test"]) == "trainrun"
+    assert module._resolve_run("exp", 3_000_000, ["val"]) == "valonly"
+    assert module._resolve_run("exp", 200_000, ["test"]) is None
+
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--experiment-name", "exp", "--checkpoint-step", "3000000"]
+    )
+    assert module.main() == 0
+    root = tmp_path / "thesis" / "qmd" / "results" / "exp" / "evaluation_plots"
+    assert json.loads((root / "provenance.json").read_text())["run_id"] == "trainrun"

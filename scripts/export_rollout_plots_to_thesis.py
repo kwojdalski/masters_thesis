@@ -98,14 +98,79 @@ def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     return pd.concat(out).reset_index(drop=True)
 
 
-def _resolve_run(experiment_name: str, checkpoint_step: int | None) -> str | None:
-    """Return the run id whose plots best match the requested checkpoint."""
-    from thesis_mlflow_results import find_plot_run_in_experiment
+def _split_meta(plot_dir: Path, split: str) -> dict | None:
+    """Return the newest plot meta of ``plot_dir/split``, as ``main`` reads it."""
+    metas = sorted((plot_dir / split).glob("*_plot_meta.json"))
+    if not metas:
+        return None
+    try:
+        return json.loads(metas[-1].read_text())
+    except (OSError, ValueError):
+        return None
 
-    _, provenance = find_plot_run_in_experiment(
-        experiment_name, require_checkpoint_step=checkpoint_step
+
+def _resolve_run(
+    experiment_name: str,
+    checkpoint_step: int | None,
+    splits: list[str] | None = None,
+) -> str | None:
+    """Return the run id whose plots best match the requested checkpoint.
+
+    Only runs holding every requested split dir are considered, and they are
+    ranked by that split's ``n_obs``. Ranking by whichever split the generic
+    plot reader anchors on let a val-only or per-symbol evaluate run win, and
+    the export then found no ``test/`` dir in it (#1780).
+
+    Parameters
+    ----------
+    experiment_name : str
+        MLflow experiment to search.
+    checkpoint_step : int or None
+        Required ``training_steps`` in each split's plot meta, if given.
+    splits : list of str, optional
+        Split subdirectories the export will read; defaults to ``["test"]``.
+
+    Returns
+    -------
+    str or None
+        The chosen run id, or None when no finished run qualifies.
+    """
+    from thesis_mlflow_results import (
+        _artifact_dir_from_uri,
+        get_experiment_by_name,
+        get_runs,
     )
-    return provenance["run_id"] if provenance else None
+
+    splits = splits or ["test"]
+    try:
+        exp = get_experiment_by_name(experiment_name)
+        if exp is None:
+            return None
+        runs = get_runs(exp["experiment_id"])
+    except Exception as exc:
+        print(f"could not look up {experiment_name!r}: {exc}", file=sys.stderr)
+        return None
+
+    best: tuple[tuple[int, ...], str] | None = None
+    for _, run in runs.iterrows():
+        if str(run.get("status", "")).upper() != "FINISHED":
+            continue
+        artifact_dir = _artifact_dir_from_uri(run.get("artifact_uri"))
+        if artifact_dir is None:
+            continue
+        plot_dir = artifact_dir / "evaluation_plots"
+        metas = [_split_meta(plot_dir, split) for split in splits]
+        if any(meta is None for meta in metas):
+            continue
+        if checkpoint_step is not None and any(
+            meta.get("training_steps") != checkpoint_step for meta in metas
+        ):
+            continue
+        rank = tuple(int(meta.get("n_obs") or 0) for meta in metas)
+        if best is None or rank > best[0]:
+            run_id = str(run.get("run_uuid") or run.get("run_id") or "")
+            best = (rank, run_id)
+    return best[1] if best is not None else None
 
 
 def _artifact_plot_dir(run_id: str) -> Path | None:
@@ -127,7 +192,10 @@ def main() -> int:
     )
     args = ap.parse_args(rename_options(sys.argv[1:], _RENAMED))
 
-    run_id = args.run_id or _resolve_run(args.experiment_name, args.checkpoint_step)
+    splits = [s.strip() for s in args.splits.split(",") if s.strip()]
+    run_id = args.run_id or _resolve_run(
+        args.experiment_name, args.checkpoint_step, splits
+    )
     if run_id is None:
         print("no finished run with matching rollout plots found", file=sys.stderr)
         return 1
@@ -149,7 +217,7 @@ def main() -> int:
     # that lacks the requested split used to wipe the committed frames and
     # then exit with "nothing exported", losing the figures (#1475).
     planned: list[tuple[str, Path, list[tuple[str, Path]]]] = []
-    for split in (s.strip() for s in args.splits.split(",") if s.strip()):
+    for split in splits:
         src = plot_dir / split
         if not src.is_dir():
             print(f"  {split}: absent in run {run_id[:10]}, skipped")
