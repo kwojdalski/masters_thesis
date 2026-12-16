@@ -649,6 +649,19 @@ class FeatureConfig:
                 f"Invalid normalization_method '{self.normalization_method}'. "
                 f"Supported values: {sorted(NormalizationMethod)}"
             )
+        self.rolling_window = int(self.rolling_window)
+        # A rolling z-score needs two prior rows for a sample std; a smaller
+        # window gives NaN on every row, which is filled to a dead 0 column
+        # (#1766). Other methods ignore the field.
+        if (
+            self.normalize
+            and self.normalization_method == NormalizationMethod.ROLLING
+            and self.rolling_window < 2
+        ):
+            raise ValueError(
+                f"rolling_window must be >= 2 for rolling normalization, "
+                f"got {self.rolling_window}"
+            )
 
 
 class Feature(ABC):

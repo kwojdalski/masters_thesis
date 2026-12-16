@@ -246,6 +246,26 @@ def test_rolling_window_below_min_periods_does_not_crash():
     assert len(out) == 30
 
 
+@pytest.mark.parametrize("rolling_window", [0, 1])
+def test_rolling_window_below_two_is_rejected(rolling_window):
+    """Issue #1766: windows 0 and 1 silently produced an all-zero feature."""
+    with pytest.raises(ValueError, match="rolling_window must be >= 2"):
+        FeatureConfig(
+            name="x",
+            feature_type="column_value",
+            params={"column": "x"},
+            normalization_method="rolling",
+            rolling_window=rolling_window,
+        )
+    # Methods that ignore the window still accept it.
+    FeatureConfig(
+        name="x",
+        feature_type="column_value",
+        normalization_method="running",
+        rolling_window=rolling_window,
+    )
+
+
 @pytest.mark.parametrize("use_time_weights", [False, True])
 def test_session_aware_running_without_datetime_index_is_causal(use_time_weights):
     """Issue #1587: a RangeIndex used to fall back to frozen whole-train stats."""
