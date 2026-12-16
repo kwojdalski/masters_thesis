@@ -10,6 +10,7 @@ import yaml
 import trading_rl.features  # noqa: F401  (registers the features)
 from trading_rl.data.cache import _formula_signature
 from trading_rl.features.base import FeatureConfig
+from trading_rl.features.price_features import RSIFeature
 from trading_rl.features.registry import FeatureRegistry
 
 _CONFIGS = Path(__file__).resolve().parents[1] / "src" / "configs"
@@ -77,8 +78,8 @@ def test_pinned_config_matches_old_whole_frame_values(feature_type):
         loss = (-delta.where(delta < 0, 0)).fillna(0)
         ag = gain.ewm(alpha=1 / 3, adjust=False).mean()
         al = loss.ewm(alpha=1 / 3, adjust=False).mean()
-        rsi = 100 - 100 / (1 + ag / (al + 1e-8))
-        expected = (rsi.mask((ag == 0) & (al == 0), 50.0) - 50) / 50
+        rsi = (100 * ag / (ag + al).where(ag + al > 0)).fillna(50.0)
+        expected = (rsi - 50) / 50
     elif feature_type == "realized_volatility":
         expected = log_ret.rolling(3, min_periods=1).std().fillna(0.0)
     elif feature_type == "volatility_ratio":
@@ -127,7 +128,9 @@ def test_cache_key_separates_new_and_pinned_formulas():
     rsi_pinned = FeatureConfig(
         name="f", feature_type="rsi", params={"legacy_session_formula": True}
     )
-    assert _formula_signature(rsi_pinned) == {"formula_version": 2}
+    assert _formula_signature(rsi_pinned) == {
+        "formula_version": RSIFeature.FORMULA_VERSION
+    }
 
 
 def _walk(node, found):

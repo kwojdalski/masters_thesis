@@ -241,16 +241,37 @@ def test_rsi_matches_wilder_ewm_formula_exactly() -> None:
     loss = (-delta.where(delta < 0, 0)).fillna(0)
     avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-    rs = avg_gain / (avg_loss + 1e-8)
-    expected = (100 - (100 / (1 + rs)) - 50) / 50
+    total = avg_gain + avg_loss
     # No move yet on the first row: neutral, not oversold (#930).
-    expected = expected.mask((avg_gain == 0) & (avg_loss == 0), 0.0)
+    rsi = (100 * avg_gain / total.where(total > 0)).fillna(50.0)
+    expected = (rsi - 50) / 50
 
     result = RSIFeature(_cfg("rsi", period=period)).compute(df)
 
     np.testing.assert_allclose(result.to_numpy(), expected.to_numpy(), rtol=1e-10)
     assert result.iloc[1] == pytest.approx(1.0, abs=3e-8)
     assert result.iloc[2] < result.iloc[1]
+
+
+def test_rsi_keeps_its_level_through_a_long_flat_stretch() -> None:
+    """Issue #1770: decayed Wilder averages must not drift to oversold."""
+    up = pd.DataFrame({"close": 100.0 + 0.01 * np.minimum(np.arange(400), 5)})
+    mixed = pd.DataFrame(
+        {"close": [100.0, 100.01, 100.02, 100.03, 100.02] + [100.02] * 395}
+    )
+
+    up_out = RSIFeature(_cfg("rsi")).compute(up)
+    mixed_out = RSIFeature(_cfg("rsi")).compute(mixed)
+    legacy = RSIFeature(_cfg("rsi", legacy_formula=True)).compute(up)
+
+    np.testing.assert_allclose(up_out.iloc[5:].to_numpy(), 1.0)
+    np.testing.assert_allclose(
+        mixed_out.iloc[4:].to_numpy(), mixed_out.iloc[4], rtol=1e-9
+    )
+    assert legacy.iloc[-1] == pytest.approx(-1.0, abs=1e-6)
+    # Scale-free: a series on a micro price scale gives the same values.
+    tiny = RSIFeature(_cfg("rsi")).compute(mixed * 1e-9)
+    np.testing.assert_allclose(tiny.to_numpy(), mixed_out.to_numpy(), rtol=1e-9)
 
 
 def test_queue_depletion_accounts_for_best_price_moves():

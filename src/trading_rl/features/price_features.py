@@ -146,11 +146,16 @@ class RSIFeature(Feature):
     """Relative Strength Index (RSI).
 
     Momentum oscillator that measures speed and magnitude of price changes.
-    With no price change at all (both averages zero) RSI is neutral, 50, not 0
-    (extreme oversold). ``params.legacy_formula: true`` restores the 0.
+    Computed as ``100 * avg_gain / (avg_gain + avg_loss)``, which does not
+    depend on the price scale. With no price change at all (both averages zero)
+    RSI is neutral, 50, not 0 (extreme oversold); with gains but no losses it is
+    100. ``params.legacy_formula: true`` restores the original
+    ``avg_gain / (avg_loss + 1e-8)`` form, including the 0 for no change.
     """
 
-    FORMULA_VERSION = 2
+    # 2: neutral 50 when both averages are zero (#930)
+    # 3: no absolute epsilon, so decayed averages keep their ratio (#1770)
+    FORMULA_VERSION = 3
 
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
@@ -173,11 +178,15 @@ class RSIFeature(Feature):
         avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
         avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
 
-        # Calculate RS and RSI
-        rs = avg_gain / (avg_loss + 1e-8)
-        rsi = 100 - (100 / (1 + rs))
-        if not self.config.params.get("legacy_formula", False):
-            rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
+        if self.config.params.get("legacy_formula", False):
+            rs = avg_gain / (avg_loss + 1e-8)
+            rsi = 100 - (100 / (1 + rs))
+        else:
+            # An absolute epsilon outweighs Wilder averages that decay during a
+            # flat stretch (or are small for a low-priced series) and drags RSI
+            # to 0; the ratio form is scale-free and leaves only 0/0 undefined.
+            total = avg_gain + avg_loss
+            rsi = (100.0 * avg_gain / total.where(total > 0)).fillna(50.0)
 
         # Normalize to [-1, 1] range for consistency
         return (rsi - 50) / 50
