@@ -69,3 +69,36 @@ def test_resume_from_latest_checkpoint_reopens_the_run(
 
     assert mlflow.active_run().info.run_id == finished_run
     assert trainer.checkpoint_prefix == "exp"
+
+
+def test_resume_of_deleted_run_starts_a_new_linked_run(
+    tmp_path: Path, finished_run: str
+) -> None:
+    """Issue #1836: a deleted run cannot be reopened, so a new one is started."""
+    mlflow.tracking.MlflowClient().delete_run(finished_run)
+    trainer = _trainer(tmp_path, finished_run)
+
+    _start_mlflow_run_for_resumption(trainer, 300, _LOG)
+
+    active = mlflow.active_run()
+    assert active.info.run_id != finished_run
+    assert trainer.mlflow_run_id == active.info.run_id
+    tags = mlflow.get_run(active.info.run_id).data.tags
+    assert tags[RESUMED_FROM_RUN_TAG] == finished_run
+    assert tags[RESUMED_FROM_STEP_TAG] == "300"
+
+
+def test_resume_of_missing_run_starts_a_new_linked_run(
+    tmp_path: Path, finished_run: str
+) -> None:
+    """Issue #1836: a run absent from the store cannot be reopened either."""
+    missing = "0" * 32
+    trainer = _trainer(tmp_path, missing)
+
+    _start_mlflow_run_for_resumption(trainer, 300, _LOG)
+
+    active = mlflow.active_run()
+    assert active.info.run_id != missing
+    assert trainer.mlflow_run_id == active.info.run_id
+    tags = mlflow.get_run(active.info.run_id).data.tags
+    assert tags[RESUMED_FROM_RUN_TAG] == missing

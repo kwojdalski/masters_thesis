@@ -118,13 +118,33 @@ def _start_mlflow_run_for_resumption(
         logger.warning("cannot read mlflow run run_id={} err={}", resume_run_id, exc)
         run = None
 
-    if run is not None:
-        # A branch run keeps its own checkpoint names across resumes.
-        branch_prefix = run.data.tags.get(CHECKPOINT_PREFIX_TAG)
-        if branch_prefix and hasattr(trainer, "checkpoint_prefix"):
-            trainer.checkpoint_prefix = branch_prefix
+    if run is None or run.info.lifecycle_stage != "active":
+        # start_run(run_id=...) refuses a missing or deleted run (removed by
+        # `experiment remove`/`prune`, or a checkpoint moved to another store),
+        # so the resume continues in a new run linked to the old one by tags.
+        new_run = mlflow.start_run(
+            run_name=f"resumed_step_{original_steps}",
+            tags={
+                RESUMED_FROM_RUN_TAG: resume_run_id,
+                RESUMED_FROM_STEP_TAG: str(original_steps),
+            },
+        )
+        trainer.mlflow_run_id = new_run.info.run_id
+        logger.warning(
+            "mlflow run missing or deleted; create mlflow run run_id={} "
+            "resumed_from_run_id={} from_step={}",
+            new_run.info.run_id,
+            resume_run_id,
+            original_steps,
+        )
+        return
 
-    if run is None or not _run_progressed_past(run, int(original_steps), trainer):
+    # A branch run keeps its own checkpoint names across resumes.
+    branch_prefix = run.data.tags.get(CHECKPOINT_PREFIX_TAG)
+    if branch_prefix and hasattr(trainer, "checkpoint_prefix"):
+        trainer.checkpoint_prefix = branch_prefix
+
+    if not _run_progressed_past(run, int(original_steps), trainer):
         logger.info("resume mlflow run run_id={}", resume_run_id)
         mlflow.start_run(run_id=resume_run_id)
         return
