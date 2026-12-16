@@ -59,6 +59,25 @@ def test_buy_and_hold_uses_max_steps_price_transitions() -> None:
     assert np.isclose(np.prod(1.0 + returns), 1.03)
 
 
+def test_buy_and_hold_on_float32_prices_matches_float64_ratio() -> None:
+    """Streaming train splits are float32 frames; the benchmark must not round.
+
+    Regression for #1835: ``pct_change`` on a float32 Series rounded every
+    return to float32 (~1e-8 error), so an agent whose float64 return equals
+    buy-and-hold's no longer tied with it in the paired tests.
+    """
+    rng = np.random.default_rng(0)
+    prices32 = (300.0 + 0.01 * rng.integers(-3, 4, size=200).cumsum()).astype(
+        np.float32
+    )
+    expected = prices32[1:].astype(np.float64) / prices32[:-1].astype(np.float64) - 1
+    for fn in (compute_buy_and_hold_returns, compute_twap_returns):
+        got = fn(pd.Series(prices32), max_steps=199)
+        assert got.dtype == np.float64
+    bh = compute_buy_and_hold_returns(pd.Series(prices32), max_steps=199)
+    np.testing.assert_allclose(bh, expected, rtol=0, atol=1e-15)
+
+
 def test_twap_returns_are_finite() -> None:
     prices = pd.Series(np.linspace(100.0, 110.0, 21))
     twap = compute_twap_returns(prices, max_steps=20)

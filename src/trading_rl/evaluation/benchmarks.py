@@ -298,7 +298,8 @@ def calculate_benchmark_dsr(
                 f"DSR benchmark requires '{price_column}' or 'close' in df_prices columns."
             )
 
-    prices = df_prices[price_column].values
+    # float64: float32 memmap prices would round the returns (#1835).
+    prices = df_prices[price_column].to_numpy(dtype=np.float64)
     if max_steps is None:
         max_steps = len(prices) - 1
     else:
@@ -391,7 +392,8 @@ def calculate_twap_dsr(
                 f"TWAP DSR requires '{price_column}' or 'close' in df_prices columns."
             )
 
-    prices = df_prices[price_column].values
+    # float64: float32 memmap prices would round the returns (#1835).
+    prices = df_prices[price_column].to_numpy(dtype=np.float64)
     if max_steps is None:
         max_steps = len(prices) - 1
     else:

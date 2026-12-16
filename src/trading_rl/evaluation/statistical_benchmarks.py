@@ -40,7 +40,10 @@ def compute_buy_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarra
         raise ValueError("Price series must have at least 2 values")
     if max_steps <= 0:
         return np.array([], dtype=float)
-    price_window = prices.iloc[: max_steps + 1]
+    # Difference in float64: streaming train splits arrive as float32 memmap
+    # frames, and a float32 pct_change carries ~1e-8 error that the paired
+    # tests would read as systematic return differences (#1835).
+    price_window = prices.iloc[: max_steps + 1].astype(np.float64)
     return price_window.pct_change().iloc[1:].to_numpy(dtype=float)
 
 
@@ -163,7 +166,8 @@ def _execution_schedule_returns(
     if len(prices) < 2:
         raise ValueError("Price series must have at least 2 values")
 
-    price_window = prices.iloc[: max_steps + 1]
+    # float64 for the same reason as compute_buy_and_hold_returns (#1835).
+    price_window = prices.iloc[: max_steps + 1].astype(np.float64)
     simple_asset_returns = price_window.pct_change().iloc[1:].to_numpy(dtype=float)
     n = len(simple_asset_returns)
     if n == 0:
