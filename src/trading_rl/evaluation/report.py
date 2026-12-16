@@ -34,12 +34,16 @@ from trading_rl.evaluation.returns import (
 logger = get_logger(__name__)
 
 
-def periods_per_year_from_timeframe(timeframe: str) -> int:
+def periods_per_year_from_timeframe(timeframe: str | None) -> int:
     """Convert a timeframe label to its annualisation factor.
 
     Delegates to ReportingFrequency; falls back to 252 (daily) for
     unrecognised labels so existing callers remain safe.
     """
+    # data.timeframe: null is a valid config; treat it like an unknown label
+    # rather than crash the post-training report and `evaluate` (#1765).
+    if not isinstance(timeframe, str) or not timeframe:
+        return ReportingFrequency.DAILY.periods_per_year
     try:
         return ReportingFrequency.from_label(timeframe).periods_per_year
     except ValueError:

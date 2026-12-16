@@ -77,6 +77,12 @@ def test_periods_per_year_from_timeframe_uses_equity_calendar() -> None:
     assert periods_per_year_from_timeframe("unknown") == 252
 
 
+def test_periods_per_year_from_timeframe_treats_null_as_daily() -> None:
+    # data.timeframe: null is accepted by the config loader (#1765).
+    assert periods_per_year_from_timeframe(None) == 252
+    assert periods_per_year_from_timeframe("") == 252
+
+
 def test_periods_per_year_from_index_uses_observed_event_rate() -> None:
     df = pd.DataFrame(
         {"close": np.arange(10, dtype=float)},
