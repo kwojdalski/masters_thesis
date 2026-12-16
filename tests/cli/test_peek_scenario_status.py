@@ -69,3 +69,23 @@ def test_final_metrics_preferred_over_periodic(monkeypatch, tmp_path) -> None:
 def test_periodic_fallback_is_labeled(monkeypatch, tmp_path) -> None:
     out = _status_output(monkeypatch, tmp_path, {"eval_val_total_return": 0.01})
     assert "periodic" in out and "1.0000%" in out
+
+
+def test_training_run_found_behind_many_evaluation_runs(tmp_path) -> None:
+    """#1843: 50+ newer evaluate runs must not hide the training run."""
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient(tracking_uri=f"sqlite:///{tmp_path / 'mlflow.db'}")
+    exp_id = client.create_experiment("exp")
+    train = client.create_run(exp_id, start_time=1_000)
+    client.set_terminated(train.info.run_id)
+    for i in range(55):
+        run = client.create_run(
+            exp_id, start_time=2_000 + i, tags={"run_type": "evaluation"}
+        )
+        client.set_terminated(run.info.run_id)
+
+    runs = peek._recent_non_evaluation_runs(client, exp_id)
+
+    assert [r.info.run_id for r in runs] == [train.info.run_id]
+    assert peek._latest_training_run(runs).info.run_id == train.info.run_id

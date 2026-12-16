@@ -145,6 +145,54 @@ def _latest_training_run(
     return max(training, key=activity_ms)
 
 
+# Run-tag filters that together cover every run except evaluate's. A plain
+# ``!=`` also drops runs without the tag, which is what training runs are.
+_NON_EVALUATION_FILTERS = (
+    "tags.run_type IS NULL",
+    "tags.run_type != 'evaluation'",
+)
+
+
+def _recent_non_evaluation_runs(
+    client: Any, experiment_id: str, max_results: int = 50
+) -> list:
+    """Newest runs of an experiment, leaving out ``evaluate`` runs server-side.
+
+    Each ``evaluate`` call logs a run into the scenario's experiment. Fetching
+    the newest runs and filtering afterwards lost the training run once
+    ``max_results`` evaluation runs were newer than it (#1843).
+
+    Parameters
+    ----------
+    client : MlflowClient
+        Client of the scenario's tracking store.
+    experiment_id : str
+        Experiment to search.
+    max_results : int
+        Runs fetched per filter.
+
+    Returns
+    -------
+    list
+        Runs without duplicates, newest start first.
+    """
+    runs: dict[Any, Any] = {}
+    for filter_string in _NON_EVALUATION_FILTERS:
+        for run in client.search_runs(
+            experiment_id,
+            filter_string=filter_string,
+            order_by=["start_time DESC"],
+            max_results=max_results,
+        ):
+            info = getattr(run, "info", None)
+            runs.setdefault(getattr(info, "run_id", None) or id(run), run)
+    return sorted(
+        runs.values(),
+        key=lambda r: getattr(getattr(r, "info", None), "start_time", None) or 0,
+        reverse=True,
+    )
+
+
 def _latest_checkpoint(
     log_dir: Path, experiment_name: str
 ) -> tuple[Path, int, float] | None:
@@ -364,11 +412,7 @@ class PeekCommand(BaseCommand):
             client = MlflowClient(tracking_uri=tracking_uri)
             exp = client.get_experiment_by_name(experiment_name)
             if exp:
-                runs = client.search_runs(
-                    exp.experiment_id,
-                    order_by=["start_time DESC"],
-                    max_results=50,
-                )
+                runs = _recent_non_evaluation_runs(client, exp.experiment_id)
                 run = _latest_training_run(runs, checkpoint_activity)
         except Exception as exc:
             logger.debug("failed to fetch latest mlflow run: {}", exc)
@@ -457,9 +501,7 @@ class PeekCommand(BaseCommand):
                             except (ValueError, TypeError):
                                 rows_for_split.append(f"{label}: {v}")
                     if rows_for_split:
-                        tbl.add_row(
-                            f"eval \\[{split}]{tag}", "  ".join(rows_for_split)
-                        )
+                        tbl.add_row(f"eval \\[{split}]{tag}", "  ".join(rows_for_split))
                         break
 
         # ── checkpoint ─────────────────────────────────────────────────
