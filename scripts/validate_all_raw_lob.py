@@ -5,6 +5,9 @@ Validate all raw LOB data files in a directory.
 Usage:
     python scripts/validate_all_raw_lob.py <raw_data_dir>
 
+Searches the directory recursively, so a daily root such as
+data/raw/stocks/daily/ validates every daily/{SYMBOL}/ file.
+
 Example:
     python scripts/validate_all_raw_lob.py data/raw/stocks/
 """
@@ -15,20 +18,31 @@ from pathlib import Path
 import pandas as pd
 
 
-def validate_raw_file(file_path: Path) -> dict:
-    """Quick validation of a single raw LOB file."""
+def validate_raw_file(file_path: Path, root: Path | None = None) -> dict:
+    """Quick validation of a single raw LOB file.
+
+    Args:
+        file_path: Parquet file to validate.
+        root: Directory the file was found under. The file is labeled with
+            its path relative to it, so the same day of different symbols
+            under ``daily/{SYMBOL}/`` stays distinguishable.
+
+    Returns:
+        Validation summary for the file.
+    """
+    label = str(file_path.relative_to(root)) if root is not None else file_path.name
     try:
         df = pd.read_parquet(file_path)
     except Exception as e:
-        return {"error": str(e), "file": str(file_path)}
+        return {"error": str(e), "file": label}
 
     # The ratios and time span below assume rows; a day filtered to nothing
     # (downsample_to_1s writes those) raised IndexError and aborted the run.
     if df.empty:
-        return {"error": "empty file (0 rows)", "file": file_path.name}
+        return {"error": "empty file (0 rows)", "file": label}
 
     result = {
-        "file": str(file_path.name),
+        "file": label,
         "rows": len(df),
         "columns": len(df.columns),
         "null_count": int(df.isnull().sum().sum()),
@@ -69,8 +83,9 @@ def main():
         print(f"Error: Directory not found: {data_dir}")
         sys.exit(1)
 
-    # Find all raw LOB files
-    raw_files = sorted(data_dir.glob("*_raw_mbp-10_us_hours.parquet"))
+    # Recursive: split_parquet_by_day and downsample_to_1s write the per-day
+    # files to daily/{SYMBOL}/, below the directory a user would pass.
+    raw_files = sorted(data_dir.rglob("*_raw_mbp-10_us_hours.parquet"))
 
     if not raw_files:
         print("No raw LOB files found with pattern '*_raw_mbp-10_us_hours.parquet'")
@@ -82,7 +97,7 @@ def main():
 
     results = []
     for file_path in raw_files:
-        result = validate_raw_file(file_path)
+        result = validate_raw_file(file_path, data_dir)
         results.append(result)
 
     # Sort by file name

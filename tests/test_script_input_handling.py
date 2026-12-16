@@ -218,3 +218,25 @@ def test_validate_all_raw_lob_flags_out_of_order_timestamps(
     out = capsys.readouterr().out
     assert "Out-of-order timestamps" in out
     assert "NO SYSTEMATIC ISSUES" not in out
+
+
+def test_validate_all_raw_lob_finds_per_day_files(tmp_path: Path, monkeypatch, capsys):
+    """Issue #1793: the non-recursive glob found nothing under daily/{SYMBOL}/."""
+    import sys
+
+    from scripts import validate_all_raw_lob
+
+    index = pd.date_range("2026-03-02 14:30", periods=10, freq="1s")
+    for symbol in ("AAPL", "MSFT"):
+        name = f"{symbol}_2026-03-02_raw_mbp-10_us_hours.parquet"
+        _write_lob(tmp_path / "daily" / symbol / name, index)
+
+    monkeypatch.setattr(
+        sys, "argv", ["validate_all_raw_lob.py", str(tmp_path / "daily")]
+    )
+    validate_all_raw_lob.main()
+
+    out = capsys.readouterr().out
+    assert "VALIDATING 2 RAW LOB FILES" in out
+    assert str(Path("AAPL") / "AAPL_2026-03-02_raw_mbp-10_us_hours.parquet") in out
+    assert str(Path("MSFT") / "MSFT_2026-03-02_raw_mbp-10_us_hours.parquet") in out
