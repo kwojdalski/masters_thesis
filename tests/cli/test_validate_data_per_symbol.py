@@ -149,3 +149,51 @@ def test_lob_levels_below_one_is_rejected(levels: int) -> None:
     """#1734: the MCP tool passed lob_levels=0 and the LOB check passed."""
     with pytest.raises(ValueError, match="lob_levels"):
         ValidateDataParams(scenario="x", lob_levels=levels)
+
+
+def test_every_training_memmap_shard_is_checked(tmp_path: Path, monkeypatch):
+    """#1820: inf in a training shard other than the sample day passed."""
+    import numpy as np
+    from rich.console import Console
+
+    import cli.commands.validate_data_command as mod
+    import trading_rl.data as data_pkg
+    from trading_rl.data_loading import load_memmap_paths, save_symbol_memmap
+
+    idx = pd.date_range("2024-01-01", periods=6, freq="s")
+    df = pd.DataFrame(
+        {"close": range(1, 7), "feature_a": [1.0, 2, 3, 4, 5, 7]}, index=idx
+    )
+    bad = df.copy()
+    bad.iloc[2, 1] = np.inf
+    save_symbol_memmap(df, tmp_path, "0", symbol="AAA")
+    save_symbol_memmap(bad, tmp_path, "1", symbol="BBB")
+    config = SimpleNamespace(
+        data=SimpleNamespace(validation_size=None, test_size=None),
+        env=SimpleNamespace(feature_columns=["feature_a"]),
+    )
+    dataset = SimpleNamespace(
+        train_df=df,
+        val_df=df,
+        test_df=df,
+        memmap_train_paths=load_memmap_paths(tmp_path),
+    )
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(mod, "per_symbol_eval_frames", lambda _c: [])
+    cmd = mod.ValidateDataCommand(Console(record=True, width=400))
+    monkeypatch.setattr(cmd, "_load_experiment_config", lambda *a, **k: config)
+
+    with pytest.raises(typer.Exit):
+        cmd.execute(
+            mod.ValidateDataParams(
+                scenario="x",
+                check_overlap=False,
+                check_temporal_order=False,
+                check_duplicates=False,
+                check_sizes=False,
+            )
+        )
+    out = cmd.console.export_text()
+    assert "1 check(s) failed" in out
+    assert "inf values [train shard 1: BBB]" in out
+    assert "inf values [train shard 0: AAA]" in out

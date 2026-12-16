@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import typer
+from rich.markup import escape
 from rich.table import Table
 
 from logger import print_df_head
@@ -58,6 +59,41 @@ def per_symbol_eval_frames(config) -> list[tuple[str, object, object]]:
         val_df, test_df = (pd.read_parquet(f) for f in files)
         out.append((symbol, val_df.iloc[: sizes[0]], test_df.iloc[: sizes[1]]))
     return out
+
+
+# Checks that look at one frame at a time, so they apply to a lone train shard.
+_TRAIN_SHARD_CHECKS = frozenset(
+    {
+        "NaN values",
+        "inf values",
+        "duplicate index",
+        "zero-variance features",
+        "LOB deltas",
+    }
+)
+
+
+def _memmap_train_view(mp) -> SimpleNamespace:
+    """A dataset-like view of one training memmap shard with empty val/test.
+
+    Args:
+        mp: :class:`~trading_rl.data_loading.MemmapPaths` of the shard.
+
+    Returns:
+        Namespace with ``train_df`` (the shard's first ``mp.n_rows`` rows, as
+        the env streams them) and empty ``val_df``/``test_df`` frames.
+    """
+    import numpy as np
+    import pandas as pd
+
+    from trading_rl.data_loading import memmap_window_index
+
+    data = np.load(mp.data_path, mmap_mode="r")[: mp.n_rows]
+    index = memmap_window_index(np.load(mp.index_path)[: mp.n_rows])
+    train_df = pd.DataFrame(np.asarray(data), index=index, columns=mp.columns)
+    return SimpleNamespace(
+        train_df=train_df, val_df=pd.DataFrame(), test_df=pd.DataFrame()
+    )
 
 
 @dataclass
@@ -129,6 +165,25 @@ class ValidateDataCommand(BaseCommand):
         views = self._split_views(dataset, config)
         for suffix, view in views:
             self._run_checks(validator, params, config, view, suffix, results, failures)
+        # In streaming mode dataset.train_df is one sample day; the env trains
+        # on every memmap shard, so check each of those too (#1820).
+        shards = list(getattr(dataset, "memmap_train_paths", None) or [])
+        if shards:
+            self.console.print(
+                f"[cyan]Checking {len(shards)} training memmap shard(s).[/cyan]"
+            )
+        for i, mp in enumerate(shards):
+            label = f"{i}: {mp.symbol}" if mp.symbol else str(i)
+            self._run_checks(
+                validator,
+                params,
+                config,
+                _memmap_train_view(mp),
+                f" [train shard {label}]",
+                results,
+                failures,
+                train_only=True,
+            )
 
         tbl = Table(
             title="Data Validation Results", show_header=True, header_style="bold"
@@ -139,7 +194,9 @@ class ValidateDataCommand(BaseCommand):
         if params.verbose:
             tbl.add_column("Description", style="dim")
         for label, status, detail, description in results:
-            row = [label, status, detail]
+            # Labels such as "[train shard 0: AAA]" would otherwise be read
+            # as Rich markup tags and vanish from the table.
+            row = [escape(label), status, escape(detail)]
             if params.verbose:
                 row.append(description)
             tbl.add_row(*row)
@@ -154,9 +211,22 @@ class ValidateDataCommand(BaseCommand):
             self.console.print("\n[green bold]All checks passed.[/green bold]")
 
     def _run_checks(
-        self, validator, params, config, dataset, suffix, results, failures
+        self,
+        validator,
+        params,
+        config,
+        dataset,
+        suffix,
+        results,
+        failures,
+        train_only: bool = False,
     ) -> None:
-        """Run the enabled checks on one dataset view, appending to the lists."""
+        """Run the enabled checks on one dataset view, appending to the lists.
+
+        With ``train_only`` the view holds a training shard and empty val/test
+        frames, so only the per-frame checks in ``_TRAIN_SHARD_CHECKS`` run;
+        split-relation checks would compare against empty frames.
+        """
         lob_label = f"LOB deltas (L{params.lob_levels})"
         checks: list[tuple[str, str, object]] = [
             (
@@ -276,6 +346,8 @@ class ValidateDataCommand(BaseCommand):
                 )
             )
 
+        if train_only:
+            checks = [c for c in checks if c[1] in _TRAIN_SHARD_CHECKS]
         for label, desc_key, fn in checks:
             try:
                 fn()
