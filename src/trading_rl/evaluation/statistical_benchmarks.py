@@ -563,8 +563,29 @@ def compute_random_returns_from_prices(
             gross = np.r_[0.0, gross[:-1]] if gross.size else gross
         elif flat_start and gross.size:
             gross[0] = 0.0
-        trials.append((gross - trading_fees * turnover).astype(np.float32))
+        trials.append(_absorb_ruin(gross - trading_fees * turnover).astype(np.float32))
     return trials
+
+
+def _absorb_ruin(step_returns: np.ndarray) -> np.ndarray:
+    """Stop a trial at ruin: the step that wipes out equity loses -100%.
+
+    Fees of 0.5 or more can push a step below -100%; compounding on the
+    negative equity that follows gave drawdowns below -100% (#1856). The env
+    ends the agent's episode at bankruptcy, so the rest of the trial is zero.
+
+    Args:
+        step_returns: Simple returns of one trial.
+
+    Returns:
+        A copy with the first return <= -1 set to -1 and the later ones to 0.
+    """
+    out = np.asarray(step_returns, dtype=float).copy()
+    ruined = np.flatnonzero(out <= -1.0)
+    if ruined.size:
+        out[ruined[0]] = -1.0
+        out[ruined[0] + 1 :] = 0.0
+    return out
 
 
 def compute_random_baseline_returns(

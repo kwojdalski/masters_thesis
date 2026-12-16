@@ -615,3 +615,18 @@ def test_twap_overnight_gap_found_in_exchange_time_not_utc_date() -> None:
             compute_twap_positions(n, idx.tz_localize(None)),
             compute_twap_positions(n),
         )
+
+
+def test_random_trials_stop_at_ruin_with_large_fees():
+    # #1856: fees >= 0.5 gave steps below -100% and equity compounding past zero.
+    prices = pd.Series(50000 * (1 + 0.001 * np.sin(np.arange(101) / 5)))
+    trials = compute_random_returns_from_prices(
+        prices, 100, n_trials=3, seed=0, trading_fees=0.9, broker_returns=True
+    )
+    for trial in trials:
+        assert trial.min() >= -1.0
+        equity = np.cumprod(1.0 + trial.astype(float))
+        assert equity.min() >= 0.0
+        ruined = np.flatnonzero(trial <= -1.0)
+        if ruined.size:
+            assert np.all(trial[ruined[0] + 1 :] == 0.0)
