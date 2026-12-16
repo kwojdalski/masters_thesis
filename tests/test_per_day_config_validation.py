@@ -145,3 +145,29 @@ def test_non_positive_split_sizes_are_rejected_at_load(override: str) -> None:
         ExperimentConfig.from_yaml(
             "src/configs/scenarios/aapl_minimal/train.yaml", [override]
         )
+
+
+def test_multi_file_without_memmap_dir_is_rejected_on_cache_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #1758: a cache hit without memmaps trained on one day only."""
+    from trading_rl.data import preparation
+
+    val = [str(tmp_path / "AAPL" / "AAPL_2026-03-02_x.parquet")]
+    cfg = _per_day_config(
+        tmp_path,
+        val,
+        lazy_load=True,
+        prepared_data_dir=str(tmp_path / "prepared"),
+    )
+    cfg.data.data_paths = [
+        str(tmp_path / "AAPL" / "AAPL_2026-02-25_x.parquet"),
+        str(tmp_path / "AAPL" / "AAPL_2026-02-26_x.parquet"),
+    ]
+
+    def cache_hit(*args, **kwargs) -> bool:
+        raise AssertionError("cache must not be consulted without memmap_dir")
+
+    monkeypatch.setattr(preparation, "_prepared_cache_compatible", cache_hit)
+    with pytest.raises(ValueError, match=r"requires data\.memmap_dir"):
+        preparation.build_prepared_dataset(cfg, logger)

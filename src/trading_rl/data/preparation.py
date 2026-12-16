@@ -1193,6 +1193,18 @@ def build_prepared_dataset(
             "list the training day files in data.data_paths"
         )
 
+    # Checked before the cache fast path: the cache signature does not record
+    # memmap_dir, so a cache hit without memmaps would train on the cached
+    # train sample, which a memmap build fills with one day only (#1758).
+    data_paths = getattr(config.data, "data_paths", None)
+    if data_paths and len(data_paths) > 1 and not memmap_dir:
+        raise ValueError(
+            f"Multi-symbol pooled training requires data.memmap_dir to be set. "
+            f"Got {len(data_paths)} symbols in data.data_paths but memmap_dir is not configured. "
+            "Use the pooled_streaming scenario configs (e.g. pooled/td3_hft_lob_state_space_pooled_streaming) "
+            "which set memmap_dir and use StreamingTradingEnvXY for correct per-symbol episode resets."
+        )
+
     # Fast path: skip feature engineering only when prepared and memmap caches
     # match the current split sizes, data sources, and feature config.
     cache_ready = (
@@ -1323,14 +1335,6 @@ def build_prepared_dataset(
         # build that then fails (#1600).
         _mark_build_in_progress(prepared_dir)
 
-    data_paths = getattr(config.data, "data_paths", None)
-    if data_paths and len(data_paths) > 1 and not memmap_dir:
-        raise ValueError(
-            f"Multi-symbol pooled training requires data.memmap_dir to be set. "
-            f"Got {len(data_paths)} symbols in data.data_paths but memmap_dir is not configured. "
-            "Use the pooled_streaming scenario configs (e.g. pooled/td3_hft_lob_state_space_pooled_streaming) "
-            "which set memmap_dir and use StreamingTradingEnvXY for correct per-symbol episode resets."
-        )
     if data_paths:
         _strategy = getattr(
             getattr(config, "data", None),
