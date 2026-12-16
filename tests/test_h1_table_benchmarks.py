@@ -128,3 +128,25 @@ def test_per_symbol_table_labels_reference_seed(monkeypatch, seeds) -> None:
     notes = [s for s in shown if "**Note:**" in s]
     assert len(notes) == 1
     assert ("Reference seed 42 of 3" in notes[0]) == (seeds is not None)
+
+
+def test_partially_missing_benchmark_is_named(monkeypatch) -> None:
+    """#1807: a benchmark absent for one instrument was shown without a notice."""
+    full = {
+        k: {"benchmark_metrics": {"total_return": 0.1}}
+        for k in ("buy_and_hold", "twap", "vwap")
+    }
+    partial = {k: v for k, v in full.items() if k != "twap"}
+    metrics = {
+        "total_return": 1.0,
+        "__per_symbol__": {
+            "test_AAPL": {"benchmarks": full},
+            "test_META": {"benchmarks": partial},
+        },
+    }
+    _, shown = _run_h1_cell(monkeypatch, metrics)
+
+    notices = [s for s in shown if "Benchmark rows incomplete" in s]
+    assert len(notices) == 1
+    assert "TWAP: missing for test_META" in notices[0]
+    assert "VWAP" not in notices[0]

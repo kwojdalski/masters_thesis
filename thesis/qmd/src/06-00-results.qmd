@@ -158,6 +158,10 @@ _per_symbol = _bench_metrics.get("__per_symbol__") or {}
 # every benchmark used to be skipped and the table rendered without them under
 # a caption that promises them (#1568). Name the gap instead.
 _missing_benchmarks = []
+# A benchmark absent for only some instruments is not a mean of all six, so
+# name it and the instruments that lack it rather than show the row unexplained
+# (#1807).
+_incomplete_benchmarks = []
 for _key, _label in _BENCHMARKS:
     _scored = [
         s["benchmarks"][_key]["benchmark_metrics"]
@@ -167,6 +171,13 @@ for _key, _label in _BENCHMARKS:
     if not _scored:
         _missing_benchmarks.append(_label)
         continue
+    _lacking = [
+        sym
+        for sym, s in _per_symbol.items()
+        if not s.get("benchmarks", {}).get(_key, {}).get("benchmark_metrics")
+    ]
+    if _lacking:
+        _incomplete_benchmarks.append(f"{_label}: missing for {', '.join(_lacking)}")
     row = {"Algorithm": _label}
     for key, col, fmt in _H1_COLS:
         vals = [
@@ -223,6 +234,12 @@ if _missing_benchmarks:
         f"Benchmark rows missing from this table ({', '.join(_missing_benchmarks)}): "
         f"the {_BENCH_SOURCE} snapshot has no per-instrument benchmark metrics. "
         "Re-export it from the per-symbol evaluation.",
+    )
+if _incomplete_benchmarks:
+    missing_data_notice(
+        f"Benchmark rows incomplete in this table ({'; '.join(_incomplete_benchmarks)}): "
+        f"the {_BENCH_SOURCE} snapshot lacks these per-instrument benchmark "
+        "metrics. Re-export it from the per-symbol evaluation.",
     )
 ```
 
