@@ -358,13 +358,20 @@ def summarize_seed_metrics(
 
 
 def load_run_entry(log_dir: Path, split: str) -> SplitEntry:
-    """Resolve a split of a run directory, averaging over seeds when present."""
+    """Resolve a split of a run directory, averaging over seeds when present.
+
+    A numeric metric that is not finite in every seed is omitted from the
+    averaged entry, so it reads as missing instead of as a subset mean.
+    """
     entries = [entry for _, entry in load_seed_entries(log_dir, split)]
     if not entries:
         return SplitEntry({}, "", [])
     if len(entries) == 1:
         return entries[0]
-    averaged = _mean_numeric([entry.entry for entry in entries])
+    # A row labelled "N seeds" must hold the N-seed mean of every metric; a
+    # metric missing in any seed is dropped rather than averaged over the
+    # seeds that have it, the same rule as the per-symbol mean (#1752).
+    averaged = _mean_numeric([entry.entry for entry in entries], require_all=True)
     return seeds_basis(entries)._replace(entry=averaged, n_seeds=len(entries))
 
 

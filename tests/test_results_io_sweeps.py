@@ -207,3 +207,26 @@ def test_summarize_seed_metrics_skips_non_numeric_fields():
     )
     assert list(summary) == ["a"]
     assert summary["a"]["mean"] == 2.0 and summary["a"]["n"] == 2
+
+
+def test_seed_mean_drops_a_metric_missing_in_any_seed(tmp_path):
+    """#1752: a metric finite in one seed only was labelled as the N-seed mean."""
+    for seed, pf in ((1, 1.1), (2, None), (3, float("nan"))):
+        d = tmp_path / f"seed_{seed}"
+        d.mkdir()
+        (d / "results.json").write_text(
+            json.dumps(
+                {
+                    "test": {
+                        "metrics": {"sharpe_ratio": float(seed), "profit_factor": pf},
+                        "benchmarks": {"buy_and_hold": {"sharpe_ratio": 0.5}},
+                    }
+                }
+            )
+        )
+
+    entry = load_run_entry(tmp_path, "test")
+
+    assert entry.n_seeds == 3
+    assert entry.entry["metrics"] == {"sharpe_ratio": 2.0}
+    assert entry.entry["benchmarks"] == {"buy_and_hold": {"sharpe_ratio": 0.5}}
