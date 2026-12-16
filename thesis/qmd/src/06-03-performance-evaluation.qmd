@@ -220,10 +220,13 @@ _equity_note = (
     "these axes the three passive series are indistinguishable; their metrics "
     "are reported in @tbl-h1-algo-comparison."
 )
-table_note(
-    source="Author's own calculations.",
-    note=" ".join(x for x in (_equity_note, _prov_note()) if x),
-)
+# The note and Source describe the figure, so they must not follow the
+# missing-data notice when the figure was not rendered (#1806).
+if _plot_data.get("equity") is not None:
+    table_note(
+        source="Author's own calculations.",
+        note=" ".join(x for x in (_equity_note, _prov_note()) if x),
+    )
 ```
 
 ```{python}
@@ -254,7 +257,10 @@ else:
 #| output: asis
 #| echo: false
 from thesis_tables import table_note
-table_note(source="Author's own calculations.", note=_prov_note() or None)
+
+# Only a rendered figure gets a Source line (#1806).
+if _plot_data.get("rewards") is not None:
+    table_note(source="Author's own calculations.", note=_prov_note() or None)
 ```
 
 @fig-eval-rewards plots the training reward, not wealth. Each series is the
@@ -320,10 +326,12 @@ _ma_note = (
     if _ma_w
     else ""
 )
-table_note(
-    source="Author's own calculations.",
-    note=" ".join(x for x in (_ma_note, _prov_note()) if x) or None,
-)
+# Only a rendered figure gets a note and Source line (#1806).
+if _plot_data.get("actions") is not None:
+    table_note(
+        source="Author's own calculations.",
+        note=" ".join(x for x in (_ma_note, _prov_note()) if x) or None,
+    )
 ```
 
 ### Reading Performance in the Context of State Design
