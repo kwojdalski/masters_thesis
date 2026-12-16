@@ -274,3 +274,33 @@ def test_python_cell_printed_text_is_scanned(tmp_path: Path, monkeypatch) -> Non
         (v.text.split()[-1], v.line) for v in crossref_hardcoding.find_violations()
     ]
     assert found == [("9.9", 5), ("9.8", 7)]
+
+
+def test_lowercase_and_chapter_level_references_are_checked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1803: lowercase keywords and a bare "Section 9" were never matched."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\nText.\n",
+            "02.qmd": "# Two\n\n"
+            "as shown in section 9.9 and appendix Q; see chapter 9.\n"
+            "The results are in Section 2 and Sections 8 and 9.\n"
+            "An appendix a chapter in algorithm design; section 1 holds.\n",
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 1)
+
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [
+        ("hardcoded-section", 3),
+        ("hardcoded-appendix", 3),
+        ("hardcoded-chapter", 3),
+        ("hardcoded-section", 4),
+        ("hardcoded-section", 4),
+    ]
