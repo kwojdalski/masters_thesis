@@ -113,6 +113,7 @@ from thesis_tables import (
     fmt_val,
     missing_data_notice,
     seed_count_label,
+    seed_distribution,
     table_note,
 )
 
@@ -179,6 +180,24 @@ for _key, _label in _BENCHMARKS:
         row[col] = fmt_val(sum(vals) / len(vals) if complete else None, fmt)
     rows.append(row)
 
+# @tbl-h1-per-symbol shows a single seed's per-instrument values, so the TD3
+# row equals their mean only for a single-run snapshot (#1805).
+_h1_seeds = seed_distribution(_bench_metrics)
+if _h1_seeds is None:
+    _per_symbol_relation = (
+        "Each figure is the unweighted arithmetic mean of the six per-instrument "
+        "values, not a statistic of a pooled portfolio; the per-instrument "
+        "values are in @tbl-h1-per-symbol."
+    )
+else:
+    _per_symbol_relation = (
+        "Each seed's figure is the unweighted arithmetic mean of the six "
+        "per-instrument values, not a statistic of a pooled portfolio; "
+        "@tbl-h1-per-symbol shows the per-instrument values of the reference "
+        f"seed {_h1_seeds.get('reference_seed')} only, so its mean need not "
+        f"match the {_h1_seeds['n_seeds']}-seed TD3 row."
+    )
+
 h1_df = pd.DataFrame(rows)
 if h1_df.iloc[:, 1:].isin(["—"]).all().all():
     print("No Hypothesis 1 results available. Run: uv run thesis-experiments h1")
@@ -193,10 +212,8 @@ else:
             "(@tbl-h2-transaction-costs). Every agent is evaluated over the same "
             "full per-symbol test window. Cumulative return over a fixed session "
             "reflects event frequency as much as skill; the per-step figures in "
-            "@tbl-h1-per-symbol are the unit comparable across instruments. Each "
-            "figure is the unweighted arithmetic mean of the six per-instrument "
-            "values, not a statistic of a pooled portfolio; the per-instrument "
-            "values are in @tbl-h1-per-symbol."
+            "@tbl-h1-per-symbol are the unit comparable across instruments. "
+            + _per_symbol_relation
         ),
     )
     show_table_meta(finished, audit=_audit)
@@ -233,10 +250,13 @@ misattribute the reason they do.
 
 import numpy as np
 import pandas as pd
-from thesis_mlflow_results import load_scenario_per_symbol_metrics
-from thesis_tables import display_df, fmt_val, table_note
+from thesis_mlflow_results import load_scenario_metrics, load_scenario_per_symbol_metrics
+from thesis_tables import display_df, fmt_val, seed_distribution, table_note
 
 _per_symbol = load_scenario_per_symbol_metrics(_H1_EXPERIMENT, split="test")
+# The per-symbol stash holds the reference seed only; a seed sweep must say so
+# beside a seed-mean @tbl-h1-algo-comparison (#1805).
+_per_symbol_seeds = seed_distribution(load_scenario_metrics(_H1_EXPERIMENT))
 
 if not _per_symbol:
     print("No per-instrument Hypothesis 1 results available. Run: uv run thesis-experiments h1")
@@ -264,6 +284,13 @@ else:
             "bp/step is the mean log return per environment step in basis points, "
             "log(1 + Return) / Steps. All figures use mid-price execution with zero "
             "transaction cost."
+            + (
+                ""
+                if _per_symbol_seeds is None
+                else f" Reference seed {_per_symbol_seeds.get('reference_seed')} of "
+                f"{_per_symbol_seeds['n_seeds']}; @tbl-h1-algo-comparison reports "
+                "the seed mean."
+            )
         ),
     )
     show_table_meta(finished, audit=_audit)
