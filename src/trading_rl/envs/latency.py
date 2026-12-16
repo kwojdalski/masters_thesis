@@ -337,7 +337,9 @@ def timed_latency_us(model: LatencyModel | None) -> float:
     return 0.0
 
 
-def warn_if_timed_latency_vanished(latency_us: float, k: int, *, context: str) -> bool:
+def warn_if_timed_latency_vanished(
+    latency_us: float, k: int, *, context: str, total_k: int | None = None
+) -> bool:
     """Warn when a non-zero microsecond latency resolved to zero rows.
 
     ``_us_to_ticks`` fills against the last event at or before arrival, so a
@@ -349,19 +351,40 @@ def warn_if_timed_latency_vanished(latency_us: float, k: int, *, context: str) -
         latency_us: Configured delay in microseconds.
         k: Row offset it resolved to on the window.
         context: Where the resolution happened, for the log line.
+        total_k: Applied offset of all latency components together. A tick
+            delay on the other component can keep it above zero, and then the
+            run is not a zero-latency arm (#1757). ``None`` means ``k``.
 
     Returns:
         True if the warning was emitted.
     """
     if latency_us <= 0.0 or k > 0:
         return False
+    total_k = k if total_k is None else int(total_k)
+    # Adding ticks next to the same component's microseconds is rejected
+    # (make_latency_model), so the advice is to replace, not add.
+    advice = (
+        "Replace the microsecond latency with its *_latency_ticks counterpart "
+        "for a guaranteed non-zero delay."
+    )
+    if total_k > 0:
+        logger.warning(
+            "latency_us={} resolved to k=0 rows on the {} window: the delay is "
+            "shorter than the typical inter-event gap, so it adds nothing; the "
+            "applied offset is k={} from the other latency component only. {}",
+            latency_us,
+            context,
+            total_k,
+            advice,
+        )
+        return True
     logger.warning(
         "latency_us={} resolved to k=0 rows on the {} window: the delay is "
         "shorter than the typical inter-event gap, so this runs as a "
-        "zero-latency arm. Use env.exec_latency_ticks for a guaranteed "
-        "non-zero delay.",
+        "zero-latency arm. {}",
         latency_us,
         context,
+        advice,
     )
     return True
 
@@ -396,17 +419,17 @@ def resolve_total_latency_ticks(
     if obs is None and exe is None:
         return 0
     rng = rng if rng is not None else np.random.default_rng(0)
-    k = 0
-    for model in (obs, exe):
-        if model is None:
-            continue
-        k_part = model.resolve(rng, index)
-        if warn_context is not None:
+    # Resolve every component first: the warning must know the total offset.
+    parts = [
+        (model, model.resolve(rng, index)) for model in (obs, exe) if model is not None
+    ]
+    k = int(sum(k_part for _, k_part in parts))
+    if warn_context is not None:
+        for model, k_part in parts:
             warn_if_timed_latency_vanished(
-                timed_latency_us(model), k_part, context=warn_context
+                timed_latency_us(model), k_part, context=warn_context, total_k=k
             )
-        k += k_part
-    return int(k)
+    return k
 
 
 def split_for_latency(df: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFrame]:

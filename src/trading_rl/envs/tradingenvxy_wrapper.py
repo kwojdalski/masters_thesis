@@ -1263,7 +1263,7 @@ class StreamingTradingEnvXY(gym.Env):
                 (self._exec_latency, k_exec),
             ):
                 if warn_if_timed_latency_vanished(
-                    timed_latency_us(model), k_part, context=context
+                    timed_latency_us(model), k_part, context=context, total_k=total_k
                 ):
                     self._warned_latency_vanished = True
         self._inner_env = self._build_inner_env(

@@ -47,6 +47,19 @@ def test_sub_gap_exec_latency_resolves_to_zero_and_warns() -> None:
     assert any("resolved to k=0" in m for m in messages)
 
 
+def test_sub_gap_exec_latency_next_to_obs_ticks_is_not_a_zero_latency_arm() -> None:
+    # obs ticks keep the applied offset at k=3; the warning must say so (#1757).
+    env = SimpleNamespace(obs_latency_ticks=3, exec_latency_us=10.0)
+    messages, sink_id = _capture_warnings()
+    try:
+        k = resolve_total_latency_ticks(env, _INDEX, warn_context="in-memory")
+    finally:
+        loguru_logger.remove(sink_id)
+    assert k == 3
+    assert any("applied offset is k=3" in m for m in messages)
+    assert not any("zero-latency arm" in m for m in messages)
+
+
 def test_supra_gap_exec_latency_does_not_warn() -> None:
     env = SimpleNamespace(exec_latency_us=5000.0)
     messages, sink_id = _capture_warnings()
