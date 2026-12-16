@@ -86,6 +86,19 @@ def _clear_snapshot(dest_root: Path) -> None:
     (dest_root / "provenance.json").unlink(missing_ok=True)
 
 
+def _positive_int(value: str) -> int:
+    """Argparse type for ``--stride``: a downsampling step must be at least 1.
+
+    ``_downsample`` returns the frame unchanged for a stride below 2, so 0 or a
+    negative value exported every row and recorded the bogus stride in
+    ``provenance.json`` (#1782).
+    """
+    stride = int(value)
+    if stride < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {stride}")
+    return stride
+
+
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
     """Stride each Run series, always keeping its first and last row."""
     if stride <= 1 or df.empty or "Run" not in df.columns:
@@ -176,7 +189,7 @@ def _select_policy(df: pd.DataFrame, algo: str) -> pd.DataFrame:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--checkpoint-step", type=int, default=3_000_000)
-    ap.add_argument("--stride", type=int, default=DEFAULT_STRIDE)
+    ap.add_argument("--stride", type=_positive_int, default=DEFAULT_STRIDE)
     ap.add_argument("--split", default="test")
     ap.add_argument(
         "--symbol",

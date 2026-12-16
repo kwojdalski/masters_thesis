@@ -284,3 +284,18 @@ def test_comparison_skips_a_frame_the_reference_lacks(tmp_path: Path, monkeypatc
     assert module.main() == 0
     assert not (out / "p_equity_data.parquet").exists()
     assert (out / "p_rewards_data.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    "module", [export_rollout_plots_to_thesis, export_algo_comparison_plots]
+)
+@pytest.mark.parametrize("stride", ["0", "-25"])
+def test_export_rejects_a_stride_below_one(module, stride, monkeypatch):
+    """Issue #1782: a stride < 1 skipped downsampling and was recorded as used."""
+    argv = ["x", "--stride", stride]
+    if module is export_rollout_plots_to_thesis:
+        argv += ["--experiment-name", "exp", "runX"]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 2
