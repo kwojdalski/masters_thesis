@@ -101,6 +101,27 @@ def test_daily_source_bars_keep_their_own_date() -> None:
     assert list(out["open"]) == [10.0, 20.0, 30.0]
 
 
+def test_single_daily_source_bar_keeps_its_own_date() -> None:
+    # One day of ohlcv-1d, for one or two symbols, has no bar spacing to
+    # infer the width from; the schema must still keep the date (#1749).
+    idx = pd.to_datetime(["2024-01-03", "2024-01-03"], utc=True)
+    bars = pd.DataFrame(
+        {
+            "open": [10.0, 20.0],
+            "high": [10.0, 20.0],
+            "low": [10.0, 20.0],
+            "close": [10.0, 20.0],
+            "volume": [100, 200],
+            "symbol": ["AAPL", "MSFT"],
+        },
+        index=idx,
+    )
+    fetcher = StockDataFetcher()
+    for frame in (bars.iloc[:1].drop(columns="symbol"), bars):
+        out = fetcher._convert_to_ohlcv(frame, schema="ohlcv-1d", timeframe="1d")
+        assert set(out.index) == {pd.Timestamp("2024-01-03", tz="UTC")}
+
+
 
 def test_four_hour_bars_drop_overnight_empty_bin() -> None:
     # Winter 04:00-20:00 ET trading leaves exactly one empty 4h UTC bin (#1555).

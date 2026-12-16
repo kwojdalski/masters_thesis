@@ -335,7 +335,9 @@ class StockDataFetcher(BaseMarketDataFetcher):
     ) -> pd.DataFrame:
         required_cols = {"open", "high", "low", "close", "volume"}
         if required_cols.issubset(df.columns):
-            return self._resample_bars(self._ensure_datetime_index(df), timeframe)
+            return self._resample_bars(
+                self._ensure_datetime_index(df), timeframe, schema=schema
+            )
 
         working = self._ensure_datetime_index(df)
         if not isinstance(working.index, pd.DatetimeIndex):
@@ -453,13 +455,28 @@ class StockDataFetcher(BaseMarketDataFetcher):
         return bool(unique.to_series().diff().median() >= pd.Timedelta(days=1))
 
     @classmethod
-    def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
+    def _resample_bars(
+        cls, bars: pd.DataFrame, timeframe: str, schema: str | None = None
+    ) -> pd.DataFrame:
+        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe.
+
+        Args:
+            bars: OHLCV bars with a datetime index.
+            timeframe: Target bar width (e.g. ``"1d"``).
+            schema: Databento schema of *bars*, if known. When omitted, the bar
+                width is inferred from the index spacing.
+        """
         original_tz = getattr(bars.index, "tz", None)
         # Bars already a day wide (ohlcv-1d, stamped at UTC midnight) carry
         # their own date; shifting them to New York time would relabel each
-        # one as the previous day (#1554).
-        if not cls._bars_span_days(bars.index):
+        # one as the previous day (#1554). The schema answers this exactly,
+        # also for a single day where spacing is undefined (#1749).
+        day_bars = (
+            cls._is_day_bar_schema(schema)
+            if schema is not None
+            else cls._bars_span_days(bars.index)
+        )
+        if not day_bars:
             bars = cls._to_exchange_time(bars, timeframe)
         result = cls._resample_bars_in_index_tz(bars, timeframe)
         if original_tz is not None and result.index.tz is not None:
