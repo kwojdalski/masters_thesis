@@ -120,6 +120,21 @@ def test_automated_selection_override_is_honoured(tmp_path):
     assert forced.env.feature_columns == ["feature_sel"]
 
 
+def test_automated_selection_without_selection_file_fails_1810(tmp_path):
+    """Issue #1810: a missing feature_selection.yaml must not be skipped."""
+    import pytest
+
+    from trading_rl.config import ExperimentConfig
+
+    (tmp_path / "train.yaml").write_text(
+        "data:\n  automated_selection: true\nenv:\n  feature_columns: [feature_a]\n"
+    )
+    with pytest.raises(FileNotFoundError, match=r"feature_selection\.yaml"):
+        ExperimentConfig.from_scenario(tmp_path)
+    with pytest.raises(ValueError, match=r"data\.automated_selection"):
+        ExperimentConfig.from_yaml(tmp_path / "train.yaml")
+
+
 def test_evaluate_keeps_earlier_splits_of_the_same_checkpoint(tmp_path):
     """Issue #941."""
     import json

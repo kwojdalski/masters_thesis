@@ -1367,6 +1367,23 @@ def _coerce_int_fields(target: Any, path: str = "") -> list[str]:
     return errors
 
 
+def _require_selection_file(selection_path: Path) -> None:
+    """Raise when automated selection is on but its selection file is missing.
+
+    Falling back to the unselected columns trained on observation.yaml while
+    the run config still claimed automated selection (#1810).
+
+    Raises:
+        FileNotFoundError: If ``selection_path`` does not exist.
+    """
+    if not selection_path.exists():
+        raise FileNotFoundError(
+            f"data.automated_selection is set but {selection_path} does not "
+            "exist; save the selected env.feature_columns there or set "
+            "data.automated_selection to false"
+        )
+
+
 @dataclass
 class ExperimentConfig:
     """Full experiment configuration."""
@@ -1447,6 +1464,15 @@ class ExperimentConfig:
         # Build a unique name that includes the group subfolder when present.
         # e.g. src/configs/scenarios/sine_wave/ppo_no_trend.yaml -> sine_wave_ppo_no_trend
         # e.g. src/configs/scenarios/btc/td3_tradingenv/train.yaml -> btc_td3_tradingenv
+        # The selection file lives in a scenario directory, which a single
+        # file has none of; the flag would be logged but never applied (#1810).
+        if (config_dict.get("data") or {}).get("automated_selection"):
+            raise ValueError(
+                f"data.automated_selection is set in {yaml_path}, but it only "
+                "applies to scenario directories (feature_selection.yaml); load "
+                "the scenario directory or set it to false"
+            )
+
         derived_name = _derive_experiment_name(yaml_path)
         _apply_derived_defaults(config_dict, derived_name)
         return cls.from_dict(config_dict)
@@ -1507,7 +1533,8 @@ class ExperimentConfig:
             automated = bool(
                 OmegaConf.select(flag_cfg, "data.automated_selection", default=False)
             )
-            if automated and selection_path.exists():
+            if automated:
+                _require_selection_file(selection_path)
                 cfg = OmegaConf.merge(cfg, OmegaConf.load(str(selection_path)))
 
             if overrides:
@@ -1536,10 +1563,8 @@ class ExperimentConfig:
                     with open(path) as f:
                         config_dict = _merge(config_dict, yaml.safe_load(f) or {})
 
-            if (
-                config_dict.get("data", {}).get("automated_selection")
-                and selection_path.exists()
-            ):
+            if config_dict.get("data", {}).get("automated_selection"):
+                _require_selection_file(selection_path)
                 with open(selection_path) as f:
                     config_dict = _merge(config_dict, yaml.safe_load(f) or {})
 
