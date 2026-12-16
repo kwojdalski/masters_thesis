@@ -424,10 +424,46 @@ class _SelectionRows:
     targets: dict[int, pd.Series]
 
 
-# Max contiguous training rows per file kept for the redundancy filter. Every
-# file's rows stay in memory until selection ends, so the filter works on the
-# leading block of each training split rather than all of it.
+# Max training rows per file kept for the redundancy filter. Every file's rows
+# stay in memory until selection ends, so the filter works on a subsample of
+# each training split rather than all of it.
 _SELECTION_ROW_CAP = 50_000
+# Block length for the subsample when no rolling IC window is configured.
+_SELECTION_BLOCK_ROWS = 1_000
+
+
+def _selection_positions(
+    n_rows: int, window_size: int | None, cap: int = _SELECTION_ROW_CAP
+) -> np.ndarray:
+    """Row positions of a time-spread subsample of at most ``cap`` rows.
+
+    Order-book events cluster at the open, so the leading ``cap`` rows of a
+    day covered only its first minutes and the residual gate judged every
+    pick on opening microstructure (#1829). The kept rows are instead
+    contiguous blocks at evenly spaced offsets across the whole split, in
+    time order. A block is one rolling IC window long, so the non-overlapping
+    windows that :func:`_residual_tstat` samples each fall inside one block
+    and never span the gap between two.
+
+    Args:
+        n_rows: Rows in the training split.
+        window_size: Rolling IC window; None or <= 1 means full-sample IC.
+        cap: Maximum number of positions to return.
+
+    Returns:
+        Sorted, unique integer positions into the training split.
+    """
+    if n_rows <= cap:
+        return np.arange(n_rows)
+    block = (
+        int(window_size)
+        if window_size is not None and window_size > 1
+        else _SELECTION_BLOCK_ROWS
+    )
+    block = min(block, cap)
+    n_blocks = cap // block
+    starts = np.linspace(0, n_rows - block, n_blocks).astype(np.int64)
+    return (starts[:, None] + np.arange(block)[None, :]).ravel()
 
 
 def _selection_rows(
@@ -437,11 +473,13 @@ def _selection_rows(
 ) -> _SelectionRows:
     """Keep the training rows the redundancy filter residualizes, in time order.
 
-    Targets are built on the full training split before the cap, so the
-    forward return of a kept row may still use later training prices.
+    At most ``_SELECTION_ROW_CAP`` rows are kept, spread across the whole
+    split by :func:`_selection_positions`. Targets are built on the full
+    training split before subsampling, so each kept row's forward return
+    uses the true later training prices.
     """
-    n_rows = min(len(train_features), _SELECTION_ROW_CAP)
-    features = train_features.iloc[:n_rows].reset_index(drop=True)
+    positions = _selection_positions(len(train_features), config.research.window_size)
+    features = train_features.iloc[positions].reset_index(drop=True)
     targets = {
         h: _build_target(
             train_price_df,
@@ -449,7 +487,7 @@ def _selection_rows(
             config.research.target_type,
             config.research.vol_window,
         )
-        .iloc[:n_rows]
+        .iloc[positions]
         .reset_index(drop=True)
         for h in config.research.horizons
     }
@@ -746,8 +784,8 @@ def _score_single_symbol(
     ``scores`` holds one row per (feature, horizon), so the caller can average
     files at each horizon before picking the best one (#1408).
 
-    selection_rows holds this file's training rows and horizon targets, capped
-    at _SELECTION_ROW_CAP, for the residual IC gate in _select_features (#1316).
+    selection_rows holds a time-spread subsample of this file's training rows
+    and horizon targets, at most _SELECTION_ROW_CAP, for the residual IC gate in _select_features (#1316).
     val_features_sample only feeds the reported correlation matrix.
 
     All large intermediate frames (raw data, train split, train features) are

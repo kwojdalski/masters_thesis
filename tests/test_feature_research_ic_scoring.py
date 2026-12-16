@@ -1040,3 +1040,45 @@ def test_research_config_treats_null_warmup_rows_as_zero():
     """Issue #1775: data.warmup_rows null means no warm-up, as in training."""
     raw = {"data": {"feature_config": "f.yaml", "warmup_rows": None}, "research": {}}
     assert FeatureResearchConfig.from_dict(raw).data.warmup_rows == 0
+
+
+def test_selection_rows_span_the_whole_training_split():
+    """Issue #1829: the redundancy filter must not see only the open."""
+    from types import SimpleNamespace
+
+    from trading_rl.feature_research import service
+
+    n, window = 200_000, 1000
+    idx = pd.date_range("2026-02-25 14:30", "2026-02-25 21:00", periods=n)
+    rng = np.random.default_rng(0)
+    feats = pd.DataFrame({"f1": rng.normal(size=n)}, index=idx)
+    price = pd.DataFrame({"close": 100 + np.cumsum(rng.normal(0, 0.01, n))}, index=idx)
+    research = SimpleNamespace(
+        horizons=[10], target_type=TargetType.RETURN, vol_window=50, window_size=window
+    )
+    config = SimpleNamespace(research=research)
+
+    rows = service._selection_rows(feats.assign(t=np.arange(n)), price, config)
+    kept = rows.features["t"].to_numpy().astype(np.int64)
+
+    assert len(kept) == service._SELECTION_ROW_CAP
+    assert np.all(np.diff(kept) > 0)
+    # Evenly spaced blocks reach both ends of the session.
+    assert kept[0] == 0 and kept[-1] == n - 1
+    # Each block is one IC window long, so non-overlapping windows stay contiguous.
+    blocks = kept.reshape(-1, window)
+    assert np.all(np.diff(blocks, axis=1) == 1)
+    # Targets follow the same rows: forward return from the full price path.
+    expected = np.log(price["close"].shift(-10) / price["close"])
+    np.testing.assert_allclose(
+        rows.targets[10].to_numpy(),
+        expected.to_numpy()[kept].astype(np.float32),
+        rtol=1e-5,
+    )
+
+
+def test_selection_rows_keep_every_row_under_the_cap():
+    """Issue #1829: short splits are used whole, not subsampled."""
+    from trading_rl.feature_research import service
+
+    assert np.array_equal(service._selection_positions(1234, 1000), np.arange(1234))
