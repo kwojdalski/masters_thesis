@@ -125,3 +125,18 @@ def test_run_random_experiments_only_overrides_the_seed(tmp_path: Path):
     result = _run_script("run_random_experiments.sh", ["1", "pooled/x"], tmp_path, env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert _overrides(log)[1:] == ["data.train_size=50000", "training.max_steps=10"]
+
+
+@pytest.mark.parametrize("num_trials", ["pooled/x", "0", "-1", "2.5"])
+def test_run_random_experiments_rejects_bad_trial_count(
+    tmp_path: Path, num_trials: str
+):
+    """Issue #1799: swapped arguments ran no trial and still exited 0."""
+    env, log = _fake_uv(tmp_path)
+    result = _run_script(
+        "run_random_experiments.sh", [num_trials, "pooled/x"], tmp_path, env
+    )
+    assert result.returncode == 1
+    assert "positive integer" in result.stdout
+    assert not log.exists()
+    assert not (tmp_path / "experiments").exists()

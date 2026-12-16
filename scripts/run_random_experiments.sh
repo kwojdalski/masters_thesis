@@ -25,6 +25,14 @@ if [ -z "$NUM_TRIALS" ] || [ -z "$CONFIG_NAME" ]; then
     exit 1
 fi
 
+# `seq` on a non-number or 0 yields an empty loop, which would report a seed
+# study with no trials as a success.
+if ! [[ "$NUM_TRIALS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "num_trials must be a positive integer, got '$NUM_TRIALS'"
+    echo "Usage: bash scripts/run_random_experiments.sh <num_trials> <config_name>"
+    exit 1
+fi
+
 echo "🎲 Running $NUM_TRIALS experiments with different random seeds..."
 echo "📊 Config: $CONFIG_NAME"
 echo ""
