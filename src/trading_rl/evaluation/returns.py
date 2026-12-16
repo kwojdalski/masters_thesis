@@ -231,6 +231,19 @@ def extract_anytrading_return_series(env: Any, n_steps: int) -> ReturnSeries | N
     )
 
 
+def holds_static_shares(backend: Any) -> bool:
+    """Whether a held position on this backend is a fixed share count.
+
+    gym_trading_env trades only when the chosen position changes, so a held
+    short keeps its opening share count and its exposure drifts with price.
+    tradingenv and gym_anytrading keep a held position at constant exposure.
+    """
+    return str(backend).lower() in {
+        EnvBackend.GYM_TRADING_DISCRETE,
+        EnvBackend.GYM_TRADING_CONTINUOUS,
+    }
+
+
 def is_broker_backend(backend: Any) -> bool:
     """Whether strategy returns of this backend come from broker values."""
     return str(backend).lower() == EnvBackend.TRADINGENV

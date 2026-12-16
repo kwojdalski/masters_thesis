@@ -570,7 +570,7 @@ class EvaluateCommand(BaseCommand):
             # latency-shifted price path.
             bench_df = latency_price_frame(split_df, config.env)
             benchmarks, _ = BenchmarkEngine.build(
-                bench_df, config.benchmarks, price_column
+                bench_df, config.benchmarks, price_column, backend=config.env.backend
             )
 
             random_trials: list[Any] | None = None

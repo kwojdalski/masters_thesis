@@ -739,6 +739,7 @@ def build_equity_plot_data(
     broker_returns: bool = False,
     policy_name: str = "Deterministic",
     flat_start: bool = False,
+    static_short: bool = False,
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -762,6 +763,10 @@ def build_equity_plot_data(
     starts flat and earns no price move at step 0; benchmark curves then have
     their first return zeroed (``align_benchmark_to_flat_start``) so they cover
     the same moves as the agent and as the agent's relative metrics (#1762).
+
+    ``static_short`` draws Short-and-Hold as a fixed share count opened at
+    step 0, as gym_trading_env holds a short, instead of a constant -1
+    exposure (#1850).
     """
     from trading_rl.constants import BenchmarkName
 
@@ -914,8 +919,20 @@ def build_equity_plot_data(
                 )
             short_and_hold_values = None
             if show_short_and_hold:
+                if static_short:
+                    from trading_rl.evaluation.statistical_benchmarks import (
+                        compute_short_and_hold_returns,
+                    )
+
+                    short_returns = _align(
+                        compute_short_and_hold_returns(
+                            price_series, n_obs, static_shares=True
+                        )
+                    )
+                else:
+                    short_returns = -benchmark_returns
                 short_and_hold_values = initial_portfolio_value * np.cumprod(
-                    1.0 - benchmark_returns
+                    1.0 + short_returns
                 )
             if show_max_profit:
                 max_profit_values = initial_portfolio_value * np.exp(
@@ -1086,10 +1103,11 @@ def create_equity_curve_plot(
     value_source: str | None = None,
     broker_returns: bool = False,
     flat_start: bool = False,
+    static_short: bool = False,
 ):
     """Create a plot showing actual portfolio returns, not training rewards.
 
-    ``broker_returns`` and ``flat_start`` are forwarded to
+    ``broker_returns``, ``flat_start`` and ``static_short`` are forwarded to
     ``build_equity_plot_data``; see there.
     """
     data = build_equity_plot_data(
@@ -1111,6 +1129,7 @@ def create_equity_curve_plot(
         value_source=value_source,
         broker_returns=broker_returns,
         flat_start=flat_start,
+        static_short=static_short,
     )
     return plot_equity_curve(
         data["returns"],

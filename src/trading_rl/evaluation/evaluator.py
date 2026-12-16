@@ -48,6 +48,7 @@ from trading_rl.evaluation.returns import (
     discrete_indices_to_positions,
     extract_anytrading_return_series,
     extract_tradingenv_return_series,
+    holds_static_shares,
     is_anytrading_backend,
     is_broker_backend,
 )
@@ -912,6 +913,7 @@ class StrategyEvaluator:
                             df_prices=bench_df,
                             broker_returns=is_broker_backend(self.config.backend),
                             flat_start=is_anytrading_backend(self.config.backend),
+                            static_short=holds_static_shares(self.config.backend),
                             actual_returns_list=[plot_series],
                             initial_portfolio_value=self.config.env.initial_portfolio_value,
                             benchmark_price_column=self.config.price_column,

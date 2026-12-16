@@ -47,9 +47,36 @@ def compute_buy_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarra
     return price_window.pct_change().iloc[1:].to_numpy(dtype=float)
 
 
-def compute_short_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
-    """Compute short-and-hold returns (inverse exposure to buy-and-hold)."""
-    return -compute_buy_and_hold_returns(prices, max_steps)
+def compute_short_and_hold_returns(
+    prices: pd.Series, max_steps: int, *, static_shares: bool = False
+) -> np.ndarray:
+    """Compute short-and-hold returns.
+
+    Args:
+        prices: Price series the agent trades.
+        max_steps: Number of returns to produce.
+        static_shares: If False, the short is a constant -1 exposure,
+            rebalanced every step (tradingenv, gym_anytrading). If True, it is
+            the share count opened at step 0 and never traded again, as
+            gym_trading_env holds a position (#1850): the value is
+            ``2 - p_t / p_0`` of the start and its exposure drifts with price.
+
+    Returns:
+        Per-step simple returns. With ``static_shares`` a ruinous move books
+        -100% and every later step 0, as the backend ends the episode at ruin.
+    """
+    if not static_shares:
+        return -compute_buy_and_hold_returns(prices, max_steps)
+    if len(prices) < 2:
+        raise ValueError("Price series must have at least 2 values")
+    if max_steps <= 0:
+        return np.array([], dtype=float)
+    window = prices.iloc[: max_steps + 1].to_numpy(dtype=np.float64)
+    value = np.maximum(2.0 - window / window[0], 0.0)
+    previous = value[:-1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        returns = np.where(previous > 0.0, value[1:] / previous - 1.0, 0.0)
+    return returns
 
 
 def _normalize_execution_weights(weights: np.ndarray) -> np.ndarray:

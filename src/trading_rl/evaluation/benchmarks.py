@@ -12,6 +12,7 @@ import pandas as pd
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 from trading_rl.constants import BenchmarkName
+from trading_rl.evaluation.returns import holds_static_shares
 from trading_rl.evaluation.statistical_benchmarks import (
     _twap_time_weights,
     compute_buy_and_hold_returns,
@@ -109,11 +110,15 @@ class BenchmarkEngine:
         )
 
     @staticmethod
-    def short_and_hold(prices: pd.Series) -> BenchmarkSpec:
+    def short_and_hold(
+        prices: pd.Series, *, static_shares: bool = False
+    ) -> BenchmarkSpec:
         return BenchmarkSpec(
             name=BenchmarkName.SHORT_AND_HOLD,
             compute_returns=lambda steps: _benchmark_returns(
-                compute_short_and_hold_returns(prices, steps),
+                compute_short_and_hold_returns(
+                    prices, steps, static_shares=static_shares
+                ),
                 benchmark_position_side=-1.0,
             ),
         )
@@ -168,6 +173,7 @@ class BenchmarkEngine:
         market_data: pd.DataFrame,
         config: Any,
         price_column: str = "close",
+        backend: str | None = None,
     ) -> tuple[list[BenchmarkSpec], dict[str, str]]:
         """Build all enabled benchmark specs from market data.
 
@@ -175,6 +181,8 @@ class BenchmarkEngine:
             market_data: Full split DataFrame (prices + optional volume columns).
             config: ``BenchmarksConfig`` controlling which benchmarks are on.
             price_column: Price column the agent trades; must exist in ``market_data``.
+            backend: Env backend; on gym_trading_env Short-and-Hold holds a
+                fixed share count, as an always-short agent there does (#1850).
 
         Returns:
             A ``(specs, metadata)`` tuple where ``metadata`` may contain
@@ -219,7 +227,11 @@ class BenchmarkEngine:
             specs.append(BenchmarkEngine.buy_and_hold(prices))
 
         if BenchmarkName.SHORT_AND_HOLD in enabled:
-            specs.append(BenchmarkEngine.short_and_hold(prices))
+            specs.append(
+                BenchmarkEngine.short_and_hold(
+                    prices, static_shares=holds_static_shares(backend)
+                )
+            )
 
         if BenchmarkName.TWAP in enabled:
             specs.append(BenchmarkEngine.twap(prices))

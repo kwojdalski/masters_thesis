@@ -45,7 +45,7 @@ def test_statistical_tests_reuse_precomputed_strategy_returns(
         evaluation_module.BenchmarkEngine,
         "build",
         staticmethod(
-            lambda df, benchmarks_config, price_column: (
+            lambda df, benchmarks_config, price_column, backend=None: (
                 {"buy_hold": np.array([0.0, 0.0])},
                 {},
             )

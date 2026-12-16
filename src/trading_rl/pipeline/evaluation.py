@@ -291,6 +291,7 @@ def run_statistical_tests_for_split(
             latency_price_frame(split_ctx.df, config.env),
             config.benchmarks,
             price_column,
+            backend=config.env.backend,
         )
 
         random_trials = None
@@ -359,7 +360,10 @@ def _save_benchmark_table_for_split(
         split_ctx.df
     ) or periods_per_year_from_timeframe(getattr(config.data, "timeframe", "1d"))
     benchmarks, _ = BenchmarkEngine.build(
-        latency_price_frame(split_ctx.df, config.env), config.benchmarks, price_column
+        latency_price_frame(split_ctx.df, config.env),
+        config.benchmarks,
+        price_column,
+        backend=config.env.backend,
     )
 
     random_trials: list[np.ndarray] | None = None
