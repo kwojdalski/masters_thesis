@@ -1,5 +1,6 @@
 """Regression tests for input handling in the data-download and validation scripts."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,60 @@ def test_fetch_stocks_batch_rejects_non_list_symbols(monkeypatch, tmp_path: Path
     assert result.exit_code != 0
     assert "bad" in result.output
     assert not calls
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fake_uv(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    """Put a ``uv`` on PATH that records its arguments and exits 0."""
+    import os
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv_args.txt"
+    uv = bin_dir / "uv"
+    uv.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{log}"\n')
+    uv.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    env.pop("EXTRA_ARGS", None)
+    return env, log
+
+
+def _run_script(
+    name: str, args: list[str], cwd: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run a script under ``scripts/`` with bash and capture its output."""
+    import shutil
+
+    bash = shutil.which("bash")
+    assert bash is not None
+    return subprocess.run(  # noqa: S603 -- fixed interpreter and repo script
+        [bash, str(REPO_ROOT / "scripts" / name), *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _overrides(log: Path) -> list[str]:
+    """Return the ``--config-override`` values recorded by the fake ``uv``."""
+    args = log.read_text().splitlines()
+    return [args[i + 1] for i, a in enumerate(args) if a == "--config-override"]
+
+
+def test_run_random_experiments_only_overrides_the_seed(tmp_path: Path):
+    """Issue #1796: every trial cut validation and test to 10,000 rows."""
+    env, log = _fake_uv(tmp_path)
+    result = _run_script("run_random_experiments.sh", ["1", "pooled/x"], tmp_path, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    overrides = _overrides(log)
+    assert len(overrides) == 1 and overrides[0].startswith("seed=")
+
+    log.unlink()
+    env["EXTRA_ARGS"] = "data.train_size=50000 training.max_steps=10"
+    result = _run_script("run_random_experiments.sh", ["1", "pooled/x"], tmp_path, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _overrides(log)[1:] == ["data.train_size=50000", "training.max_steps=10"]

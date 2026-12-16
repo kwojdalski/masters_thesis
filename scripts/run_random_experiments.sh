@@ -6,11 +6,18 @@
 #
 # Example:
 #     bash scripts/run_random_experiments.sh 5 pooled/td3_hft_lob_state_space_pooled_streaming_selected
+#
+# Trials differ from a normal run of the config only in `seed`, so their
+# metrics are comparable with the thesis runs. For shorter trials, pass extra
+# key=value overrides (space-separated) through EXTRA_ARGS:
+#     EXTRA_ARGS="data.train_size=50000 training.max_steps=10000" \
+#         bash scripts/run_random_experiments.sh 5 <config_name>
 
 set -uo pipefail
 
 NUM_TRIALS=${1:-}
 CONFIG_NAME=${2:-}
+EXTRA_ARGS="${EXTRA_ARGS:-}"
 
 if [ -z "$NUM_TRIALS" ] || [ -z "$CONFIG_NAME" ]; then
     echo "Usage: bash scripts/run_random_experiments.sh <num_trials> <config_name>"
@@ -26,6 +33,11 @@ echo ""
 OUTPUT_DIR="experiments/random_seeds_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$OUTPUT_DIR"
 
+EXTRA_OVERRIDES=()
+for kv in $EXTRA_ARGS; do
+    EXTRA_OVERRIDES+=(--config-override "$kv")
+done
+
 # Run experiments with different seeds
 FAILED_TRIALS=()
 for i in $(seq 1 $NUM_TRIALS); do
@@ -35,13 +47,12 @@ for i in $(seq 1 $NUM_TRIALS); do
     echo "🚀 Trial $i/$NUM_TRIALS with seed=$RANDOM_SEED"
     echo "   Started: $(date)"
 
-    # Run experiment
+    # Run experiment. The `[@]+` form keeps an empty EXTRA_OVERRIDES from
+    # tripping `set -u` on bash < 4.4 (macOS ships 3.2).
     uv run python src/cli.py train \
         "$CONFIG_NAME" \
         --config-override seed=$RANDOM_SEED \
-        --config-override data.train_size=50000 \
-        --config-override data.validation_size=10000 \
-        --config-override data.test_size=10000 \
+        ${EXTRA_OVERRIDES[@]+"${EXTRA_OVERRIDES[@]}"} \
         2>&1 | tee "$OUTPUT_DIR/trial_${i}_seed_${RANDOM_SEED}.log"
     # pipefail makes $? the training status, not tee's.
     STATUS=${PIPESTATUS[0]}
