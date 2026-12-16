@@ -70,6 +70,7 @@ features:
     name: "volatility_ratio_6_168"
     feature_type: "volatility_ratio"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1769)
       legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       short_window: 6   # 6-hour vol
       long_window: 168  # 1-week vol

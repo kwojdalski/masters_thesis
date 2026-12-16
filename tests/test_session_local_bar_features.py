@@ -85,7 +85,7 @@ def test_pinned_config_matches_old_whole_frame_values(feature_type):
     elif feature_type == "volatility_ratio":
         short = log_ret.rolling(2, min_periods=1).std()
         long = log_ret.rolling(4, min_periods=1).std()
-        expected = (short / (long + 1e-8)).fillna(0.0)
+        expected = (short / long.where(long > 0)).fillna(1.0)
     elif feature_type == "volume_change":
         expected = (volume / volume.shift(1) - 1).fillna(0.0)
     elif feature_type == "volume_ma_ratio":
@@ -186,8 +186,14 @@ def test_first_return_is_not_a_zero_observation_in_rolling_stats():
     assert amihud.iloc[1:].to_numpy() == pytest.approx(expected, rel=1e-12)
     assert amihud.iloc[0] == 0.0
 
-    ratio = _feature("volatility_ratio", short_window=2, long_window=5).compute(df)
-    assert ratio.to_numpy() == pytest.approx(0.0, abs=1e-6)
+    # Doubling closes give bit-identical returns, so both windows are exactly
+    # flat (or undefined) everywhere: the neutral ratio (#1769). A zero-filled
+    # first return would make the long window move and the ratio 0.
+    doubling = df.assign(close=2.0 ** np.arange(len(df)))
+    ratio = _feature("volatility_ratio", short_window=2, long_window=5).compute(
+        doubling
+    )
+    assert ratio.to_numpy() == pytest.approx(1.0)
 
 
 def test_pinned_first_return_zero_fill_reproduces_old_values():

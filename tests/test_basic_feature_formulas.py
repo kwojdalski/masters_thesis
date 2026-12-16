@@ -154,7 +154,7 @@ def test_volatility_ratio_matches_short_over_long_rolling_volatility() -> None:
     log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
     rv_short = log_returns.rolling(window=2, min_periods=1).std()
     rv_long = log_returns.rolling(window=4, min_periods=1).std()
-    expected = (rv_short / (rv_long + 1e-8)).fillna(0.0)
+    expected = (rv_short / rv_long.where(rv_long > 0)).fillna(1.0)
 
     result = VolatilityRatioFeature(
         _cfg(

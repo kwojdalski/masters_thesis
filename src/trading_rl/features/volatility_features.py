@@ -46,11 +46,17 @@ class RealizedVolatilityFeature(Feature):
 class VolatilityRatioFeature(Feature):
     """Ratio of short-horizon to long-horizon realized volatility.
 
+    Where the long-horizon volatility is undefined (fewer than two returns in
+    the session) or zero (a fully flat window), the ratio is the neutral 1.0.
+
     Parameters:
         short_window: Short lookback window (default: 5)
         long_window: Long lookback window (default: 60)
+        legacy_formula: divide by ``rv_long + 1e-8`` and fill undefined rows
+            with 0, the calm extreme, instead of the neutral 1.0
     """
 
+    FORMULA_VERSION = 2  # 2: neutral 1.0 where rv_long is undefined or 0 (#1769)
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
     def required_columns(self) -> list[str]:
@@ -68,5 +74,8 @@ class VolatilityRatioFeature(Feature):
         log_returns = _log_returns(df, self.config.params)
         rv_short = log_returns.rolling(window=short_window, min_periods=1).std()
         rv_long = log_returns.rolling(window=long_window, min_periods=1).std()
-        ratio = rv_short / (rv_long + 1e-8)
-        return ratio.fillna(0.0)
+        if self.config.params.get("legacy_formula", False):
+            return (rv_short / (rv_long + 1e-8)).fillna(0.0)
+        # 0 would read as the calmest regime on rows where the ratio is
+        # undefined; a flat short window inside a moving long one stays 0.
+        return (rv_short / rv_long.where(rv_long > 0)).fillna(1.0)

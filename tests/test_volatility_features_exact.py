@@ -154,13 +154,40 @@ class TestVolatilityRatioFeature:
                 _cfg("volatility_ratio", short_window=2, long_window=0)
             ).compute(_close_df([100.0] * 10))
 
-    def test_constant_price_gives_zero_ratio(self):
-        # All log returns are 0 → both short and long vols are 0 → ratio = 0/(0+ε) = 0
+    def test_constant_price_gives_neutral_ratio(self):
+        # All log returns are 0 → both vols are 0 → 0/0 reads the neutral 1 (#1769)
         df = _close_df([100.0] * 20)
         result = VolatilityRatioFeature(
             _cfg("volatility_ratio", short_window=2, long_window=4)
         ).compute(df)
+        np.testing.assert_allclose(result.values, 1.0)
+
+    def test_legacy_formula_keeps_zero_for_undefined_rows(self):
+        df = _close_df([100.0] * 20)
+        result = VolatilityRatioFeature(
+            _cfg("volatility_ratio", short_window=2, long_window=4, legacy_formula=True)
+        ).compute(df)
         np.testing.assert_allclose(result.values, 0.0, atol=1e-6)
+
+    def test_session_open_rows_are_neutral(self):
+        """Issue #1769: the first two rows of each session have no rv_long."""
+        rng = np.random.default_rng(0)
+        index = pd.date_range("2024-01-02 09:30", periods=30, freq="1min").append(
+            pd.date_range("2024-01-03 09:30", periods=30, freq="1min")
+        )
+        close = 100.0 * np.exp(np.cumsum(rng.normal(0, 0.001, 60)))
+        df = pd.DataFrame({"close": close}, index=index)
+        result = VolatilityRatioFeature(
+            _cfg("volatility_ratio", short_window=5, long_window=60)
+        ).compute(df)
+        np.testing.assert_allclose(result.iloc[[0, 1, 2, 30, 31, 32]].values, 1.0)
+
+    def test_flat_short_window_in_moving_long_window_stays_zero(self):
+        close = np.r_[100.0 * np.exp(np.cumsum([0.0, 0.01, -0.02, 0.01])), [101.0] * 4]
+        result = VolatilityRatioFeature(
+            _cfg("volatility_ratio", short_window=2, long_window=6)
+        ).compute(_close_df(close))
+        assert result.iloc[-1] == pytest.approx(0.0)
 
     def test_known_ratio_exact_value(self):
         # close = [1, 1, 1, 1, 1, e]  → log_returns = [0, 0, 0, 0, 0, 1] (spike at index 5)
@@ -173,7 +200,7 @@ class TestVolatilityRatioFeature:
         result = VolatilityRatioFeature(
             _cfg("volatility_ratio", short_window=2, long_window=4)
         ).compute(df)
-        assert result.iloc[5] == pytest.approx(np.sqrt(2) / 2 / (0.5 + 1e-8), rel=1e-5)
+        assert result.iloc[5] == pytest.approx(np.sqrt(2) / 2 / 0.5, rel=1e-5)
 
     def test_short_vol_spike_gives_ratio_greater_than_one(self):
         # Recent volatile period → short vol > long vol → ratio > 1
