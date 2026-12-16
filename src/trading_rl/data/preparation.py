@@ -42,7 +42,7 @@ from trading_rl.data.loading import (
     restore_pipeline_state,
     with_symbol_states,
 )
-from trading_rl.data.validation import validate_prepared_data
+from trading_rl.data.validation import MIN_SPLIT_ROWS, validate_prepared_data
 from trading_rl.data_loading import (
     LazyDataFrame,
     MemmapPaths,
@@ -267,9 +267,11 @@ def _apply_warmup_skip(
     warmup_rows = warmup_rows or 0
     if warmup_rows <= 0:
         return train_df
-    if warmup_rows >= len(train_df):
+    # At least two rows must remain: a one-row split cannot be stepped (#1857).
+    if warmup_rows > len(train_df) - MIN_SPLIT_ROWS:
         raise ValueError(
-            f"warmup_rows ({warmup_rows}) must be less than training split size ({len(train_df)})"
+            f"warmup_rows ({warmup_rows}) must leave at least {MIN_SPLIT_ROWS} rows "
+            f"of the training split ({len(train_df)} rows)"
             + (f" [{label}]" if label else "")
         )
     logger.info(

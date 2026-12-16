@@ -12,6 +12,10 @@ from trading_rl.constants import MBOAction
 
 logger = get_logger(__name__)
 
+#: Fewest rows a split can have and still be stepped: reset sits on row 0 and
+#: the first step moves to row 1 (#1857).
+MIN_SPLIT_ROWS = 2
+
 
 class DataValidator:
     """Validates prepared split data before building RL environments.
@@ -58,7 +62,11 @@ class DataValidator:
         val_df: pd.DataFrame,
         test_df: pd.DataFrame,
     ) -> None:
-        """Raise ValueError if any split is empty."""
+        """Raise ValueError if any split is empty or too short to step through.
+
+        A one-row split passed this check and then failed on the env's first
+        step with "step() called after the episode ended" (#1857).
+        """
         if train_df.empty:
             raise ValueError(
                 "Training data is empty. Check data_path or download settings."
@@ -69,6 +77,18 @@ class DataValidator:
             raise ValueError(
                 "Test data is empty. Check train/validation size settings."
             )
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            if len(split_df) < MIN_SPLIT_ROWS:
+                raise ValueError(
+                    f"{split_name} split has {len(split_df)} row(s); an episode "
+                    f"needs at least {MIN_SPLIT_ROWS} (reset row plus one step). "
+                    "Check data.train_size, data.warmup_rows, "
+                    "data.validation_size and data.test_size."
+                )
 
     def check_close_column(self, train_df: pd.DataFrame) -> None:
         """Raise ValueError if the 'close' column is missing from training data."""

@@ -508,9 +508,31 @@ def test_warmup_rows_not_below_train_size_is_error(tmp_path: Path):
     codes = {i.code for i in validate_experiment_config(config).issues}
     assert "WARMUP_ROWS_INVALID" in codes
 
+    # One row left cannot be stepped either (#1857).
     config.data.warmup_rows = 9
     codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "WARMUP_ROWS_INVALID" in codes
+
+    config.data.warmup_rows = 8
+    codes = {i.code for i in validate_experiment_config(config).issues}
     assert "WARMUP_ROWS_INVALID" not in codes
+
+
+@pytest.mark.parametrize(
+    ("validation_size", "test_size", "code"),
+    [(1, None, "VALIDATION_SPLIT_INVALID"), (5, 1, "TEST_SPLIT_INVALID")],
+)
+def test_one_row_eval_split_is_error(
+    tmp_path: Path, validation_size: int, test_size: int | None, code: str
+):
+    # #1857: a one-row split passed validation, then failed on the first step.
+    config = ExperimentConfig()
+    config.data.data_path = str(_write_dataset(tmp_path / "data.parquet"))
+    config.data.train_size = 10
+    config.data.validation_size = validation_size
+    config.data.test_size = test_size
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert code in codes
 
 
 def test_env_mode_shared_is_rejected(tmp_path: Path):

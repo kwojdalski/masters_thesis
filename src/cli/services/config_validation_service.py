@@ -11,6 +11,7 @@ from logger import get_logger
 from trading_rl import ExperimentConfig
 from trading_rl.constants import RUN_MODES, EnvBackend, EnvMode, Severity
 from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.validation import MIN_SPLIT_ROWS
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
 
@@ -145,22 +146,23 @@ def _validate_warmup_rows(
     report: ValidationReport,
     where: str = "",
 ) -> None:
-    """Report a warm-up that would consume the whole training split.
+    """Report a warm-up that would leave the training split too short to step.
 
     Preparation drops ``warmup_rows`` from the start of each training split and
-    raises when nothing would remain (``_apply_warmup_skip``), so the same
-    condition must fail validation (#1639).
+    raises when fewer than ``MIN_SPLIT_ROWS`` rows would remain
+    (``_apply_warmup_skip``), so the same condition must fail validation
+    (#1639, #1857).
     """
     # null means "no warm-up", matching _apply_warmup_skip.
     warmup = int(getattr(config.data, "warmup_rows", 0) or 0)
-    if warmup > 0 and warmup >= train_rows:
+    if warmup > 0 and warmup > train_rows - MIN_SPLIT_ROWS:
         report.add(
             code="WARMUP_ROWS_INVALID",
             severity=Severity.ERROR,
             check="split",
             message=(
-                f"{where}warmup_rows ({warmup}) must be less than the training "
-                f"split size ({train_rows})"
+                f"{where}warmup_rows ({warmup}) must leave at least "
+                f"{MIN_SPLIT_ROWS} rows of the training split ({train_rows} rows)"
             ),
         )
 
@@ -233,12 +235,37 @@ def _validate_split_feasibility(
             ),
         )
         return
+    if validation_size < MIN_SPLIT_ROWS:
+        # One row passes the empty check but cannot be stepped: the first
+        # periodic eval then fails after the training budget is spent (#1857).
+        report.add(
+            code="VALIDATION_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}validation split has {validation_size} row(s); an "
+                f"episode needs at least {MIN_SPLIT_ROWS}"
+            ),
+        )
+        return
     if test_size is not None and test_size <= 0:
         report.add(
             code="TEST_SPLIT_INVALID",
             severity=Severity.ERROR,
             check="split",
             message=f"{where}test split would be empty: test_size is {test_size}",
+        )
+        return
+    resolved_test = remaining - validation_size if test_size is None else test_size
+    if resolved_test < MIN_SPLIT_ROWS:
+        report.add(
+            code="TEST_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}test split has {resolved_test} row(s); an episode "
+                f"needs at least {MIN_SPLIT_ROWS}"
+            ),
         )
         return
     if test_size is not None:

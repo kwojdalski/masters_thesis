@@ -15,7 +15,7 @@ from logger import print_df_head
 from .base_command import BaseCommand
 
 _CHECK_DESCRIPTIONS: dict[str, str] = {
-    "empty splits": "Each split (train/val/test) must contain at least one row.",
+    "empty splits": "Each split (train/val/test) must contain at least two rows: the reset row plus one step.",
     "close column": "A 'close' column must be present — used as the pricing signal by the environment.",
     "feature columns": "At least one 'feature_*' column must exist in the prepared data.",
     "env feature prefix": "All columns listed in env.feature_columns must start with 'feature_'.",
