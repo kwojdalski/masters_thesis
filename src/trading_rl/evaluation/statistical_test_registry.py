@@ -27,6 +27,11 @@ def _safe_div(numerator: float, denominator: float) -> float:
 # interval falls. See issue #669.
 _BOOTSTRAP_DEGENERATE_SIGNIFICANCE_LIMIT = 0.05
 
+# Relative tolerance for counting permuted statistics as ties with the observed
+# one. Far above float round-off of a mean, far below any lattice spacing of
+# real return data. See issue #1830.
+_PERMUTATION_TIE_RTOL = 1e-12
+
 
 def _two_sided_bootstrap_p_value(samples: np.ndarray) -> float:
     """Return the empirical two-sided probability of crossing zero."""
@@ -304,9 +309,17 @@ class PermutationTest(StatisticalTest, ABC):
             perm_stats.append(self.compute_test_statistic(perm_strategy, perm_baseline))
 
         perm_stats = np.array(perm_stats)
+        # Tied return series put large atoms on the null distribution, and a
+        # permuted statistic equal to the observed one in exact arithmetic
+        # comes out an ulp smaller about half the time. Counting ties with a
+        # relative tolerance (as scipy.stats.permutation_test does) keeps them
+        # in the tail (#1830). The absolute part scales with the data, since
+        # an observed statistic of ~0 carries round-off of the data's size.
+        data_scale = float(np.max(np.abs(pooled))) if pooled.size else 0.0
+        tie_tol = _PERMUTATION_TIE_RTOL * max(abs(float(observed_stat)), data_scale)
         # Count the observed arrangement as one of the permutations (Phipson &
         # Smyth 2010): a Monte Carlo p-value can never be exactly zero.
-        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat)))
+        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat) - tie_tol))
         p_value = (n_extreme + 1) / (n_permutations + 1)
         return {
             "test_name": self.name,

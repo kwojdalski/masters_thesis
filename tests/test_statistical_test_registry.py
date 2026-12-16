@@ -79,6 +79,23 @@ def test_permutation_test_observed_statistic_is_difference_in_means() -> None:
     )
 
 
+@pytest.mark.parametrize("paired", [False, True])
+def test_permutation_test_counts_round_off_ties_with_observed_statistic(
+    paired: bool,
+) -> None:
+    # Equal means: every arrangement is at least as extreme as the observed
+    # one, so p must be 1. The float mean difference is ~-3e-17, not 0, and a
+    # strict comparison dropped the permutations tied with it (#1830).
+    strategy = np.array([0.1, 0.2, 0.1, 0.3])
+    baseline = np.array([0.2, 0.1, 0.3, 0.1])
+
+    result = PermutationMeanTest().run(
+        strategy, baseline, n_permutations=500, seed=0, paired=paired
+    )
+
+    assert result["p_value"] == pytest.approx(1.0)
+
+
 def test_sharpe_bootstrap_result_contains_confidence_interval_fields() -> None:
     result = sharpe_ratio_bootstrap_test(
         STRATEGY,
