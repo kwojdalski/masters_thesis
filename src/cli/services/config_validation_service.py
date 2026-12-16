@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from logger import get_logger
@@ -510,7 +511,32 @@ def _load_validation_frame(
             message=f"Dataset {path} is empty after dropping NaN rows.",
         )
         return None
+    _validate_index_order(df, path, report)
     return df
+
+
+def _validate_index_order(
+    df: pd.DataFrame, path: Path, report: ValidationReport
+) -> None:
+    """Report a DatetimeIndex that goes back in time.
+
+    Preparation splits by position, so out-of-order rows end up inside a split;
+    tradingenv then fails after data preparation and gym_anytrading trains on
+    them silently (#1858).
+    """
+    index = df.index
+    if not isinstance(index, pd.DatetimeIndex) or index.is_monotonic_increasing:
+        return
+    pos = int(np.flatnonzero(np.diff(index.as_unit("ns").asi8) < 0)[0]) + 1
+    report.add(
+        code="DATA_INDEX_UNSORTED",
+        severity=Severity.ERROR,
+        check="dataset_load",
+        message=(
+            f"Dataset {path} is not in time order: row {pos} ({index[pos]}) "
+            f"comes before row {pos - 1} ({index[pos - 1]}). Sort it by timestamp."
+        ),
+    )
 
 
 def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:

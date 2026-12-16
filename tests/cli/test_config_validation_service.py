@@ -552,3 +552,18 @@ def test_env_mode_shared_is_rejected(tmp_path: Path):
 
     codes = {i.code for i in validate_experiment_config(config).issues}
     assert "ENV_MODE_INVALID" in codes
+
+
+def test_unsorted_dataset_index_is_error(tmp_path: Path):
+    # #1858: rows out of time order passed config check.
+    data_path = _write_dataset(tmp_path / "data.parquet")
+    df = pd.read_parquet(data_path)
+    df.iloc[[5, 6]] = df.iloc[[6, 5]].to_numpy()
+    df.index = df.index[[*range(5), 6, 5, *range(7, len(df))]]
+    df.to_parquet(data_path)
+    config = ExperimentConfig()
+    config.data.data_path = str(data_path)
+    config.data.train_size = 10
+    config.data.validation_size = 5
+    codes = {i.code for i in validate_experiment_config(config).issues}
+    assert "DATA_INDEX_UNSORTED" in codes

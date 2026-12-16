@@ -32,3 +32,31 @@ def test_two_row_splits_pass() -> None:
     DataValidator().check_empty_splits(
         _frame("2024-01-01", 2), _frame("2024-01-02", 2), _frame("2024-01-03", 2)
     )
+
+
+def test_out_of_order_rows_inside_a_split_are_rejected() -> None:
+    # #1858: only split min/max were compared, so swapped rows passed.
+    val = _frame("2024-01-02", 5)
+    order = [0, 1, 3, 2, 4]
+    val = val.iloc[order]
+    with pytest.raises(ValueError, match=r"inside the val split: row 3"):
+        DataValidator().check_temporal_ordering(
+            _frame("2024-01-01", 5), val, _frame("2024-01-03", 5)
+        )
+
+
+def test_pooled_splits_skip_the_within_split_order_check() -> None:
+    from types import SimpleNamespace
+
+    from trading_rl.data.validation import splits_pool_symbols
+
+    pooled = pd.concat([_frame("2024-01-01", 3), _frame("2024-01-01", 3)])
+    DataValidator().check_temporal_ordering(
+        pooled, _frame("2024-01-02", 3), _frame("2024-01-03", 3), within_split=False
+    )
+    config = SimpleNamespace(
+        data=SimpleNamespace(
+            data_paths=["a.parquet", "b.parquet"], memmap_dir=None, val_data_paths=None
+        )
+    )
+    assert splits_pool_symbols(config)

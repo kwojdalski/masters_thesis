@@ -226,13 +226,37 @@ class DataValidator:
         train_df: pd.DataFrame,
         val_df: pd.DataFrame,
         test_df: pd.DataFrame,
+        within_split: bool = True,
     ) -> None:
         """Raise ValueError if splits are not in strict temporal order.
 
-        Checks train < val < test using the min/max of each split's index.
-        Only runs when all three splits have a DatetimeIndex.
+        Checks that each split's DatetimeIndex is non-decreasing (duplicates
+        are left to ``check_duplicate_index``) and then train < val < test using
+        the min/max of each split's index. Comparing only min/max let rows out
+        of order inside a split pass (#1858).
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            within_split: Check the order inside each split. Pass False for
+                pooled splits, which concatenate symbols and restart the clock
+                at each symbol.
         """
         frames = {"train": train_df, "val": val_df, "test": test_df}
+        if within_split:
+            for split_name, split_df in frames.items():
+                index = split_df.index
+                if not isinstance(index, pd.DatetimeIndex):
+                    continue
+                if index.is_monotonic_increasing:
+                    continue
+                pos = int(np.flatnonzero(np.diff(index.as_unit("ns").asi8) < 0)[0]) + 1
+                raise ValueError(
+                    f"Temporal ordering violated inside the {split_name} split: "
+                    f"row {pos} ({index[pos]}) comes before row {pos - 1} "
+                    f"({index[pos - 1]}). Sort the data by timestamp."
+                )
         if not all(isinstance(df.index, pd.DatetimeIndex) for df in frames.values()):
             return
         train_max = train_df.index.max()
@@ -418,7 +442,12 @@ class DataValidator:
                 ),
             )
         if self.check_temporal_order:
-            self.check_temporal_ordering(train_df, val_df, test_df)
+            self.check_temporal_ordering(
+                train_df,
+                val_df,
+                test_df,
+                within_split=not splits_pool_symbols(config),
+            )
         if self.check_overlap:
             self.check_no_index_overlap(train_df, val_df, test_df)
         if self.check_sizes:
@@ -431,6 +460,22 @@ class DataValidator:
             self.check_split_sizes(
                 val_df, test_df, expected_val_size, expected_test_size
             )
+
+
+def splits_pool_symbols(config: Any) -> bool:
+    """Whether the prepared splits concatenate several symbols' frames.
+
+    Pooled mode without memmap streaming stacks every symbol's split, so the
+    index restarts at each symbol; per-day and streaming modes keep one file
+    per split.
+    """
+    data = getattr(config, "data", None)
+    paths = getattr(data, "data_paths", None) or []
+    return (
+        len(paths) > 1
+        and not getattr(data, "memmap_dir", None)
+        and not getattr(data, "val_data_paths", None)
+    )
 
 
 def validate_prepared_data(

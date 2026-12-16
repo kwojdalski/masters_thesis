@@ -24,7 +24,7 @@ _CHECK_DESCRIPTIONS: dict[str, str] = {
     "duplicate index": "No two rows may share the same timestamp index — duplicates indicate a data pipeline bug.",
     "zero-variance features": "No feature column may be constant across a split — std=0 causes division-by-zero in z-score normalisation.",
     "LOB deltas": "Every row must differ from the previous row in at least one price or size field across the tracked LOB levels — fully unchanged books are stale ticks that filter_unchanged_lob() should have removed.",
-    "temporal order": "Splits must be in strict chronological order: train < val < test. Violation means future data leaked into training.",
+    "temporal order": "Rows must be in chronological order inside each split, and splits must be in strict chronological order: train < val < test. Violation means future data leaked into training.",
     "index overlap": "No timestamp may appear in more than one split — shared indices are direct data leakage between train/val/test.",
     "split sizes": "Val and test row counts must match config validation_size / test_size. A mismatch means a stale prepared-data cache is being used.",
 }
@@ -140,7 +140,15 @@ class ValidateDataCommand(BaseCommand):
         config = self._load_experiment_config(source, overrides=params.config_override)
 
         self.console.print("[cyan]Building prepared dataset…[/cyan]")
-        dataset = build_prepared_dataset(config, _log)
+        try:
+            dataset = build_prepared_dataset(config, _log)
+        except ValueError as exc:
+            # Preparation runs the same DataValidator checks and raises on the
+            # first failure; report it as a failed check, not a traceback.
+            self.console.print(
+                f"[red bold]Data preparation failed:[/red bold] {escape(str(exc))}"
+            )
+            raise typer.Exit(1) from exc
 
         validator = DataValidator(
             check_nan=params.check_nan,
@@ -227,6 +235,8 @@ class ValidateDataCommand(BaseCommand):
         frames, so only the per-frame checks in ``_TRAIN_SHARD_CHECKS`` run;
         split-relation checks would compare against empty frames.
         """
+        from trading_rl.data.validation import splits_pool_symbols
+
         lob_label = f"LOB deltas (L{params.lob_levels})"
         checks: list[tuple[str, str, object]] = [
             (
@@ -318,7 +328,10 @@ class ValidateDataCommand(BaseCommand):
                     "temporal order",
                     "temporal order",
                     lambda: validator.check_temporal_ordering(
-                        dataset.train_df, dataset.val_df, dataset.test_df
+                        dataset.train_df,
+                        dataset.val_df,
+                        dataset.test_df,
+                        within_split=not splits_pool_symbols(config),
                     ),
                 )
             )
