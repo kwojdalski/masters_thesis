@@ -33,3 +33,22 @@ def test_index_ppy_scales_with_daily_or_lower_spacing(freq: str, expected: int) 
     index = pd.date_range("2015-01-01", periods=120, freq=freq)
     frame = pd.DataFrame({"close": range(120)}, index=index)
     assert _periods_per_year_from_index(frame) == expected
+
+
+def test_extended_hours_bars_use_observed_session_length():
+    # 04:00-20:00 ET hourly bars have 16 bars a day, not 6.5 (#1827).
+    hours = [f"{h:02d}:00" for h in range(4, 20)]
+    assert _periods_per_year_from_index(_rth_bars(hours)) == 252 * 16
+
+
+def test_regular_session_bars_keep_us_equity_convention():
+    # Hourly bars stamped 09:00..16:00 span seven hours but are still
+    # regular-session data.
+    hours = [f"{h:02d}:00" for h in range(9, 17)]
+    assert _periods_per_year_from_index(_rth_bars(hours)) == 1638
+
+
+def test_continuous_hourly_bars_use_calendar_year():
+    index = pd.date_range("2024-01-01", periods=24 * 60, freq="1h", tz="UTC")
+    frame = pd.DataFrame({"x": range(len(index))}, index=index)
+    assert _periods_per_year_from_index(frame) == 8760

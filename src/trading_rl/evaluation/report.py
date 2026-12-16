@@ -50,6 +50,24 @@ def periods_per_year_from_timeframe(timeframe: str | None) -> int:
         return ReportingFrequency.DAILY.periods_per_year
 
 
+def _median_session_seconds(
+    index: pd.DatetimeIndex, session_break_seconds: float, bar_seconds: float
+) -> float:
+    """Median open time of the sessions in ``index``, in seconds.
+
+    Sessions are split at gaps longer than ``session_break_seconds`` (or
+    out-of-order timestamps, e.g. pooled sessions); each lasts from its first
+    to its last row plus one bar, so ``n`` regular bars give ``n`` bars of time.
+    """
+    ns = index.as_unit("ns").asi8
+    deltas = np.diff(ns) / 1e9
+    breaks = np.flatnonzero((deltas > session_break_seconds) | (deltas < 0)) + 1
+    starts = np.concatenate(([0], breaks))
+    ends = np.concatenate((breaks, [len(ns)])) - 1
+    spans = (ns[ends] - ns[starts]) / 1e9
+    return float(np.median(spans)) + bar_seconds
+
+
 def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     """Derive annualization factor from a DataFrame's DatetimeIndex.
 
@@ -57,8 +75,23 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     overnight/weekend gaps do not dilute the inferred bar frequency).
     For sub-daily data we average positive in-session deltas instead of using
     the median, because LOB / tick data is bursty. Gaps longer than one hour
-    (or 1.5 typical bars, for bars over 40 minutes) are treated as session breaks so overnight and weekend closures do not
-    dilute the inferred observation rate.
+    (or 1.5 typical bars, for bars over 40 minutes) are treated as session
+    breaks so overnight and weekend closures do not dilute the inferred
+    observation rate.
+
+    Sub-daily periods per year are ``trading days * open seconds per day /
+    mean in-session delta``, where the open time per day follows the data
+    (#1827):
+
+    * Regular-hours data, whose median session spans at most the 6.5 h US
+      equity session plus one bar, keeps the US regular-session convention
+      ``252 * 6.5 h`` (1638 for hourly bars, 98,280 for minute bars), so
+      results computed on regular-session data do not change.
+    * Longer sessions (e.g. 04:00-20:00 ET extended-hours bars) use the
+      observed session length, median first-to-last bar span plus one bar,
+      on 252 trading days: 16 hourly bars a day give 4032.
+    * Data without closures (24/7 crypto), where sessions run for a whole day
+      or more, uses ``365 * 24 h``: 8760 for hourly bars.
 
     Returns None when the index is not a DatetimeIndex or contains fewer than
     two usable timestamps.
@@ -66,7 +99,8 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 2:
         return None
     seconds_per_day = 24 * 3600
-    trading_seconds_per_year = 252 * 6.5 * 3600  # 5,896,800
+    regular_session_seconds = 6.5 * 3600
+    trading_seconds_per_year = 252 * regular_session_seconds  # 5,896,800
 
     # Use median positive delta only to determine the coarse regime (daily-or-lower).
     deltas = df.index.to_series().diff().dropna().dt.total_seconds().to_numpy()
@@ -95,6 +129,15 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     in_session_deltas = positive_deltas[positive_deltas <= session_break_seconds]
     if in_session_deltas.size:
         effective_delta = float(np.mean(in_session_deltas))
+        session_seconds = _median_session_seconds(
+            df.index, session_break_seconds, effective_delta
+        )
+        if session_seconds >= seconds_per_day:
+            return max(1, round(365 * seconds_per_day / effective_delta))
+        # One bar of slack over 6.5 h: bars stamped at both 09:00 and 16:00
+        # are still regular-session data.
+        if session_seconds > regular_session_seconds + 2 * effective_delta:
+            return max(1, round(252 * session_seconds / effective_delta))
     else:
         total_seconds = (df.index[-1] - df.index[0]).total_seconds()
         if total_seconds <= 0:
