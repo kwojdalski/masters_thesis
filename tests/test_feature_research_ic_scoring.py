@@ -196,6 +196,22 @@ class TestScoreFeatureAtHorizon:
         assert stats["mean_ic"] == pytest.approx(1.0)
         assert stats["icir"] == pytest.approx(1.0)
 
+    def test_full_sample_ic_reports_its_t_stat_and_nan_std(self):
+        """Issue #1779: a single full-sample IC reports r*sqrt((n-2)/(1-r^2))
+        as its t-stat and NaN as its std, not 0.0 and 1e-10."""
+        rng = np.random.default_rng(0)
+        n = 2000
+        feat = pd.Series(rng.standard_normal(n))
+        target = pd.Series(0.3 * feat.to_numpy() + rng.standard_normal(n))
+        stats = _score_feature_at_horizon(
+            feat, feat.iloc[:0], target, target.iloc[:0], window_size=None
+        )
+        r = feat.corr(target, method="spearman")
+        assert stats["icir"] == pytest.approx(r)
+        assert np.isnan(stats["ic_std"])
+        assert stats["ic_tstat"] == pytest.approx(r * np.sqrt((n - 2) / (1 - r * r)))
+        assert stats["ic_tstat"] > 10
+
 
 class TestTargetAlignment:
     def test_return_target_uses_forward_price_at_requested_horizon(self):

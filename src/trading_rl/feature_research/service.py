@@ -185,14 +185,25 @@ def _score_feature_at_horizon(
     ic_std_raw = ic_series.std()
     if len(ic_series) == 0:
         mean_ic = ic_std = icir = ic_tstat = ic_positive_ratio = 0.0
-    elif not (ic_std_raw > 1e-10):
-        # Single observation (window_size=None) or zero variance: ICIR is
-        # undefined; use mean_ic directly so the feature is not silently
-        # zeroed (mirrors features/selector.py's _build_icir_score_table).
-        mean_ic = float(ic_series.mean())
-        ic_std = 1e-10
+    elif len(ic_series) == 1:
+        # One full-sample IC (window_size None, or the short-sample fallback):
+        # ICIR is undefined, so use mean_ic directly rather than zeroing the
+        # feature. Its std is undefined too, and the t-stat comes from the
+        # rank correlation on the aligned rows; a 1e-10 std and a 0.0 t-stat
+        # read as measurements and dragged down cross-file means (#1779).
+        mean_ic = float(ic_series.iloc[0])
+        ic_std = float("nan")
         icir = mean_ic
-        ic_tstat = 0.0
+        n_rows = len(pd.concat([feat_train, train_target], axis=1).dropna())
+        ic_tstat = _full_sample_ic_tstat(mean_ic, n_rows)
+        ic_positive_ratio = float(mean_ic > 0)
+    elif not (ic_std_raw > 1e-10):
+        # Rolling IC with zero variance: ICIR is undefined; use mean_ic so the
+        # feature is not silently zeroed (mirrors _build_icir_score_table).
+        mean_ic = float(ic_series.mean())
+        ic_std = float(ic_std_raw)
+        icir = mean_ic
+        ic_tstat = _ic_tstat(ic_series, window_size)
         ic_positive_ratio = float((ic_series > 0).mean())
     else:
         mean_ic = float(ic_series.mean())
