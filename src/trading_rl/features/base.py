@@ -637,6 +637,14 @@ class FeatureConfig:
         self.normalization_min_periods = int(self.normalization_min_periods)
         if self.normalization_min_periods < 1:
             raise ValueError("normalization_min_periods must be >= 1")
+        # A threshold <= 0 makes every distinct timestamp a session (0) or
+        # switches session resets off entirely (negative), silently (#1783).
+        self.session_break_threshold_hours = float(self.session_break_threshold_hours)
+        if not self.session_break_threshold_hours > 0:
+            raise ValueError(
+                "session_break_threshold_hours must be > 0, "
+                f"got {self.session_break_threshold_hours}"
+            )
         self.domain = str(self.domain).lower().strip()
         self.normalization_method = str(self.normalization_method).lower().strip()
         if self.domain not in set(EnvMode):

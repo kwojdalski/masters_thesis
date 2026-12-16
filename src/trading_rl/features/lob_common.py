@@ -104,7 +104,13 @@ class LOBFeature(Feature):
         override = self._p("session_break_threshold_hours", None)
         if override is None:
             override = self.config.session_break_threshold_hours
-        return float(override)
+        hours = float(override)
+        if not hours > 0:
+            raise ValueError(
+                f"{self.config.feature_type}: session_break_threshold_hours "
+                f"must be > 0, got {hours}"
+            )
+        return hours
 
     def _best_cols(self) -> dict[str, str]:
         """Resolve the canonical 4-column best-level names from params."""

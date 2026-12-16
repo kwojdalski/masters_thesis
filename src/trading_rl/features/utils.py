@@ -212,7 +212,14 @@ def session_local(compute):
         threshold = params.get("session_break_threshold_hours")
         if threshold is None:
             threshold = self.config.session_break_threshold_hours
-        starts = detect_session_breaks(df.index, float(threshold))
+        threshold = float(threshold)
+        # A gap <= 0 splits at every timestamp or disables resets (#1783).
+        if not threshold > 0:
+            raise ValueError(
+                f"{self.config.feature_type}: session_break_threshold_hours "
+                f"must be > 0, got {threshold}"
+            )
+        starts = detect_session_breaks(df.index, threshold)
         if len(starts) <= 1:
             return compute(self, df)
         bounds = [*starts, len(df)]
