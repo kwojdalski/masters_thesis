@@ -439,6 +439,25 @@ def test_hour_features_follow_exchange_time_across_dst() -> None:
     assert cos.iloc[0] == pytest.approx(np.cos(2 * np.pi * (9 + 35 / 60) / 24))
 
 
+def test_day_of_week_uses_exchange_tz_when_set():
+    # Friday 18:00 and 19:00 ET in winter; 19:00 ET is Saturday 00:00 UTC
+    # (#1825).
+    df = pd.DataFrame(
+        index=pd.DatetimeIndex(["2024-01-12 23:00:00", "2024-01-13 00:00:00"])
+    )
+    params = {"exchange_tz": "America/New_York"}
+    friday = 4 / 7.0
+
+    sin = DayOfWeekSinFeature(_cfg("day_of_week_sin", **params)).compute(df)
+    cos = DayOfWeekCosFeature(_cfg("day_of_week_cos", **params)).compute(df)
+    np.testing.assert_allclose(sin, np.sin(2 * np.pi * friday))
+    np.testing.assert_allclose(cos, np.cos(2 * np.pi * friday))
+
+    # Without the param the index's own (UTC) day is kept for old checkpoints.
+    utc = DayOfWeekSinFeature(_cfg("day_of_week_sin")).compute(df)
+    assert utc.iloc[1] == pytest.approx(np.sin(2 * np.pi * 5 / 7.0))
+
+
 def test_transform_split_anchors_val_trend_at_val_start():
     """Val trend restarts at 1.0 in transform_split, as in prepare_data (#1500)."""
     from trading_rl.features import FeaturePipeline
