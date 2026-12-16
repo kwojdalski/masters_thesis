@@ -43,3 +43,25 @@ def test_file_missing_from_every_scenario_is_an_error(
     out = capsys.readouterr().out
     assert "not found in any scenario" in out
     assert "identical" not in out
+
+
+def test_floats_differing_after_six_digits_are_reported(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """`:g` formatting made 33333.333333333336 and 33333.3 look equal (#1791)."""
+    dirs = []
+    for name, scale, fee in (("a", "33333.333333333336", "0"), ("b", "33333.3", "0.0")):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(f"env:\n  reward_scale: {scale}\n  fee: {fee}\n")
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", *dirs])
+    diff_scenarios.main()
+
+    out = capsys.readouterr().out
+    assert "All configs are identical" not in out
+    assert "train.env.reward_scale" in out
+    assert "33333.333333333336" in out
+    # An int 0 and a float 0.0 are the same setting.
+    assert "train.env.fee" not in out

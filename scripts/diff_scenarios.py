@@ -98,8 +98,12 @@ def _str(v: Any) -> str:
     if isinstance(v, bool):
         return str(v).lower()
     if isinstance(v, float):
-        # Show scientific notation for very small floats
-        return f"{v:g}"
+        # The differing-keys filter compares these strings, so they must be
+        # exact: `:g` kept 6 significant digits and hid real differences such
+        # as 33333.333333333336 vs 33333.3 (#1791). repr is the shortest
+        # round-trip form; ".0" is dropped so 0.0 still matches an int 0.
+        text = repr(v)
+        return text[:-2] if text.endswith(".0") else text
     return str(v)
 
 
