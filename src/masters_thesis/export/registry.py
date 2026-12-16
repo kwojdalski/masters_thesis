@@ -60,7 +60,9 @@ class Requirement(Enum):
     RAW_DATA = "raw-data"
     SNAPSHOT = "snapshot"
     # EXPERIMENT_OUTPUT_DIR holding at least one <scenario>/results.json from
-    # train/evaluate. The eval stage reads only these, never the MLflow store.
+    # train/evaluate, or <scenario>/seed_*/results.json from a seed sweep
+    # (which writes no top-level results.json). The eval stage reads only
+    # these, never the MLflow store.
     EXPERIMENT_OUTPUT = "experiment-output"
 
     def satisfied(self, repo_root: Path = _REPO_ROOT) -> bool:
@@ -80,7 +82,12 @@ class Requirement(Enum):
             from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
             output_dir = repo_root / EXPERIMENT_OUTPUT_DIR
-            return next(output_dir.glob("*/results.json"), None) is not None
+            # A seed sweep writes only seed_<N>/results.json, which the eval
+            # exporter handles too; checking one level deep would skip eval
+            # on a machine whose runs are all sweeps (#1787).
+            return any(output_dir.glob("*/results.json")) or any(
+                output_dir.glob("*/seed_*/results.json")
+            )
         return (repo_root / "thesis" / "qmd" / "results").is_dir()
 
 

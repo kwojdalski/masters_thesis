@@ -126,6 +126,17 @@ def test_eval_stage_needs_experiment_output_not_mlflow(tmp_path: Path) -> None:
     assert Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
 
 
+def test_eval_stage_runs_on_seed_sweep_only_output(tmp_path: Path) -> None:
+    """#1787: a sweep dir with only seed_*/results.json satisfies the gate."""
+    from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+
+    sweep_dir = tmp_path / EXPERIMENT_OUTPUT_DIR / "td3_sweep"
+    for seed in (1, 2, 3):
+        (sweep_dir / f"seed_{seed}").mkdir(parents=True)
+        (sweep_dir / f"seed_{seed}" / "results.json").write_text("{}")
+    assert Requirement.EXPERIMENT_OUTPUT.satisfied(tmp_path)
+
+
 def test_dataset_stages_are_gated_on_the_tree_they_read(tmp_path: Path) -> None:
     """X18: prepared parquet alone must not run the memmap/raw-data stages."""
     (tmp_path / "data" / "prepared").mkdir(parents=True)
