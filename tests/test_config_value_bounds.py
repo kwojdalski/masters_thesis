@@ -143,3 +143,50 @@ def test_gru_num_layers_ignored_for_other_algorithms_1747() -> None:
         {"training": {"algorithm": "PPO"}, "network": {"gru_num_layers": 0}}
     )
     assert cfg.network.gru_num_layers == 0
+
+
+def test_integral_floats_in_int_fields_become_ints_1809() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {
+            "seed": 42.0,
+            "data": {"train_size": 2000.0, "warmup_rows": 3e2},
+            "training": {"frames_per_batch": 2e2, "sample_size": 64.0},
+            "network": {"actor_hidden_dims": [64.0, 32]},
+            "evaluation": {"eval_steps": 1e4},
+        }
+    )
+    values = [
+        cfg.seed,
+        cfg.data.train_size,
+        cfg.data.warmup_rows,
+        cfg.training.frames_per_batch,
+        cfg.training.sample_size,
+        *cfg.network.actor_hidden_dims,
+        cfg.evaluation.eval_steps,
+    ]
+    assert values == [42, 2000, 300, 200, 64, 64, 32, 10000]
+    assert all(type(v) is int for v in values)
+    # Float-typed fields keep their float values.
+    assert isinstance(cfg.training.actor_lr, float)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("evaluation", "eval_steps", 200.5),
+        ("training", "optim_steps_per_batch", 5.5),
+        ("data", "validation_size", 500.25),
+    ],
+)
+def test_non_integral_float_in_int_field_is_rejected_1809(
+    section: str, key: str, value: float
+) -> None:
+    with pytest.raises(ValueError, match=rf"{section}\.{key} must be an integer"):
+        ExperimentConfig.from_dict({section: {key: value}})
+
+
+def test_non_integral_float_in_int_list_is_rejected_1809() -> None:
+    with pytest.raises(
+        ValueError, match=r"network\.value_hidden_dims must be an integer"
+    ):
+        ExperimentConfig.from_dict({"network": {"value_hidden_dims": [64.5, 32]}})

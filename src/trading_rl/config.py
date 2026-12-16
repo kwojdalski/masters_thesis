@@ -3,6 +3,7 @@
 import dataclasses
 import datetime
 import os
+import typing
 from dataclasses import dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -1246,6 +1247,63 @@ def _apply_dict_to_dataclass(
     return unknown
 
 
+def _int_annotation_kind(annotation: Any) -> str | None:
+    """Classify an annotation as an integer scalar, an integer list, or neither.
+
+    Returns ``"int"`` for ``int`` and ``int | None``, ``"list"`` for
+    ``list[int]`` (optionally ``| None``), and ``None`` otherwise.
+    """
+    args = typing.get_args(annotation)
+    if annotation is int:
+        return "int"
+    if typing.get_origin(annotation) is list:
+        return "list" if args == (int,) else None
+    if args and type(None) in args:
+        non_none = [a for a in args if a is not type(None)]
+        if len(non_none) == 1:
+            return _int_annotation_kind(non_none[0])
+    return None
+
+
+def _coerce_int_fields(target: Any, path: str = "") -> list[str]:
+    """Convert integral floats in int-typed dataclass fields to int, in place.
+
+    YAML reads scientific notation such as ``2e2`` as a float, and range checks
+    pass floats, so a float only failed where it reached an indexer or a
+    tensor shape, sometimes after the whole training run (#1809). Integral
+    floats are converted; non-integral ones are reported.
+
+    Args:
+        target: Dataclass instance to walk; nested dataclasses are visited too.
+        path: Dotted prefix used in error messages.
+
+    Returns:
+        One message per field holding a non-integral float.
+    """
+    errors: list[str] = []
+    hints = typing.get_type_hints(type(target))
+
+    def _convert(value: Any, dotted: str) -> Any:
+        if isinstance(value, float):
+            if value.is_integer():
+                return int(value)
+            errors.append(f"{dotted} must be an integer, got {value!r}")
+        return value
+
+    for f in dataclasses.fields(target):
+        dotted = f"{path}.{f.name}" if path else f.name
+        value = getattr(target, f.name)
+        if is_dataclass(value):
+            errors.extend(_coerce_int_fields(value, dotted))
+            continue
+        kind = _int_annotation_kind(hints.get(f.name))
+        if kind == "int":
+            setattr(target, f.name, _convert(value, dotted))
+        elif kind == "list" and isinstance(value, list):
+            setattr(target, f.name, [_convert(v, dotted) for v in value])
+    return errors
+
+
 @dataclass
 class ExperimentConfig:
     """Full experiment configuration."""
@@ -1615,6 +1673,12 @@ class ExperimentConfig:
                 "Unknown configuration key(s) in scenario YAML (check for "
                 "typos against the ExperimentConfig dataclass fields): "
                 + ", ".join(sorted(unknown_keys))
+            )
+
+        int_errors = _coerce_int_fields(config)
+        if int_errors:
+            raise ValueError(
+                "Configuration validation failed:\n  - " + "\n  - ".join(int_errors)
             )
 
         # __post_init__ only saw the defaults; check the values just applied.
