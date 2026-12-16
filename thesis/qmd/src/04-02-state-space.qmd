@@ -261,7 +261,15 @@ comparison. The validation IC is computed separately and reported as an
 out-of-sample stability check but plays no role in selection.
 Redundancy within the selected set is controlled via a conditional IC filter:
 after each feature is selected, its linear signal is regressed out of remaining
-candidates, and ICIR is recomputed on the residuals.
+candidates, and the IC of each candidate's residual is tested. Within each file
+its $t$-statistic is computed from non-overlapping $W$-row windows of the
+rolling IC, or from the full-sample IC when fewer than five such windows fit.
+The per-file statistics are pooled as $\sum_j t_j/\sqrt{J}$ over the $J$
+files, and the candidate must reach $|t| \geq 2$. A residual ICIR is not used
+for this test: for a residual with no signal its spread is about
+$\sqrt{W/n}$ on $n$ rows, far above the $0.02$ threshold. The selected feature
+set reported in this thesis was produced before this change, when the residual
+ICIR was compared with the $0.02$ threshold.
 A candidate is included only if it retains incremental predictive content beyond
 what the already-selected features collectively capture. The pipeline that
 operationalizes this procedure offline is described in Appendix [-@sec-appendix-feature-selection].

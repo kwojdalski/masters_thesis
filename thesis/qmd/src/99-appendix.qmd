@@ -719,7 +719,7 @@ The proxy target, the rolling Information Coefficient, the ICIR ranking
 statistic and the $0.02$ inclusion threshold are defined in Section 4.2
 (@eq-proxy-target to @eq-icir).
 
-**Redundancy filter.** Features are selected greedily in ICIR order. Each candidate is included only if its ICIR on residuals, after regressing out already-selected features, remains above the threshold. This conditional IC criterion is more principled than pairwise correlation thresholding: two correlated features can both be retained if each explains a distinct component of the forward return.
+**Redundancy filter.** Features are selected greedily in ICIR order. Each candidate after the first is included only if the IC of its residual, after regressing out already-selected features, is significant (pooled $|t| \geq 2$, Section 4.2). This conditional IC criterion is more principled than pairwise correlation thresholding: two correlated features can both be retained if each explains a distinct component of the forward return.
 
 **Output.** The selected feature specification is stored and read by the training pipeline at runtime; no selection logic runs during training.
 

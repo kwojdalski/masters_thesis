@@ -344,31 +344,65 @@ class TestSelectFeatures:
         assert selected == ["feature_primary", "feature_incremental"]
         assert "feature_near_duplicate" not in selected
 
-    def test_residual_gate_uses_rolling_icir_on_training_rows(self):
-        """Issue #1316: later candidates are gated on a rolling ICIR.
+    @pytest.mark.parametrize("window_size", [200, None])
+    def test_residual_gate_rejects_noise_and_keeps_weak_signal(self, window_size):
+        """Issue #1776: the residual gate is an IC t-statistic, not an ICIR.
 
-        ``b`` is independent of the selected ``a`` and has a small but steady
-        IC (about 0.017, below the 0.02 threshold). Its rolling-window ICIR is
-        far above 0.02, so it must survive the residual gate, which a single
-        full-sample IC compared with an ICIR threshold would not let it do.
+        ``copy`` is ``a`` plus 1% noise, so its residual on ``a`` is pure
+        noise, as is ``noise``. A residual ICIR has a noise floor of about
+        sqrt(window / n), far above the 0.02 ICIR threshold, and kept such
+        near-copies. ``weak`` is an independent predictor with an IC of about
+        0.15 and must still be kept.
         """
         rng = np.random.default_rng(3)
-        n = 3000
-        a = rng.standard_normal(n)
-        b = rng.standard_normal(n)
-        target = pd.Series(a + 0.012 * b)
-        features = pd.DataFrame({"a": a, "b": b})
-        scores = pd.DataFrame(
-            {"feature": ["a", "b"], "icir": [5.0, 0.5], "best_horizon": [10, 10]}
+        n = 2000
+        target = rng.standard_normal(n)
+        a = target + rng.standard_normal(n) * 3.0
+        weak = 0.15 * target + rng.standard_normal(n)
+        features = pd.DataFrame(
+            {
+                "a": a,
+                "copy": a + rng.standard_normal(n) * 0.03,
+                "noise": rng.standard_normal(n),
+                "weak": weak,
+            }
         )
-        rows = _one_file(features, target, horizon=10)
+        scores = pd.DataFrame(
+            {
+                "feature": ["a", "copy", "noise", "weak"],
+                "icir": [1.0, 0.99, 0.5, 0.4],
+                "best_horizon": [10] * 4,
+            }
+        )
+        rows = _one_file(features, pd.Series(target), horizon=10)
+        assert _select_features(
+            scores, rows, top_k=4, icir_threshold=0.02, window_size=window_size
+        ) == ["a", "weak"]
 
-        full_sample_ic = features["b"].corr(target, method="spearman")
-        assert abs(full_sample_ic) < 0.02
-        assert _select_features(scores, rows, top_k=2, window_size=1000) == [
-            "a",
-            "b",
-        ]
+    def test_residual_tstat_is_pooled_across_files(self):
+        """Issue #1776: per-file t-stats are pooled as sum(t) / sqrt(n_files).
+
+        ``b`` is a weak independent predictor. Its residual t-stat in the
+        first file (about 1.3) is below the 2.0 threshold, but the four files
+        pooled (about 2.5) clear it.
+        """
+        files = []
+        for seed in range(4):
+            rng = np.random.default_rng(200 + seed)
+            n = 1000
+            a = rng.standard_normal(n)
+            b = rng.standard_normal(n)
+            files.append(
+                _SelectionRows(
+                    features=pd.DataFrame({"a": a, "b": b}),
+                    targets={1: pd.Series(a + 0.04 * b)},
+                )
+            )
+        scores = pd.DataFrame(
+            {"feature": ["a", "b"], "icir": [3.0, 0.5], "best_horizon": [1, 1]}
+        )
+        assert _select_features(scores, files[:1], top_k=2) == ["a"]
+        assert _select_features(scores, files, top_k=2) == ["a", "b"]
 
     def test_residual_icir_is_averaged_across_files_at_best_horizon(self):
         """Issue #1316: each file is residualized on its own rows and the

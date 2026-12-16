@@ -412,19 +412,70 @@ def _selection_rows(
     )
 
 
-def _residual_icir(
+# Fewest non-overlapping IC windows a file needs before its rolling IC series
+# is trusted. With fewer, the series is a handful of near-identical windows:
+# its std is close to zero and mean/std explodes (#1774). Shorter samples are
+# scored by one full-sample IC instead.
+_MIN_IC_BLOCKS = 5
+
+
+def _trusted_ic_window(n_rows: int, window_size: int | None) -> int | None:
+    """Rolling IC window to use on ``n_rows`` rows, or None for full-sample IC.
+
+    Args:
+        n_rows: Usable (aligned, non-NaN) rows.
+        window_size: Configured rolling IC window; None or <= 1 means
+            full-sample IC.
+
+    Returns:
+        ``window_size`` when at least ``_MIN_IC_BLOCKS`` non-overlapping
+        windows fit in ``n_rows``, otherwise None.
+    """
+    if window_size is None or window_size <= 1:
+        return None
+    if n_rows < _MIN_IC_BLOCKS * window_size:
+        return None
+    return int(window_size)
+
+
+def _full_sample_ic_tstat(ic: float, n_rows: int) -> float:
+    """t-statistic of one full-sample rank correlation ``ic`` on ``n_rows`` rows.
+
+    Uses the usual ``r * sqrt((n - 2) / (1 - r^2))``. NaN when undefined.
+    """
+    if not np.isfinite(ic) or n_rows <= 2:
+        return float("nan")
+    denom = 1.0 - ic * ic
+    if denom <= 0.0:
+        return float("nan")
+    return float(ic * np.sqrt((n_rows - 2) / denom))
+
+
+def _residual_tstat(
     residual: pd.Series, target: pd.Series, window_size: int | None
 ) -> float:
-    """ICIR of one residualized candidate in one file; NaN when undefined."""
-    ic_series = _compute_ic_series(residual, target, window_size=window_size)
+    """IC t-statistic of one residualized candidate in one file; NaN if undefined.
+
+    The redundancy gate needs a statistic whose null distribution does not
+    depend on the sample length. A residual ICIR does: for pure noise its
+    spread is about sqrt(window_size / n_rows), roughly 0.2 at the default
+    settings, so it cleared the 0.02 ICIR threshold most of the time and a
+    near-copy of a selected feature was kept (#1776). The t-statistic is
+    approximately N(0, 1) for noise at any sample length: it comes from
+    non-overlapping rolling windows when at least ``_MIN_IC_BLOCKS`` fit, and
+    from the full-sample IC otherwise.
+    """
+    aligned = pd.concat([residual, target], axis=1).dropna()
+    window = _trusted_ic_window(len(aligned), window_size)
+    ic_series = _compute_ic_series(
+        aligned.iloc[:, 0], aligned.iloc[:, 1], window_size=window
+    )
     if len(ic_series) == 0:
         return float("nan")
-    mean_ic = float(ic_series.mean())
-    ic_std = float(ic_series.std())
-    # With a single full-sample IC (window_size None or too few rows) std is
-    # NaN; fall back to mean_ic, as _score_feature_at_horizon does.
-    icir = mean_ic / ic_std if (ic_std > 1e-10 and len(ic_series) > 1) else mean_ic
-    return icir if np.isfinite(icir) else float("nan")
+    if window is None:
+        return _full_sample_ic_tstat(float(ic_series.iloc[0]), len(aligned))
+    tstat = _ic_tstat(ic_series, window)
+    return tstat if np.isfinite(tstat) else float("nan")
 
 
 def _select_features(
@@ -433,18 +484,22 @@ def _select_features(
     top_k: int,
     icir_threshold: float = 0.02,
     window_size: int | None = None,
+    residual_tstat_threshold: float = 2.0,
 ) -> list[str]:
     """Greedy selection using conditional IC for redundancy filtering.
 
-    Candidates are visited in ``scores`` order. The first selected candidate is
-    gated on its precomputed cross-file ``icir``. Once a feature has been
-    selected, its linear signal is regressed out of all remaining candidates
-    within each file, and each later candidate is gated on the ICIR of its
-    residual: a rolling-window ICIR against the target at the candidate's
-    ``best_horizon``, computed on each file's training rows and averaged
-    across files as :func:`_aggregate_symbol_scores` does. Both sides of
-    ``icir_threshold`` are then the same statistic on the same scale, and the
-    validation rows play no role in selection (#1316).
+    Candidates are visited in ``scores`` order, and every candidate must have
+    a precomputed cross-file ``|icir| >= icir_threshold``. Once a feature has
+    been selected, its linear signal is regressed out of all remaining
+    candidates within each file, and each later candidate must also show
+    significant incremental IC: the IC t-statistic of its residual against the
+    target at the candidate's ``best_horizon`` is computed on each file's
+    training rows (see :func:`_residual_tstat`), the per-file values are
+    pooled as ``sum(t) / sqrt(n_files)``, and the candidate is kept only when
+    that pooled value reaches ``residual_tstat_threshold`` in absolute value.
+    The validation rows play no role in selection (#1316). The residual gate
+    used to compare a residual ICIR with ``icir_threshold``, which pure noise
+    cleared at the default settings (#1776).
 
     Args:
         scores: Ranked table with ``feature``, ``icir`` and ``best_horizon``.
@@ -452,6 +507,8 @@ def _select_features(
         top_k: Maximum number of features to select.
         icir_threshold: Minimum absolute ICIR to be selected.
         window_size: Rolling IC window, the one that produced ``scores``.
+        residual_tstat_threshold: Minimum absolute pooled residual IC
+            t-statistic for every candidate after the first.
 
     Returns:
         Selected feature names, in selection order.
@@ -493,28 +550,30 @@ def _select_features(
         if not selected:
             if not any(r[candidate].std() > min_residual_std for r in residuals):
                 continue
-            candidate_icir = candidate_score
         else:
             target_h = int(best_horizon[candidate])
-            per_file_icir = []
+            per_file_tstat = []
             for rows, residual, std in zip(files, residuals, original_std, strict=True):
                 res = residual[candidate]
                 # Nothing but float32 round-off left once the selected features
                 # are regressed out: its "IC" would rank noise.
                 res_std = res.std()
                 if not (res_std > min_residual_std and res_std > 1e-6 * std[candidate]):
-                    per_file_icir.append(float("nan"))
+                    per_file_tstat.append(float("nan"))
                     continue
-                per_file_icir.append(
-                    _residual_icir(res, rows.targets[target_h], window_size)
+                per_file_tstat.append(
+                    _residual_tstat(res, rows.targets[target_h], window_size)
                 )
-            finite = [v for v in per_file_icir if np.isfinite(v)]
-            # Files with no defined residual ICIR are left out of the mean, as
+            finite = [v for v in per_file_tstat if np.isfinite(v)]
+            # Files with no defined residual t-statistic are left out, as
             # unscored files are left out of the cross-file score average.
-            candidate_icir = float(np.mean(finite)) if finite else 0.0
-
-        if abs(candidate_icir) < icir_threshold:
-            continue
+            # Stouffer pooling keeps the noise null at N(0, 1) for any number
+            # of files, so the threshold means the same for 1 or 18 files.
+            pooled_tstat = (
+                float(np.sum(finite) / np.sqrt(len(finite))) if finite else 0.0
+            )
+            if abs(pooled_tstat) < residual_tstat_threshold:
+                continue
 
         selected.append(candidate)
         remaining_features.remove(candidate)
@@ -578,6 +637,7 @@ def _write_summary(
         f"- Proxy target horizons: `{config.research.horizons}` ({_target_description(config)})",
         f"- Requested top_k: `{config.research.top_k}`",
         f"- ICIR threshold: `{config.research.icir_threshold}`",
+        f"- Residual IC t-stat threshold: `{config.research.residual_tstat_threshold}`",
         "",
         "## Selected Features",
         "",
@@ -672,7 +732,7 @@ def _score_single_symbol(
     files at each horizon before picking the best one (#1408).
 
     selection_rows holds this file's training rows and horizon targets, capped
-    at _SELECTION_ROW_CAP, for the residual ICIR in _select_features (#1316).
+    at _SELECTION_ROW_CAP, for the residual IC gate in _select_features (#1316).
     val_features_sample only feeds the reported correlation matrix.
 
     All large intermediate frames (raw data, train split, train features) are
@@ -997,6 +1057,7 @@ def run_feature_research(
         top_k=config.research.top_k,
         icir_threshold=config.research.icir_threshold,
         window_size=config.research.window_size,
+        residual_tstat_threshold=config.research.residual_tstat_threshold,
     )
     del all_selection_rows
 

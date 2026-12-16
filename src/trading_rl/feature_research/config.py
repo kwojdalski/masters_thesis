@@ -63,6 +63,10 @@ class FeatureResearchRunConfig:
     vol_window: int = 50  # rolling vol window (only used when target_type="sharpe")
     top_k: int = 10
     icir_threshold: float = 0.02
+    # Redundancy gate for candidates after the first: the pooled IC t-stat of
+    # the residual must reach this. A residual ICIR has a noise floor far above
+    # icir_threshold and let near-copies through (#1776).
+    residual_tstat_threshold: float = 2.0
     window_size: int | None = 1000
     output_dir: str | None = None
 
@@ -122,6 +126,11 @@ class FeatureResearchConfig:
             errors.append(
                 "research.icir_threshold must be >= 0, "
                 f"got {self.research.icir_threshold}"
+            )
+        if self.research.residual_tstat_threshold < 0:
+            errors.append(
+                "research.residual_tstat_threshold must be >= 0, "
+                f"got {self.research.residual_tstat_threshold}"
             )
         if errors:
             raise ValueError(
