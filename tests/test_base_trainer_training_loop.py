@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import signal
 from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any
@@ -404,6 +406,27 @@ def test_interrupt_mid_batch_logs_the_batch_before_saving(interrupt_in: str) -> 
         trainer._run_training_loop()
 
     assert state == {"episodes": 1, "logged": 1}
+
+
+def test_ctrl_c_during_optimization_finishes_the_step_then_saves() -> None:
+    """#1848: a SIGINT inside the loss must not be raised mid-step, where
+    tensordict's cleanup replaces it with a RuntimeError and no interrupt
+    checkpoint is saved."""
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=10)
+    finished: list[int] = []
+
+    def _step(i: int, *_args: Any) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        finished.append(i)
+
+    trainer._optimization_step = _step
+
+    with pytest.raises(KeyboardInterrupt):
+        trainer._run_training_loop()
+
+    assert finished == [0]
+    assert trainer.checkpoint_manager.interrupt_saved is True
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
 def test_in_warmup_follows_the_collector_policy_not_the_loss_log() -> None:

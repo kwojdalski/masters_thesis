@@ -125,7 +125,7 @@ class TrainingLoop:
         # half-done bookkeeping (#1658).
         unfinished_batch: Any = None
         episodes_counted = False
-        with sigint_as_keyboard_interrupt():
+        with sigint_as_keyboard_interrupt() as sigint:
             try:
                 for i, data in enumerate(() if already_complete else trainer.collector):
                     if on_batch_start is not None:
@@ -179,7 +179,10 @@ class TrainingLoop:
                         else 0
                     )
                     if collected_steps > warmup_steps:
-                        with _profiler.stage("optimization", 2):
+                        # A Ctrl-C inside the loss would surface as a
+                        # tensordict cleanup error and skip the interrupt
+                        # checkpoint (#1848), so it is raised after the step.
+                        with _profiler.stage("optimization", 2), sigint.deferred():
                             trainer._optimization_step(i, max_length, buffer_len)
 
                     episodes_in_batch = int(data["next", "done"].sum().item())
