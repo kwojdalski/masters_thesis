@@ -67,7 +67,9 @@ _MASTERS = _SRC / "masters-thesis.qmd"
 _INCLUDE_RE = re.compile(r"\{\{<\s*include\s+\./(\S+?\.qmd)\s*>\}\}")
 _FENCE_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
-_LATEX_COMMENT_LINE_RE = re.compile(r"(?m)^\s*%.*$")
+# `[ \t]*`, not `\s*`: the latter crosses newlines and would eat the blank
+# lines in front of a comment, shifting every later reported line (#1801).
+_LATEX_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*%.*$")
 _FENCE_OPTION_LINE_RE = re.compile(r"(?m)^#\|.*$")
 
 # Body chapters render as Arabic numbers in prose ("Section 5.2") even though
@@ -114,6 +116,9 @@ def _strip_fence(match: re.Match[str]) -> str:
     if info.startswith("pseudocode"):
         # The leading newline stands in for the dropped opening-fence line,
         # so reported line numbers stay aligned with the file (#1358).
+        # The pseudocode body is the only LaTeX source left after fences are
+        # stripped, so it is the only place a `%` line is a real comment.
+        body = _LATEX_COMMENT_LINE_RE.sub("", body)
         return "\n" + _FENCE_OPTION_LINE_RE.sub("", body)
     return "\n" * match.group(0).count("\n")
 
@@ -121,8 +126,9 @@ def _strip_fence(match: re.Match[str]) -> str:
 def _strip_non_prose(text: str) -> str:
     """Remove non-pseudocode fenced blocks and comments so they cannot match as prose."""
     text = _FENCE_RE.sub(_strip_fence, text)
+    # A Markdown prose line starting with `%` is not a comment: Pandoc escapes
+    # and prints it (hard-wrapped "50\n% of the time"), so it must be scanned.
     text = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
-    text = _LATEX_COMMENT_LINE_RE.sub("", text)
     return text
 
 

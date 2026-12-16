@@ -228,3 +228,23 @@ def test_algorithm_count_ignores_comments_and_code_cells(
     assert crossref_hardcoding.count_algorithms() == 1
     kinds = [v.kind for v in crossref_hardcoding.find_violations()]
     assert kinds == ["hardcoded-algorithm"]
+
+
+def test_percent_leading_prose_line_is_scanned(tmp_path: Path, monkeypatch) -> None:
+    """#1801: prose lines starting with `%` were dropped and shifted line numbers."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\nThe policy is long 50\n% of the time (Section 9.9).\n"
+            "\n\n\n% a note\nText.\n\nSee Section 9.8 here.\n"
+            "```pseudocode\n% See Section 9.7\n\\begin{algorithm}\n```\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    found = [(v.text, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [("Section 9.9", 4), ("Section 9.8", 11)]
