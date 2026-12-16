@@ -9,7 +9,7 @@ composition.
 from __future__ import annotations
 
 import difflib
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -188,16 +188,32 @@ class FeatureGroupResolver:
 
         Raises:
             KeyError: If any group name is not found.
+            ValueError: If two groups define different features under the same
+                output name.
         """
         exclude_set = set(exclude) if exclude else set()
-        seen_names: set[str] = set()
+        # Output name -> (group that first defined it, its config).
+        seen: dict[str, tuple[str, FeatureConfig]] = {}
         configs: list[FeatureConfig] = []
 
         for group_name in group_names:
             group_configs = self.get_group_features(group_name)
             for cfg in group_configs:
                 output_name = cfg.get_output_name()
-                if output_name in seen_names:
+                if output_name in seen:
+                    first_group, first_cfg = seen[output_name]
+                    # Merging is only safe for identical definitions; otherwise
+                    # one would be dropped silently, depending on group order,
+                    # which the flat pipeline rejects (#1768).
+                    # ``name`` only seeds the output name, which already matches.
+                    if replace(cfg, name=first_cfg.name, output_name=None) != replace(
+                        first_cfg, output_name=None
+                    ):
+                        raise ValueError(
+                            f"Feature groups '{first_group}' and '{group_name}' "
+                            f"define different features with the output name "
+                            f"'{output_name}': {first_cfg} vs {cfg}"
+                        )
                     logger.debug(
                         "Skipping duplicate feature '{}' (already added from another group)",
                         output_name,
@@ -206,7 +222,7 @@ class FeatureGroupResolver:
                 if output_name in exclude_set:
                     logger.debug("Skipping excluded feature '{}'", output_name)
                     continue
-                seen_names.add(output_name)
+                seen[output_name] = (group_name, cfg)
                 configs.append(cfg)
 
         logger.info(
