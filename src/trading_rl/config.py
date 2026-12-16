@@ -1019,6 +1019,13 @@ def _validate_experiment_config(
     # None means "use the whole file" in per-day scenarios.
     if cfg.data.train_size is not None and cfg.data.train_size <= 0:
         errors.append(f"data.train_size must be > 0, got {cfg.data.train_size}")
+    if cfg.data.train_size is None and not cfg.data.val_data_paths:
+        # Only the per-day builder reads a null train_size; the single-file and
+        # pooled splits crashed with a TypeError deep in preparation (#1759).
+        errors.append(
+            "data.train_size is required unless data.val_data_paths "
+            "(per-day mode) is set"
+        )
     # A non-positive size always yields an empty split, yet a prepared-cache
     # hit sliced iloc[:-N] without the empty-split check (#1598).
     if cfg.data.validation_size is not None and cfg.data.validation_size <= 0:

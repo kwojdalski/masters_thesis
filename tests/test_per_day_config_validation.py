@@ -171,3 +171,21 @@ def test_multi_file_without_memmap_dir_is_rejected_on_cache_hit(
     monkeypatch.setattr(preparation, "_prepared_cache_compatible", cache_hit)
     with pytest.raises(ValueError, match=r"requires data\.memmap_dir"):
         preparation.build_prepared_dataset(cfg, logger)
+
+
+def test_null_train_size_requires_per_day_mode() -> None:
+    """Issue #1759: train_size null crashed with a TypeError outside per-day mode."""
+    from trading_rl.config import ExperimentConfig
+    from trading_rl.data.preparation import PrepareDataConfig, _split_bounds
+
+    scenario = "src/configs/scenarios/aapl_minimal/train.yaml"
+    with pytest.raises(ValueError, match=r"data\.train_size is required"):
+        ExperimentConfig.from_yaml(
+            scenario, ["data.train_size=null", "data.val_data_paths=null"]
+        )
+    # Per-day mode still accepts null: the whole training file is used.
+    cfg = ExperimentConfig.from_yaml(scenario, ["data.train_size=null"])
+    assert cfg.data.train_size is None
+
+    with pytest.raises(ValueError, match=r"data\.train_size is required"):
+        _split_bounds(PrepareDataConfig(train_size=None), 1000)

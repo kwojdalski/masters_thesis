@@ -142,7 +142,8 @@ def _record_eval_symbol(config: Any, symbol: str) -> None:
 class PrepareDataConfig:
     """Parameters for prepare_data, decoupled from any specific config system."""
 
-    train_size: int
+    # None only in per-day mode; the single-file split requires it (#1759).
+    train_size: int | None
     validation_size: int | None = None
     test_size: int | None = None
     download_if_missing: bool = False
@@ -1394,6 +1395,12 @@ _ALL_ROWS_FILE = "all_rows.parquet"
 
 def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
     """Return the validated (train, val, test) end positions for *n_rows* rows."""
+    if cfg.train_size is None:
+        # Config loading rejects this, but configs built in code bypass it (#1759).
+        raise ValueError(
+            "data.train_size is required unless data.val_data_paths "
+            "(per-day mode) is set"
+        )
     if cfg.train_size >= n_rows:
         raise ValueError(
             f"train_size ({cfg.train_size}) must be smaller than dataset length "
