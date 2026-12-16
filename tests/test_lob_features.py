@@ -774,3 +774,32 @@ def test_price_vamp_accepts_side_notionals_with_default_notional(lob_df):
     vamp = _compute("price_vamp", lob_df, bid_notional=500, ask_notional=2000)
     mid = (lob_df["bid_px_00"] + lob_df["ask_px_00"]) / 2.0
     assert (vamp - mid).abs().max() < 1.0
+
+
+# ---------------------------------------------------------------------------
+# Rolling window validation (#1785)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("window", [0, -5])
+@pytest.mark.parametrize(
+    "feature_type",
+    [
+        "ofi_rolling",
+        "cancel_to_trade_ratio",
+        "trade_arrival_rate",
+        "signed_trade_flow",
+        "odd_lot_trade_ratio",
+        "odd_lot_imbalance",
+        "vpin",
+        "large_trade_ratio",
+        "spread_ratio",
+    ],
+)
+def test_window_below_one_rejected(lob_df, feature_type, window):
+    feat = FeatureRegistry.create(_make_config(feature_type, window=window))
+    match = rf"{feature_type}: params\.window must be >= 1, got {window}"
+    with pytest.raises(ValueError, match=match):
+        feat.required_columns()
+    with pytest.raises(ValueError, match=match):
+        feat.compute(lob_df)

@@ -290,6 +290,7 @@ class SpreadRatioFeature(LOBFeature):
     """Spread-to-rolling-mean ratio with session boundary handling."""
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return [
             self._p("bid_price_col", "bid_px_00"),
             self._p("ask_price_col", "ask_px_00"),
@@ -300,7 +301,7 @@ class SpreadRatioFeature(LOBFeature):
 
         bid = df[self._p("bid_price_col", "bid_px_00")].astype(float)
         ask = df[self._p("ask_price_col", "ask_px_00")].astype(float)
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         threshold_hours = self._session_threshold_hours()
         mid = (bid + ask) / 2.0
         spread_bps = safe_divide((ask - bid) * 10_000.0, mid)

@@ -17,11 +17,12 @@ class SignedTradeFlowFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return list(self._trade_cols())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col, side_col, size_col = self._trade_cols()
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         _is_trade, buy_vol, sell_vol = split_trade_flow(
             df,
             action_col=action_col,
@@ -39,12 +40,13 @@ class OddLotTradeRatioFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(200)
         return [self._p("action_col", "action"), self._p("size_col", "size")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
         size_col = self._p("size_col", "size")
-        window = int(self._p("window", 200))
+        window = self._window_param(200)
         round_lot = float(self._p("round_lot", 100))
         is_trade = (df[action_col].astype(str) == MBOAction.TRADE).astype(float)
         is_odd = is_trade * (df[size_col].astype(float) < round_lot).astype(float)
@@ -61,11 +63,12 @@ class OddLotImbalanceFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(200)
         return list(self._trade_cols())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col, side_col, size_col = self._trade_cols()
-        window = int(self._p("window", 200))
+        window = self._window_param(200)
         round_lot = float(self._p("round_lot", 100))
         action = df[action_col].astype(str)
         side = df[side_col].astype(str)
@@ -88,11 +91,12 @@ class VPINFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return list(self._trade_cols())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col, side_col, size_col = self._trade_cols()
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         _is_trade, buy_vol, sell_vol = split_trade_flow(
             df,
             action_col=action_col,
@@ -112,12 +116,13 @@ class LargeTradeRatioFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(200)
         return [self._p("action_col", "action"), self._p("size_col", "size")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
         size_col = self._p("size_col", "size")
-        window = int(self._p("window", 200))
+        window = self._window_param(200)
         threshold = float(self._p("threshold", 500))
         action = df[action_col].astype(str)
         size = df[size_col].astype(float)

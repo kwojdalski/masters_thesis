@@ -95,6 +95,20 @@ class LOBFeature(Feature):
             )
         return n
 
+    def _window_param(self, default: int, minimum: int = 1) -> int:
+        """Read ``params.window`` and enforce a minimum.
+
+        A window below 1 passed pipeline construction and then crashed the
+        first fit with a pandas error naming neither feature nor parameter
+        (#1785).
+
+        Raises
+        ------
+        ValueError
+            If ``params.window`` is below *minimum*.
+        """
+        return self._levels("window", default, minimum)
+
     def _session_threshold_hours(self) -> float:
         """Session gap: a feature-level param wins, else the FeatureConfig field.
 

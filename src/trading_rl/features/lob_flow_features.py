@@ -39,11 +39,12 @@ class RollingOFIFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(50)
         return list(self._best_cols().values())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         c = self._best_cols()
-        window = int(self._p("window", 50))
+        window = self._window_param(50)
         ofi = best_level_ofi(
             df,
             bid_price_col=c["bid_px"],
@@ -154,11 +155,12 @@ class CancelToTradeRatioFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(200)
         return [self._p("action_col", "action")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
-        window = int(self._p("window", 200))
+        window = self._window_param(200)
         action = df[action_col].astype(str)
         cancels = (action == MBOAction.CANCEL).astype(float)
         trades = (action == MBOAction.TRADE).astype(float)
@@ -244,11 +246,12 @@ class TradeArrivalRateFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return [self._p("action_col", "action")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         trades = (df[action_col].astype(str) == MBOAction.TRADE).astype(float)
         return trades.rolling(window=window, min_periods=1).sum()
 
