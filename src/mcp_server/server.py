@@ -463,7 +463,30 @@ def generate_data(
     ``base_price`` sets the starting level for sine and upward-drift patterns
     (as ``--base-price`` does in the CLI); ``sine_base_price`` is kept as an
     alias that wins for the sine path.
+
+    At most one of ``copy``, ``list_files``, ``sine_wave`` and
+    ``upward_drift`` may be set, matching the CLI's separate commands and its
+    single ``--kind`` choice.
+
+    Raises
+    ------
+    ValueError
+        If more than one of those mode flags is set.
     """
+    # The command handles these as an elif chain, so a second mode was silently
+    # dropped and the call still reported ok (#1789).
+    modes = {
+        "copy": copy,
+        "list_files": list_files,
+        "sine_wave": sine_wave,
+        "upward_drift": upward_drift,
+    }
+    chosen = [name for name, on in modes.items() if on]
+    if len(chosen) > 1:
+        raise ValueError(
+            f"generate_data takes at most one of copy, list_files, sine_wave and "
+            f"upward_drift; got {', '.join(chosen)}."
+        )
     params = DataGenerationParams(
         scenario=scenario,
         source_dir=source_dir,
