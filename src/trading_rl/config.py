@@ -159,6 +159,13 @@ _HFT_DEFAULT_METRICS: list[MetricName] = [
     MetricName.ALPHA,
     MetricName.INFORMATION_RATIO,
     MetricName.TRACKING_ERROR,
+    # Trade counts and the sample-length flags are what readers need to
+    # interpret the ratios above (e.g. why an annualized Sharpe is missing).
+    MetricName.N_BARS,
+    MetricName.SAMPLE_TOO_SHORT_TO_ANNUALIZE,
+    MetricName.DOWNSIDE_BARS,
+    MetricName.N_TRADES,
+    MetricName.PCT_NEUTRAL,
 ]
 
 
@@ -642,7 +649,7 @@ class MetricsConfig:
     The default set omits annualised-return metrics (CAGR, Calmar) because
     this project evaluates HFT strategies on intra-session tick data where
     annualisation produces misleading values.  Set ``enabled`` to
-    ``list(MetricName)`` if you need all 29 metrics.
+    ``list(MetricName)`` if you need every MetricReport field.
     """
 
     enabled: list[MetricName] = field(
