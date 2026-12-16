@@ -344,6 +344,9 @@ class EvaluateCommand(BaseCommand):
             )
         else:
             dataset = build_prepared_dataset(config, self.logger)
+            _check_feature_state_matches_checkpoint(
+                dataset.feature_pipeline_state, checkpoint_path
+            )
             splits_to_eval = (
                 list(SplitName) if params.split == "all" else [SplitName(params.split)]
             )
@@ -1297,6 +1300,44 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 # JSON serialization helper
 # ------------------------------------------------------------------
+
+
+def _check_feature_state_matches_checkpoint(
+    refit_state: dict[str, Any] | None, checkpoint_path: Path | None
+) -> None:
+    """Refuse to score a policy on features normalized unlike in training.
+
+    The standard split path refits the feature pipeline from the current
+    feature file. Feature files are shared and edited over time, so the refit
+    can differ from what the policy was trained on, and the policy would be
+    scored on observations it never saw (#1844). The ``--input`` and
+    ``--per-symbol`` paths restore the stored state instead.
+
+    Args:
+        refit_state: Scaler state of the pipeline fitted for this evaluation.
+        checkpoint_path: Evaluated checkpoint; None (RANDOM) skips the check.
+
+    Raises:
+        ValueError: If the checkpoint's ``feature_pipeline_state`` disagrees
+            with the refitted one.
+    """
+    from trading_rl.data.loading import (
+        feature_pipeline_state_mismatches,
+        load_feature_pipeline_state_from_checkpoint,
+    )
+
+    stored = load_feature_pipeline_state_from_checkpoint(checkpoint_path)
+    if not stored:
+        # Older checkpoints carry no state, so there is nothing to compare.
+        return
+    problems = feature_pipeline_state_mismatches(stored, refit_state)
+    if problems:
+        raise ValueError(
+            f"Feature normalization of this evaluation differs from the state "
+            f"stored in {checkpoint_path}; the policy would be scored on "
+            "observations it was not trained on. Has the feature file changed "
+            "since training? Differences:\n  - " + "\n  - ".join(problems)
+        )
 
 
 def _input_symbol(data_path: Path) -> str:

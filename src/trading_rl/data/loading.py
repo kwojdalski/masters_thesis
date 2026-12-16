@@ -121,6 +121,48 @@ def with_symbol_states(
     return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
 
 
+def feature_pipeline_state_mismatches(
+    stored: dict[str, Any] | None,
+    refit: dict[str, Any] | None,
+    rtol: float = 1e-4,
+) -> list[str]:
+    """Differences between a checkpoint's scaler state and a refitted one.
+
+    Compares feature names and every numeric statistic (mean, var, scale,
+    ...) of the representative symbol. The per-symbol block is skipped: its
+    symbols depend on the evaluation run, not on the feature definitions.
+
+    Args:
+        stored: ``feature_pipeline_state`` saved with the checkpoint.
+        refit: State of the pipeline fitted for this evaluation.
+        rtol: Relative tolerance for numeric statistics. Loose enough for
+            float round-off between builds; a changed feature definition or
+            normalization moves the statistics far more.
+
+    Returns:
+        Human-readable descriptions of each difference; empty when they agree.
+    """
+    import math
+    from numbers import Real
+
+    stored = {k: v for k, v in (stored or {}).items() if k != _SYMBOL_STATES}
+    refit = {k: v for k, v in (refit or {}).items() if k != _SYMBOL_STATES}
+    problems = []
+    if missing := sorted(set(stored) - set(refit)):
+        problems.append(f"features normalized in training but not now: {missing}")
+    if added := sorted(set(refit) - set(stored)):
+        problems.append(f"features normalized now but not in training: {added}")
+    for name in sorted(set(stored) & set(refit)):
+        old, new = stored[name] or {}, refit[name] or {}
+        for stat in sorted(set(old) & set(new)):
+            a, b = old[stat], new[stat]
+            if not (isinstance(a, Real) and isinstance(b, Real)):
+                continue
+            if not math.isclose(float(a), float(b), rel_tol=rtol, abs_tol=1e-12):
+                problems.append(f"{name}.{stat}: checkpoint {a:.6g}, now {b:.6g}")
+    return problems
+
+
 def build_feature_pipeline_with_state(
     feature_config: Any,
     *,

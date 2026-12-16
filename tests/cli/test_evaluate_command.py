@@ -500,7 +500,7 @@ def test_resolve_splits_streaming_without_val_paths_labels_one_symbol(
         data_utils,
         "build_prepared_dataset",
         lambda config, logger=None: SimpleNamespace(
-            train_df=frame, val_df=frame, test_df=frame
+            train_df=frame, val_df=frame, test_df=frame, feature_pipeline_state=None
         ),
     )
     config = SimpleNamespace(
@@ -647,3 +647,36 @@ def test_evaluate_refuses_checkpoint_of_other_algorithm(monkeypatch, tmp_path) -
     with pytest.raises(ValueError, match="trained with algorithm 'linear'"):
         command._run(EvaluateParams(output_dir=tmp_path / "out"))
     assert not (tmp_path / "out" / "results.json").exists()
+
+
+def test_feature_state_mismatches_report_names_and_statistics() -> None:
+    from trading_rl.data.loading import feature_pipeline_state_mismatches
+
+    stored = {
+        "feature_log_return": {"mean": 4.05e-4, "var": 4.85e-5, "count": 240},
+        "feature_high": {"mean": 6.96e-3, "var": 1.60e-5, "count": 240},
+        "__by_symbol__": {"X": {"feature_high": {"mean": 1.0}}},
+    }
+    assert feature_pipeline_state_mismatches(stored, dict(stored)) == []
+
+    edited = {"feature_log_return": {"mean": 4.05e-4, "var": 9.0e-5, "count": 240}}
+    problems = feature_pipeline_state_mismatches(stored, edited)
+
+    assert any("feature_high" in p and "not now" in p for p in problems)
+    assert any(p.startswith("feature_log_return.var") for p in problems)
+
+
+def test_standard_split_refuses_refit_unlike_checkpoint_state(tmp_path) -> None:
+    """#1844: evaluate must not silently refit features unlike training."""
+    import torch
+
+    from cli.commands.evaluate_command import _check_feature_state_matches_checkpoint
+
+    ckpt = tmp_path / "run_checkpoint.pt"
+    state = {"feature_high": {"mean": 6.96e-3, "var": 1.60e-5, "count": 240}}
+    torch.save({"feature_pipeline_state": state}, ckpt)
+
+    _check_feature_state_matches_checkpoint(state, ckpt)
+    _check_feature_state_matches_checkpoint(None, None)  # RANDOM: no checkpoint
+    with pytest.raises(ValueError, match="feature_high"):
+        _check_feature_state_matches_checkpoint(None, ckpt)
