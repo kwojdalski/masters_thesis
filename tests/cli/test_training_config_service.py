@@ -164,6 +164,8 @@ def test_resume_adopts_the_seed_stored_in_the_checkpoint(tmp_path: Path) -> None
     config = ExperimentConfig()
     config.experiment_name = "trial"
     config.logging.log_dir = str(tmp_path)
+    # The checkpoint stub is a TD3 run; #1841 skips other algorithms.
+    config.training.algorithm = "TD3"
     config.seed = 42
     _seeded_checkpoint(tmp_path, 7)
 
@@ -187,6 +189,8 @@ def test_explicit_seed_wins_over_the_checkpoint_seed(
     config = ExperimentConfig()
     config.experiment_name = "trial"
     config.logging.log_dir = str(tmp_path)
+    # The checkpoint stub is a TD3 run; #1841 skips other algorithms.
+    config.training.algorithm = "TD3"
     # The stub loader ignores overrides; this is what seed=3 would produce.
     config.seed = 3
     _seeded_checkpoint(tmp_path, 7)
