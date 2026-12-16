@@ -612,6 +612,48 @@ class TestSignificanceCounts:
         assert (artifacts.scores["n_files_significant"] == 0).all()
         assert (artifacts.scores["pct_files_significant"] == 0.0).all()
 
+    def test_opposite_sign_files_do_not_count_as_significant(self, tmp_path):
+        """Issue #1777: a file counts only if its ICIR has the pooled sign.
+
+        Returns follow r_t = phi * r_(t-2) + noise with phi=+0.4 in one file
+        and -0.4 in the other. The lag-1 return feature sees r_(t-1) and the
+        target is r_(t+1), so its ICIR is clear and of opposite sign in each.
+        """
+        paths = []
+        for name, phi in (("mom", 0.4), ("rev", -0.4)):
+            rng = np.random.default_rng(0)
+            n = 1000
+            ret = np.zeros(n)
+            noise = rng.standard_normal(n) * 1e-3
+            for t in range(2, n):
+                ret[t] = phi * ret[t - 2] + noise[t]
+            close = 100.0 * np.exp(np.cumsum(ret))
+            p = tmp_path / f"{name}.parquet"
+            pd.DataFrame(
+                {
+                    "open": close,
+                    "high": close,
+                    "low": close,
+                    "close": close,
+                    "volume": 1000.0,
+                },
+                index=pd.date_range("2024-01-01", periods=n, freq="min"),
+            ).to_parquet(p)
+            paths.append(p)
+        config = self._make_config(tmp_path, paths, threshold=0.05)
+        config.research.target_type = TargetType.RETURN
+        artifacts = run_feature_research(config=config)
+        per_file = [
+            pd.read_csv(config.research.output_dir + f"/feature_scores_{n}.csv")
+            .set_index("feature")
+            .loc["feature_lag1", "icir"]
+            for n in ("mom", "rev")
+        ]
+        assert per_file[0] > 0.05 and per_file[1] < -0.05
+        row = artifacts.scores.set_index("feature").loc["feature_lag1"]
+        assert row["n_files_significant"] == 1
+        assert row["pct_files_significant"] == 50.0
+
     def test_single_file_sets_counts_to_one_and_100(self, tmp_path):
         p = tmp_path / "single.parquet"
         self._write_parquet(p, seed=5)

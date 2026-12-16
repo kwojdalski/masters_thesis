@@ -1022,19 +1022,24 @@ def run_feature_research(
 
     # Attach per-file significance counts: how many files had |ICIR| >= threshold
     # at the horizon chosen after averaging, so the count describes the same
-    # horizon as the reported ICIR (#1408).
+    # horizon as the reported ICIR (#1408). A file counts only when its ICIR has
+    # the sign of the pooled ICIR: opposite-sign files do not agree (#1777).
     if multi_symbol and per_symbol_scores:
         n_total = len(per_symbol_scores)
         all_sym = pd.concat(per_symbol_scores, ignore_index=True)
-        chosen = scores[["feature", "best_horizon"]].rename(
-            columns={"best_horizon": "horizon"}
+        chosen = scores[["feature", "best_horizon", "icir"]].rename(
+            columns={"best_horizon": "horizon", "icir": "pooled_icir"}
         )
         at_chosen = all_sym.merge(chosen, on=["feature", "horizon"], how="inner")
+        at_chosen["significant"] = (
+            at_chosen["icir"].abs() >= config.research.icir_threshold
+        ) & (np.sign(at_chosen["icir"]) == np.sign(at_chosen["pooled_icir"]))
         sig_counts = (
-            at_chosen.groupby("feature")["icir"]
-            .apply(lambda s: int((s.abs() >= config.research.icir_threshold).sum()))
+            at_chosen.groupby("feature")["significant"]
+            .sum()
+            .astype(int)
             .reset_index()
-            .rename(columns={"icir": "n_files_significant"})
+            .rename(columns={"significant": "n_files_significant"})
         )
         sig_counts["pct_files_significant"] = (
             sig_counts["n_files_significant"] / n_total * 100
