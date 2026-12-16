@@ -289,3 +289,23 @@ def test_random_baseline_failure_keeps_other_statistical_tests(monkeypatch) -> N
     )
     assert "buy_hold" in captured["benchmarks"]
     assert captured["random_baseline_trials"] is None
+
+
+def test_eval_window_follows_the_scored_steps_of_an_early_ended_rollout() -> None:
+    # #1859: a bankrupt 2-step rollout was reported as covering all 100 bars.
+    index = pd.date_range("2024-01-30 04:00", periods=150, freq="1h")
+    split_ctx = EvaluationContext(
+        split="val",
+        df=pd.DataFrame({"close": np.linspace(100.0, 110.0, 150)}, index=index),
+        env=None,
+        max_steps=100,
+    )
+    scored = evaluation_module._scored_steps(split_ctx, np.array([-0.5]))
+    assert scored == 1
+    assert evaluation_module._eval_window(split_ctx, scored) == (
+        index[0],
+        pd.Timestamp("2024-01-30 05:00"),
+    )
+    # Never past the planned horizon.
+    assert evaluation_module._scored_steps(split_ctx, np.zeros(500)) == 100
+    assert evaluation_module._scored_steps(split_ctx, None) == 100

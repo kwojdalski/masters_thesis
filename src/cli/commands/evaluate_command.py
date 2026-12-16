@@ -638,8 +638,11 @@ class EvaluateCommand(BaseCommand):
                 json_p, png_p = save_benchmark_table_artifact(
                     split,
                     # Only the rows the rollout scored (#1389), as the
-                    # training-time writer does.
-                    split_df.iloc[: split_ctx.max_steps + 1],
+                    # training-time writer does; an early-ended rollout
+                    # scores fewer than max_steps (#1859).
+                    split_df.iloc[
+                        : min(len(result.simple_returns), split_ctx.max_steps) + 1
+                    ],
                     bench_out,
                     strategy_dict,
                     split_out_dir,

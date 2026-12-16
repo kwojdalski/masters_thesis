@@ -234,12 +234,38 @@ def _evaluation_rollout(result: Any | None) -> Any | None:
     return getattr(result, "rollout", None)
 
 
-def _eval_window(split_ctx: EvaluationContext) -> tuple[Any, Any] | None:
+def _scored_steps(
+    split_ctx: EvaluationContext,
+    strategy_simple_returns: np.ndarray | None,
+    rollout: Any | None = None,
+) -> int:
+    """Number of steps the rollout actually scored, capped at the planned horizon.
+
+    A rollout that ends early (e.g. bankruptcy) scores fewer than
+    ``split_ctx.max_steps`` steps; reporting the planned horizon labeled a
+    1-2 step result with the full eval_steps window (#1859). Same count as
+    ``evaluate``'s ``len(result.simple_returns)``.
+    """
+    planned = int(split_ctx.max_steps)
+    n: int | None = None
+    if strategy_simple_returns is not None:
+        n = len(strategy_simple_returns)
+    elif rollout is not None:
+        batch_size = getattr(rollout, "batch_size", None)
+        if batch_size is not None and len(batch_size) > 0:
+            n = int(batch_size[-1])
+    return planned if n is None else max(0, min(n, planned))
+
+
+def _eval_window(
+    split_ctx: EvaluationContext, scored_steps: int | None = None
+) -> tuple[Any, Any] | None:
     """Timestamps of the first and last bar the rollout scored."""
     df = split_ctx.df
     if df is None or len(df) == 0:
         return None
-    last = min(int(split_ctx.max_steps), len(df) - 1)
+    steps = split_ctx.max_steps if scored_steps is None else scored_steps
+    last = min(int(steps), len(df) - 1)
     return df.index[0], df.index[last]
 
 
@@ -423,7 +449,9 @@ def _save_benchmark_table_for_split(
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
-        split_df=split_ctx.df.iloc[: split_ctx.max_steps + 1],
+        split_df=split_ctx.df.iloc[
+            : _scored_steps(split_ctx, strategy_simple_returns) + 1
+        ],
         bench_out=bench_out,
         strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
@@ -605,7 +633,7 @@ def evaluate_split(
                 split_evaluation_report,
                 split=split,
                 df=split_ctx.df,
-                max_steps=split_ctx.max_steps,
+                max_steps=_scored_steps(split_ctx, strategy_simple_returns, rollout),
                 enabled=enabled_metric_names(config),
             )
             with tempfile.TemporaryDirectory() as _td:
@@ -663,7 +691,10 @@ def evaluate_split(
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
             eval_steps=split_ctx.max_steps,
-            eval_window=_eval_window(split_ctx),
+            eval_window=_eval_window(
+                split_ctx,
+                _scored_steps(split_ctx, strategy_simple_returns, rollout),
+            ),
         )
     finally:
         try:
