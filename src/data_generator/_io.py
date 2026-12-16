@@ -73,6 +73,11 @@ def copy_data(
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
     dest = output_dir / (output_file or source_file)
+    if dest.resolve() == source_path.resolve():
+        raise ValueError(
+            f"Refusing to copy {source_path} onto itself; "
+            "choose a different output name or directory"
+        )
     logger.trace("copy file src={} dst={}", source_path, dest)
     shutil.copy2(source_path, dest)
     logger.info("copied src={} dst={}", source_path, dest)

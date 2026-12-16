@@ -123,8 +123,18 @@ class PriceDataGenerator:
             self.logger.trace("sampled rows={}", len(df))
 
         if output_file is None:
-            output_file = source_file.replace(".parquet", "_synthetic.parquet")
+            # str.replace(".parquet", ...) left names like "prices.pq" unchanged,
+            # so the default output was the input itself (#1822).
+            src = Path(source_file)
+            output_file = str(
+                src.with_name(f"{src.stem}_synthetic{src.suffix or '.parquet'}")
+            )
         output_path = self.output_dir / output_file
+        if output_path.resolve() == (self.source_dir / source_file).resolve():
+            raise ValueError(
+                f"Refusing to overwrite the input file {output_path}; "
+                "choose a different output name or directory"
+            )
 
         if df.empty:
             self.logger.warning(
