@@ -19,3 +19,18 @@ def test_non_positive_temp_eval_max_steps_is_rejected(value: int) -> None:
 def test_temp_eval_max_steps_is_ignored_when_temp_eval_is_off() -> None:
     config = ExperimentConfig.from_dict({"training": {"temp_eval": {"max_steps": 0}}})
     assert config.training.temp_eval.interval is None
+
+
+@pytest.mark.parametrize("algorithm", ["TD3", "PPO"])
+@pytest.mark.parametrize("name", ["actor_weight_decay", "value_weight_decay"])
+def test_negative_weight_decay_is_rejected(algorithm: str, name: str) -> None:
+    # TD3 crashed in Adam after data prep; PPO grew the weights (#1813).
+    with pytest.raises(ValueError, match=name):
+        ExperimentConfig.from_dict({"training": {"algorithm": algorithm, name: -0.01}})
+
+
+def test_zero_weight_decay_is_allowed() -> None:
+    config = ExperimentConfig.from_dict(
+        {"training": {"actor_weight_decay": 0.0, "value_weight_decay": 0.0}}
+    )
+    assert config.training.actor_weight_decay == 0.0

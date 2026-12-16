@@ -1260,6 +1260,13 @@ def _validate_experiment_config(
             f"training.temp_eval.max_steps={temp_eval.max_steps!r} must be >= 1 "
             "when training.temp_eval.interval is set"
         )
+    # Adam rejects a negative top-level weight_decay only once the off-policy
+    # trainer is built, and PPO's per-group value is never checked, so there it
+    # inflates the weights instead of shrinking them (#1813).
+    for name in ("actor_weight_decay", "value_weight_decay"):
+        decay = getattr(cfg.training, name)
+        if decay < 0:
+            errors.append(f"training.{name} must be >= 0, got {decay}")
 
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
