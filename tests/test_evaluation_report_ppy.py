@@ -52,3 +52,17 @@ def test_continuous_hourly_bars_use_calendar_year():
     index = pd.date_range("2024-01-01", periods=24 * 60, freq="1h", tz="UTC")
     frame = pd.DataFrame({"x": range(len(index))}, index=index)
     assert _periods_per_year_from_index(frame) == 8760
+
+
+def test_short_gapless_window_infers_from_whole_index_not_window_length():
+    # #1861: a 20-bar 24/7 split was annualized with 5040, longer splits with 8760.
+    index = pd.date_range("2024-01-01", periods=1200, freq="1h", tz="UTC")
+    full = pd.DataFrame({"close": range(1200)}, index=index)
+    train, val, test = full.iloc[:700], full.iloc[700:1180], full.iloc[1180:]
+
+    from trading_rl.data.preparation import _stamp_dataset_periods_per_year
+
+    _stamp_dataset_periods_per_year(train, val, test)
+    assert len(test) == 20
+    for split in (train, val, test, test.iloc[1:], test.iloc[:5]):
+        assert _periods_per_year_from_index(split) == 8760

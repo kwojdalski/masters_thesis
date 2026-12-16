@@ -297,6 +297,34 @@ def _finalize_splits(
     return train_df, val_df, test_df
 
 
+def _stamp_dataset_periods_per_year(*splits: pd.DataFrame) -> None:
+    """Store one annualization factor, inferred from all splits, on each split.
+
+    Inferring it per split made it depend on the split length: a gapless 24/7
+    split shorter than a day looked like one short trading session and got a
+    smaller factor than the longer splits of the same series (#1861).
+    """
+    # Local import: the evaluation package pulls in torch/torchrl.
+    from trading_rl.evaluation.report import (
+        DATASET_PERIODS_PER_YEAR_ATTR,
+        infer_periods_per_year_from_index,
+    )
+
+    indexes = [s.index for s in splits if isinstance(s.index, pd.DatetimeIndex)]
+    if not indexes:
+        return
+    try:
+        combined = indexes[0].append(indexes[1:]) if len(indexes) > 1 else indexes[0]
+        ppy = infer_periods_per_year_from_index(combined)
+    except (TypeError, ValueError):
+        # Mixed time zones across splits: fall back to per-split inference.
+        return
+    if ppy is None:
+        return
+    for split in splits:
+        split.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = int(ppy)
+
+
 def _make_dataset(
     train_df: pd.DataFrame,
     val_df: pd.DataFrame,
@@ -306,6 +334,7 @@ def _make_dataset(
     feature_pipeline_state: dict[str, dict[str, float]] | None = None,
 ) -> PreparedDataset:
     """Detect feature/price columns and construct a PreparedDataset."""
+    _stamp_dataset_periods_per_year(train_df, val_df, test_df)
     feature_columns = [
         col for col in train_df.columns if str(col).startswith("feature_")
     ]

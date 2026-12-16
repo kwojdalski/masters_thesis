@@ -68,8 +68,35 @@ def _median_session_seconds(
     return float(np.median(spans)) + bar_seconds
 
 
+#: ``DataFrame.attrs`` key under which ``build_prepared_dataset`` stores the
+#: annualization factor inferred from the whole dataset (#1861).
+DATASET_PERIODS_PER_YEAR_ATTR = "dataset_periods_per_year"
+
+
 def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
-    """Derive annualization factor from a DataFrame's DatetimeIndex.
+    """Annualization factor for an evaluation frame.
+
+    Prefers the factor stored in ``df.attrs[DATASET_PERIODS_PER_YEAR_ATTR]``,
+    which ``build_prepared_dataset`` infers once from all splits together. The
+    session-length rule below reads a gapless window shorter than one day as a
+    single short session, so inferring from a short split alone gave 24/7
+    hourly data 1638-5040 instead of 8760 (#1861). Without the attribute the
+    factor is inferred from ``df``'s own index.
+
+    Args:
+        df: Frame with a DatetimeIndex, typically one evaluation split.
+
+    Returns:
+        Periods per year, or None when it cannot be inferred.
+    """
+    stored = df.attrs.get(DATASET_PERIODS_PER_YEAR_ATTR)
+    if isinstance(stored, (int, np.integer)) and stored > 0:
+        return int(stored)
+    return infer_periods_per_year_from_index(df.index)
+
+
+def infer_periods_per_year_from_index(index: pd.Index) -> int | None:
+    """Derive the annualization factor from a DatetimeIndex.
 
     For daily-or-lower frequency data we use the median positive delta (so
     overnight/weekend gaps do not dilute the inferred bar frequency).
@@ -93,17 +120,20 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     * Data without closures (24/7 crypto), where sessions run for a whole day
       or more, uses ``365 * 24 h``: 8760 for hourly bars.
 
+    The session rule needs at least one whole session in ``index``: pass the
+    full dataset's index rather than a short window of it (#1861).
+
     Returns None when the index is not a DatetimeIndex or contains fewer than
     two usable timestamps.
     """
-    if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 2:
+    if not isinstance(index, pd.DatetimeIndex) or len(index) < 2:
         return None
     seconds_per_day = 24 * 3600
     regular_session_seconds = 6.5 * 3600
     trading_seconds_per_year = 252 * regular_session_seconds  # 5,896,800
 
     # Use median positive delta only to determine the coarse regime (daily-or-lower).
-    deltas = df.index.to_series().diff().dropna().dt.total_seconds().to_numpy()
+    deltas = index.to_series().diff().dropna().dt.total_seconds().to_numpy()
     positive_deltas = deltas[deltas > 0]
     if positive_deltas.size == 0:
         return None
@@ -130,7 +160,7 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     if in_session_deltas.size:
         effective_delta = float(np.mean(in_session_deltas))
         session_seconds = _median_session_seconds(
-            df.index, session_break_seconds, effective_delta
+            index, session_break_seconds, effective_delta
         )
         if session_seconds >= seconds_per_day:
             return max(1, round(365 * seconds_per_day / effective_delta))
@@ -139,11 +169,11 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
         if session_seconds > regular_session_seconds + 2 * effective_delta:
             return max(1, round(252 * session_seconds / effective_delta))
     else:
-        total_seconds = (df.index[-1] - df.index[0]).total_seconds()
+        total_seconds = (index[-1] - index[0]).total_seconds()
         if total_seconds <= 0:
             effective_delta = median_delta
         else:
-            effective_delta = total_seconds / (len(df) - 1)
+            effective_delta = total_seconds / (len(index) - 1)
     return max(1, round(trading_seconds_per_year / effective_delta))
 
 
