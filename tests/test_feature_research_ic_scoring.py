@@ -1082,3 +1082,46 @@ def test_selection_rows_keep_every_row_under_the_cap():
     from trading_rl.feature_research import service
 
     assert np.array_equal(service._selection_positions(1234, 1000), np.arange(1234))
+
+
+def test_oversized_train_size_scores_every_row_of_the_file(monkeypatch):
+    """Issue #1828: the proportional split must not drop the end of the file."""
+    from types import SimpleNamespace
+
+    from trading_rl.feature_research import service
+
+    n = 10_000
+    idx = pd.date_range("2026-02-25 14:30", periods=n, freq="1s", tz="UTC")
+    raw = pd.DataFrame({"close": np.linspace(100.0, 101.0, n)}, index=idx)
+    monkeypatch.setattr(service, "_load_rows", lambda _path, _cfg: raw.copy())
+    seen = {}
+
+    def capture(train_df, val_df, _data_cfg):
+        seen["train"], seen["val"] = train_df, val_df
+        raise StopIteration
+
+    monkeypatch.setattr(service, "_align_feature_frames", capture)
+    data = SimpleNamespace(
+        train_size=9_999_999, validation_size=None, feature_cache_dir=None
+    )
+    with pytest.raises(StopIteration):
+        service._score_single_symbol(
+            "AAPL_2026-02-25.parquet", SimpleNamespace(data=data)
+        )
+
+    assert len(seen["train"]) == 8_000
+    assert seen["val"].index[0] == idx[8_000]
+    assert seen["val"].index[-1] == idx[-1]
+
+
+def test_explicit_split_still_leaves_rows_after_validation():
+    """Issue #1828: an explicit train_size keeps halving the remainder."""
+    from types import SimpleNamespace
+
+    from trading_rl.feature_research.service import _resolve_split
+
+    data = SimpleNamespace(train_size=600, validation_size=None)
+    assert _resolve_split(1000, SimpleNamespace(data=data)) == (600, 200)
+    data = SimpleNamespace(train_size=600, validation_size=401)
+    with pytest.raises(ValueError, match="validation_size=401"):
+        _resolve_split(1000, SimpleNamespace(data=data))

@@ -774,6 +774,47 @@ def _drop_warmup(
     return train_features.iloc[warmup_rows:], train_price_df.iloc[warmup_rows:]
 
 
+def _resolve_split(n_rows: int, config: FeatureResearchConfig) -> tuple[int, int]:
+    """Train and validation row counts for one file of ``n_rows`` rows.
+
+    Feature research has no test split, so rows after the validation slice
+    are never scored. A ``train_size`` at least as large as the file (the
+    pooled per-day configs set it so) means "score this whole file": the
+    first 80% becomes the scoring split and all remaining rows the
+    validation split. Halving the remainder, as the training data split
+    does to leave a test slice, silently dropped the last 10% of every
+    file, the end of the session (#1828).
+
+    Args:
+        n_rows: Rows in the loaded file.
+        config: Research config; ``data.train_size`` and
+            ``data.validation_size`` are read.
+
+    Returns:
+        ``(train_size, validation_size)``.
+
+    Raises:
+        ValueError: If the validation slice is empty or runs past the file.
+    """
+    train_size = config.data.train_size
+    proportional = train_size >= n_rows
+    if proportional:
+        train_size = max(10, int(n_rows * 0.8))
+    remaining = n_rows - train_size
+    if config.data.validation_size is not None:
+        validation_size = config.data.validation_size
+    elif proportional:
+        validation_size = remaining
+    else:
+        validation_size = remaining // 2
+    if validation_size <= 0 or validation_size > remaining:
+        raise ValueError(
+            f"validation_size={validation_size} invalid for a {n_rows}-row file "
+            f"(post-train remainder is {remaining})."
+        )
+    return train_size, validation_size
+
+
 def _score_single_symbol(
     data_path: str,
     config: FeatureResearchConfig,
@@ -800,21 +841,11 @@ def _score_single_symbol(
     # that was already prepared for training gets a free hit here.
     # Cache stores: train_features, val_features, train_price, val_price.
     cache_entry: Path | None = None
-    validation_size_resolved: int | None = None
 
     if config.data.feature_cache_dir and Path(data_path).exists():
-        # Resolve validation_size now so the cache key is stable.
-        raw_len = len(_load_rows(data_path, config))
-        train_size_cfg = config.data.train_size
-        # Apply the same proportional fallback used below so the cache key
-        # is consistent with the actual split that will be computed.
-        if train_size_cfg >= raw_len:
-            train_size_cfg = max(10, int(raw_len * 0.8))
-        remaining_cfg = raw_len - train_size_cfg
-        validation_size_resolved = (
-            config.data.validation_size
-            if config.data.validation_size is not None
-            else remaining_cfg // 2
+        # Resolve the split now so the cache key matches the split used below.
+        train_size_cfg, validation_size_resolved = _resolve_split(
+            len(_load_rows(data_path, config)), config
         )
         _feat_cfg_path = config.data.feature_groups or config.data.feature_config
         _cfg_sig = (
@@ -887,34 +918,15 @@ def _score_single_symbol(
 
     raw_df = _load_rows(data_path, config)
 
-    train_size = config.data.train_size
-    # When train_size is larger than the file (per-day mode where we want the
-    # full file as training), use 80 % of the file as train and 10 % as val.
-    if train_size >= len(raw_df):
-        train_size = max(10, int(len(raw_df) * 0.8))
+    train_size, validation_size = _resolve_split(len(raw_df), config)
+    if config.data.train_size >= len(raw_df):
         logger.info(
-            "train_size exceeds file length for '{}' — using proportional split "
-            "train={} (80%) val={} (10%)",
+            "train_size exceeds file length for '{}' - using proportional split "
+            "train={} val={} of {} rows",
             symbol,
             train_size,
-            int(len(raw_df) * 0.1),
-        )
-
-    remaining = len(raw_df) - train_size
-    validation_size = (
-        validation_size_resolved
-        if validation_size_resolved is not None
-        else (
-            config.data.validation_size
-            if config.data.validation_size is not None
-            else remaining // 2
-        )
-    )
-
-    if validation_size <= 0 or validation_size >= remaining:
-        raise ValueError(
-            f"validation_size={validation_size} invalid for symbol '{symbol}' "
-            f"(post-train remainder is {remaining})."
+            validation_size,
+            len(raw_df),
         )
 
     train_df = raw_df.iloc[:train_size].copy()

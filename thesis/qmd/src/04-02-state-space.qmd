@@ -253,7 +253,9 @@ full-sample IC instead.
 
 In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
-trading days). The per-file ICIRs are averaged across files separately at each
+trading days). Within each file, the first 80 percent of rows form the
+training split on which ICs are scored, and the remaining 20 percent, the
+end of the session, form the validation split. The per-file ICIRs are averaged across files separately at each
 horizon, and only after averaging does the implementation retain, for each
 feature, the horizon with the largest absolute mean ICIR. The reported IC
 statistics all refer to that one horizon, and the final ranking reflects
