@@ -29,6 +29,10 @@ from trading_rl.evaluation.returns import (
 )
 from trading_rl.signals import sigint_as_keyboard_interrupt
 
+# Exchange calendar used to find session breaks; the US equity datasets trade
+# on Nasdaq, and 24/7 data has no break for the zone to move.
+_EXCHANGE_TZ = "America/New_York"
+
 
 def compute_buy_and_hold_returns(prices: pd.Series, max_steps: int) -> np.ndarray:
     """Compute buy-and-hold returns from price series."""
@@ -78,7 +82,9 @@ def _execution_schedule_exposure(weights: np.ndarray) -> np.ndarray:
     return np.concatenate(([0.0], filled[:-1]))
 
 
-def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | None:
+def _twap_time_weights(
+    index: pd.Index | None, n_steps: int, exchange_tz: str = _EXCHANGE_TZ
+) -> np.ndarray | None:
     """Elapsed-time TWAP weights for an irregular ``DatetimeIndex``, else ``None``.
 
     Weight ``k`` is the clock time between rows ``k`` and ``k + 1``, so the
@@ -91,7 +97,12 @@ def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | Non
     weekend, holiday, or the boundary between pooled sessions) gets the median
     intra-day gap instead of its clock length. Otherwise session-hour and
     business-day bars, which are regular in trading time, would build about a
-    fifth of the position in one closed-market row (#1761).
+    fifth of the position in one closed-market row (#1761). The calendar day
+    is taken in ``exchange_tz`` (a naive index is read as UTC, as the loaders
+    store it): on the UTC date, US extended-hours bars in winter end at 00:00
+    UTC, so the real overnight gap fell inside one UTC date and kept its full
+    clock weight while a normal one-hour step was treated as the day break
+    (#1824).
 
     ``None`` means "use equal row weights". That is returned for anything that
     is not a usable irregular time grid -- no ``DatetimeIndex``, NaT, too few
@@ -107,7 +118,8 @@ def _twap_time_weights(index: pd.Index | None, n_steps: int) -> np.ndarray | Non
     # Out-of-order timestamps (e.g. pooled sessions) contribute no time
     # rather than negative exposure.
     gaps = np.clip(np.diff(window.asi8).astype(float), 0.0, None)
-    day = window.normalize().asi8
+    local = window if window.tz is not None else window.tz_localize("UTC")
+    day = local.tz_convert(exchange_tz).normalize().asi8
     crosses_day = day[1:] != day[:-1]
     if crosses_day.any():
         intra = gaps[~crosses_day]

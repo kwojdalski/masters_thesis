@@ -573,3 +573,26 @@ def test_vwap_volume_skips_per_event_volume_of_mbp10_rows() -> None:
     # Bar data without book columns still uses its aggregated volume.
     vol, source = resolve_vwap_volume_series(pd.DataFrame({"volume": [1.0, 2.0]}))
     assert source == "volume"
+
+
+def test_twap_overnight_gap_found_in_exchange_time_not_utc_date() -> None:
+    # Extended-hours bars (04:00-20:00 ET) stored in UTC: in winter the last
+    # bar of each session is stamped 00:00 UTC of the next date, so the UTC
+    # date put the overnight gap inside one day (#1824).
+    for days in (
+        ["2024-01-09", "2024-01-10", "2024-01-11"],
+        ["2024-07-09", "2024-07-10", "2024-07-11"],
+    ):
+        bars = []
+        for d in days:
+            start = pd.Timestamp(f"{d} 04:00", tz="America/New_York")
+            bars += list(pd.date_range(start, periods=16, freq="1h"))
+        idx = pd.DatetimeIndex(bars).tz_convert("UTC")
+        n = len(idx) - 1
+        np.testing.assert_array_equal(
+            compute_twap_positions(n, idx), compute_twap_positions(n)
+        )
+        np.testing.assert_array_equal(
+            compute_twap_positions(n, idx.tz_localize(None)),
+            compute_twap_positions(n),
+        )
