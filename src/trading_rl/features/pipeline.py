@@ -254,7 +254,11 @@ class FeaturePipeline:
         train_df: pd.DataFrame,
         val_df: pd.DataFrame,
         gap_df: pd.DataFrame | None = None,
-    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        return_positions: bool = False,
+    ) -> (
+        tuple[pd.DataFrame, pd.DataFrame]
+        | tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray]
+    ):
         """Transform train and val in one pass and split by row provenance.
 
         A single pass keeps session-aware running normalisers continuous across
@@ -271,8 +275,14 @@ class FeaturePipeline:
                 windowed val features read the rows that really precede them,
                 and then dropped.
 
+            return_positions: Also return the positions, within ``train_df``
+                and ``val_df``, of the rows kept. Callers pair other per-row
+                data (a target) with the features by these positions, since
+                label alignment fails when timestamps repeat (#1773).
+
         Returns:
-            ``(train_features, val_features)`` with NaN rows dropped.
+            ``(train_features, val_features)`` with NaN rows dropped, followed
+            by ``(train_positions, val_positions)`` when ``return_positions``.
         """
         n_gap = 0 if gap_df is None else len(gap_df)
         frames = [train_df, val_df] if n_gap == 0 else [train_df, gap_df, val_df]
@@ -293,7 +303,15 @@ class FeaturePipeline:
         position = np.arange(len(raw))
         is_train = position < len(train_df)
         is_val = position >= val_offset
-        return raw[keep & is_train], raw[keep & is_val]
+        train_mask, val_mask = keep & is_train, keep & is_val
+        if return_positions:
+            return (
+                raw[train_mask],
+                raw[val_mask],
+                np.flatnonzero(train_mask),
+                np.flatnonzero(val_mask) - val_offset,
+            )
+        return raw[train_mask], raw[val_mask]
 
     def fit_transform(self, df: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.

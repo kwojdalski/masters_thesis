@@ -193,6 +193,32 @@ def _build_proxy_target(df: pd.DataFrame, horizon: int) -> pd.Series:
     return target.rename(f"target_log_return_h{horizon}")
 
 
+def _attach_target(
+    features: pd.DataFrame,
+    positions: np.ndarray,
+    frame: pd.DataFrame,
+    horizon: int,
+) -> pd.DataFrame:
+    """Append the proxy target to features, paired by row position.
+
+    ``features`` holds the rows of ``frame`` at ``positions`` (as returned by
+    ``FeaturePipeline.transform_split``). A label join (``pd.concat(axis=1)``)
+    raises or mis-pairs when timestamps repeat, as they do in order-book data
+    (#1773). NaN rows are kept; callers drop them.
+
+    Args:
+        features: Feature rows taken from ``frame``.
+        positions: Position in ``frame`` of each row of ``features``.
+        frame: Raw rows the target is built on.
+        horizon: Forward-return horizon of the proxy target.
+
+    Returns:
+        ``features`` with the target as its last column.
+    """
+    target = _build_proxy_target(frame, horizon)
+    return features.assign(**{str(target.name): target.to_numpy()[positions]})
+
+
 def _ic_tstat(ic_series: pd.Series, window_size: int | None) -> float:
     """t-statistic of the mean IC from non-overlapping windows.
 
@@ -768,28 +794,34 @@ def _build_multi_horizon_score_table(
         if feature_pipeline is None and feature_configs is not None:
             feature_pipeline = FeaturePipeline(feature_configs)
             feature_pipeline.fit(train_frame)
-            train_features, val_features = feature_pipeline.transform_split(
-                train_frame, val_frame, gap_frame
+            train_features, val_features, train_pos, val_pos = (
+                feature_pipeline.transform_split(
+                    train_frame, val_frame, gap_frame, return_positions=True
+                )
             )
             primary_horizon = 1
-            train_target = _build_proxy_target(train_frame, primary_horizon)
-            val_target = _build_proxy_target(val_frame, primary_horizon)
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            train_aligned = _attach_target(
+                train_features, train_pos, train_frame, primary_horizon
+            ).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_frame, primary_horizon
+            ).dropna()
             return _build_icir_score_table(train_aligned, val_aligned, window_size)
         else:
             # If pipeline is provided, use it to transform
             if feature_pipeline is not None:
-                train_features, val_features = feature_pipeline.transform_split(
-                    train_frame, val_frame, gap_frame
+                train_features, val_features, train_pos, val_pos = (
+                    feature_pipeline.transform_split(
+                        train_frame, val_frame, gap_frame, return_positions=True
+                    )
                 )
                 primary_horizon = 1
-                train_target = _build_proxy_target(train_frame, primary_horizon)
-                val_target = _build_proxy_target(val_frame, primary_horizon)
-                train_aligned = pd.concat(
-                    [train_features, train_target], axis=1
+                train_aligned = _attach_target(
+                    train_features, train_pos, train_frame, primary_horizon
                 ).dropna()
-                val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+                val_aligned = _attach_target(
+                    val_features, val_pos, val_frame, primary_horizon
+                ).dropna()
                 return _build_icir_score_table(train_aligned, val_aligned, window_size)
             else:
                 # Assume already transformed data (with targets)
@@ -812,13 +844,9 @@ def _build_multi_horizon_score_table(
             )
         feature_pipeline = FeaturePipeline(feature_configs)
         feature_pipeline.fit(train_frame)
-        train_features, val_features = feature_pipeline.transform_split(
-            train_frame, val_frame, gap_frame
-        )
-    else:
-        train_features, val_features = feature_pipeline.transform_split(
-            train_frame, val_frame, gap_frame
-        )
+    train_features, val_features, train_pos, val_pos = feature_pipeline.transform_split(
+        train_frame, val_frame, gap_frame, return_positions=True
+    )
 
     # Get feature columns
     feature_cols = val_features.columns.tolist()
@@ -828,12 +856,10 @@ def _build_multi_horizon_score_table(
 
     for h, _weight in zip(horizons, horizon_weights, strict=False):
         # Build target for this horizon
-        train_target = _build_proxy_target(train_frame, h)
-        val_target = _build_proxy_target(val_frame, h)
-
-        # Align features and target - use transformed features
-        train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-        val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+        # Align features and target by position (timestamps may repeat)
+        train_aligned = _attach_target(train_features, train_pos, train_frame, h)
+        train_aligned = train_aligned.dropna()
+        val_aligned = _attach_target(val_features, val_pos, val_frame, h).dropna()
 
         # Selection reads train only; val is for reporting. An empty val frame
         # leaves this horizon's val columns NaN instead of dropping the horizon
@@ -985,8 +1011,9 @@ def _build_multi_horizon_score_table(
     # Get IC series for primary horizon (first in list)
     primary_horizon = horizons[0]
     ic_series_dict = {}
-    train_target = _build_proxy_target(train_frame, primary_horizon)
-    train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
+    train_aligned = _attach_target(
+        train_features, train_pos, train_frame, primary_horizon
+    ).dropna()
 
     target_col = train_aligned.columns[-1]
     for feat in feature_cols:
@@ -1269,8 +1296,8 @@ class FeatureSelector:
         pipeline = FeaturePipeline(feature_configs)
         pipeline.fit(train_df)
 
-        train_features, val_features = pipeline.transform_split(
-            train_df, val_df, gap_df
+        train_features, val_features, train_pos, val_pos = pipeline.transform_split(
+            train_df, val_df, gap_df, return_positions=True
         )
 
         # Score features using appropriate method
@@ -1287,12 +1314,13 @@ class FeatureSelector:
             )
         else:
             # Build proxy target for single horizon
-            train_target = _build_proxy_target(train_df, cfg.horizon)
-            val_target = _build_proxy_target(val_df, cfg.horizon)
-
-            # Align features and target, dropping NaN rows
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            # Align features and target by position, dropping NaN rows
+            train_aligned = _attach_target(
+                train_features, train_pos, train_df, cfg.horizon
+            ).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, cfg.horizon
+            ).dropna()
 
             if train_aligned.empty or val_aligned.empty:
                 raise ValueError(
@@ -1319,13 +1347,18 @@ class FeatureSelector:
         # Compute inter-feature correlation on validation data for reporting only
         if cfg.use_multi_horizon:
             primary_horizon = cfg.ic_decay_horizons[0]
-            train_target = _build_proxy_target(train_df, primary_horizon)
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_target = _build_proxy_target(val_df, primary_horizon)
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            train_with_target = _attach_target(
+                train_features, train_pos, train_df, primary_horizon
+            )
+            train_keep = train_with_target.notna().all(axis=1).to_numpy()
+            train_aligned = train_with_target[train_keep]
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, primary_horizon
+            ).dropna()
         else:
-            val_target = _build_proxy_target(val_df, cfg.horizon)
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, cfg.horizon
+            ).dropna()
 
         feature_cols_from_val = [
             col for col in val_aligned.columns if not col.startswith("target_")
@@ -1343,17 +1376,12 @@ class FeatureSelector:
         selection_target: pd.Series | dict[int, pd.Series]
         if cfg.use_multi_horizon:
             # Score later picks on the same composite as the first (#1588).
-            # Targets share train_df's index with train_features, so build them
-            # on that index and keep the rows of train_aligned by position.
-            keep = (
-                pd.concat([train_features, train_target], axis=1)
-                .notna()
-                .all(axis=1)
-                .to_numpy()
-            )
+            # Pair each horizon's target with train_aligned by position, as
+            # timestamps may repeat (#1773).
             selection_target = {}
             for h in cfg.ic_decay_horizons:
-                h_target = _build_proxy_target(train_df, h).to_numpy()[keep]
+                h_target = _build_proxy_target(train_df, h).to_numpy()
+                h_target = h_target[train_pos][train_keep]
                 selection_target[h] = pd.Series(h_target, index=train_aligned.index)
         else:
             selection_target = train_aligned[train_target_col]

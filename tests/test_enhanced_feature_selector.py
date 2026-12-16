@@ -196,8 +196,11 @@ class TestMultiHorizonScoring:
         """Returned IC series should use train data, matching single-horizon mode."""
 
         class SignalPipeline:
-            def transform_split(self, train, val, gap=None):
-                return train[["feature_signal"]], val[["feature_signal"]]
+            def transform_split(self, train, val, gap=None, return_positions=False):
+                out = (train[["feature_signal"]], val[["feature_signal"]])
+                if return_positions:
+                    out += (np.arange(len(train)), np.arange(len(val)))
+                return out
 
         train_df = pd.DataFrame(
             {
@@ -1108,3 +1111,58 @@ def test_compute_ic_series_window_larger_than_data_falls_back():
     ic = _compute_ic_series(x, y, window_size=500)
     assert len(ic) == 1
     assert ic.iloc[0] > 0.5
+
+
+@pytest.mark.parametrize("multi_horizon", [False, True])
+def test_select_pairs_target_by_position_with_repeated_timestamps(multi_horizon):
+    """Issue #1773: repeated timestamps plus a NaN feature row must not crash."""
+    from trading_rl.features.selector import FeatureSelector, FeatureSelectorConfig
+
+    rng = np.random.default_rng(0)
+    n = 600
+    index = pd.date_range("2024-01-01 09:00", periods=n // 2, freq="1s")
+    index = index[np.repeat(np.arange(n // 2), 2)]
+    close = 100 + np.cumsum(rng.normal(size=n)) * 0.1
+    df = pd.DataFrame(
+        {
+            "close": close,
+            "high": close + 0.1,
+            "low": close - 0.1,
+            "volume": rng.integers(1, 100, n).astype(float),
+        },
+        index=index,
+    )
+    df.loc[df.index[5], "volume"] = np.nan
+    configs = [
+        FeatureConfig(name="lr", feature_type="log_return"),
+        FeatureConfig(name="hi", feature_type="high"),
+        FeatureConfig(name="lv", feature_type="log_volume", normalize=False),
+    ]
+    selector = FeatureSelector(
+        FeatureSelectorConfig(
+            top_k=3,
+            icir_threshold=0.0,
+            use_multi_horizon=multi_horizon,
+            ic_decay_horizons=[1, 5],
+        )
+    )
+    result = selector.select(configs, df.iloc[:400], df.iloc[400:])
+    assert len(result.selected_names) == 3
+
+
+def test_transform_split_returns_kept_positions():
+    """Issue #1773: positions index the kept rows within each split."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    pipeline = FeaturePipeline(
+        [FeatureConfig(name="v", feature_type="log_volume", normalize=False)]
+    )
+    index = pd.DatetimeIndex(["2024-01-01"] * 6)
+    df = pd.DataFrame({"volume": [1.0, np.nan, 3.0, 4.0, np.nan, 6.0]}, index=index)
+    pipeline.fit(df.iloc[:3])
+    train, val, train_pos, val_pos = pipeline.transform_split(
+        df.iloc[:3], df.iloc[3:], return_positions=True
+    )
+    np.testing.assert_array_equal(train_pos, [0, 2])
+    np.testing.assert_array_equal(val_pos, [0, 2])
+    assert len(train) == 2 and len(val) == 2
