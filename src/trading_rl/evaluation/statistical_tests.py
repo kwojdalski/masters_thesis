@@ -46,6 +46,9 @@ from trading_rl.evaluation.statistical_test_registry import (
 
 logger = get_logger(__name__)
 
+# Relative tie tolerance for paired tests: a few float32 ulps of the return.
+_FLOAT32_TIE_RTOL = 4.0 * float(np.finfo(np.float32).eps)
+
 
 def run_all_statistical_tests(
     strategy_returns: np.ndarray,
@@ -142,7 +145,12 @@ def run_all_statistical_tests(
                 )
             # Broker returns carry ~1e-16 round-off; differences below
             # _RETURN_EPS are ties, not real return differences (#855, #1264).
-            s_pair = np.where(np.abs(s_pair - b_pair) < _RETURN_EPS, b_pair, s_pair)
+            # gym_trading_env log-return rewards pass through a float32 reward
+            # spec, which adds up to ~half a float32 ulp of the return itself
+            # (~3e-12 at |r| ~ 1e-4), so the tolerance also scales with the
+            # return (#1834).
+            tie_tol = _RETURN_EPS + _FLOAT32_TIE_RTOL * np.abs(b_pair)
+            s_pair = np.where(np.abs(s_pair - b_pair) <= tie_tol, b_pair, s_pair)
             # Same time steps as the strategy, so the tests are paired.
             baseline_results = run_statistical_tests(
                 s_pair[pair_mask], b_pair[pair_mask], spec.name, config, paired=True
