@@ -240,3 +240,31 @@ def test_validate_all_raw_lob_finds_per_day_files(tmp_path: Path, monkeypatch, c
     assert "VALIDATING 2 RAW LOB FILES" in out
     assert str(Path("AAPL") / "AAPL_2026-03-02_raw_mbp-10_us_hours.parquet") in out
     assert str(Path("MSFT") / "MSFT_2026-03-02_raw_mbp-10_us_hours.parquet") in out
+
+
+def test_download_thesis_data_skip_existing_outside_repo_root(
+    monkeypatch, tmp_path: Path
+):
+    """Issue #1797: a relative --output was checked against the caller's cwd."""
+    from typer.testing import CliRunner
+
+    from scripts import download_thesis_stock_data as dl
+
+    repo = tmp_path / "repo"
+    out = repo / dl.DEFAULT_OUTPUT_DIR
+    for job in dl.THESIS_DOWNLOADS:
+        for path in [out / job.filtered_filename, *job.daily_files(out)]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(dl, "REPO_ROOT", repo)
+    monkeypatch.setattr(dl, "run_command", lambda cmd, *, dry_run: commands.append(cmd))
+    monkeypatch.chdir(elsewhere)
+    result = CliRunner().invoke(dl.app, ["--skip-existing", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert not [c for c in commands if "download-stocks" in c]
+    assert "missing" not in result.output
