@@ -328,12 +328,26 @@ def extract_tradingenv_return_series(env: Any, n_steps: int) -> ReturnSeries | N
             logger.warning("track record missing context_post.nlv")
             return None
 
+    # tradingenv raises EndOfEpisodeError on the step that wipes out the
+    # account before recording it, so the track record ends at the last
+    # solvent mark. Book that step as a -100% move (equity 0), or a ruined
+    # agent is scored with the small loss it had before ruin (#1851). Capped
+    # at n_steps + 1 values like a normal path: a ruin on the final requested
+    # step replaces that step's mark.
+    bankrupt = bool(_find_env_attr(env, "bankrupt"))
+    if bankrupt and nlv_values:
+        nlv_values = [*nlv_values[:n_steps], 0.0]
+
     if len(nlv_values) < 2:
         logger.debug("insufficient nlv values count={}", len(nlv_values))
         return None
 
     nlv_array = np.asarray(nlv_values, dtype=float)
-    if np.any(nlv_array <= 0):
+    if bankrupt:
+        if np.any(nlv_array[:-1] <= 0):
+            logger.warning("nlv path contains non-positive values; dropping series")
+            return None
+    elif np.any(nlv_array <= 0):
         logger.warning("nlv path contains non-positive values; dropping series")
         return None
     if not np.all(np.isfinite(nlv_array)):

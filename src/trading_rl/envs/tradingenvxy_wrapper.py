@@ -277,6 +277,9 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action = 0.0
+        # tradingenv raises on the ruinous step before recording it in the
+        # broker track record, so the evaluation reads ruin from this flag.
+        self.bankrupt = False
         # FIFO of (final_nlv, n_steps) per completed episode, snapshotted in
         # reset() before the broker is replaced. The collector auto-resets on
         # done, so by the time episode stats are logged the live broker already
@@ -318,6 +321,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
             )
         obs = self._env.reset()
         self._prev_action = 0.0
+        self.bankrupt = False
         self._throttle.reset()
         return self._clip_obs(obs), {}
 
@@ -347,6 +351,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
                     for k, v in self.observation_space.spaces.items()
                 }
             self._prev_action = 0.0
+            self.bankrupt = True
             return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         reward = float(reward) - penalty
         self._prev_action = action_value
@@ -896,6 +901,8 @@ class StreamingTradingEnvXY(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action: float = 0.0
+        # See GymnasiumTradingEnvWrapper.bankrupt.
+        self.bankrupt = False
         if str(execution_price) not in ("mid", "bid_ask"):
             raise ValueError(
                 "execution_price must be either 'mid' or 'bid_ask', "
@@ -1273,6 +1280,7 @@ class StreamingTradingEnvXY(gym.Env):
             total_latency_ticks=total_k,
         )
         obs = self._inner_env.reset()
+        self.bankrupt = False
         # TradingEnv.reset() calls self._reward.reset() with no arguments, which
         # resets A_t/B_t to 0 regardless of persist_moments. Restore the saved
         # moments explicitly so cross-episode EMA continuity is preserved.
@@ -1308,6 +1316,7 @@ class StreamingTradingEnvXY(gym.Env):
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)
             penalty = self._compute_action_penalty(action_val)
             self._prev_action = 0.0
+            self.bankrupt = True
             return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         penalty = self._compute_action_penalty(action_val)
         reward = float(reward) - penalty

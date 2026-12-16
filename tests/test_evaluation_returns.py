@@ -239,6 +239,51 @@ def test_extract_tradingenv_return_series_rejects_non_positive_nlv() -> None:
     assert extract_tradingenv_return_series(env, n_steps=1) is None
 
 
+def _two_step_track_record() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            context_pre=SimpleNamespace(nlv=100.0),
+            context_post=SimpleNamespace(nlv=100.0),
+        ),
+        SimpleNamespace(
+            context_pre=SimpleNamespace(nlv=100.0),
+            context_post=SimpleNamespace(nlv=98.0),
+        ),
+    ]
+
+
+def test_extract_tradingenv_return_series_books_ruin_step_as_total_loss() -> None:
+    """The ruinous step is never recorded by tradingenv; it must still count (#1851)."""
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=True, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=10)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 98.0, 0.0])
+    np.testing.assert_allclose(series.to_simple().values, [0.0, -0.02, -1.0])
+
+
+def test_extract_tradingenv_return_series_ruin_on_last_step_respects_cap() -> None:
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=True, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=2)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 0.0])
+
+
+def test_extract_tradingenv_return_series_solvent_path_unchanged() -> None:
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=False, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=10)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 98.0])
+
+
 def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
     class Rollout:
         def get(self, key, default=None):
