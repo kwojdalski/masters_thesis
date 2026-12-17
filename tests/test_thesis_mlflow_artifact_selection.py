@@ -220,3 +220,16 @@ def test_mlflow_tier_skips_multi_symbol_training_runs(
 
     metrics = tmr.load_scenario_metrics("scen", split="test")
     assert (metrics if expected == {} else metrics["r"]) == expected
+
+
+def test_mlflow_db_path_honors_tracking_uri_env(tmr, tmp_path, monkeypatch) -> None:
+    """#1949: chapters read the store train/evaluate log to, not <repo>/mlflow.db."""
+    import trading_rl.config as trl_config
+
+    store = tmp_path / "store.db"
+    monkeypatch.setattr(trl_config, "DEFAULT_TRACKING_URI", f"sqlite:///{store}")
+    assert tmr.mlflow_db_path() == store
+
+    monkeypatch.setattr(trl_config, "DEFAULT_TRACKING_URI", "sqlite:///mlflow.db")
+    monkeypatch.chdir(tmp_path)
+    assert tmr.mlflow_db_path() == tmr._repo_root() / "mlflow.db"

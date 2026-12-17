@@ -48,6 +48,11 @@ try:
 except Exception:
     _EXPERIMENT_OUTPUT_DIR = Path("output/experiments")
 
+try:
+    from trading_rl.config import sqlite_store_path as _sqlite_store_path
+except Exception:
+    _sqlite_store_path = None
+
 
 def _repo_root() -> Path:
     # thesis/qmd/src/thesis_mlflow_results.py -> repo root is 3 levels up
@@ -55,7 +60,22 @@ def _repo_root() -> Path:
 
 
 def mlflow_db_path() -> Path:
-    return _repo_root() / "mlflow.db"
+    """SQLite file of the store train/evaluate log to (#1949).
+
+    Honors ``MLFLOW_TRACKING_URI`` like ``trading_rl.config`` does, with a
+    relative path anchored at the repo root; ``<repo>/mlflow.db`` otherwise.
+    """
+    default = _repo_root() / "mlflow.db"
+    if _sqlite_store_path is None:
+        return default
+    path = _sqlite_store_path(base=_repo_root())
+    if path is None:
+        if _logger is not None:
+            _logger.warning(
+                "MLFLOW_TRACKING_URI is not a sqlite store; reading {}", default
+            )
+        return default
+    return path
 
 
 def thesis_results_root() -> Path:

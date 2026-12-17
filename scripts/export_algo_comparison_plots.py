@@ -127,8 +127,10 @@ def _find_rollout(
     the export fail.
     """
     import mlflow
+    from thesis_mlflow_results import mlflow_db_path
 
-    mlflow.set_tracking_uri(f"sqlite:///{REPO_ROOT / 'mlflow.db'}")
+    # Same store as train/evaluate, which honor MLFLOW_TRACKING_URI (#1949).
+    mlflow.set_tracking_uri(f"sqlite:///{mlflow_db_path()}")
     client = mlflow.tracking.MlflowClient()
     name = f"pooled_{algo.lower()}_hft_lob_state_space_pooled_streaming_selected_dsr"
     experiment = client.get_experiment_by_name(name)

@@ -99,6 +99,33 @@ def absolute_tracking_uri(uri: str, base: Path | None = None) -> str:
     return uri
 
 
+def sqlite_store_path(uri: str | None = None, base: Path | None = None) -> Path | None:
+    """Return the database file of a ``sqlite:///`` tracking URI.
+
+    Thesis readers and export stages use this so they open the same store as
+    train/evaluate, which honor ``MLFLOW_TRACKING_URI`` (#1949).
+
+    Parameters
+    ----------
+    uri : str or None
+        Tracking URI; defaults to ``DEFAULT_TRACKING_URI`` (``MLFLOW_TRACKING_URI``
+        or ``sqlite:///mlflow.db``).
+    base : Path or None
+        Directory a relative database path is anchored at; defaults to the
+        repo root, so the result does not depend on the cwd.
+
+    Returns
+    -------
+    Path or None
+        The absolute database path, or None when the URI is not a sqlite store.
+    """
+    uri = DEFAULT_TRACKING_URI if uri is None else uri
+    if not uri.startswith(_SQLITE_PREFIX):
+        return None
+    anchor = REPO_ROOT if base is None else base
+    return Path(absolute_tracking_uri(uri, anchor)[len(_SQLITE_PREFIX) :])
+
+
 def _derive_experiment_name(path: Path) -> str:
     """Derive a unique experiment name from a config file or scenario path.
 

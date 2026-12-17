@@ -186,8 +186,38 @@ def _resolve_run(
     return best[1] if best is not None else None
 
 
+def _run_artifact_dir(run_id: str) -> Path | None:
+    """Artifact directory the store records for *run_id*, if it is local."""
+    from thesis_mlflow_results import _connect
+
+    try:
+        with _connect() as con:
+            row = con.execute(
+                "SELECT artifact_uri FROM runs WHERE run_uuid = ?", (run_id,)
+            ).fetchone()
+    except Exception:
+        return None
+    if not row or not row[0]:
+        return None
+    uri = str(row[0]).removeprefix("file://")
+    if "://" in uri:
+        return None
+    path = Path(uri)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 def _artifact_plot_dir(run_id: str) -> Path | None:
-    for candidate in (REPO_ROOT / "mlruns").glob(f"*/{run_id}/artifacts"):
+    from thesis_mlflow_results import mlflow_db_path
+
+    # Ask the store first: with MLFLOW_TRACKING_URI pointing elsewhere the
+    # artifacts need not be under <repo>/mlruns (#1949).
+    recorded = _run_artifact_dir(run_id)
+    candidates = [recorded] if recorded is not None else []
+    for root in dict.fromkeys(
+        (REPO_ROOT / "mlruns", mlflow_db_path().parent / "mlruns")
+    ):
+        candidates.extend(root.glob(f"*/{run_id}/artifacts"))
+    for candidate in candidates:
         plot_dir = candidate / "evaluation_plots"
         if plot_dir.is_dir():
             return plot_dir

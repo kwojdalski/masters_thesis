@@ -38,6 +38,18 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+def mlflow_store_path(repo_root: Path = _REPO_ROOT) -> Path:
+    """SQLite file of the MLflow store train/evaluate log to.
+
+    Honors ``MLFLOW_TRACKING_URI`` like train/evaluate (#1949), with a
+    relative path anchored at *repo_root*; ``<repo_root>/mlflow.db`` when the
+    variable is unset or does not name a sqlite store.
+    """
+    from trading_rl.config import sqlite_store_path
+
+    return sqlite_store_path(base=repo_root) or repo_root / "mlflow.db"
+
+
 class Requirement(Enum):
     """An input a stage needs that may legitimately be absent.
 
@@ -67,9 +79,13 @@ class Requirement(Enum):
 
     def satisfied(self, repo_root: Path = _REPO_ROOT) -> bool:
         if self is Requirement.MLFLOW:
-            return (repo_root / "mlruns").is_dir() and (
-                repo_root / "mlflow.db"
-            ).exists()
+            db = mlflow_store_path(repo_root)
+            # Artifacts land in ./mlruns of the training cwd, normally the
+            # repo root; next to a store set via MLFLOW_TRACKING_URI also counts.
+            has_artifacts = (repo_root / "mlruns").is_dir() or (
+                db.parent / "mlruns"
+            ).is_dir()
+            return has_artifacts and db.exists()
         if self is Requirement.PREPARED_DATA:
             return (repo_root / "data" / "prepared").is_dir()
         if self is Requirement.PEEK_SCRATCH:
@@ -92,8 +108,8 @@ class Requirement(Enum):
 
 
 def _mlflow_has_experiment(repo_root: Path, name: str) -> bool:
-    """Whether ``mlflow.db`` holds a non-deleted experiment called *name*."""
-    db = repo_root / "mlflow.db"
+    """Whether the MLflow store holds a non-deleted experiment called *name*."""
+    db = mlflow_store_path(repo_root)
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
         try:

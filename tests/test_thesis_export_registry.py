@@ -204,11 +204,16 @@ def test_peek_stage_skips_when_only_another_scenarios_scratch_exists(tmp_path):
     assert stage.run(tmp_path, dry_run=True).status == "would-run"
 
 
-def test_data_and_mlflow_stages_skip_when_specific_inputs_absent(tmp_path):
+def test_data_and_mlflow_stages_skip_when_specific_inputs_absent(tmp_path, monkeypatch):
     """#1527: coarse directory existence must not make a stage runnable."""
     import sqlite3
 
+    import trading_rl.config as trl_config
     from masters_thesis.export.registry import ThesisExportRegistry
+
+    # The store is <repo_root>/mlflow.db when MLFLOW_TRACKING_URI is unset;
+    # conftest points it at a hermetic store instead (#1949).
+    monkeypatch.setattr(trl_config, "DEFAULT_TRACKING_URI", "sqlite:///mlflow.db")
 
     (tmp_path / "data" / "memmap" / "other").mkdir(parents=True)
     (tmp_path / "data" / "raw" / "stocks" / "daily" / "AAPL").mkdir(parents=True)
@@ -258,3 +263,34 @@ def test_failed_stage_detail_ignores_trailing_warnings(tmp_path):
     result = stage.run(tmp_path)
     assert result.status == "failed"
     assert result.detail == "error: no run found"
+
+
+def _store_with_experiment(db: Path, name: str) -> None:
+    import sqlite3
+
+    db.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE experiments (name TEXT, lifecycle_stage TEXT)")
+        conn.execute("INSERT INTO experiments VALUES (?, 'active')", (name,))
+
+
+def test_mlflow_requirement_honors_tracking_uri_env(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1949: export stages must read the store train/evaluate log to."""
+    import trading_rl.config as trl_config
+    from masters_thesis.export.registry import _mlflow_has_experiment
+
+    repo = tmp_path / "repo"
+    (repo / "mlruns").mkdir(parents=True)
+    store = tmp_path / "elsewhere" / "mlflow.db"
+    _store_with_experiment(store, "sine_ppo")
+    monkeypatch.setattr(trl_config, "DEFAULT_TRACKING_URI", f"sqlite:///{store}")
+
+    assert Requirement.MLFLOW.satisfied(repo)
+    assert _mlflow_has_experiment(repo, "sine_ppo")
+
+    # Unset variable: the repo-root default, which here holds nothing.
+    monkeypatch.setattr(trl_config, "DEFAULT_TRACKING_URI", "sqlite:///mlflow.db")
+    assert not Requirement.MLFLOW.satisfied(repo)
+    assert not _mlflow_has_experiment(repo, "sine_ppo")
