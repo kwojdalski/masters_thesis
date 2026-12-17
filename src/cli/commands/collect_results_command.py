@@ -48,6 +48,14 @@ class CollectResultsCommand(BaseCommand):
         super().__init__(console)
 
     def execute(self, params: CollectResultsParams) -> None:
+        # The CLI requires at least one --algorithm/--dir, but the MCP tool
+        # takes plain lists; an empty request passed every check below and
+        # then cleared the previous collection (#1980).
+        if not params.algorithms and not params.dirs:
+            self.handle_error(
+                ValueError("give at least one --algorithm/--dir pair"),
+                "result collect",
+            )
         if len(params.algorithms) != len(params.dirs):
             self.handle_error(
                 ValueError(
@@ -254,8 +262,12 @@ class CollectResultsCommand(BaseCommand):
             except (OSError, ValueError) as exc:
                 problems.append(f"{algo}: cannot read {results_json} ({exc})")
                 continue
-            if not isinstance(results, dict) or not all(
-                isinstance(v, dict) for v in results.values()
+            # An empty object has no splits to collect; accepting it would
+            # clear the previous output for nothing (#1980).
+            if (
+                not isinstance(results, dict)
+                or not results
+                or not all(isinstance(v, dict) for v in results.values())
             ):
                 problems.append(
                     f"{algo}: {results_json} is not a JSON object of split dicts"

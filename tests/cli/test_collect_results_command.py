@@ -234,3 +234,21 @@ def test_overwrite_ignores_manifest_entries_outside_output(tmp_path: Path) -> No
     assert notes.read_text() == "keep me"
     assert (tmp_path / "out" / "dqn").is_dir()
     assert not (tmp_path / "out" / "ppo").exists()
+
+
+def test_empty_source_list_is_rejected_without_touching_output(
+    tmp_path: Path,
+) -> None:
+    """#1980: empty algorithm/dir lists wiped the previous collection."""
+    _run(tmp_path, ["td3"], overwrite=False)
+    before = (tmp_path / "out" / "manifest.json").read_text()
+
+    with pytest.raises(typer.Exit):
+        CollectResultsCommand(Console()).execute(
+            CollectResultsParams(
+                algorithms=[], dirs=[], output_dir=tmp_path / "out", overwrite=True
+            )
+        )
+
+    assert (tmp_path / "out" / "manifest.json").read_text() == before
+    assert (tmp_path / "out" / "td3" / "results.json").exists()
