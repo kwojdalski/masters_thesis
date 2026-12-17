@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from logger import get_logger
 from trading_rl.constants import EnvMode
@@ -96,3 +97,29 @@ def test_feature_cache_tells_same_named_files_apart(tmp_path: Path) -> None:
 
     raw_close = pd.read_parquet(msft)["close"].to_numpy()[:200]
     np.testing.assert_allclose(msft_run.train_df["close"].to_numpy(), raw_close)
+
+
+def test_prepared_cache_is_not_served_to_a_bid_ask_run(tmp_path: Path) -> None:
+    """A mid-built cache must not skip the bid/ask positivity check (#1956)."""
+    path = _write_ohlcv(tmp_path, "BTC", 400)
+    df = pd.read_parquet(path)
+    df["bid_px_00"] = df["close"] - 0.05
+    df["ask_px_00"] = df["close"] + 0.05
+    df.iloc[250, df.columns.get_loc("bid_px_00")] = 0.0
+    df.to_parquet(path)
+
+    def run(execution_price: str) -> None:
+        build_prepared_dataset(
+            _config(
+                tmp_path,
+                data_path=path,
+                lazy_load=True,
+                prepared_data_dir=str(tmp_path / "prep"),
+                env_execution_price=execution_price,
+            ),
+            _LOG,
+        )
+
+    run("mid")
+    with pytest.raises(ValueError, match="bid_px_00"):
+        run("bid_ask")

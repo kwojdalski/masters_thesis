@@ -253,6 +253,35 @@ def _eval_symbol_signature(config: Any) -> dict[str, str]:
     return {"eval_symbol": f"{selection}:{getattr(config, 'seed', None)}"}
 
 
+def _validation_signature(config: Any) -> dict[str, Any]:
+    """Env settings that change what ``validate_prepared_data`` accepts.
+
+    A cache hit skips validation, so a cache built under ``execution_price:
+    mid`` was served to a ``bid_ask`` run without the bid/ask positivity check
+    that run needs (#1956). The entries appear only for non-default values, so
+    caches of default configs keep their signature.
+
+    Args:
+        config: Experiment configuration.
+
+    Returns:
+        ``execution_price`` when trades fill at bid/ask, and ``quote_columns``
+        when the env reads other than the default L1 quote columns.
+    """
+    from trading_rl.data.validation import quote_columns
+
+    env = getattr(config, "env", None)
+    signature: dict[str, Any] = {}
+    execution_price = str(getattr(env, "execution_price", "mid"))
+    # Mirrors price_columns(): only bid/ask fills add columns to the check.
+    if execution_price == "bid_ask":
+        signature["execution_price"] = execution_price
+    quotes = list(quote_columns(config))
+    if quotes != ["bid_px_00", "ask_px_00"]:
+        signature["quote_columns"] = quotes
+    return signature
+
+
 def _config_cache_signature(config: Any) -> dict[str, Any]:
     feature_config = getattr(config.data, "feature_config", None)
     feature_groups = getattr(config.data, "feature_groups", None)
@@ -276,6 +305,7 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
         "env_mode": getattr(config.env, "mode", None),
         "env_backend": getattr(config.env, "backend", None),
         "price_column": getattr(config.env, "price_column", None),
+        **_validation_signature(config),
         # filter_lob_levels removes LOB events before feature computation and
         # warmup_rows drops early normalized training rows — both change which
         # rows end up in the prepared cache, so they must be part of the
