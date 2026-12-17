@@ -1233,6 +1233,44 @@ def _results_split_entries(results: dict, prefix: str) -> tuple[dict, dict]:
     return pooled, per_symbol
 
 
+def _run_spans_symbols(run: dict[str, Any]) -> bool:
+    """Whether an MLflow run trained on more than one symbol.
+
+    Reads ``data.data_paths`` and ``data.val_data_paths`` from the run's
+    effective-config artifact, taking each symbol from the filename prefix as
+    data preparation does. Falls back to the ``data_symbols`` parameter for
+    runs without that artifact.
+
+    Args:
+        run: Row from ``latest_run_for_experiment``.
+
+    Returns:
+        True when the run's data covers two or more symbols.
+    """
+    import yaml
+
+    artifact_dir = _artifact_dir_from_uri(run.get("artifact_uri"))
+    configs = (
+        sorted((artifact_dir / "config").glob("effective_config*.yaml"))
+        if artifact_dir is not None
+        else []
+    )
+    for path in configs:
+        try:
+            data = (yaml.safe_load(path.read_text()) or {}).get("data") or {}
+        except Exception as exc:
+            _log_fallback(f"reading {path}", exc)
+            continue
+        paths = [*(data.get("data_paths") or []), *(data.get("val_data_paths") or [])]
+        if paths:
+            return len({Path(str(p)).name.split("_")[0] for p in paths}) > 1
+    try:
+        symbols = json.loads((run.get("params") or {}).get("data_symbols", "[]"))
+    except (TypeError, ValueError):
+        return False
+    return isinstance(symbols, list) and len(symbols) > 1
+
+
 def _warn_on_split_mismatch(
     scenario_name: str, report: dict[str, Any], requested_split: str, source: str
 ) -> None:
@@ -1303,7 +1341,22 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     # 2. MLflow
     try:
         live = _load_experiment_snapshot_from_mlflow(scenario_name)
-        if live.latest_finished is not None:
+        if live.latest_finished is not None and _run_spans_symbols(
+            live.latest_finished
+        ):
+            # Training's own evaluation_data/<split>/ of a multi-symbol run is
+            # the representative eval symbol's series alone; the exporter
+            # refuses it for the same reason (#1894). Report the gap instead.
+            message = (
+                f"{scenario_name}: newest MLflow run trains on several symbols; "
+                "its split metrics cover one symbol, not the scenario. Export "
+                "a per-symbol evaluate snapshot."
+            )
+            if _logger is not None:
+                _logger.warning(message)
+            else:  # pragma: no cover - logger is configured in thesis builds
+                print(f"WARNING: {message}")
+        elif live.latest_finished is not None:
             # The snapshot's evaluation_report is always resolved test-first,
             # which ignored ``split``; re-resolve with the requested one first.
             others = tuple(s for s in ("test", "val", "train") if s != split)

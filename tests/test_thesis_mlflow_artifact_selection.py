@@ -185,3 +185,38 @@ def test_split_mismatch_warning_only_says_in_sample_for_val_or_train(tmr, monkey
 
     assert "NOT out-of-sample" not in warnings[0]
     assert "NOT out-of-sample" in warnings[1]
+
+
+@pytest.mark.parametrize(
+    ("data_paths", "expected"),
+    [
+        (["d/AAPL_2026-02-25_x.parquet", "d/MSFT_2026-02-25_x.parquet"], {}),
+        (["d/AAPL_2026-02-25_x.parquet", "d/AAPL_2026-02-26_x.parquet"], 1.0),
+    ],
+)
+def test_mlflow_tier_skips_multi_symbol_training_runs(
+    tmr, tmp_path, monkeypatch, data_paths, expected
+):
+    """#1894: a pooled run's test/ metrics are one symbol, not the scenario."""
+    from types import SimpleNamespace
+
+    _write(tmp_path / "evaluation_data/test/metrics.json", {"r": 1.0}, 1000)
+    config = tmp_path / "config/effective_config_abc.yaml"
+    config.parent.mkdir(parents=True)
+    # Day files in one flat folder: the parent folder is not the symbol.
+    config.write_text(
+        "data:\n  data_paths:\n" + "".join(f"  - {p}\n" for p in data_paths)
+    )
+    run = {"artifact_uri": str(tmp_path), "params": {"data_symbols": '["d"]'}}
+    monkeypatch.setattr(tmr, "thesis_results_root", lambda: tmp_path / "none")
+    monkeypatch.setattr(
+        tmr,
+        "_load_experiment_snapshot_from_mlflow",
+        lambda name: SimpleNamespace(latest_finished=run),
+    )
+    monkeypatch.setattr(
+        tmr, "_logger", SimpleNamespace(warning=lambda m: None), raising=False
+    )
+
+    metrics = tmr.load_scenario_metrics("scen", split="test")
+    assert (metrics if expected == {} else metrics["r"]) == expected
