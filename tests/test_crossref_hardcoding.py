@@ -346,3 +346,38 @@ def test_raw_latex_block_text_is_scanned(tmp_path: Path, monkeypatch) -> None:
 
     found = [(v.text, v.line) for v in crossref_hardcoding.find_violations()]
     assert found == [("Section 9.9", 7)]
+
+
+def test_headings_in_pdf_excluded_divs_are_not_counted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1909: headings in HTML-only divs shifted later PDF section numbers."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# Intro\n\n## Only section\n\n"
+            '::: {.content-visible when-format="html"}\n'
+            "## Web-only extra section\n\n::: {.table-note}\nNote.\n:::\n\n"
+            "## Still web-only\n:::\n\n"
+            '::: {.content-hidden when-format="pdf"}\n## Hidden in PDF\n:::\n\n'
+            '::: {.content-visible when-format="pdf"}\n## PDF section\n:::\n\n'
+            "## Second section\n\nSee Section 1.3 and Section 1.4.\n",
+            "99-appendix.qmd": "# Real appendix\n\n"
+            '::: {.content-visible unless-format="pdf"}\n# Web appendix\n:::\n',
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+
+    hmap = crossref_hardcoding.build_heading_map()
+    assert {k: v[1] for k, v in hmap.sections.items()} == {
+        (1,): "Intro",
+        (1, 1): "Only section",
+        (1, 2): "PDF section",
+        (1, 3): "Second section",
+    }
+    assert crossref_hardcoding.count_appendix_letters() == 1
+    found = [v.text for v in crossref_hardcoding.find_violations()]
+    assert found == ["Section 1.4"]

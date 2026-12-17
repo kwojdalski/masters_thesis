@@ -205,6 +205,75 @@ def _strip_non_prose(text: str, keep_python_text: bool = False) -> str:
     return text
 
 
+_DIV_OPEN_RE = re.compile(r"^[ \t]*:{3,}[ \t]*(\{[^}]*\}|[^\s:][^\n]*?)[ \t]*:*[ \t]*$")
+_DIV_CLOSE_RE = re.compile(r"^[ \t]*:{3,}[ \t]*$")
+_FORMAT_ATTR_RE = re.compile(r"\b(when|unless)-format\s*=\s*[\"']?([\w-]+)")
+_PDF_FORMATS = {"pdf", "latex"}
+
+
+def _div_excludes_pdf(attrs: str) -> bool:
+    """True if a fenced div's attributes keep its content out of the PDF.
+
+    Parameters
+    ----------
+    attrs : str
+        Text after the opening colons, e.g. ``{.content-visible when-format="html"}``.
+
+    Returns
+    -------
+    bool
+        Whether Quarto drops the div from PDF output.
+    """
+    if ".content-visible" in attrs:
+        visible = True
+    elif ".content-hidden" in attrs:
+        visible = False
+    else:
+        return False
+    match = _FORMAT_ATTR_RE.search(attrs)
+    if match is None:
+        # No format condition: the visibility applies to every format.
+        return not visible
+    applies_to_pdf = (match.group(2) in _PDF_FORMATS) == (match.group(1) == "when")
+    return visible != applies_to_pdf
+
+
+def _strip_pdf_excluded_divs(text: str) -> str:
+    """Blank fenced divs that Quarto leaves out of the PDF, keeping newlines.
+
+    The counters must follow the PDF's numbering, and a heading inside a
+    ``.content-visible when-format="html"`` div does not advance it there
+    (#1909). Divs nest, so a closing ``:::`` closes the innermost open div.
+    Call this on text whose code fences are already stripped, so that a
+    ``:::`` inside a code cell cannot open or close a div.
+
+    Parameters
+    ----------
+    text : str
+        Source text with code fences and comments already blanked.
+
+    Returns
+    -------
+    str
+        ``text`` with every line of a PDF-excluded div (fences included)
+        replaced by an empty line.
+    """
+    excluded_stack: list[bool] = []
+    out: list[str] = []
+    for line in text.splitlines(keepends=True):
+        newline = "\n" if line.endswith("\n") else ""
+        if _DIV_CLOSE_RE.match(line):
+            excluded = excluded_stack.pop() if excluded_stack else False
+        elif (opening := _DIV_OPEN_RE.match(line)) is not None:
+            parent = bool(excluded_stack) and excluded_stack[-1]
+            excluded = parent or _div_excludes_pdf(opening.group(1))
+            excluded_stack.append(excluded)
+        else:
+            excluded = bool(excluded_stack) and excluded_stack[-1]
+        out.append(newline if excluded else line)
+    return "".join(out)
+
+
 def _include_order() -> list[str]:
     text = _MASTERS.read_text()
     return _INCLUDE_RE.findall(text)
@@ -228,7 +297,7 @@ def build_heading_map() -> HeadingMap:
         if fname in _BODY_END_MARKERS:
             break
         raw = (_SRC / fname).read_text()
-        prose = _strip_non_prose(raw)
+        prose = _strip_pdf_excluded_divs(_strip_non_prose(raw))
         for match in _HEADING_RE.finditer(prose):
             if _is_unnumbered(match):
                 continue
@@ -279,7 +348,7 @@ def count_algorithms() -> int:
 def count_appendix_letters() -> int:
     """Count numbered `# ` headings in 99-appendix.qmd (each becomes A, B, C, ...)."""
     raw = (_SRC / _APPENDIX_MARKER).read_text()
-    prose = _strip_non_prose(raw)
+    prose = _strip_pdf_excluded_divs(_strip_non_prose(raw))
     return sum(
         1
         for match in _HEADING_RE.finditer(prose)
