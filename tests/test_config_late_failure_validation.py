@@ -126,3 +126,62 @@ def test_backend_incompatible_reward_is_rejected(env: dict, match: str) -> None:
 def test_backend_compatible_reward_is_allowed(env: dict) -> None:
     config = ExperimentConfig.from_dict({"env": env})
     assert config.env.backend == env["backend"]
+
+
+@pytest.mark.parametrize("ticks", [49, 60])
+def test_latency_ticks_filling_streaming_window_are_rejected(ticks: int) -> None:
+    # The first streaming reset raised in split_for_latency after data prep (#1887).
+    with pytest.raises(ValueError, match="streaming_episode_length"):
+        ExperimentConfig.from_dict(
+            {
+                "data": {"memmap_dir": "some/dir"},
+                "env": {"streaming_episode_length": 50, "exec_latency_ticks": ticks},
+            }
+        )
+
+
+def test_latency_ticks_leaving_two_rows_are_allowed() -> None:
+    config = ExperimentConfig.from_dict(
+        {
+            "data": {"memmap_dir": "some/dir"},
+            "env": {
+                "streaming_episode_length": 50,
+                "obs_latency_ticks": 41,
+                "exec_latency_ticks": 7,
+            },
+        }
+    )
+    assert config.env.exec_latency_ticks == 7
+
+
+def test_latency_ticks_filling_temp_eval_window_are_rejected() -> None:
+    # The temp-eval env is built on max_steps + 1 rows (#1887).
+    with pytest.raises(ValueError, match=r"temp_eval\.max_steps"):
+        ExperimentConfig.from_dict(
+            {
+                "env": {"exec_latency_ticks": 8},
+                "training": {"temp_eval": {"interval": 1000, "max_steps": 5}},
+            }
+        )
+
+
+def test_latency_ticks_filling_periodic_eval_window_are_rejected() -> None:
+    with pytest.raises(ValueError, match="periodic_eval_steps"):
+        ExperimentConfig.from_dict(
+            {
+                "env": {"exec_latency_ticks": 8},
+                "training": {"eval_interval": 100},
+                "evaluation": {"periodic_eval_steps": 8},
+            }
+        )
+
+
+def test_periodic_eval_window_is_ignored_when_eval_is_off() -> None:
+    config = ExperimentConfig.from_dict(
+        {
+            "env": {"exec_latency_ticks": 8},
+            "training": {"eval_interval": 0},
+            "evaluation": {"periodic_eval_steps": 8},
+        }
+    )
+    assert config.training.eval_interval == 0

@@ -710,6 +710,53 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _check_latency_fits_windows(cfg: "ExperimentConfig", errors: list[str]) -> None:
+    """Reject tick latencies that leave fewer than two rows in an env window.
+
+    ``split_for_latency`` raises once the combined offset ``k`` reaches
+    ``n - 1`` for an ``n``-row window, but only when the env is reset, i.e.
+    after the dataset has been prepared (#1887). Only ``*_latency_ticks`` can
+    be checked here: microsecond latencies resolve to rows per window.
+
+    Parameters
+    ----------
+    cfg : ExperimentConfig
+        Config to check.
+    errors : list of str
+        Validation errors; new messages are appended in place.
+    """
+    ticks = [getattr(cfg.env, f"{part}_latency_ticks", 0) for part in ("obs", "exec")]
+    # Invalid values (null, negative, non-int) are reported by the caller.
+    if not all(_is_int(t) and t >= 0 for t in ticks):
+        return
+    k = sum(ticks)
+    if k == 0:
+        return
+    windows: list[tuple[str, Any]] = []
+    if cfg.data.memmap_dir:
+        windows.append(
+            ("env.streaming_episode_length", cfg.env.streaming_episode_length)
+        )
+    temp_eval = cfg.training.temp_eval
+    if temp_eval.interval:
+        # The periodic eval env is built on max_steps + 1 rows.
+        windows.append(("training.temp_eval.max_steps + 1", temp_eval.max_steps + 1))
+    if _is_int(cfg.training.eval_interval) and cfg.training.eval_interval > 0:
+        # Same +1 slice in pipeline/training.py for the trainer's eval env.
+        windows.append(
+            (
+                "evaluation.periodic_eval_steps + 1",
+                cfg.evaluation.periodic_eval_steps + 1,
+            )
+        )
+    for name, n in windows:
+        if _is_int(n) and k > n - 2:
+            errors.append(
+                f"env.obs_latency_ticks + env.exec_latency_ticks = {k} leaves fewer "
+                f"than two rows of the {n}-row window ({name}); it must be <= {n - 2}"
+            )
+
+
 # Top-level scenario sections read by other tools, not by ExperimentConfig.
 _NON_CONFIG_SECTIONS = frozenset({"data_generator"})
 
@@ -1277,6 +1324,7 @@ def _validate_experiment_config(
                 f"env.{part}_latency_ticks and env.{part}_latency_us are both "
                 "set; use one of them"
             )
+    _check_latency_fits_windows(cfg, errors)
 
     # 0 or null ran unthrottled in memory but crashed the streaming env (#1623);
     # rejecting it also keeps a typo from silently meaning "every tick".
