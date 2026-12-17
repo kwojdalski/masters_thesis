@@ -304,6 +304,16 @@ def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
     args.experiment_set = experiment_set
     # Set defaults come first so explicit CLI overrides remain authoritative.
     args.overrides = [*experiment_set.overrides, *args.overrides]
+    # Each arm trains and evaluates in output_root/<scenario>; a log_dir
+    # override would send every arm into one directory and only fail after
+    # all of them have trained (#1866).
+    for override in args.overrides:
+        if override.split("=", 1)[0].strip().lstrip("+") == "logging.log_dir":
+            raise typer.BadParameter(
+                f"{override!r}: thesis-experiments sets logging.log_dir per "
+                "scenario; relocate output with the experiment set's output_root "
+                "(--set) instead"
+            )
     if args.dev:
         # The output directory alone does not hide a dev run: training and
         # evaluate still log to the canonical MLflow store under the canonical

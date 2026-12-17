@@ -123,3 +123,18 @@ def test_dev_run_logs_to_a_separate_mlflow_store_1867():
     last = [o for o in dev.overrides if o.startswith("tracking.tracking_uri=")][-1]
     expected = (dev.experiment_set.output_root / "mlflow.db").as_posix()
     assert last == f"tracking.tracking_uri=sqlite:///{expected}"
+
+
+def test_log_dir_override_is_rejected_1866():
+    """Issue #1866: a shared log_dir would merge every arm's output."""
+    import pytest
+    import typer
+
+    for override in ("logging.log_dir=/tmp/shared", "+logging.log_dir=/tmp/shared"):
+        with pytest.raises(typer.BadParameter, match="output_root"):
+            ex._apply_experiment_set(ex.RunArgs(overrides=[override]), "full")
+    # Other logging keys still pass through.
+    args = ex._apply_experiment_set(
+        ex.RunArgs(overrides=["logging.log_level=DEBUG"]), "full"
+    )
+    assert "logging.log_level=DEBUG" in args.overrides
