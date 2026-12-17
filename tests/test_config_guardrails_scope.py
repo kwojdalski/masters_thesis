@@ -107,3 +107,35 @@ def test_replay_and_network_checks_still_fire_for_td3() -> None:
     assert "training.sample_size / training.buffer_size" in params
     assert "training.sample_size" in params
     assert "network.actor_hidden_dims" in params
+
+
+def test_run_length_checks_count_whole_collected_batches() -> None:
+    # The loop collects ceil(max_steps / fpb) full batches (#1898).
+    from trading_rl.config_guardrails_checks import (
+        _check_buffer_never_full,
+        _check_effective_training_steps,
+        _check_frames_per_batch_vs_max_steps,
+    )
+
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.max_steps = 399
+    config.training.frames_per_batch = 200
+    assert _check_frames_per_batch_vs_max_steps(config) is None
+    config.training.max_steps = 200
+    assert _check_frames_per_batch_vs_max_steps(config) is not None
+
+    config.training.max_steps = 10_001
+    config.training.frames_per_batch = 400
+    config.training.buffer_size = 10_400
+    assert _check_buffer_never_full(config) is None
+    config.training.buffer_size = 10_401
+    assert _check_buffer_never_full(config) is not None
+
+    config.training.max_steps = 1_500
+    config.training.init_rand_steps = 900
+    config.training.frames_per_batch = 200
+    finding = _check_effective_training_steps(config)
+    assert finding is not None
+    assert "only 800 collected steps" in finding.message
+    assert "~4 collection iterations" in finding.message

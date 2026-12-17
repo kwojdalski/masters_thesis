@@ -1133,7 +1133,10 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
     """WARN (off-policy): buffer_size > total transitions collected → buffer always partially empty."""
     if not _is_off_policy(config.training.algorithm):
         return None
-    total = config.training.max_steps
+    ms = config.training.max_steps
+    # Whole batches are collected until max_steps is reached, so the run
+    # stores ceil(max_steps / fpb) * fpb transitions, not max_steps (#1898).
+    total = _n_collected_batches(config) * max(1, config.training.frames_per_batch)
     b = config.training.buffer_size
     if b > total:
         fill_pct = total / b * 100
@@ -1141,13 +1144,14 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
             severity=Severity.WARN,
             parameter="training.buffer_size / training.max_steps",
             message=(
-                f"buffer_size={b:_} > max_steps={total:_}: the replay buffer can never "
+                f"buffer_size={b:_} > {total:_} transitions collected over "
+                f"max_steps={ms:_}: the replay buffer can never "
                 f"be filled — training ends with only {fill_pct:.0f}% utilisation. "
                 "Sampling from a partially filled buffer skews the replay distribution "
                 "toward earlier, less-trained transitions and wastes memory."
             ),
             suggestion=(
-                f"Reduce buffer_size to at most max_steps={total:_}, "
+                f"Reduce buffer_size to at most {total:_}, "
                 f"or increase max_steps to {b:_}."
             ),
         )
@@ -1309,15 +1313,17 @@ def _check_effective_training_steps(config: ExperimentConfig) -> Finding | None:
     # (training_loop warmup_steps); PPO/RANDOM train on every collected step.
     if not _is_off_policy(config.training.algorithm):
         return None
-    effective = config.training.max_steps - config.training.init_rand_steps
+    # Count the whole batches the loop trains on (from the batch that crosses
+    # init_rand_steps to the one that reaches max_steps), not raw frames (#1898).
+    approx_updates = max(0, _n_collected_batches(config) - _first_trained_batch(config))
+    effective = approx_updates * max(1, config.training.frames_per_batch)
     if effective < 1000:
-        approx_updates = effective // config.training.frames_per_batch
         return Finding(
             severity=Severity.WARN,
             parameter="training.max_steps - training.init_rand_steps",
             message=(
                 f"After the random warm-up (init_rand_steps={config.training.init_rand_steps:_}), "
-                f"only {effective:_} steps remain for gradient training "
+                f"only {effective:_} collected steps are trained on "
                 f"(~{approx_updates} collection iterations). This is unlikely to be "
                 "sufficient for any meaningful policy learning."
             ),
@@ -2105,11 +2111,16 @@ def _check_optim_steps_excessive(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_frames_per_batch_vs_max_steps(config: ExperimentConfig) -> Finding | None:
-    """WARN: frames_per_batch > max_steps // 2 → fewer than 2 gradient updates total."""
+    """WARN: fewer than 2 collection iterations before max_steps is reached.
+
+    The loop collects whole batches until the cumulative count reaches
+    max_steps, i.e. ceil(max_steps / frames_per_batch) of them, so
+    max_steps // frames_per_batch undercounts (#1898).
+    """
     f = config.training.frames_per_batch
     ms = config.training.max_steps
-    if f > ms // 2:
-        updates = ms // f
+    updates = _n_collected_batches(config)
+    if updates < 2:
         return Finding(
             severity=Severity.WARN,
             parameter="training.frames_per_batch / training.max_steps",
