@@ -31,6 +31,7 @@ from trading_rl.envs.trading_envs import EnvBackend
 from trading_rl.profiler import get_profiler
 from trading_rl.trainers.base import BaseTrainer
 from trading_rl.trainers.checkpointing import (
+    action_mapping,
     observed_feature_columns,
     observes_in_frame_order,
 )
@@ -193,6 +194,7 @@ def _build_trainer(
     # gym_trading_env observes the selection in frame order, so the stored list
     # has to come from the frame the env was built from (#1967).
     trainer.feature_columns = observed_feature_columns(config.env, frame_columns)
+    trainer.action_mapping = action_mapping(config.env)
     return trainer
 
 

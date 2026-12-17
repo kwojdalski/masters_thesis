@@ -512,6 +512,9 @@ class BaseTrainer(ABC):
         # Observed columns stored in checkpoints so evaluate/resume can refuse
         # a reordered or swapped column list (#1882).
         self.feature_columns: list[str] | None = None
+        # Action-to-position mapping stored so evaluate/resume can refuse an
+        # edited env.positions of the same length (#1972).
+        self.action_mapping: dict[str, list[float]] | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -1063,6 +1066,7 @@ class BaseTrainer(ABC):
             feature_columns_order=FEATURE_COLUMNS_ORDER
             if getattr(self, "feature_columns", None) is not None
             else None,
+            action_mapping=getattr(self, "action_mapping", None),
             network_state=self._get_checkpoint_network_state(),
         )
 

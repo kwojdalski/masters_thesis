@@ -15,6 +15,8 @@ from trading_rl.config import REPO_ROOT, ExperimentConfig, absolute_tracking_uri
 from trading_rl.data.loading import feature_pipeline_state_mismatches
 from trading_rl.trainers.checkpointing import (
     _read_checkpoint,
+    action_mapping,
+    check_action_mapping_match,
     check_feature_columns_match,
     observed_feature_columns,
     observes_in_frame_order,
@@ -464,6 +466,11 @@ def setup_checkpoint_resumption(
         observed_feature_columns(config.env, train_df.columns if frame_order else None),
         checkpoint_path,
         ordered=stored_columns_in_observation_order(checkpoint_meta, config.env),
+    )
+    check_action_mapping_match(
+        checkpoint_meta.get("action_mapping"),
+        action_mapping(config.env),
+        checkpoint_path,
     )
     check_resume_feature_state(
         checkpoint_meta.get("feature_pipeline_state"),

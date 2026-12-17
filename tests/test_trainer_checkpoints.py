@@ -557,3 +557,63 @@ def test_gym_trading_env_columns_follow_frame_order() -> None:
     # tradingenv observes the configured order; the frame is irrelevant.
     tradingenv = SimpleNamespace(backend="tradingenv", feature_columns=["b", "a"])
     assert observed_feature_columns(tradingenv, ["a", "b"]) == ["b", "a"]
+
+
+def test_action_mapping_stored_and_reordered_positions_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """#1972: a reversed env.positions list of the same length is refused."""
+    import mlflow
+    import pytest
+
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        action_mapping,
+        check_action_mapping_match,
+    )
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
+
+    trained = SimpleNamespace(
+        backend="gym_trading_env.continuous",
+        positions=[-1, 0, 1],
+        continuous_action_thresholds=[-0.33, 0.33],
+    )
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.feature_pipeline_state = None
+    trainer.feature_columns = None
+    trainer.action_mapping = action_mapping(trained)
+    trainer.logs = defaultdict(list)
+    trainer.checkpoint_manager = _no_op_manager()
+    trainer.actor = _linear(0.3)
+    trainer.value_net = _linear(0.4)
+    trainer.optimizer_actor = torch.optim.Adam(trainer.actor.parameters())
+    trainer.optimizer_value = torch.optim.Adam(trainer.value_net.parameters())
+    trainer.td3_loss = _Td3Loss()
+    trainer.env = SimpleNamespace(action_spec=None)
+    trainer.config = SimpleNamespace(save_buffer=False)
+    trainer.replay_buffer = None
+    trainer.total_count = 1
+    trainer.total_episodes = 1
+    trainer.n_obs = 4
+    trainer.n_act = 1
+    trainer.actor_hidden_dims = [8]
+    trainer.value_hidden_dims = [16]
+    trainer._replay_buffer_max_step_count = 0
+    path = tmp_path / "td3.pt"
+    trainer.save_checkpoint(str(path))
+
+    stored = _read_checkpoint(path)["action_mapping"]
+    assert stored == {"positions": [-1.0, 0.0, 1.0], "thresholds": [-0.33, 0.33]}
+    check_action_mapping_match(stored, action_mapping(trained), path)
+
+    reversed_positions = SimpleNamespace(**{**vars(trained), "positions": [1, 0, -1]})
+    with pytest.raises(ValueError, match="action mapping"):
+        check_action_mapping_match(stored, action_mapping(reversed_positions), path)
+    moved = SimpleNamespace(**{**vars(trained), "continuous_action_thresholds": [0, 1]})
+    with pytest.raises(ValueError, match="action mapping"):
+        check_action_mapping_match(stored, action_mapping(moved), path)
+    # Older checkpoints and backends without a positions mapping pass.
+    check_action_mapping_match(None, action_mapping(reversed_positions), path)
+    assert action_mapping(SimpleNamespace(backend="tradingenv")) is None

@@ -402,6 +402,79 @@ def check_frame_feature_order(
     check_feature_columns_match(stored, current, checkpoint, ordered=ordered)
 
 
+def action_mapping(env_config: Any) -> dict[str, list[float]] | None:
+    """Action-to-position mapping the env builds for an env config.
+
+    Parameters
+    ----------
+    env_config : Any
+        The ``env`` section of an experiment config.
+
+    Returns
+    -------
+    dict or None
+        ``{"positions": [...]}`` for gym_trading_env backends, where action
+        index i means ``positions[i]``, plus ``"thresholds"`` on the continuous
+        backend, which buckets the action into those positions. None for
+        backends whose actions do not go through these settings.
+    """
+    backend = str(getattr(env_config, "backend", ""))
+    if not backend.startswith("gym_trading_env."):
+        return None
+    mapping = {"positions": [float(p) for p in env_config.positions]}
+    if backend == "gym_trading_env.continuous":
+        mapping["thresholds"] = [
+            float(t) for t in env_config.continuous_action_thresholds
+        ]
+    return mapping
+
+
+def check_action_mapping_match(
+    stored: dict[str, list[float]] | None,
+    current: dict[str, list[float]] | None,
+    checkpoint: str | Path,
+) -> None:
+    """Refuse a config that maps the policy's actions to other positions.
+
+    The checkpoint's ``n_act`` accepts any positions list of the same length,
+    so a reordered or edited ``env.positions`` made the same policy trade
+    differently, e.g. reversing [-1, 0, 1] turns every long into a short
+    (#1972).
+
+    Parameters
+    ----------
+    stored : dict or None
+        ``action_mapping`` saved in the checkpoint; None for older files.
+    current : dict or None
+        ``action_mapping(config.env)`` of the current config.
+    checkpoint : str or Path
+        Checkpoint path, for messages.
+
+    Raises
+    ------
+    ValueError
+        If both mappings are known and differ.
+    """
+    if current is None:
+        return
+    if stored is None:
+        logger.warning(
+            "checkpoint records no action mapping, env.positions not checked "
+            "path={} positions={}",
+            checkpoint,
+            current.get("positions"),
+        )
+        return
+    if dict(stored) != dict(current):
+        raise ValueError(
+            f"Checkpoint {checkpoint} was trained with the action mapping "
+            f"{dict(stored)}, but the current config maps actions with "
+            f"{dict(current)}. The order matters: action i means positions[i]. "
+            "Set env.positions (and env.continuous_action_thresholds) to the "
+            "trained values, e.g. with --config-override env.positions=[...]."
+        )
+
+
 def evaluated_steps(output_dir: Path) -> int | None:
     """Training steps of the evaluated policy, or None for older results."""
     path = output_dir / _EVALUATED_FILE
@@ -469,6 +542,8 @@ class TrainingCheckpoint:
     # FEATURE_COLUMNS_ORDER when feature_columns is in observation order; older
     # files stored the configured order, which gym_trading_env does not follow.
     feature_columns_order: str | None = None
+    # Positions (and continuous thresholds) the policy's actions map to (#1972).
+    action_mapping: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

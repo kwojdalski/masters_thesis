@@ -187,7 +187,7 @@ class PolicyLoader:
             ``actor_hidden_dims``, ``value_hidden_dims``, ``action_low``,
             ``action_high``, ``total_count``, ``total_episodes``,
             ``mlflow_run_id``, ``mlflow_experiment_name``, ``feature_columns``,
-            ``feature_columns_order``.
+            ``feature_columns_order``, ``action_mapping``.
         """
         import torch
 
@@ -206,5 +206,6 @@ class PolicyLoader:
             "mlflow_experiment_name",
             "feature_columns",
             "feature_columns_order",
+            "action_mapping",
         )
         return {k: checkpoint.get(k) for k in keys}
