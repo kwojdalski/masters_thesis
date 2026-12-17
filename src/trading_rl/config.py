@@ -1317,8 +1317,13 @@ def _validate_experiment_config(
             micros = 0.0
         if ticks < 0:
             errors.append(f"env.{part}_latency_ticks={ticks!r} must be >= 0")
-        if micros < 0:
-            errors.append(f"env.{part}_latency_us={micros!r} must be >= 0")
+        # NaN fails every comparison, so ``micros < 0`` let it through and the
+        # run silently had zero latency; inf crashed later in _us_to_ticks (#1889).
+        if not (_is_number(micros) and math.isfinite(micros) and micros >= 0):
+            errors.append(
+                f"env.{part}_latency_us={micros!r} must be a finite number >= 0"
+            )
+            micros = 0.0
         if ticks > 0 and micros > 0:
             errors.append(
                 f"env.{part}_latency_ticks and env.{part}_latency_us are both "

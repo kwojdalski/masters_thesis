@@ -185,3 +185,16 @@ def test_periodic_eval_window_is_ignored_when_eval_is_off() -> None:
         }
     )
     assert config.training.eval_interval == 0
+
+
+@pytest.mark.parametrize("part", ["obs", "exec"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0])
+def test_non_finite_or_negative_latency_us_is_rejected(part: str, value: float) -> None:
+    # NaN ran as a silent zero-latency arm; inf crashed in _us_to_ticks (#1889).
+    with pytest.raises(ValueError, match=rf"env\.{part}_latency_us=.*finite"):
+        ExperimentConfig.from_dict({"env": {f"{part}_latency_us": value}})
+
+
+def test_finite_latency_us_is_allowed() -> None:
+    config = ExperimentConfig.from_dict({"env": {"exec_latency_us": 1000}})
+    assert config.env.exec_latency_us == 1000
