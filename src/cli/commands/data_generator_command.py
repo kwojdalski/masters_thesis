@@ -7,7 +7,12 @@ from typing import Any
 import typer
 
 from data_generator import PatternType
-from data_generator._config import check_sine_wave_size
+from data_generator._config import (
+    check_sine_wave_size,
+    random_walk_kwargs,
+    sine_wave_kwargs,
+    upward_drift_kwargs,
+)
 
 from .base_command import BaseCommand
 
@@ -380,13 +385,6 @@ class DataGeneratorCommand(BaseCommand):
 
         return output_dir, output_file
 
-    def _coalesce(self, *values: Any) -> Any:
-        """Return the first value that is not None."""
-        for value in values:
-            if value is not None:
-                return value
-        return None
-
     def _list_files(self, generator) -> None:
         """List available source files."""
         # Console, not logger: the MCP tool returns the console buffer, and
@@ -417,23 +415,12 @@ class DataGeneratorCommand(BaseCommand):
             # in dispatch_from_config (#1310, #1632). Explicit CLI sizes win.
             check_sine_wave_size(
                 defaults.pattern.get("n_samples"),
-                int(sine_params["n_periods"]),
-                int(sine_params["samples_per_period"]),
+                sine_params["n_periods"],
+                sine_params["samples_per_period"],
             )
 
         df = generator.generate_sine_wave_pattern(
-            output_file=output_file_name,
-            n_periods=int(sine_params["n_periods"]),
-            samples_per_period=int(sine_params["samples_per_period"]),
-            base_price=float(sine_params["base_price"]),
-            amplitude=float(sine_params["amplitude"]),
-            trend_slope=float(sine_params["trend_slope"]),
-            volatility=float(sine_params["volatility"]),
-            start_date=str(sine_params["start_date"]),
-            freq=str(sine_params["freq"]),
-            seed=sine_params["seed"],
-            legacy_ohlc=sine_params["legacy_ohlc"],
-            legacy_smoothing=sine_params["legacy_smoothing"],
+            output_file=output_file_name, **sine_params
         )
         self.logger.info("generate sine wave pattern rows={}", len(df))
 
@@ -443,38 +430,28 @@ class DataGeneratorCommand(BaseCommand):
         pattern_defaults: dict[str, Any],
         start_date: str | None = None,
     ) -> dict[str, Any]:
-        """Build parameter dictionary for sine wave generation."""
+        """Build sine wave generator arguments: CLI options over the config.
+
+        Config values and defaults come from ``sine_wave_kwargs``, the same
+        reader ``generate_from_config`` uses (#1916).
+        """
+        return self._override(
+            sine_wave_kwargs(pattern_defaults),
+            n_periods=sine_wave.n_periods,
+            samples_per_period=sine_wave.samples_per_period,
+            base_price=sine_wave.base_price,
+            amplitude=sine_wave.amplitude,
+            trend_slope=sine_wave.trend_slope,
+            volatility=sine_wave.volatility,
+            start_date=start_date,
+        )
+
+    @staticmethod
+    def _override(kwargs: dict[str, Any], **cli_values: Any) -> dict[str, Any]:
+        """Return ``kwargs`` updated with the CLI values that were given."""
         return {
-            "n_periods": self._coalesce(
-                sine_wave.n_periods, pattern_defaults.get("n_periods"), 3
-            ),
-            "samples_per_period": self._coalesce(
-                sine_wave.samples_per_period,
-                pattern_defaults.get("samples_per_period"),
-                120,
-            ),
-            "base_price": self._coalesce(
-                sine_wave.base_price, pattern_defaults.get("base_price"), 50000.0
-            ),
-            "amplitude": self._coalesce(
-                sine_wave.amplitude, pattern_defaults.get("amplitude"), 5000.0
-            ),
-            "trend_slope": self._coalesce(
-                sine_wave.trend_slope, pattern_defaults.get("trend_slope"), 0.0
-            ),
-            "volatility": self._coalesce(
-                sine_wave.volatility, pattern_defaults.get("volatility"), 0.00001
-            ),
-            "start_date": self._coalesce(
-                start_date, pattern_defaults.get("start_date"), "2024-01-01"
-            ),
-            "freq": pattern_defaults.get("freq", "h"),
-            # None means "unseeded" (non-reproducible); only an explicit
-            # seed: in the scenario YAML makes generation deterministic.
-            "seed": pattern_defaults.get("seed"),
-            # The config pins keep regenerated data identical (#1309, #1377).
-            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
-            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
+            **kwargs,
+            **{key: value for key, value in cli_values.items() if value is not None},
         }
 
     def _generate_upward_drift(
@@ -492,16 +469,7 @@ class DataGeneratorCommand(BaseCommand):
         )
 
         df = generator.generate_upward_drift_pattern(
-            output_file=output_file_name,
-            n_samples=int(drift_params["n_samples"]),
-            base_price=float(drift_params["base_price"]),
-            drift_rate=float(drift_params["drift_rate"]),
-            volatility=float(drift_params["volatility"]),
-            pullback_floor=float(drift_params["pullback_floor"]),
-            start_date=str(drift_params["start_date"]),
-            seed=drift_params["seed"],
-            legacy_ohlc=drift_params["legacy_ohlc"],
-            legacy_smoothing=drift_params["legacy_smoothing"],
+            output_file=output_file_name, **drift_params
         )
         self.logger.info("generate upward drift pattern rows={}", len(df))
 
@@ -511,36 +479,16 @@ class DataGeneratorCommand(BaseCommand):
         pattern_defaults: dict[str, Any],
         start_date: str | None = None,
     ) -> dict[str, Any]:
-        """Build parameter dictionary for upward drift generation."""
-        return {
-            "n_samples": self._coalesce(
-                upward_drift.drift_samples, pattern_defaults.get("n_samples"), 500
-            ),
-            "base_price": self._coalesce(
-                upward_drift.base_price, pattern_defaults.get("base_price"), 50000.0
-            ),
-            "drift_rate": self._coalesce(
-                upward_drift.drift_rate, pattern_defaults.get("drift_rate"), 0.015
-            ),
-            "volatility": self._coalesce(
-                upward_drift.drift_volatility,
-                pattern_defaults.get("volatility"),
-                0.0005,
-            ),
-            "pullback_floor": self._coalesce(
-                upward_drift.drift_floor, pattern_defaults.get("pullback_floor"), 0.995
-            ),
-            "start_date": self._coalesce(
-                start_date, pattern_defaults.get("start_date"), "2024-01-01"
-            ),
-            # None means "unseeded" (non-reproducible); only an explicit
-            # seed: in the scenario YAML makes generation deterministic.
-            "seed": pattern_defaults.get("seed"),
-            # Pins the bars models were trained on; dropping it silently wrote
-            # the corrected OHLC (#1271).
-            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
-            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
-        }
+        """Build upward drift generator arguments: CLI options over the config."""
+        return self._override(
+            upward_drift_kwargs(pattern_defaults),
+            n_samples=upward_drift.drift_samples,
+            base_price=upward_drift.base_price,
+            drift_rate=upward_drift.drift_rate,
+            volatility=upward_drift.drift_volatility,
+            pullback_floor=upward_drift.drift_floor,
+            start_date=start_date,
+        )
 
     def _generate_random_walk(
         self,
@@ -553,23 +501,14 @@ class DataGeneratorCommand(BaseCommand):
     ) -> None:
         """Generate a driftless random walk (the white-noise negative control)."""
         output_file_name = output_file or "random_walk_pattern.parquet"
-        pattern_defaults = defaults.pattern or {}
-
+        kwargs = self._override(
+            random_walk_kwargs(defaults.pattern or {}),
+            base_price=base_price,
+            volatility=volatility,
+            start_date=start_date,
+        )
         df = generator.generate_random_walk_pattern(
-            output_file=output_file_name,
-            n_samples=int(self._coalesce(pattern_defaults.get("n_samples"), 500)),
-            base_price=float(
-                self._coalesce(base_price, pattern_defaults.get("base_price"), 50000.0)
-            ),
-            volatility=float(
-                self._coalesce(volatility, pattern_defaults.get("volatility"), 0.001)
-            ),
-            start_date=str(
-                self._coalesce(
-                    start_date, pattern_defaults.get("start_date"), "2024-01-01"
-                )
-            ),
-            seed=pattern_defaults.get("seed"),
+            output_file=output_file_name, **kwargs
         )
         self.logger.info("generate random walk pattern rows={}", len(df))
 

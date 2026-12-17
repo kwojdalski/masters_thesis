@@ -117,3 +117,27 @@ def test_kind_with_generatorless_scenario_is_rejected(tmp_path: Path) -> None:
         _run_cli(str(scenario), sine=True)
 
     assert not (tmp_path / "real.parquet").exists()
+
+
+def test_cli_and_generate_from_config_share_sine_defaults(tmp_path: Path) -> None:
+    """Issue #1916: CLI fell back to 3x120 / amplitude 5000, the dispatcher to
+    5x100 / amplitude 30, for the same config."""
+    cfg = tmp_path / "min_sine.yaml"
+    cfg.write_text("data_generator:\n  pattern_type: sine_wave\n  seed: 1\n")
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    via_dispatch = gen.generate_from_config(str(cfg), output_file="a.parquet")
+    _run_cli(str(cfg), output_file=str(tmp_path / "b.parquet"))
+    via_cli = pd.read_parquet(tmp_path / "b.parquet")
+
+    assert len(via_dispatch) == 500
+    pd.testing.assert_frame_equal(via_dispatch, via_cli, check_freq=False)
+
+
+def test_cli_accepts_n_samples_matching_shared_sine_default(tmp_path: Path) -> None:
+    cfg = tmp_path / "n500.yaml"
+    cfg.write_text("data_generator:\n  pattern_type: sine_wave\n  n_samples: 500\n")
+
+    _run_cli(str(cfg), output_file=str(tmp_path / "out.parquet"))
+
+    assert len(pd.read_parquet(tmp_path / "out.parquet")) == 500
