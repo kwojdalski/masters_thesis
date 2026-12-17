@@ -48,19 +48,35 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
     A step that wipes out the account (growth <= 0) ends the episode with
     value 0 and ``info["bankrupt"] = True``, as tradingenv and gym_trading_env
     do; the library itself would keep trading on nothing (#1852).
+
+    Each finished episode's final value, ``initial_value`` times its growth,
+    is queued in ``_episode_final_nlv_queue`` as ``(value, n_steps)`` on the
+    next reset, as the tradingenv wrappers do. The collector's auto-reset
+    clears ``portfolio_values`` before the trainer logs the episode, so without
+    the queue the DSR reward had no value to log (#1873).
     """
 
-    def __init__(self, env: gym.Env, trading_fees: float = 0.0):
+    def __init__(
+        self, env: gym.Env, trading_fees: float = 0.0, initial_value: float = 1.0
+    ):
         super().__init__(env)
         self.trading_fees = float(trading_fees)
+        self.initial_value = float(initial_value)
         # Built on reset: the library's prices exist once the env is set up.
         self._prices: np.ndarray | None = None
         self._value = 1.0
         self._held = 0.0  # signed exposure carried into the next step
         # Value path of the current episode, read by the evaluation.
         self.portfolio_values = [self._value]
+        self._episode_final_nlv_queue: list[tuple[float, int]] = []
 
     def reset(self, **kwargs):
+        # Only for an episode that took a step: a reset with no steps in between
+        # (seeding, spec checks) would otherwise shift every later entry.
+        if len(self.portfolio_values) > 1:
+            self._episode_final_nlv_queue.append(
+                (self.initial_value * self._value, len(self.portfolio_values) - 1)
+            )
         obs, info = self.env.reset(**kwargs)
         if self._prices is None:
             self._prices = _float64_prices(self.env.unwrapped)
@@ -102,14 +118,22 @@ def apply_anytrading_reward(
     eta: float,
     scale: float,
     trading_fees: float = 0.0,
+    initial_value: float = 1.0,
 ) -> gym.Env:
-    """Give a gym_anytrading env the configured reward instead of its own."""
+    """Give a gym_anytrading env the configured reward instead of its own.
+
+    ``initial_value`` is the capital the queued final episode values are
+    expressed in; pass ``env.initial_portfolio_value`` so training logs them
+    in the same units as the other backends.
+    """
     from trading_rl.constants import RewardType
     from trading_rl.rewards.registry import RewardRegistry
 
     # Validate early: without this a typo like "log-return" would train on DSR.
     RewardRegistry.create(reward_type)
-    env = AnyTradingLogReturnWrapper(base_env, trading_fees=trading_fees)
+    env = AnyTradingLogReturnWrapper(
+        base_env, trading_fees=trading_fees, initial_value=initial_value
+    )
     if reward_type == RewardType.LOG_RETURN:
         if scale != 1.0:
             raise ValueError(

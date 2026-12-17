@@ -166,3 +166,49 @@ def test_returns_use_float64_prices_1854() -> None:
 
     expected = np.log(prices[start + 2] / prices[start + 1])
     assert reward == pytest.approx(expected, rel=1e-9)
+
+
+def _log_return_wrapper(env):
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    node = env
+    while not isinstance(node, AnyTradingLogReturnWrapper):
+        node = getattr(node, "_env", None) or node.env
+    return node
+
+
+@pytest.mark.parametrize("make", [_builder_env, _factory_env])
+def test_dsr_episode_final_value_reaches_the_trainer_1873(make) -> None:
+    """The collector's auto-reset clears portfolio_values before the trainer
+    logs the episode, so the final value must be queued on reset."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.base import BaseTrainer
+
+    config = _config("gym_anytrading.forex", "differential_sharpe")
+    config.env.initial_portfolio_value = 5_000.0
+    env = make(config, _df())
+    env.reset()  # a reset with no step must queue nothing
+    _rollout(env, [1, 1, 0, 0, 1])
+    wrapper = _log_return_wrapper(env)
+    final = wrapper.portfolio_values[-1]
+    env.reset()
+
+    trainer = SimpleNamespace(env=env)
+    value, steps = BaseTrainer._get_last_episode_final_nlv(trainer)
+    assert value == pytest.approx(5_000.0 * final)
+    assert value != pytest.approx(5_000.0)
+    assert steps == 5
+    assert BaseTrainer._get_last_episode_final_nlv(trainer) == (None, None)
+
+
+def test_ruined_episode_is_queued_at_zero_1873() -> None:
+    env = _ruin_wrapper("differential_sharpe")
+    env.reset()
+    for _ in range(200):
+        *_, terminated, truncated, _info = env.step(0)  # always short
+        if terminated or truncated:
+            break
+    env.reset()
+
+    assert env.env._episode_final_nlv_queue[-1][0] == 0.0

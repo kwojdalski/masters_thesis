@@ -12,7 +12,7 @@ from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
 
 from logger import get_logger
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 from trading_rl.envs.builder import (
@@ -473,6 +473,11 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 eta=getattr(env_config, "reward_eta", 0.01),
                 scale=getattr(env_config, "reward_scale", 1.0),
                 trading_fees=getattr(env_config, "trading_fees", 0.0),
+                initial_value=getattr(
+                    env_config,
+                    "initial_portfolio_value",
+                    DEFAULT_INITIAL_PORTFOLIO_VALUE,
+                ),
             )
 
         base_env = DiscreteActionWrapper(base_env)

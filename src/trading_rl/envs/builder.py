@@ -640,6 +640,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             eta=params.common.reward_eta,
             scale=params.common.reward_scale,
             trading_fees=params.common.trading_fees,
+            initial_value=params.trading_env.initial_portfolio_value,
         )
 
         base_env = DiscreteActionWrapper(base_env)
