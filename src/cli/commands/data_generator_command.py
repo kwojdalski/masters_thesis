@@ -142,10 +142,15 @@ class DataGeneratorCommand(BaseCommand):
                 sine_wave, upward_drift, defaults.pattern_type
             )
 
-            # A path in output_file names the directory as well.
+            # A path in output_file names the directory as well. A relative one
+            # is joined onto output_dir; replacing it dropped the sub-path, so
+            # "a" + "b/c.parquet" wrote a/c.parquet (#1919).
             if params.output_file and Path(params.output_file).parent != Path():
                 target = Path(params.output_file)
-                params.output_dir = params.output_dir or str(target.parent)
+                parent = target.parent
+                if params.output_dir:
+                    parent = Path(params.output_dir) / parent
+                params.output_dir = str(parent)
                 params.output_file = target.name
             # Only a generator config names its own output. The data_path of any
             # other scenario may be real data and must not be overwritten.

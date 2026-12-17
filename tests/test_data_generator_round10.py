@@ -228,3 +228,27 @@ def test_config_freq_is_honored_for_every_pattern(
         )
 
     assert df.index[1] - df.index[0] == pd.Timedelta("1min")
+
+
+def test_output_file_sub_path_is_joined_onto_output_dir(tmp_path: Path) -> None:
+    """Issue #1919: output_dir "a" + output_file "b/c.parquet" wrote a/c.parquet."""
+    import io
+
+    from rich.console import Console
+
+    from cli.commands.data_generator_command import (
+        DataGenerationParams,
+        DataGeneratorCommand,
+        SineWaveParams,
+        UpwardDriftParams,
+    )
+
+    out_dir = tmp_path / "a"
+    DataGeneratorCommand(Console(file=io.StringIO())).execute(
+        DataGenerationParams(output_dir=str(out_dir), output_file="b/c.parquet"),
+        SineWaveParams(enabled=True, n_periods=2, samples_per_period=10),
+        UpwardDriftParams(),
+    )
+
+    assert (out_dir / "b" / "c.parquet").exists()
+    assert not (out_dir / "c.parquet").exists()
