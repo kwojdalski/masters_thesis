@@ -28,13 +28,14 @@ from cli.legacy import (
 )
 from logger import setup_logging as _setup_root_logging
 
-# Ensure matplotlib can cache fonts to a writable directory
+# One font cache per user, not per cwd: ./.cache/matplotlib was created
+# wherever the CLI started, even for --help (#1954). Matplotlib creates the
+# directory itself on first use and falls back to a temp dir if it cannot.
 if "MPLCONFIGDIR" in os.environ:
     Path(os.environ["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
 else:
-    mpl_cache_dir = Path(".cache/matplotlib")
-    mpl_cache_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["MPLCONFIGDIR"] = str(mpl_cache_dir.resolve())
+    _xdg_cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    os.environ["MPLCONFIGDIR"] = str(Path(_xdg_cache) / "masters_thesis" / "matplotlib")
 
 # Configure project logging for the CLI component before creating loggers
 app = typer.Typer(

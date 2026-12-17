@@ -87,3 +87,27 @@ def test_data_list_creates_no_directories(app, tmp_path, monkeypatch):
 
     assert result.exit_code != 0, result.output
     assert list(tmp_path.iterdir()) == []
+
+
+def test_cli_help_leaves_no_matplotlib_cache_in_cwd(tmp_path):
+    """#1954: importing cli.py created ./.cache/matplotlib wherever it ran."""
+    import os
+    import subprocess
+    import sys
+
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "MPLCONFIGDIR"}
+    env["XDG_CACHE_HOME"] = str(tmp_path / "xdg")
+
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and repo script
+        [sys.executable, str(_CLI), "--help"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert list(cwd.iterdir()) == []

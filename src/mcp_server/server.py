@@ -63,11 +63,11 @@ from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from .jobs import JOBS
 from .support import new_capture_console, require_force_for_delete, run_command
 
-# Ensure matplotlib can cache fonts to a writable directory (mirrors cli.py).
+# One per-user font cache, not ./.cache/matplotlib in the cwd (mirrors
+# cli.py, #1954); matplotlib creates the directory on first use.
 if "MPLCONFIGDIR" not in os.environ:
-    mpl_cache_dir = Path(".cache/matplotlib")
-    mpl_cache_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["MPLCONFIGDIR"] = str(mpl_cache_dir.resolve())
+    _xdg_cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    os.environ["MPLCONFIGDIR"] = str(Path(_xdg_cache) / "masters_thesis" / "matplotlib")
 
 # Jobs run on worker threads, where interactive backends (macosx) cannot create
 # figures and plots are silently dropped; force a non-interactive backend (#1270).
