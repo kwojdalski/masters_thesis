@@ -96,3 +96,45 @@ def test_evaluate_input_path_refuses_edited_feature_file(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="feature_lag1"):
         _check_feature_definitions_match_checkpoint(config, ckpt, get_logger("t"))
+
+
+def test_unobserved_feature_changes_are_ignored() -> None:
+    """#1973: a feature the policy never observes does not refuse a checkpoint."""
+    from trading_rl.data.loading import feature_pipeline_state_mismatches
+
+    definitions, state = _trained()
+    observed = ["feature_lag1", "feature_trend"]
+    lag2_raw = {k: v for k, v in state.items() if k != "feature_lag2"}
+    assert feature_pipeline_state_mismatches(state, lag2_raw, observed=observed) == []
+    assert feature_pipeline_state_mismatches(state, lag2_raw) != []
+
+    pipeline = FeaturePipeline(
+        [
+            *_pipeline().feature_configs[:1],
+            FeatureConfig(
+                name="lag2",
+                feature_type="return_lag",
+                normalize=False,
+                params={"column": "close", "lag": 3},
+            ),
+            *_pipeline().feature_configs[2:],
+        ]
+    )
+    assert feature_definition_mismatches(definitions, state, pipeline, observed) == []
+    assert feature_definition_mismatches(definitions, state, pipeline) != []
+    # An observed feature is still compared.
+    edited = _pipeline({"params": {"column": "close", "lag": 5}})
+    assert feature_definition_mismatches(definitions, state, edited, observed) != []
+
+
+def test_policy_observed_columns_prefers_the_checkpoint() -> None:
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.checkpointing import policy_observed_columns
+
+    env = SimpleNamespace(backend="tradingenv", feature_columns=["feature_b"])
+    assert policy_observed_columns({"feature_columns": ["feature_a"]}, env) == [
+        "feature_a"
+    ]
+    assert policy_observed_columns({}, env) == ["feature_b"]
+    assert policy_observed_columns({}, SimpleNamespace(feature_columns=None)) is None

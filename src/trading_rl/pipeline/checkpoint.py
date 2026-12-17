@@ -20,6 +20,7 @@ from trading_rl.trainers.checkpointing import (
     check_feature_columns_match,
     observed_feature_columns,
     observes_in_frame_order,
+    policy_observed_columns,
     stored_columns_in_observation_order,
 )
 
@@ -384,6 +385,7 @@ def check_resume_feature_state(
     refit: dict[str, Any] | None,
     checkpoint_path: str | Path,
     logger: Any,
+    observed: list[str] | None = None,
 ) -> None:
     """Refuse to resume on features normalized unlike the checkpoint's.
 
@@ -397,6 +399,8 @@ def check_resume_feature_state(
         refit: State of the pipeline fitted for this resume.
         checkpoint_path: Checkpoint path, for messages.
         logger: Logger instance.
+        observed: Columns the policy observes; other features of the file are
+            not compared (#1973). None compares all of them.
 
     Raises:
         ValueError: If the two states differ.
@@ -410,7 +414,7 @@ def check_resume_feature_state(
             checkpoint_path,
         )
         return
-    problems = feature_pipeline_state_mismatches(stored, refit)
+    problems = feature_pipeline_state_mismatches(stored, refit, observed=observed)
     if problems:
         raise ValueError(
             f"Feature normalization of this run differs from the state stored in "
@@ -477,6 +481,7 @@ def setup_checkpoint_resumption(
         feature_pipeline_state,
         checkpoint_path,
         logger,
+        observed=policy_observed_columns(checkpoint_meta, config.env),
     )
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count

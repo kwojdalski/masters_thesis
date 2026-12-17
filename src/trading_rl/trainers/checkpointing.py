@@ -285,6 +285,21 @@ def observed_feature_columns(
     return observed
 
 
+def policy_observed_columns(
+    checkpoint_meta: Mapping[str, Any], env_config: Any
+) -> list[str] | None:
+    """Columns the checkpoint's policy observes, for feature-state checks.
+
+    The checkpoint's own ``feature_columns`` when stored, else the current
+    config's selection; None when neither lists columns (every feature column
+    is observed). Feature-state checks compare only these (#1973).
+    """
+    stored = checkpoint_meta.get("feature_columns")
+    if stored is not None:
+        return [str(c) for c in stored]
+    return observed_feature_columns(env_config)
+
+
 def stored_columns_in_observation_order(
     checkpoint_meta: Mapping[str, Any], env_config: Any
 ) -> bool:

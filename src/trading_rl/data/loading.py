@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -121,10 +122,23 @@ def with_symbol_states(
     return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
 
 
+def _observed_entries(
+    entries: dict[str, Any] | None, observed: Iterable[str] | None
+) -> dict[str, Any]:
+    """Per-feature entries without the per-symbol block, limited to *observed*."""
+    keep = None if observed is None else set(observed)
+    return {
+        k: v
+        for k, v in (entries or {}).items()
+        if k != _SYMBOL_STATES and (keep is None or k in keep)
+    }
+
+
 def feature_pipeline_state_mismatches(
     stored: dict[str, Any] | None,
     refit: dict[str, Any] | None,
     rtol: float = 1e-4,
+    observed: Iterable[str] | None = None,
 ) -> list[str]:
     """Differences between a checkpoint's scaler state and a refitted one.
 
@@ -138,6 +152,10 @@ def feature_pipeline_state_mismatches(
         rtol: Relative tolerance for numeric statistics. Loose enough for
             float round-off between builds; a changed feature definition or
             normalization moves the statistics far more.
+        observed: Columns the policy observes. The state covers every
+            normalized feature of the file, so a change to one the policy never
+            sees would refuse an unaffected checkpoint (#1973). None compares
+            all features.
 
     Returns:
         Human-readable descriptions of each difference; empty when they agree.
@@ -145,8 +163,8 @@ def feature_pipeline_state_mismatches(
     import math
     from numbers import Real
 
-    stored = {k: v for k, v in (stored or {}).items() if k != _SYMBOL_STATES}
-    refit = {k: v for k, v in (refit or {}).items() if k != _SYMBOL_STATES}
+    stored = _observed_entries(stored, observed)
+    refit = _observed_entries(refit, observed)
     problems = []
     if missing := sorted(set(stored) - set(refit)):
         problems.append(f"features normalized in training but not now: {missing}")
@@ -239,6 +257,7 @@ def feature_definition_mismatches(
     stored_definitions: dict[str, str] | None,
     stored_state: dict[str, Any] | None,
     pipeline: Any,
+    observed: Iterable[str] | None = None,
 ) -> list[str]:
     """Differences between the checkpoint's features and the current pipeline.
 
@@ -251,22 +270,28 @@ def feature_definition_mismatches(
             None for checkpoints written before they were stored.
         stored_state: ``feature_pipeline_state`` saved with the checkpoint.
         pipeline: The pipeline built from the current feature config.
+        observed: Columns the policy observes; features outside them do not
+            reach the policy and are not compared (#1973). None compares all.
 
     Returns:
         Human-readable descriptions of each difference; empty when they agree.
     """
+    keep = None if observed is None else set(observed)
     problems = []
     stored_names = {
-        k for k, v in (stored_state or {}).items() if v and k != _SYMBOL_STATES
+        k for k, v in _observed_entries(stored_state, observed).items() if v
     }
     if stored_names:
         stateful_now = _stateful_feature_names(pipeline)
+        if keep is not None:
+            stateful_now &= keep
         if missing := sorted(stored_names - stateful_now):
             problems.append(f"features normalized in training but not now: {missing}")
         if added := sorted(stateful_now - stored_names):
             problems.append(f"features normalized now but not in training: {added}")
     if stored_definitions:
-        current = feature_definition_fingerprints(pipeline)
+        current = _observed_entries(feature_definition_fingerprints(pipeline), observed)
+        stored_definitions = _observed_entries(stored_definitions, observed)
         if changed := sorted(
             name
             for name in set(stored_definitions) | set(current)

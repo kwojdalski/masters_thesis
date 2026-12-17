@@ -390,7 +390,7 @@ class EvaluateCommand(BaseCommand):
         else:
             dataset = build_prepared_dataset(config, self.logger)
             _check_feature_state_matches_checkpoint(
-                dataset.feature_pipeline_state, checkpoint_path
+                dataset.feature_pipeline_state, checkpoint_path, config
             )
             splits_to_eval = (
                 list(SplitName) if params.split == "all" else [SplitName(params.split)]
@@ -1368,7 +1368,9 @@ def _noop_context() -> _NoopContext:
 
 
 def _check_feature_state_matches_checkpoint(
-    refit_state: dict[str, Any] | None, checkpoint_path: Path | None
+    refit_state: dict[str, Any] | None,
+    checkpoint_path: Path | None,
+    config: Any = None,
 ) -> None:
     """Refuse to score a policy on features normalized unlike in training.
 
@@ -1381,21 +1383,32 @@ def _check_feature_state_matches_checkpoint(
     Args:
         refit_state: Scaler state of the pipeline fitted for this evaluation.
         checkpoint_path: Evaluated checkpoint; None (RANDOM) skips the check.
+        config: Experiment config. With it, only the features the policy
+            observes are compared (#1973); without, all of them.
 
     Raises:
         ValueError: If the checkpoint's ``feature_pipeline_state`` disagrees
             with the refitted one.
     """
-    from trading_rl.data.loading import (
-        feature_pipeline_state_mismatches,
-        load_feature_pipeline_state_from_checkpoint,
+    from trading_rl.data.loading import feature_pipeline_state_mismatches
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        policy_observed_columns,
     )
 
-    stored = load_feature_pipeline_state_from_checkpoint(checkpoint_path)
+    if checkpoint_path is None:
+        return
+    meta = _read_checkpoint(Path(checkpoint_path))
+    stored = meta.get("feature_pipeline_state")
     if not stored:
         # Older checkpoints carry no state, so there is nothing to compare.
         return
-    problems = feature_pipeline_state_mismatches(stored, refit_state)
+    observed = (
+        policy_observed_columns(meta, getattr(config, "env", None))
+        if config is not None
+        else None
+    )
+    problems = feature_pipeline_state_mismatches(stored, refit_state, observed=observed)
     if problems:
         raise ValueError(
             f"Feature normalization of this evaluation differs from the state "
@@ -1427,7 +1440,10 @@ def _check_feature_definitions_match_checkpoint(
         return
     from trading_rl.data.loading import feature_definition_mismatches
     from trading_rl.features import create_default_pipeline
-    from trading_rl.trainers.checkpointing import _read_checkpoint
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        policy_observed_columns,
+    )
 
     meta = _read_checkpoint(Path(checkpoint_path))
     stored_definitions = meta.get("feature_definitions")
@@ -1439,7 +1455,10 @@ def _check_feature_definitions_match_checkpoint(
         )
     pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
     problems = feature_definition_mismatches(
-        stored_definitions, meta.get("feature_pipeline_state"), pipeline
+        stored_definitions,
+        meta.get("feature_pipeline_state"),
+        pipeline,
+        observed=policy_observed_columns(meta, getattr(config, "env", None)),
     )
     if problems:
         raise ValueError(
