@@ -807,3 +807,22 @@ def test_merge_keeps_splits_when_checkpoint_spelled_relative_then_absolute(
 
     assert set(merged) == {"test", "val"}
     assert set(other) == {"val"}
+
+
+def test_merge_drops_splits_of_an_overwritten_checkpoint(tmp_path) -> None:
+    """#1880: a retrain rewrites the same checkpoint path at the same step count."""
+    from cli.commands.evaluate_command import _merge_earlier_splits
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    ckpt = tmp_path / "exp_checkpoint_step_400.pt"
+    ckpt.write_bytes(b"policy A")
+    out_dir = tmp_path / "ev"
+    out_dir.mkdir()
+    out = out_dir / "results.json"
+    out.write_text(json.dumps({"test": {"metrics": {"total_return": 0.1}}}))
+    record_evaluated_checkpoint(out_dir, ckpt, 400)
+    new = {"val": {"metrics": {"total_return": 0.2}}}
+
+    assert set(_merge_earlier_splits(out, new, ckpt, 400)) == {"test", "val"}
+    ckpt.write_bytes(b"policy B")
+    assert set(_merge_earlier_splits(out, new, ckpt, 400)) == {"val"}

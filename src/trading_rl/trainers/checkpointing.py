@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -139,14 +140,43 @@ def record_evaluated_checkpoint(
     """Note which policy the results.json in *output_dir* describes.
 
     ``identity`` carries what tells checkpoint-less policies (RANDOM) apart,
-    e.g. experiment name and seed.
+    e.g. experiment name and seed. The checkpoint's content hash is stored as
+    well: periodic checkpoint names are reused by every run in a log dir, so
+    path and step count alone do not identify the weights (#1880).
     """
     payload = {
         **(identity or {}),
         "checkpoint": str(checkpoint) if checkpoint else None,
         "trained_steps": trained_steps,
+        "checkpoint_sha256": checkpoint_fingerprint(checkpoint),
     }
     (output_dir / _EVALUATED_FILE).write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def checkpoint_fingerprint(checkpoint: Path | None) -> str | None:
+    """SHA-256 of a checkpoint file's bytes, or None if there is no such file.
+
+    Parameters
+    ----------
+    checkpoint : Path or None
+        Checkpoint file to hash.
+
+    Returns
+    -------
+    str or None
+        Hex digest of the file contents; None when *checkpoint* is None or
+        cannot be read.
+    """
+    if checkpoint is None:
+        return None
+    digest = hashlib.sha256()
+    try:
+        with Path(checkpoint).open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def evaluated_steps(output_dir: Path) -> int | None:

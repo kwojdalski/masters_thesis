@@ -319,6 +319,7 @@ class TestTrainingResultsExport:
             "seed": 7,
             "checkpoint": str(checkpoint),
             "trained_steps": 400,
+            "checkpoint_sha256": None,
         }
 
     def test_save_training_results_json_honours_metrics_enabled(

@@ -42,6 +42,7 @@ from trading_rl.evaluation.statistical_benchmarks import (
 )
 from trading_rl.trainers.checkpointing import (
     checkpoint_algorithm_matches,
+    checkpoint_fingerprint,
     record_evaluated_checkpoint,
 )
 
@@ -1434,6 +1435,10 @@ def _merge_earlier_splits(
 
     ``identity`` (experiment name, seed, overrides, config hash) must match the recorded
     one too; a record written without it never matches a non-empty identity.
+    The checkpoint's content hash must match as well: a later training run in
+    the same log dir overwrites ``<exp>_checkpoint_step_N.pt`` with another
+    policy at the same path and step count (#1880). A record without a hash
+    never matches an existing checkpoint file.
     """
     record = out_json.parent / "evaluated_checkpoint.json"
     if not (out_json.exists() and record.exists()):
@@ -1443,6 +1448,8 @@ def _merge_earlier_splits(
         same = (
             _same_checkpoint(earlier_ckpt.get("checkpoint"), checkpoint_path)
             and earlier_ckpt.get("trained_steps") == trained_steps
+            and earlier_ckpt.get("checkpoint_sha256")
+            == checkpoint_fingerprint(checkpoint_path)
             and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )
         if not same:
