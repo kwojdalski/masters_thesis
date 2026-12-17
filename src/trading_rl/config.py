@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime
+import math
 import os
 import typing
 from dataclasses import dataclass, field, is_dataclass
@@ -1199,9 +1200,13 @@ def _validate_experiment_config(
             "env.streaming_episode_length must be >= 2, "
             f"got {cfg.env.streaming_episode_length}"
         )
-    if cfg.env.reward_scale <= 0:
+    if not (math.isfinite(cfg.env.reward_scale) and cfg.env.reward_scale > 0):
         # 0 zeroes the reward and a negative value makes the agent maximize loss.
-        errors.append(f"env.reward_scale must be > 0, got {cfg.env.reward_scale}")
+        # inf/NaN pass a plain ``<= 0`` check, yet tradingenv divides by
+        # 1/inf == 0 and every reward becomes NaN (#1869).
+        errors.append(
+            f"env.reward_scale must be a finite number > 0, got {cfg.env.reward_scale}"
+        )
     if cfg.env.action_penalty_lambda < 0:
         errors.append(
             f"env.action_penalty_lambda must be >= 0, got {cfg.env.action_penalty_lambda}"

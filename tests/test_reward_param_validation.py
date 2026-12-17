@@ -45,8 +45,9 @@ def test_config_rejects_dsr_eta_above_one_1471():
         _validate_experiment_config(cfg, check_run_length=False)
 
 
-@pytest.mark.parametrize("scale", [0.0, -1.0])
+@pytest.mark.parametrize("scale", [0.0, -1.0, float("inf"), float("nan")])
 def test_config_rejects_non_positive_reward_scale_1470(scale):
+    # inf and NaN passed the old ``<= 0`` check and made every reward NaN (#1869).
     cfg = ExperimentConfig()
     cfg.env.reward_scale = scale
     with pytest.raises(ValueError, match="reward_scale"):
