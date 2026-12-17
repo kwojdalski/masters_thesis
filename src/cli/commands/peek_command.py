@@ -194,12 +194,14 @@ def _recent_non_evaluation_runs(
 
 
 def _latest_checkpoint(
-    log_dir: Path, experiment_name: str
+    log_dir: Path, experiment_name: str, algorithm: str | None = None
 ) -> tuple[Path, int, float] | None:
     """(path, step, mtime) of the most-trained checkpoint of the last-active run.
 
     Final and interrupt checkpoints have no ``_checkpoint_step_`` in their name,
     so ranking by file name alone put a finished run behind its periodic ones.
+    Runs made with another ``training.algorithm`` share the experiment name and
+    log_dir, so *algorithm* filters them out as ``evaluate`` does (#1936).
     """
     if not log_dir.exists():
         return None
@@ -209,7 +211,7 @@ def _latest_checkpoint(
         latest_run_checkpoint,
     )
 
-    matches = experiment_checkpoints(log_dir, experiment_name)
+    matches = experiment_checkpoints(log_dir, experiment_name, algorithm=algorithm)
     if not matches:
         return None
     best = latest_run_checkpoint(matches)
@@ -360,7 +362,8 @@ class PeekCommand(BaseCommand):
             getattr(logging_cfg, "log_dir", None)
             or EXPERIMENT_OUTPUT_DIR / experiment_name
         )
-        best = _latest_checkpoint(log_dir, experiment_name)
+        algorithm = getattr(getattr(config, "training", None), "algorithm", None)
+        best = _latest_checkpoint(log_dir, experiment_name, algorithm)
         # Which run wrote the newest checkpoint, so the run rows and the
         # checkpoint row describe the same run (#1653).
         checkpoint_activity: tuple[str, float] | None = None

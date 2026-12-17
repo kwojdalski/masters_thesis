@@ -289,3 +289,28 @@ def test_negative_counts_are_rejected(kwargs: dict) -> None:
     """#1735: the MCP peek tool passed a negative n_features straight through."""
     with pytest.raises(ValueError, match=">= 0"):
         PeekParams(scenario="x", **kwargs)
+
+
+def test_latest_checkpoint_skips_other_algorithms(tmp_path: Path) -> None:
+    """#1936: a newer LINEAR run must not stand in for the TD3 scenario."""
+    import os
+
+    import torch
+
+    from cli.commands.peek_command import _latest_checkpoint
+
+    td3 = tmp_path / "run_td3_checkpoint.pt"
+    linear = tmp_path / "run_linear_checkpoint.pt"
+    torch.save(
+        {"total_count": 10, "mlflow_experiment_name": "exp", "algorithm": "td3"},
+        td3,
+    )
+    torch.save(
+        {"total_count": 20, "mlflow_experiment_name": "exp", "algorithm": "LINEAR"},
+        linear,
+    )
+    os.utime(td3, (1_000, 1_000))
+    os.utime(linear, (2_000, 2_000))
+
+    assert _latest_checkpoint(tmp_path, "exp")[0] == linear
+    assert _latest_checkpoint(tmp_path, "exp", "TD3")[0] == td3
