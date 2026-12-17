@@ -21,6 +21,7 @@ def generate_upward_drift_pattern(
     volatility: float = 0.0005,
     pullback_floor: float = 0.995,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
     legacy_ohlc: bool = False,
     legacy_smoothing: bool = False,
@@ -43,7 +44,7 @@ def generate_upward_drift_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     steps = np.arange(n_samples)
     drift_curve = base_price * np.exp(drift_rate * steps)
 
@@ -130,6 +131,7 @@ def generate_random_walk_pattern(
     base_price: float = 50000.0,
     volatility: float = 0.001,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
 ) -> pd.DataFrame:
     """Generate a genuine driftless random walk: cumulative i.i.d. log-returns.
@@ -147,7 +149,7 @@ def generate_random_walk_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     log_returns = rng.normal(0, volatility, n_samples)
     log_returns[0] = 0.0
     close_prices = base_price * np.exp(np.cumsum(log_returns))

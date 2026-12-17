@@ -204,3 +204,27 @@ def test_lob_generator_rejects_sub_tick_spread(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="below tick_size"):
         gen.generate_hft_sine_wave_lob("lob.parquet", n_events=100, spread=0.005)
+
+
+@pytest.mark.parametrize(
+    "pattern", ["random_walk", "upward_drift", "mean_reversion", "trending"]
+)
+@pytest.mark.parametrize("via_cli", [False, True])
+def test_config_freq_is_honored_for_every_pattern(
+    tmp_path: Path, pattern: str, via_cli: bool
+) -> None:
+    """Issue #1918: freq was read only for sine_wave; others stamped hourly."""
+    cfg = tmp_path / f"{pattern}.yaml"
+    cfg.write_text(
+        f"data_generator:\n  pattern_type: {pattern}\n  n_samples: 200\n"
+        "  freq: min\n  seed: 3\n"
+    )
+    if via_cli:
+        _run_cli(str(cfg), output_file=str(tmp_path / "out.parquet"))
+        df = pd.read_parquet(tmp_path / "out.parquet")
+    else:
+        df = PriceDataGenerator(str(tmp_path), str(tmp_path)).generate_from_config(
+            str(cfg)
+        )
+
+    assert df.index[1] - df.index[0] == pd.Timedelta("1min")

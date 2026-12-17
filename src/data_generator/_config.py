@@ -95,6 +95,7 @@ def upward_drift_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
         "volatility": float(cfg.get("volatility", 0.0005)),
         "pullback_floor": float(cfg.get("pullback_floor", 0.995)),
         "start_date": str(cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE)),
+        "freq": str(cfg.get("freq", "h")),
         "seed": cfg.get("seed"),
         # Pins the bars models were trained on (#1271).
         "legacy_ohlc": bool(cfg.get("legacy_ohlc", False)),
@@ -122,6 +123,7 @@ def random_walk_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
         "base_price": float(cfg.get("base_price", 50000.0)),
         "volatility": float(cfg.get("volatility", 0.001)),
         "start_date": str(cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE)),
+        "freq": str(cfg.get("freq", "h")),
         "seed": cfg.get("seed"),
     }
 
@@ -187,6 +189,7 @@ def dispatch_from_config(
             shock_probability=cfg.get("shock_probability", 0.02),
             shock_magnitude=cfg.get("shock_magnitude", 0.15),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
+            freq=str(cfg.get("freq", "h")),
             seed=cfg.get("seed"),
             legacy_ohlc=cfg.get("legacy_ohlc", False),
         )
@@ -202,6 +205,7 @@ def dispatch_from_config(
             volatility=cfg.get("volatility", 0.03),
             consolidation_prob=cfg.get("consolidation_prob", 0.2),
             start_date=cfg.get("start_date", DEFAULT_SYNTHETIC_START_DATE),
+            freq=str(cfg.get("freq", "h")),
             seed=cfg.get("seed"),
             legacy_ohlc=cfg.get("legacy_ohlc", False),
         )

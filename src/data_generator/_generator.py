@@ -202,6 +202,7 @@ class PriceDataGenerator:
         volatility: float = 0.0005,
         pullback_floor: float = 0.995,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
         legacy_smoothing: bool = False,
@@ -216,6 +217,7 @@ class PriceDataGenerator:
             volatility=volatility,
             pullback_floor=pullback_floor,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
             legacy_smoothing=legacy_smoothing,
@@ -228,6 +230,7 @@ class PriceDataGenerator:
         base_price: float = 50000.0,
         volatility: float = 0.001,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
     ) -> pd.DataFrame:
         return generate_random_walk_pattern(
@@ -238,6 +241,7 @@ class PriceDataGenerator:
             base_price=base_price,
             volatility=volatility,
             start_date=start_date,
+            freq=freq,
             seed=seed,
         )
 
@@ -251,6 +255,7 @@ class PriceDataGenerator:
         shock_probability: float = 0.02,
         shock_magnitude: float = 0.15,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
@@ -265,6 +270,7 @@ class PriceDataGenerator:
             shock_probability=shock_probability,
             shock_magnitude=shock_magnitude,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
         )
@@ -281,6 +287,7 @@ class PriceDataGenerator:
         volatility: float = 0.03,
         consolidation_prob: float = 0.2,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
@@ -297,6 +304,7 @@ class PriceDataGenerator:
             volatility=volatility,
             consolidation_prob=consolidation_prob,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
         )

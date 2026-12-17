@@ -22,6 +22,7 @@ def generate_mean_reversion_pattern(
     shock_probability: float = 0.02,
     shock_magnitude: float = 0.15,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
     legacy_ohlc: bool = False,
 ) -> pd.DataFrame:
@@ -38,7 +39,9 @@ def generate_mean_reversion_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.to_datetime(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(
+        start=pd.to_datetime(start_date), periods=n_samples, freq=freq
+    )
     prices = np.zeros(n_samples)
     prices[0] = mean_price * (1 + rng.normal(0, 0.1))
 
