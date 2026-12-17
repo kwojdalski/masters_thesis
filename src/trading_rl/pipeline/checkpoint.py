@@ -10,6 +10,7 @@ from typing import Any
 import mlflow
 import pandas as pd
 
+from logger import get_logger
 from trading_rl.callbacks import MLflowTrainingCallback
 from trading_rl.config import REPO_ROOT, ExperimentConfig, absolute_tracking_uri
 from trading_rl.data.loading import feature_pipeline_state_mismatches
@@ -23,6 +24,8 @@ from trading_rl.trainers.checkpointing import (
     policy_observed_columns,
     stored_columns_in_observation_order,
 )
+
+_log = get_logger(__name__)
 
 
 @dataclass
@@ -295,12 +298,105 @@ def _create_resumption_callback(
     logs = getattr(trainer, "logs", None) or {}
     rewards = list(logs.get("cb_episode_reward", []))
     changes = list(logs.get("cb_position_changes", []))
-    if rewards and len(rewards) == len(changes):
+    prior_actions: int | None = int(sum(logs.get("cb_n_actions", [])))
+    if not (rewards and len(rewards) == len(changes)):
+        rewards, changes, prior_actions = [], [], 0
+        n_episodes = int(mlflow_callback._episode_count)
+        if n_episodes > 0:
+            # Checkpoints written before #1395 have no cb_* lists; the earlier
+            # episodes are in the run's per-episode metrics instead (#1971).
+            history = _episode_history_from_mlflow(n_episodes)
+            if history is None:
+                # Segment-only values would replace the run's whole-run
+                # summaries while total_episodes counts every episode.
+                mlflow_callback.whole_run_summaries_available = False
+                _log.warning(
+                    "checkpoint has no episode summaries and no MLflow run "
+                    "history covers its episodes; whole-run episode summaries "
+                    "will not be logged n_episodes={}",
+                    n_episodes,
+                )
+            else:
+                rewards, changes, prior_actions = history
+    if rewards:
         mlflow_callback.training_stats["episode_rewards"].extend(rewards)
         mlflow_callback.training_stats["position_change_counts"].extend(changes)
         mlflow_callback.position_change_counts.extend(changes)
-        mlflow_callback.prior_action_count = int(sum(logs.get("cb_n_actions", [])))
+        mlflow_callback.prior_action_count = prior_actions
     return mlflow_callback
+
+
+def _episode_history_from_mlflow(
+    n_episodes: int,
+) -> tuple[list[float], list[int], int | None] | None:
+    """Earlier episodes' rewards, position changes and action count from MLflow.
+
+    The callback logs one ``episode_reward`` and ``episode_position_changes``
+    per episode at step = episode number. The active run is read first; a
+    branch run starts without the earlier history, so the run it was resumed
+    from is tried next.
+
+    Args:
+        n_episodes: Episodes completed before the resume.
+
+    Returns:
+        ``(rewards, position_changes, n_actions)`` for episodes 1..n_episodes,
+        with ``n_actions`` None when an episode's length cannot be recovered,
+        or None when no run's history covers every episode.
+    """
+    active = mlflow.active_run()
+    if active is None:
+        return None
+    candidates = [active.info.run_id]
+    resumed_from = active.data.tags.get(RESUMED_FROM_RUN_TAG)
+    if resumed_from:
+        candidates.append(resumed_from)
+    client = mlflow.tracking.MlflowClient()
+    for run_id in candidates:
+        try:
+            series = {
+                key: _metric_by_episode(client, run_id, key, n_episodes)
+                for key in (
+                    "episode_reward",
+                    "episode_position_changes",
+                    "episode_position_change_ratio",
+                )
+            }
+        except Exception as exc:
+            # A deleted or moved run has no history to offer.
+            _log.debug("no episode history run_id={} err={}", run_id, exc)
+            continue
+        rewards = series["episode_reward"]
+        changes = series["episode_position_changes"]
+        if rewards is None or changes is None:
+            continue
+        # changes / (length - 1) was logged as the ratio, so the length is
+        # recoverable unless the episode had no position change.
+        ratios = series["episode_position_change_ratio"]
+        lengths = (
+            [
+                round(c / r) + 1 if r > 0 else None
+                for c, r in zip(changes, ratios, strict=True)
+            ]
+            if ratios is not None
+            else [None]
+        )
+        n_actions = None if None in lengths else int(sum(lengths))
+        return [float(r) for r in rewards], [int(c) for c in changes], n_actions
+    return None
+
+
+def _metric_by_episode(
+    client: Any, run_id: str, key: str, n_episodes: int
+) -> list[float] | None:
+    """Values of a per-episode metric for episodes 1..n_episodes, or None."""
+    latest: dict[int, Any] = {}
+    for m in sorted(client.get_metric_history(run_id, key), key=lambda m: m.timestamp):
+        if 1 <= m.step <= n_episodes:
+            latest[m.step] = m.value
+    if len(latest) != n_episodes:
+        return None
+    return [latest[step] for step in range(1, n_episodes + 1)]
 
 
 def _resume_seed(seed: int, step: int) -> int:

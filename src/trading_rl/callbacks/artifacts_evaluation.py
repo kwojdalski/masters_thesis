@@ -173,7 +173,15 @@ def log_final_metrics(
             "due to tensor shape issues"
         )
 
-    if training_callback:
+    if training_callback and not getattr(
+        training_callback, "whole_run_summaries_available", True
+    ):
+        # A resume whose earlier episodes could not be recovered would replace
+        # the run's whole-run summaries with segment-only values (#1971).
+        logger.warning(
+            "whole-run episode summaries not logged: earlier episodes unknown"
+        )
+    elif training_callback:
         training_curves = training_callback.get_training_curves()
 
         if training_curves["episode_rewards"]:
@@ -188,19 +196,27 @@ def log_final_metrics(
             )
             mlflow.log_metric("total_position_changes", int(np.sum(position_changes)))
 
-            total_episodes = len(training_curves["episode_rewards"])
-            total_actions = len(
-                training_callback.training_stats["actions_taken"]
-            ) + int(getattr(training_callback, "prior_action_count", 0))
-            avg_transitions = (
-                (total_actions - total_episodes) / total_episodes
-                if total_episodes > 0 and total_actions > total_episodes
-                else 1.0
-            )
-            avg_position_change_ratio = np.mean(position_changes) / avg_transitions
-            mlflow.log_metric(
-                "episode_avg_position_change_ratio", avg_position_change_ratio
-            )
+            prior_actions = getattr(training_callback, "prior_action_count", 0)
+            if prior_actions is None:
+                # The earlier episodes' lengths were not recoverable (#1971).
+                logger.warning(
+                    "episode_avg_position_change_ratio not logged: earlier "
+                    "episode lengths unknown"
+                )
+            else:
+                total_episodes = len(training_curves["episode_rewards"])
+                total_actions = len(
+                    training_callback.training_stats["actions_taken"]
+                ) + int(prior_actions)
+                avg_transitions = (
+                    (total_actions - total_episodes) / total_episodes
+                    if total_episodes > 0 and total_actions > total_episodes
+                    else 1.0
+                )
+                avg_position_change_ratio = np.mean(position_changes) / avg_transitions
+                mlflow.log_metric(
+                    "episode_avg_position_change_ratio", avg_position_change_ratio
+                )
 
 
 def log_evaluation_report(

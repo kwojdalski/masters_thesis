@@ -336,3 +336,35 @@ def test_resume_with_changed_test_list_still_logs_tests(tmp_path, monkeypatch):
     data = mlflow.MlflowClient().get_run(run.info.run_id).data
     assert data.metrics["stat_test_vwap_t_test_p_value"] == 0.01
     assert data.tags["stat_tests_configured"] == "t_test,sharpe_bootstrap"
+
+
+def test_unrecoverable_resume_history_skips_whole_run_summaries(monkeypatch):
+    """#1971: no segment-only values under whole-run summary names."""
+    logged: dict[str, float] = {}
+    monkeypatch.setattr(
+        ae.mlflow,
+        "log_metric",
+        lambda name, value, **_: logged.__setitem__(name, value),
+    )
+    curves = {
+        "episode_rewards": [1.0],
+        "portfolio_valuations": [100.0],
+        "position_change_counts": [3],
+    }
+    unknown = SimpleNamespace(
+        get_training_curves=lambda: curves,
+        training_stats={"actions_taken": [0.0] * 4},
+        whole_run_summaries_available=False,
+    )
+    ae.log_final_metrics({}, {"final_reward": 1.0}, training_callback=unknown)
+    assert "episode_avg_reward" not in logged
+    assert "total_position_changes" not in logged
+
+    no_lengths = SimpleNamespace(
+        get_training_curves=lambda: curves,
+        training_stats={"actions_taken": [0.0] * 4},
+        prior_action_count=None,
+    )
+    ae.log_final_metrics({}, {"final_reward": 1.0}, training_callback=no_lengths)
+    assert logged["total_position_changes"] == 3
+    assert "episode_avg_position_change_ratio" not in logged
