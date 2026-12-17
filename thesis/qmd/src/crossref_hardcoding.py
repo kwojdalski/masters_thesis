@@ -325,6 +325,36 @@ def build_heading_map() -> HeadingMap:
     return hmap
 
 
+def build_appendix_map() -> set[tuple[str | int, ...]]:
+    """Return every numbered appendix heading as ``(letter, n, ...)``.
+
+    After ``\\appendix`` the chapter counter prints as a letter, so the
+    appendix's ``#`` headings are A, B, ... and its ``##`` headings A.1, A.2,
+    and so on. `build_heading_map` stops at the body-end marker, so without
+    this map "Appendix A.7" and "Section B.2" could not be validated (#1910).
+
+    Returns
+    -------
+    set of tuple
+        One key per numbered heading of levels 1-4, e.g. ``("A",)`` or
+        ``("B", 2, 1)``. Empty if the appendix file does not exist.
+    """
+    path = _SRC / _APPENDIX_MARKER
+    if not path.exists():
+        return set()
+    prose = _strip_pdf_excluded_divs(_strip_non_prose(path.read_text()))
+    keys: set[tuple[str | int, ...]] = set()
+    counters: list[int] = []
+    for match in _HEADING_RE.finditer(prose):
+        if _is_unnumbered(match):
+            continue
+        level = len(match.group(1))
+        counters = counters[:level] + [0] * (level - len(counters))
+        counters[level - 1] += 1
+        keys.add((chr(ord("A") + counters[0] - 1), *counters[1:]))
+    return keys
+
+
 def count_algorithms() -> int:
     """Count `\\begin{algorithm}` floats across the document in render order.
 
@@ -366,7 +396,10 @@ _LIST_SEP = (
 # Take every dotted component, so "Section 1.1.1.7" is validated as a whole
 # rather than as its existing prefix "1.1.1" (#1563). A bare "Section 9" is a
 # chapter-level reference and is checked against the chapter entries (#1803).
-_SECTION_NUM = r"\d+(?:\.\d+)*\b"
+# A letter-prefixed number ("Section B.2") is an appendix subsection; it
+# needs at least one dotted part so that a bare capital is not taken as one
+# (#1910).
+_SECTION_NUM = r"(?:\d+(?:\.\d+)*|[A-Z](?:\.\d+)+)\b"
 # Keywords match in any case ("see section 4.3", "listed in appendix B"),
 # since mid-sentence references drift just like capitalized ones (#1803). The
 # appendix letter and Roman numerals stay case-sensitive so that ordinary
@@ -380,11 +413,13 @@ _ALGORITHM_REF_RE = re.compile(
     r"\b(?i:algorithms?)\s+(\d+\b(?:" + _LIST_SEP + r"\d+\b)*)"
 )
 _APPENDIX_REF_RE = re.compile(
-    r"\b(?i:appendi(?:x|ces))\s+([A-Z]\b(?:" + _LIST_SEP + r"[A-Z]\b)*)"
+    r"\b(?i:appendi(?:x|ces))\s+([A-Z](?:\.\d+)*\b(?:"
+    + _LIST_SEP
+    + r"[A-Z](?:\.\d+)*\b)*)"
 )
 _SECTION_TARGET_RE = re.compile(_SECTION_NUM)
 _ALGORITHM_TARGET_RE = re.compile(r"\d+")
-_APPENDIX_TARGET_RE = re.compile(r"\b[A-Z]\b")
+_APPENDIX_TARGET_RE = re.compile(r"\b[A-Z](?:\.\d+)*\b")
 # Chapters display as Roman numerals, but a chapter number typed in Arabic
 # digits ("the Chapter 2 convention") is the same hardcoded literal (#1562).
 _CHAPTER_NUM = r"(?:[IVXLCDM]+|\d+)\b"
@@ -475,6 +510,12 @@ class Violation:
         return f"{self.file}:{self.line}: [{self.kind}] {self.text!r} -- {self.reason}"
 
 
+def _appendix_key(target: str) -> tuple[str | int, ...]:
+    """Split an appendix target such as ``"A.7"`` into ``("A", 7)``."""
+    letter, *rest = target.split(".")
+    return (letter, *(int(part) for part in rest))
+
+
 def _line_of(text: str, pos: int) -> int:
     """1-based line number of character offset ``pos`` in ``text``."""
     return text.count("\n", 0, pos) + 1
@@ -484,6 +525,7 @@ def find_violations() -> list[Violation]:
     hmap = build_heading_map()
     n_algorithms = count_algorithms()
     n_appendix_letters = count_appendix_letters()
+    appendix_map = build_appendix_map()
     violations: list[Violation] = []
 
     for fname in _include_order():
@@ -498,6 +540,20 @@ def find_violations() -> list[Violation]:
         # keyword's.
         for m in _SECTION_REF_RE.finditer(prose):
             for target in _SECTION_TARGET_RE.findall(m.group(1)):
+                if target[0].isalpha():
+                    if _appendix_key(target) in appendix_map:
+                        continue
+                    file_violations.append(
+                        Violation(
+                            fname,
+                            _line_of(prose, m.start()),
+                            "hardcoded-appendix",
+                            m.group(0),
+                            f"no appendix heading numbered {target} exists -- "
+                            "prefer @sec-... so this is validated at build time",
+                        )
+                    )
+                    continue
                 nums = tuple(int(part) for part in target.split("."))
                 if hmap.exists(nums):
                     continue
@@ -528,8 +584,22 @@ def find_violations() -> list[Violation]:
                     )
                 )
         for m in _APPENDIX_REF_RE.finditer(prose):
-            for letter in _APPENDIX_TARGET_RE.findall(m.group(1)):
-                if 1 <= ord(letter) - ord("A") + 1 <= n_appendix_letters:
+            for target in _APPENDIX_TARGET_RE.findall(m.group(1)):
+                if "." in target:
+                    if _appendix_key(target) in appendix_map:
+                        continue
+                    file_violations.append(
+                        Violation(
+                            fname,
+                            _line_of(prose, m.start()),
+                            "hardcoded-appendix",
+                            m.group(0),
+                            f"no appendix heading numbered {target} exists -- "
+                            "prefer @sec-... so this is validated at build time",
+                        )
+                    )
+                    continue
+                if 1 <= ord(target) - ord("A") + 1 <= n_appendix_letters:
                     continue
                 file_violations.append(
                     Violation(

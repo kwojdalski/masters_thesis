@@ -381,3 +381,26 @@ def test_headings_in_pdf_excluded_divs_are_not_counted(
     assert crossref_hardcoding.count_appendix_letters() == 1
     found = [v.text for v in crossref_hardcoding.find_violations()]
     assert found == ["Section 1.4"]
+
+
+def test_appendix_subsection_references_are_validated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1910: "Appendix A.7" was checked by its letter, "Section B.2" never."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n## A\n\n"
+            "Details are in Appendix A.7 and in Section A.3, also Section B.2.\n"
+            "Appendix A.1, Section A.1 and Appendix A are fine; see Appendix C.\n",
+            "99-appendix.qmd": "# Appendix A title\n\n## First appendix section\n",
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+
+    assert crossref_hardcoding.build_appendix_map() == {("A",), ("A", 1)}
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [("hardcoded-appendix", 5)] * 3 + [("hardcoded-appendix", 6)]
