@@ -31,6 +31,7 @@ from trading_rl.models import (
     create_ppo_value_network,
 )
 from trading_rl.trainers.base import BaseTrainer, EvaluationOutput, _log_network_stats
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -391,7 +392,7 @@ class PPOTrainer(BaseTrainer):
         )
         self.ppo_loss.actor_network_params.to_module(self.actor)
         self.ppo_loss.critic_network_params.to_module(self.value_net)
-        self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        load_optimizer_state(self.optimizer, checkpoint["optimizer_state_dict"], "ppo")
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Run training loop for PPO agent."""

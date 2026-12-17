@@ -179,6 +179,55 @@ def checkpoint_fingerprint(checkpoint: Path | None) -> str | None:
     return digest.hexdigest()
 
 
+_CONFIGURED_HYPERPARAMS = ("lr", "weight_decay")
+
+
+def load_optimizer_state(
+    optimizer: torch.optim.Optimizer, state: dict[str, Any], name: str
+) -> None:
+    """Restore an optimizer's moments while keeping its configured hyperparameters.
+
+    ``Optimizer.load_state_dict`` replaces ``param_groups`` wholesale, so a
+    resume would silently keep the checkpoint's learning rate and weight decay
+    while the run logs and records the configured ones (#1881). The optimizer
+    was built from the current config, so its values are written back after
+    the load.
+
+    Parameters
+    ----------
+    optimizer : torch.optim.Optimizer
+        Optimizer constructed from the current config.
+    state : dict
+        Optimizer state dict stored in the checkpoint.
+    name : str
+        Label used in log messages, e.g. ``"actor"``.
+    """
+    configured = [
+        {k: group[k] for k in _CONFIGURED_HYPERPARAMS if k in group}
+        for group in optimizer.param_groups
+    ]
+    optimizer.load_state_dict(state)
+    for idx, (group, wanted) in enumerate(
+        zip(optimizer.param_groups, configured, strict=True)
+    ):
+        stored = {k: group.get(k) for k in wanted}
+        if stored != wanted:
+            logger.warning(
+                "restore optimizer hyperparams differ from checkpoint, using config "
+                "optimizer={} group={} checkpoint={} config={}",
+                name,
+                idx,
+                stored,
+                wanted,
+            )
+        group.update(wanted)
+    logger.info(
+        "restore optimizer hyperparams from config optimizer={} groups={}",
+        name,
+        configured,
+    )
+
+
 def evaluated_steps(output_dir: Path) -> int | None:
     """Training steps of the evaluated policy, or None for older results."""
     path = output_dir / _EVALUATED_FILE

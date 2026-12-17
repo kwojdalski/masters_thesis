@@ -386,3 +386,66 @@ def test_stale_sibling_buffer_is_ignored_when_checkpoint_saved_none(
     restored.load_checkpoint(str(path))
 
     assert restored.replay_buffer.loaded_from is None
+
+
+def test_load_optimizer_state_keeps_configured_lr_and_weight_decay() -> None:
+    """#1881: resume must use the configured lr/weight decay, not the stored ones."""
+    from trading_rl.trainers.checkpointing import load_optimizer_state
+
+    old_layer = _linear(0.1)
+    old = torch.optim.Adam(old_layer.parameters(), lr=0.05, weight_decay=0.0)
+    old_layer(torch.ones(1, 2)).sum().backward()
+    old.step()
+
+    new_layer = _linear(0.1)
+    new = torch.optim.Adam(new_layer.parameters(), lr=0.001, weight_decay=1e-4)
+    load_optimizer_state(new, old.state_dict(), "actor")
+
+    assert new.param_groups[0]["lr"] == 0.001
+    assert new.param_groups[0]["weight_decay"] == 1e-4
+    # The Adam moments still come from the checkpoint.
+    first = next(iter(new.state.values()))
+    assert int(first["step"]) == 1
+
+
+def test_td3_resume_applies_configured_learning_rates(tmp_path, monkeypatch) -> None:
+    """#1881: TD3 optimizers keep the config's lr after load_checkpoint."""
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
+
+    def _trainer(actor_lr: float, value_lr: float) -> TD3Trainer:
+        trainer = TD3Trainer.__new__(TD3Trainer)
+        trainer.feature_pipeline_state = None
+        trainer.logs = defaultdict(list)
+        trainer.checkpoint_manager = _no_op_manager()
+        trainer.actor = _linear(0.3)
+        trainer.value_net = _linear(0.4)
+        trainer.optimizer_actor = torch.optim.Adam(
+            trainer.actor.parameters(), lr=actor_lr
+        )
+        trainer.optimizer_value = torch.optim.Adam(
+            trainer.value_net.parameters(), lr=value_lr
+        )
+        trainer.td3_loss = _Td3Loss()
+        trainer.env = SimpleNamespace(action_spec=None)
+        trainer.config = SimpleNamespace(save_buffer=False)
+        trainer.replay_buffer = None
+        trainer.total_count = 400
+        trainer.total_episodes = 1
+        trainer.n_obs = 2
+        trainer.n_act = 1
+        trainer.actor_hidden_dims = [8]
+        trainer.value_hidden_dims = [16]
+        trainer._replay_buffer_max_step_count = 0
+        return trainer
+
+    path = tmp_path / "td3.pt"
+    _trainer(0.05, 0.02).save_checkpoint(str(path))
+
+    restored = _trainer(0.001, 0.0001)
+    restored.load_checkpoint(str(path))
+
+    assert restored.optimizer_actor.param_groups[0]["lr"] == 0.001
+    assert restored.optimizer_value.param_groups[0]["lr"] == 0.0001

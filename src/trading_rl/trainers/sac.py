@@ -17,6 +17,7 @@ from trading_rl.trainers.base import (
     _install_first_critic,
     _log_network_stats,
 )
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -289,9 +290,15 @@ class SACTrainer(BaseTrainer):
         if log_alpha_val is not None:
             with torch.no_grad():
                 self.sac_loss.log_alpha.fill_(log_alpha_val)
-        self.optimizer_actor.load_state_dict(checkpoint["optimizer_actor_state_dict"])
-        self.optimizer_value.load_state_dict(checkpoint["optimizer_value_state_dict"])
-        self.optimizer_alpha.load_state_dict(checkpoint["optimizer_alpha_state_dict"])
+        load_optimizer_state(
+            self.optimizer_actor, checkpoint["optimizer_actor_state_dict"], "actor"
+        )
+        load_optimizer_state(
+            self.optimizer_value, checkpoint["optimizer_value_state_dict"], "value"
+        )
+        load_optimizer_state(
+            self.optimizer_alpha, checkpoint["optimizer_alpha_state_dict"], "alpha"
+        )
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Run training loop for SAC agent."""
