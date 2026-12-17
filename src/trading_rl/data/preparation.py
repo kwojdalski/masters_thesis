@@ -468,7 +468,7 @@ def _per_symbol_worker(
     filter_lob_levels = args.filter_lob_levels
     filter_lob_keep_trades = args.filter_lob_keep_trades
     max_rows_per_file = args.max_rows_per_file
-    warmup_rows = args.warmup_rows
+    warmup_rows = args.warmup_rows or 0
     memmap_dir_str = args.memmap_dir_str
     tmp_dir_str = args.tmp_dir_str
     worker_idx = args.worker_idx
@@ -539,8 +539,13 @@ def _per_symbol_worker(
         # Val files restart split-anchored features at the val/test cut (#1596).
         # The cut is always the file's midpoint, which the file and row filters
         # in the key already fix, so a marker is enough to drop older entries.
-        if val_file and pipeline_anchors_to_splits(pipeline, None):
+        anchors = pipeline_anchors_to_splits(pipeline, None)
+        if val_file and anchors:
             formula_sig += "|episodes_mid"
+        # Episodes start after the warm-up rows, where the trend is anchored
+        # since #1879; keyed only when set, so caches without it keep their keys.
+        if anchors and warmup_rows > 0:
+            formula_sig += f"|warmup_anchor{warmup_rows}"
         key = _hashlib.md5(
             (
                 f"{_Path(path).name}|{mtime}"
@@ -594,6 +599,11 @@ def _per_symbol_worker(
             train_df_i = _pd.read_parquet(_fcp)
         else:
             raw_df = _load(train_path)
+            # The training episode starts after the warm-up rows dropped below;
+            # anchor split-anchored features (trend) there, as prepare_data
+            # does since #1863, so the episode's trend starts at 1.0 (#1879).
+            if 0 < warmup_rows < len(raw_df):
+                raw_df.attrs["episode_starts"] = [warmup_rows]
             feats = pipeline.transform(raw_df)
             train_df_i = _pd.concat([raw_df, feats], axis=1)
             del raw_df, feats
@@ -659,7 +669,13 @@ def _per_symbol_worker(
             # steps keep the row count), so the test half starts an episode:
             # anchor split-anchored features (trend) there too, as prepare_data
             # does for single-file splits (#1596).
-            raw_val.attrs["episode_starts"] = [len(raw_val) // 2]
+            # The val half also loses its warm-up rows below, so its episode
+            # starts at warmup_rows (#1879).
+            val_mid = len(raw_val) // 2
+            raw_val.attrs["episode_starts"] = [
+                *([warmup_rows] if 0 < warmup_rows < val_mid else []),
+                val_mid,
+            ]
             val_feats = pipeline.transform(raw_val)
             val_df_j = _pd.concat([raw_val, val_feats], axis=1)
             del raw_val, val_feats

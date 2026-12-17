@@ -762,6 +762,7 @@ class EvaluateCommand(BaseCommand):
         mode = str(getattr(config.env, "mode", "mft")).lower().strip()
         backend = str(getattr(config.env, "backend", "")).lower().strip()
         stem = data_path.stem
+        warmup_rows = int(getattr(config.data, "warmup_rows", 0) or 0)
 
         # --- Cache check ---
         cache_path: Path | None = None
@@ -803,6 +804,9 @@ class EvaluateCommand(BaseCommand):
                 _key_pipeline, feature_config
             ):
                 formula_sig += "|anchor_mid"
+                # The val half's episode starts after the warm-up (#1879).
+                if warmup_rows > 0:
+                    formula_sig += f"|warmup_anchor{warmup_rows}"
             sig = hashlib.md5(
                 f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}{formula_sig}".encode(),
                 usedforsecurity=False,
@@ -872,7 +876,13 @@ class EvaluateCommand(BaseCommand):
         if anchor_test_half:
             # After the LOB filter, on the rows the caller cuts; the HFT steps
             # below keep the row count, so the midpoint stays the test start.
-            df.attrs["episode_starts"] = [len(df) // 2]
+            # The caller drops the val half's warm-up rows, so its episode
+            # starts at warmup_rows, as in per-day preparation (#1879).
+            mid = len(df) // 2
+            df.attrs["episode_starts"] = [
+                *([warmup_rows] if 0 < warmup_rows < mid else []),
+                mid,
+            ]
         features = pipeline.transform(df)
         df = pd.concat([df, features], axis=1)
         self.console.print(

@@ -206,3 +206,38 @@ def test_single_symbol_splits_persist_default_pipeline_state(
 
     assert captured[0] is not None
     assert state and "feature_log_return" in state
+
+
+def test_per_symbol_fallback_anchors_trend_after_the_val_warmup(
+    monkeypatch, tmp_path
+) -> None:
+    """#1879: the val half loses its warm-up rows, so its episode (and trend
+    anchor) starts at warmup_rows, as in per-day preparation."""
+    seen: dict[str, list[int]] = {}
+
+    class _RecordingPipeline(_Pipeline):
+        def transform(self, df):
+            seen["episode_starts"] = list(df.attrs.get("episode_starts") or [])
+            return super().transform(df)
+
+    data = tmp_path / "AAPL_2024-01-02.parquet"
+    pd.DataFrame({"close": np.arange(1.0, 21.0)}).to_parquet(data)
+    monkeypatch.setattr(
+        "cli.commands.evaluate_command.resolve_feature_pipeline",
+        lambda config, logger: _RecordingPipeline(),
+    )
+    monkeypatch.setattr(
+        loading,
+        "build_feature_pipeline_with_state",
+        lambda pipeline, **kw: SimpleNamespace(
+            pipeline=pipeline, restored=True, source="ckpt", state_size=1
+        ),
+    )
+    monkeypatch.setattr(loading, "load_trading_data", pd.read_parquet)
+    config = _config(tmp_path, tmp_path / "missing.yaml")
+    config.data.feature_cache_dir = None
+    config.data.warmup_rows = 3
+
+    _command()._prepare_arbitrary_df(data, config, anchor_test_half=True)
+
+    assert seen["episode_starts"] == [3, 10]
