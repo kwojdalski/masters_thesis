@@ -57,6 +57,34 @@ class RuntimeTracker(Protocol):
     def log_evaluation_plots(self, **kwargs: Any) -> None: ...
 
 
+def log_periodic_eval_metrics(
+    tracker: RuntimeTracker,
+    metric_report: Any,
+    *,
+    split: str,
+    step: int,
+    enabled: frozenset[str] | None,
+) -> None:
+    """Log a periodic evaluation's finite metrics as ``eval_<split>_<key>``.
+
+    Only ``enabled`` metrics are logged, the filter the final evaluation and
+    the evaluate CLI apply; logging every report field put metrics the config
+    turned off into the periodic MLflow series (#1931).
+
+    Args:
+        tracker: Tracking port receiving the metrics.
+        metric_report: ``MetricReport`` of the evaluation rollout.
+        split: Split name used in the metric key.
+        step: Training step the metrics are logged at.
+        enabled: Metric names to keep; None keeps every metric.
+    """
+    import math
+
+    for key, value in metric_report.to_filtered_dict(enabled).items():
+        if isinstance(value, float) and math.isfinite(value):
+            tracker.log_metric(f"eval_{split}_{key}", value, step=step)
+
+
 @dataclass
 class SplitEvalContext:
     """One split's data and environment for periodic evaluation."""
@@ -699,14 +727,17 @@ class TrainerRuntimeHooks:
                         final_reward,
                         step=step_number,
                     )
+                    from trading_rl.pipeline.evaluation import enabled_metric_names
+
+                    enabled_metrics = enabled_metric_names(hook.config)
                     if metric_report is not None:
-                        for key, value in metric_report.to_dict().items():
-                            if isinstance(value, float) and math.isfinite(value):
-                                tracker.log_metric(
-                                    f"eval_{split_ctx.split}_{key}",
-                                    value,
-                                    step=step_number,
-                                )
+                        log_periodic_eval_metrics(
+                            tracker,
+                            metric_report,
+                            split=split_ctx.split,
+                            step=step_number,
+                            enabled=enabled_metrics,
+                        )
                     if metric_report is not None:
                         try:
                             import os
@@ -722,6 +753,7 @@ class TrainerRuntimeHooks:
                                 split=split_ctx.split,
                                 df=split_ctx.df,
                                 max_steps=split_ctx.max_steps,
+                                enabled=enabled_metrics,
                             )
                             with tempfile.TemporaryDirectory() as _tmpdir:
                                 _tbl_path = os.path.join(_tmpdir, "metrics_table.png")
