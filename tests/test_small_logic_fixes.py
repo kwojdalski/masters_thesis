@@ -422,3 +422,19 @@ def test_evaluate_input_metrics_table_shows_input_symbol():
     assert _split_symbols("train", per_symbol_sym=None, data_path=None, **kwargs) == [
         "TRAIN"
     ]
+
+
+def test_evaluate_uses_configured_plot_settings():
+    """Issue #1927: evaluate ignored training.max_plot_points and the MA window."""
+    from cli.commands.evaluate_command import _plot_settings
+    from trading_rl.config import ExperimentConfig
+
+    config = ExperimentConfig()
+    config.training.max_plot_points = 50
+    config.training.show_allocation_ma = False
+    config.training.allocation_ma_window = 7
+    assert _plot_settings(config) == {
+        "max_plot_points": 50,
+        "show_allocation_ma": False,
+        "allocation_ma_window": 7,
+    }

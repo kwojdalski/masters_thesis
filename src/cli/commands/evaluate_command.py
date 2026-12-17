@@ -484,6 +484,7 @@ class EvaluateCommand(BaseCommand):
             # table with no Strategy row over the complete one (#1625).
             enable_metrics=bool({"metrics", "benchmarks"} & components),
             periods_per_year=periods_py,
+            **_plot_settings(config),
             eval_plots=tuple(
                 getattr(
                     config.evaluation,
@@ -1415,6 +1416,31 @@ def _evaluation_config_hash(config: Any) -> str:
 def _input_symbol(data_path: Path) -> str:
     """Symbol of an ``--input`` file: its stem up to the first underscore."""
     return data_path.stem.split("_", 1)[0] or data_path.stem
+
+
+def _plot_settings(config: Any) -> dict[str, Any]:
+    """Plot thinning and allocation-MA settings from ``config.training``.
+
+    Training-time evaluation reads these from the config; without them the
+    evaluate command fell back to the evaluator defaults (no thinning, a
+    500-step MA), so one split of one checkpoint was drawn differently
+    depending on the command that produced it (#1927).
+    """
+    from trading_rl.evaluation import StrategyEvaluatorConfig
+
+    training = getattr(config, "training", None)
+    defaults = StrategyEvaluatorConfig()
+    return {
+        "max_plot_points": getattr(
+            training, "max_plot_points", defaults.max_plot_points
+        ),
+        "show_allocation_ma": getattr(
+            training, "show_allocation_ma", defaults.show_allocation_ma
+        ),
+        "allocation_ma_window": getattr(
+            training, "allocation_ma_window", defaults.allocation_ma_window
+        ),
+    }
 
 
 def _split_symbols(
