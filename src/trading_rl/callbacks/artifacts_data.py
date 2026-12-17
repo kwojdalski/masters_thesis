@@ -13,6 +13,7 @@ import pandas as pd
 
 from logger import get_logger as get_project_logger
 from trading_rl.callbacks._tmp import private_tmp_dir
+from trading_rl.callbacks.artifacts_config import _log_param_once
 
 
 def _log_overview_impl(
@@ -37,10 +38,12 @@ def _log_overview_impl(
 
         from trading_rl.evaluation.thesis_theme import thesis_theme
 
+        # A resume reopens the run and may see a different frame; a changed
+        # value must not skip the rest of the overview (#1940).
         param_prefix = artifact_dir.replace("/", "_")
-        mlflow.log_param(f"{param_prefix}_shape", f"{df.shape[0]}x{df.shape[1]}")
-        mlflow.log_param(f"{param_prefix}_columns", list(df.columns))
-        mlflow.log_param(
+        _log_param_once(f"{param_prefix}_shape", f"{df.shape[0]}x{df.shape[1]}")
+        _log_param_once(f"{param_prefix}_columns", list(df.columns))
+        _log_param_once(
             f"{param_prefix}_date_range", f"{df.index.min()} to {df.index.max()}"
         )
 
@@ -149,7 +152,9 @@ def log_raw_data_overview(df: pd.DataFrame, config: Any) -> None:
     raw_df = df[raw_cols] if raw_cols else df
     # data_path is ignored when data_paths is set (pooled runs).
     sources = config.data.data_paths or [config.data.data_path]
-    mlflow.log_param("data_source", ",".join(str(p) for p in sources)[:500])
+    # The same data may be spelled differently on resume (symlink, relative
+    # path); an optional overview must never abort the resume (#1940).
+    _log_param_once("data_source", ",".join(str(p) for p in sources)[:500])
     _log_overview_impl(raw_df, config, "raw_data_overview", "Raw Data")
 
 
