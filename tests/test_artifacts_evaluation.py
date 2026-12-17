@@ -83,7 +83,8 @@ class TestLogEvaluationReportLogsMetrics:
         assert logged_metrics["val_sharpe"] == 1.5
         assert logged_metrics["val_max_drawdown"] == -0.2
 
-    def test_non_finite_fields_are_not_logged_as_metrics(self, monkeypatch):
+    def test_non_finite_fields_are_logged_as_nan(self, monkeypatch):
+        """#1937: a skipped key kept a resumed run's earlier value."""
         logged_metrics: dict[str, float] = {}
         monkeypatch.setattr(ae.mlflow, "active_run", lambda: True)
         monkeypatch.setattr(
@@ -95,8 +96,39 @@ class TestLogEvaluationReportLogsMetrics:
 
         ae.log_evaluation_report({"sharpe": float("nan"), "sortino": 2.0})
 
-        assert "sharpe" not in logged_metrics
+        assert np.isnan(logged_metrics["sharpe"])
         assert logged_metrics["sortino"] == 2.0
+
+
+def test_resumed_run_does_not_keep_earlier_metrics(tmp_path, monkeypatch):
+    """#1937: undefined values in a reopened run must not keep old values."""
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/m.db")
+    mlflow.set_experiment("resume_nan")
+    with mlflow.start_run() as run:
+        ae.log_evaluation_report(
+            {"total_return": 0.05, "sharpe_ratio": 0.12}, split_prefix="test"
+        )
+        ae.log_statistical_tests(_stat_results("volume", 0.2), split_prefix="test")
+    # Resumed segment: Sharpe undefined, the vwap baseline now errors.
+    with mlflow.start_run(run_id=run.info.run_id):
+        ae.log_evaluation_report(
+            {"total_return": 0.0, "sharpe_ratio": float("nan")}, split_prefix="test"
+        )
+        ae.log_statistical_tests(
+            {
+                "enabled": True,
+                "tests_configured": ["t_test"],
+                "baselines": [{"baseline": "vwap", "error": "boom"}],
+            },
+            split_prefix="test",
+        )
+
+    metrics = mlflow.MlflowClient().get_run(run.info.run_id).data.metrics
+    assert metrics["test_total_return"] == 0.0
+    assert np.isnan(metrics["test_sharpe_ratio"])
+    assert np.isnan(metrics["stat_test_vwap_t_test_p_value"])
 
 
 def test_log_statistical_tests_skips_non_dict_baseline(monkeypatch):
@@ -241,7 +273,10 @@ def test_log_statistical_tests_logs_top_level_baseline_scalars(monkeypatch):
 
     assert metrics["stat_test_random_actions_random_trials_sharpe_mean"] == -0.05
     assert metrics["stat_test_random_actions_random_trials_sharpe_std"] == 0.08
-    assert "stat_test_random_actions_random_trials_sharpe_per_step_mean" not in metrics
+    # #1937: logged as NaN so a reopened run drops the earlier value.
+    assert np.isnan(
+        metrics["stat_test_random_actions_random_trials_sharpe_per_step_mean"]
+    )
     assert "stat_test_random_actions_flag" not in metrics
     assert "stat_test_random_actions_n_strategy_samples" not in metrics
     assert metrics["stat_test_random_actions_n_strategy"] == 10

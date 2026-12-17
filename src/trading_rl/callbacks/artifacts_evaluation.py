@@ -234,12 +234,15 @@ def log_evaluation_report(
 
     if not any(v is not None for v in serializable.values()):
         logger.warning("no finite evaluation metrics to log")
-        return
 
+    # Undefined values are logged as NaN rather than skipped: a resumed segment
+    # reopens the same MLflow run, and a skipped key would keep the previous
+    # segment's value as the run's latest metric (#1937).
     metric_prefix = f"{split_prefix}_" if split_prefix else ""
     for key, value in serializable.items():
-        if value is not None:
-            mlflow.log_metric(f"{metric_prefix}{key}", value)
+        mlflow.log_metric(
+            f"{metric_prefix}{key}", float("nan") if value is None else value
+        )
 
     with tempfile.TemporaryDirectory() as tmpdir:
         path = os.path.join(tmpdir, "metrics.json")
@@ -250,6 +253,41 @@ def log_evaluation_report(
 
 # Sample counts are logged as ``..._n_strategy`` / ``..._n_baseline`` instead.
 _BASELINE_COUNT_KEYS = frozenset({"n_strategy_samples", "n_baseline_samples"})
+
+
+def _mark_stale_baseline_metrics(
+    test_results: dict[str, Any], split_infix: str, logged_keys: set[str]
+) -> None:
+    """Log NaN for stat metrics of this split that the current call did not write.
+
+    A resume reopens the original MLflow run. Without this, a baseline that now
+    errors, or a test that is no longer configured, would keep the previous
+    segment's p-values as the run's latest metrics (#1937).
+
+    Args:
+        test_results: Statistical test results of the current call.
+        split_infix: ``"<split>_"`` or an empty string.
+        logged_keys: Metric keys the current call logged.
+    """
+    prefixes = tuple(
+        f"stat_{split_infix}{result.get('baseline', 'unknown')}_"
+        for result in test_results.get("baselines", [])
+        if isinstance(result, dict)
+    )
+    if not prefixes:
+        return
+    try:
+        existing = mlflow.get_run(mlflow.active_run().info.run_id).data.metrics
+    except Exception as exc:
+        # Best effort: failing to read the run must not abort the logging of
+        # the artifacts that follow.
+        get_project_logger(__name__).warning(
+            "cannot read run metrics for stale stat keys err={}", exc
+        )
+        return
+    for key in existing:
+        if key.startswith(prefixes) and key not in logged_keys:
+            mlflow.log_metric(key, float("nan"))
 
 
 def log_statistical_tests(
@@ -286,6 +324,14 @@ def log_statistical_tests(
         "stat_tests_configured", ",".join(test_results.get("tests_configured", []))
     )
 
+    # Every stat metric written by this call; used below to mark keys left
+    # over from an earlier segment of a reopened run as NaN (#1937).
+    logged_keys: set[str] = set()
+
+    def _log_stat_metric(key: str, value: float) -> None:
+        mlflow.log_metric(key, value)
+        logged_keys.add(key)
+
     for baseline_result in test_results.get("baselines", []):
         # Checked before any .get: a malformed entry raised AttributeError and
         # aborted logging for every baseline after it.
@@ -301,12 +347,12 @@ def log_statistical_tests(
             continue
 
         if "n_strategy_samples" in baseline_result:
-            mlflow.log_metric(
+            _log_stat_metric(
                 f"stat_{split_infix}{baseline_name}_n_strategy",
                 baseline_result["n_strategy_samples"],
             )
         if "n_baseline_samples" in baseline_result:
-            mlflow.log_metric(
+            _log_stat_metric(
                 f"stat_{split_infix}{baseline_name}_n_baseline",
                 baseline_result["n_baseline_samples"],
             )
@@ -320,9 +366,8 @@ def log_statistical_tests(
                     test_name not in _BASELINE_COUNT_KEYS
                     and isinstance(test_data, int | float)
                     and not isinstance(test_data, bool)
-                    and np.isfinite(test_data)
                 ):
-                    mlflow.log_metric(
+                    _log_stat_metric(
                         f"stat_{split_infix}{baseline_name}_{test_name}",
                         float(test_data),
                     )
@@ -332,13 +377,12 @@ def log_statistical_tests(
                 if key in ["test_name", "error"]:
                     continue
                 try:
-                    if isinstance(value, bool):
-                        mlflow.log_metric(f"{prefix}_{key}", float(value))
-                    elif isinstance(value, int | float):
-                        if np.isfinite(value):
-                            mlflow.log_metric(f"{prefix}_{key}", float(value))
+                    if isinstance(value, bool | int | float):
+                        _log_stat_metric(f"{prefix}_{key}", float(value))
                 except (TypeError, ValueError):
                     continue
+
+    _mark_stale_baseline_metrics(test_results, split_infix, logged_keys)
 
     # Fixed names so a re-log (resume, repeated final eval) overwrites the
     # earlier file instead of adding another random tmpXXXX copy (#1560).
