@@ -306,6 +306,20 @@ def test_log_return_portfolio_valuation_undoes_reward_scale() -> None:
     assert callback.calls[0]["portfolio_valuation"] == pytest.approx(expected)
 
 
+def test_log_return_bankrupt_episode_is_logged_at_zero_1870() -> None:
+    """gym_trading_env pays -1.0 on a ruined step; read as a log return that is
+    only -63%, but the account was wiped out, so the episode ends at 0."""
+    trainer = _trainer()
+    callback = _Callback()
+    trainer.episode_stats._log_completed_episode(
+        episode_rewards=[-0.01005, -0.01015, -1.58924, -1.0],
+        actions=[0, 0, 0, 0],
+        callback=callback,
+    )
+
+    assert callback.calls[0]["portfolio_valuation"] == 0.0
+
+
 class _FakeEnvWithContextQueue:
     def __init__(self, queue: list) -> None:
         self._episode_context_queue = queue

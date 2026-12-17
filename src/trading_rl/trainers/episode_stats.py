@@ -297,7 +297,22 @@ class EpisodeStatsTracker:
             # internal per-step clipping (default +/-2.0, applied before
             # summation) actually fires.
             reward_scale = getattr(callback, "reward_scale", 1.0)
-            portfolio_valuation = initial_val * np.exp(episode_reward / reward_scale)
+            # RewardSeries books gym_trading_env's -1.0 ruin penalty as -100%;
+            # exp(sum) read it as a -63% log return, so a wiped-out account was
+            # logged with capital left (#1870), unlike evaluation (#1346).
+            from trading_rl.evaluation.returns import RewardSeries
+
+            # A -100% step is log(0) = -inf on the way to equity 0; expected.
+            with np.errstate(divide="ignore"):
+                equity = (
+                    RewardSeries(
+                        np.asarray(episode_rewards, dtype=float) / reward_scale,
+                        RewardType.LOG_RETURN,
+                    )
+                    .to_return_series()
+                    .to_equity(initial_val)
+                )
+            portfolio_valuation = float(equity.values[-1])
             # Prefer the broker's own value when the env records it: the
             # collected rewards include the action penalty, which never left the
             # account, so exp(sum(reward)) understates the real NLV. Popped for
