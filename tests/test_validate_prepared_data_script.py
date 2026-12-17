@@ -67,3 +67,48 @@ def test_all_nan_column_and_empty_split_are_reported_not_fatal() -> None:
         assert "All values null" in text
     summary = validate_prepared_data.generate_summary_report([all_nan, empty])
     assert "feature_spread: 100.00%" in summary
+
+
+def _relative_memmap_cache(root: Path) -> Path:
+    """Cache whose metadata lists memmaps relative to ``root`` (pre-#1948)."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    prepared = root / "data" / "prepared" / "x"
+    memmap = root / "data" / "memmap" / "x"
+    prepared.mkdir(parents=True)
+    memmap.mkdir(parents=True)
+    pd.DataFrame({"a": [0.0]}).to_parquet(prepared / "train_prepared.parquet")
+    np.save(memmap / "0_train_data.npy", np.zeros((7, 1), dtype=np.float32))
+    (memmap / "0_columns.json").write_text(json.dumps(["a"]))
+    (prepared / "_prepared_cache_metadata.json").write_text(
+        json.dumps({"memmap_files": ["data/memmap/x/0_train_data.npy"]})
+    )
+    return prepared
+
+
+def test_relative_memmap_paths_resolve_from_another_cwd(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Relative metadata entries must not depend on the cwd (#1948)."""
+    prepared = _relative_memmap_cache(tmp_path / "repo")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    splits = validate_prepared_data.load_splits(prepared)
+
+    assert "train" not in splits
+    assert len(splits["train[memmaps]"]) == 7
+
+
+def test_missing_memmaps_warn_instead_of_silent_fallback(
+    tmp_path: Path, capsys
+) -> None:
+    prepared = _relative_memmap_cache(tmp_path / "repo")
+    (tmp_path / "repo" / "data" / "memmap" / "x" / "0_train_data.npy").unlink()
+
+    assert validate_prepared_data.memmap_train_sample(prepared) is None
+    assert "cannot be found" in capsys.readouterr().out

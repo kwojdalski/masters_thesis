@@ -191,3 +191,36 @@ def test_cache_with_a_test_size_is_not_reused_for_an_unset_test_size(
     assert _prepared_cache_compatible(single(2), tmp_path, None, log)
     assert not _prepared_cache_compatible(single(None), tmp_path, None, log)
     assert not _prepared_cache_compatible(single(6), tmp_path, None, log)
+
+
+def test_metadata_lists_memmap_files_as_absolute_paths(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1948: a cwd-relative memmap_dir must not leak into the metadata."""
+    from trading_rl.data.cache import _write_prepared_cache_metadata
+    from trading_rl.data_loading import MemmapPaths
+
+    monkeypatch.chdir(tmp_path)
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"x")
+    frame = pd.DataFrame({"a": [1.0]})
+    memmap = MemmapPaths(
+        data_path=Path("data/memmap/x/0_train_data.npy"),
+        index_path=Path("data/memmap/x/0_train_index.npy"),
+        n_rows=3,
+        columns=["a"],
+    )
+
+    _write_prepared_cache_metadata(
+        _single_series_config(raw, test_size=4),
+        tmp_path,
+        frame,
+        frame,
+        frame,
+        [memmap],
+    )
+
+    listed = json.loads(_prepared_cache_metadata_path(tmp_path).read_text())
+    assert listed["memmap_files"] == [
+        str(tmp_path.resolve() / "data/memmap/x/0_train_data.npy")
+    ]

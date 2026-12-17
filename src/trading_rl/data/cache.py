@@ -550,7 +550,9 @@ def _write_prepared_cache_metadata(
             for key in ("train_size", "validation_size", "test_size")
         },
         "memmap_rows": [p.n_rows for p in memmap_paths or []],
-        "memmap_files": [str(p.data_path) for p in memmap_paths or []],
+        # Absolute: memmap_dir is usually cwd-relative, and readers of this
+        # file (validate_prepared_data.py) may run from anywhere (#1948).
+        "memmap_files": [str(Path(p.data_path).resolve()) for p in memmap_paths or []],
     }
     _prepared_cache_metadata_path(prepared_dir).write_text(
         json.dumps(metadata, indent=2, sort_keys=True)
