@@ -350,3 +350,43 @@ def test_fetch_stocks_download_stocks_deduplicates_symbols(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert seen == [["AAPL", "MSFT"]]
+
+
+def test_fetch_stocks_raw_download_key_ignores_timeframe(tmp_path: Path):
+    """Issue #1886: a raw download was re-bought when only --timeframe differed."""
+    from types import SimpleNamespace
+
+    from scripts import fetch_stocks
+    from trading_rl.data_fetchers.download_tracker import DownloadTracker
+
+    calls: list[str | None] = []
+
+    def fetch_stock_data(symbols, start_date, end_date, schema, timeframe, **_):
+        calls.append(timeframe)
+        name = f"{symbols[0]}_{start_date}_{end_date}_raw_{schema}.parquet"
+        df = pd.DataFrame({"price": [1.0, 2.0]})
+        df.to_parquet(tmp_path / name)
+        return df
+
+    fetcher = SimpleNamespace(
+        output_dir=str(tmp_path), fetch_stock_data=fetch_stock_data
+    )
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"), rate_limit_hours=24)
+    statuses = [
+        fetch_stocks.download_single_symbol(
+            fetcher,
+            tracker,
+            "AAPL",
+            "2024-01-02",
+            "2024-01-03",
+            "XNAS.ITCH",
+            "trades",
+            timeframe,
+            False,
+            "databento",
+        )["status"]
+        for timeframe in ("1h", "1d", None)
+    ]
+
+    assert statuses == ["success", "skipped", "skipped"]
+    assert calls == [None]

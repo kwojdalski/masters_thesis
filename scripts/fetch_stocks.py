@@ -83,6 +83,12 @@ def download_single_symbol(
     # here so the expected/tracked file is the one it writes (#1556).
     if aggregate and not timeframe:
         timeframe = "1h"
+    # A raw download ignores the timeframe (request and file name alike), so
+    # drop it from the tracker key; otherwise CLI --raw ("1h" default) and
+    # interactive raw mode (None) re-buy the same file within the rate limit
+    # (#1886).
+    if not aggregate:
+        timeframe = None
 
     # Determine output file
     if aggregate and timeframe:
