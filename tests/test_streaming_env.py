@@ -72,6 +72,7 @@ def _bare_xy_env(
     # reset() calls self._throttle.reset(); every_n=1 leaves it disabled, which
     # matches the default and keeps these reset tests about symbol selection.
     env._throttle = ActionThrottle(1)
+    env.bankrupt = False
     return env
 
 
@@ -373,6 +374,34 @@ class TestStreamingTradingEnvXYReset:
         env.reset()
         assert len(env._episode_context_queue) == 1
         assert len(env._episode_final_nlv_queue) == 1
+
+    def test_reset_queues_zero_final_nlv_after_bankruptcy_1872(
+        self, tmp_path, monkeypatch
+    ):
+        """A ruined episode is queued at 0, not at the broker's NLV (#1872)."""
+        mp_a = _make_memmap(tmp_path, n_rows=8, n_cols=2, prefix="0")
+        env = _bare_xy_env([mp_a], episode_length=5)
+        env._inner_env = _SteppedInnerEnv()
+        env.bankrupt = True
+        monkeypatch.setattr(
+            env,
+            "_load_window",
+            lambda file_idx, start: pd.DataFrame(
+                np.ones((5, 2), dtype=np.float32),
+                columns=["col_0", "col_1"],
+                index=pd.date_range("2024-06-01", periods=5, freq="s"),
+            ),
+        )
+        monkeypatch.setattr(
+            env,
+            "_build_inner_env",
+            lambda window_df, symbol="", reward=None, **_kwargs: _FakeInnerEnv(),
+        )
+
+        env.reset()
+
+        assert env._episode_final_nlv_queue == [(0.0, 2)]
+        assert env.bankrupt is False
 
 
 def test_streaming_load_window_clips_feature_columns_1464(tmp_path):

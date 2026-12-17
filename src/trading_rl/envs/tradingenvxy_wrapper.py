@@ -313,12 +313,14 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         # (seeding, spec checks) would otherwise shift every later entry.
         broker = getattr(self._env, "broker", None)
         if broker is not None and getattr(broker, "track_record", None):
-            self._episode_final_nlv_queue.append(
-                (
-                    float(broker.net_liquidation_value(raise_if_broke=False)),
-                    len(broker.track_record),
-                )
+            # After a ruin step the broker NLV is negative; book it as 0
+            # (-100%), as evaluation does, not as a loss beyond the capital (#1872).
+            final_nlv = (
+                0.0
+                if self.bankrupt
+                else float(broker.net_liquidation_value(raise_if_broke=False))
             )
+            self._episode_final_nlv_queue.append((final_nlv, len(broker.track_record)))
         obs = self._env.reset()
         self._prev_action = 0.0
         self.bankrupt = False
@@ -1203,8 +1205,14 @@ class StreamingTradingEnvXY(gym.Env):
                 )
                 self._episode_latency_queue.append(self._current_episode_latency_ticks)
                 # The broker's NLV now, after the last step's price move;
-                # the last record's context_post stops one move short.
-                final_nlv = float(broker.net_liquidation_value(raise_if_broke=False))
+                # the last record's context_post stops one move short. A
+                # ruined account is booked at 0 (-100%), as evaluation does,
+                # not at the broker's negative NLV (#1872).
+                final_nlv = (
+                    0.0
+                    if self.bankrupt
+                    else float(broker.net_liquidation_value(raise_if_broke=False))
+                )
                 self._episode_final_nlv_queue.append(
                     (final_nlv, len(broker.track_record))
                 )
