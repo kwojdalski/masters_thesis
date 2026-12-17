@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from gym_trading_env.downloader import download
 from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
+from trading_rl.data_fetchers.crypto import patched_download
 from trading_rl.data_loading import MemmapPaths
 
 logger = get_logger(__name__)
@@ -266,11 +266,9 @@ def download_trading_data(
         data_dir: Directory to save downloaded data
         since: Start date for data download
     """
-    if download is None:
-        raise ImportError(
-            "gym_trading_env package is required for data downloading. "
-            "Install it with: pip install gym-trading-env"
-        )
+    # The library's own _download_symbol raises under pandas 3 and keeps the
+    # still-open candle, so use the same corrected copy as fetch_crypto (#1883).
+    download = patched_download()
 
     logger.info("download data symbols={} exchanges={}", symbols, exchange_names)
     download(
