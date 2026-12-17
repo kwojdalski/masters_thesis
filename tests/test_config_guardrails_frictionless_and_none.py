@@ -204,6 +204,8 @@ def test_init_rand_too_small_only_fires_on_its_five_percent_rule() -> None:
     config.training.algorithm = "TD3"
     config.training.buffer_size = 1000
     config.training.sample_size = 128
+    # fpb=1 so the batch-rounded warm-up (#1906) stays close to init_rand_steps.
+    config.training.frames_per_batch = 1
     config.training.init_rand_steps = 100
     assert _check_init_rand_too_small(config) is None
     config.training.init_rand_steps = 10

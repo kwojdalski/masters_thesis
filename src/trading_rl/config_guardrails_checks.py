@@ -408,19 +408,24 @@ def _check_init_rand_too_small(config: ExperimentConfig) -> Finding | None:
     b = config.training.buffer_size
     # The sample_size case is _check_sample_size_vs_init_rand's (#1383).
     threshold = int(b * 0.05)
-    if r < threshold:
-        pct = r / b * 100
+    # The trainer rounds the random phase up to whole batches and first updates
+    # after the crossing batch is buffered, so the raw init_rand_steps
+    # understates the pool the first gradient step draws from (#1906).
+    fill = _buffer_fill_at_first_update(config)
+    if fill < threshold:
+        pct = fill / b * 100
         return Finding(
             severity=Severity.WARN,
             parameter="training.init_rand_steps / training.buffer_size",
             message=(
-                f"init_rand_steps={r:_} fills only {pct:.1f}% of buffer_size={b:_}. "
+                f"init_rand_steps={r:_} leaves {fill:_} transitions in the buffer at "
+                f"the first update, only {pct:.1f}% of buffer_size={b:_}. "
                 "Early gradient updates draw from a tiny, highly correlated pool of "
                 "random transitions, which can bias the critic and slow convergence."
             ),
             suggestion=(
                 f"Set init_rand_steps >= buffer_size * 0.05 = {int(b * 0.05):_}, "
-                f"or reduce buffer_size to {r * 10:_}."
+                f"or reduce buffer_size to {fill * 20:_}."
             ),
         )
     return None

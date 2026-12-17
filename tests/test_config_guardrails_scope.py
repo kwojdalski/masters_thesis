@@ -159,3 +159,20 @@ def test_sample_size_vs_init_rand_uses_first_update_fill() -> None:
     finding = _check_sample_size_vs_init_rand(config)
     assert finding is not None
     assert "32 transitions" in finding.message
+
+
+def test_init_rand_too_small_uses_batch_rounded_warmup() -> None:
+    # 900 random steps at fpb=200 buffer 1000 transitions = 5% of 20_000 (#1906).
+    from trading_rl.config_guardrails_checks import _check_init_rand_too_small
+
+    config = ExperimentConfig()
+    config.training.algorithm = "DDPG"
+    config.training.init_rand_steps = 900
+    config.training.frames_per_batch = 200
+    config.training.buffer_size = 20_000
+    assert _check_init_rand_too_small(config) is None
+
+    config.training.init_rand_steps = 600
+    finding = _check_init_rand_too_small(config)
+    assert finding is not None
+    assert "800 transitions" in finding.message
