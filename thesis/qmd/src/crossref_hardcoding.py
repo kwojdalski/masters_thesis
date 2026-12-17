@@ -162,7 +162,7 @@ def _python_rendered_text(body: str) -> str:
 
 
 def _strip_fence(match: re.Match[str], keep_python_text: bool = False) -> str:
-    """Drop code cells; keep pseudocode and Python-printed text scannable.
+    """Drop code cells; keep pseudocode, raw LaTeX and Python-printed text scannable.
 
     The algorithm captions and \\REQUIRE lines that actually carry hardcoded
     "Algorithm N" references live inside ```pseudocode fences, so those fences
@@ -181,6 +181,11 @@ def _strip_fence(match: re.Match[str], keep_python_text: bool = False) -> str:
         return "\n" + _FENCE_OPTION_LINE_RE.sub("", body)
     if keep_python_text and info.startswith("{python"):
         return "\n" + _python_rendered_text(body)
+    if keep_python_text and info.startswith("{=latex"):
+        # Pandoc passes raw LaTeX through to the PDF, so any prose in it (a
+        # hand-set table note, a raw caption) is printed text (#1908). The
+        # counters still blank it, as before.
+        return "\n" + _LATEX_COMMENT_LINE_RE.sub("", body)
     return "\n" * match.group(0).count("\n")
 
 
@@ -188,7 +193,8 @@ def _strip_non_prose(text: str, keep_python_text: bool = False) -> str:
     """Remove non-pseudocode fenced blocks and comments so they cannot match as prose.
 
     ``keep_python_text`` keeps the captions and string literals of {python}
-    cells (see `_python_rendered_text`). Only the reference scan wants them:
+    cells (see `_python_rendered_text`) and the non-comment lines of
+    {=latex} raw blocks. Only the reference scan wants them:
     the heading, algorithm and appendix counters must not count a
     ``"\\begin{algorithm}"`` or ``"# Heading"`` that sits in a string (#1570).
     """
