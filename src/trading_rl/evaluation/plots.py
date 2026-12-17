@@ -595,6 +595,18 @@ def plot_actions(
     # the saturation the raw series would have shown is already reported as
     # turnover and % long / % short in the results tables.
     _draw_raw = not (is_portfolio and df_ma is not None)
+    if not _draw_raw:
+        # The figure's data frame is what callers export as the plot data, so
+        # carry the drawn moving average in it; the raw weights alone could
+        # not reproduce the published curve (#1930). Keyed on strings since
+        # the two frames' Run categoricals may list different categories.
+        ma_by_key = df_ma.assign(Run=df_ma["Run"].astype(str)).set_index(
+            ["Steps", "Run"]
+        )["MA"]
+        keys = pd.MultiIndex.from_arrays(
+            [df_actions["Steps"], df_actions["Run"].astype(str)]
+        )
+        df_actions = df_actions.assign(MA=ma_by_key.reindex(keys).to_numpy())
     action_plot = ggplot(df_actions, aes(x="Steps", y="Actions", color="Run"))
     if _draw_raw:
         action_plot = action_plot + geom_line(size=0.32)
