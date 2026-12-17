@@ -1207,6 +1207,34 @@ def _validate_experiment_config(
         errors.append(
             f"env.reward_scale must be a finite number > 0, got {cfg.env.reward_scale}"
         )
+    # The env builder rejects these backend/reward pairs, but only after the
+    # dataset has been prepared; fail here so `config check` catches them (#1871).
+    backend = str(cfg.env.backend)
+    reward_type = str(cfg.env.reward_type)
+    if backend.startswith("gym_trading_env."):
+        # An unknown reward_type is already reported above.
+        if reward_type != RewardType.LOG_RETURN and reward_type in set(RewardType):
+            errors.append(
+                f"env.reward_type={reward_type!r} is not supported for gym_trading_env "
+                f"backends (only {RewardType.LOG_RETURN.value!r} is). Use the "
+                "tradingenv backend for differential_sharpe support."
+            )
+        elif cfg.env.reward_scale != 1.0:
+            errors.append(
+                "env.reward_scale is not supported for gym_trading_env backends "
+                f"(got {cfg.env.reward_scale}; must be 1.0). Use the tradingenv "
+                "backend to scale rewards."
+            )
+    elif (
+        backend.startswith("gym_anytrading.")
+        and reward_type == RewardType.LOG_RETURN
+        and cfg.env.reward_scale != 1.0
+    ):
+        errors.append(
+            "env.reward_scale is not supported with reward_type='log_return' on "
+            f"gym_anytrading backends (got {cfg.env.reward_scale}; must be 1.0). "
+            "Use the tradingenv backend to scale rewards."
+        )
     if cfg.env.action_penalty_lambda < 0:
         errors.append(
             f"env.action_penalty_lambda must be >= 0, got {cfg.env.action_penalty_lambda}"

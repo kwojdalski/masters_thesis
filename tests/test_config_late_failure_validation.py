@@ -79,3 +79,50 @@ def test_off_policy_with_throttled_env_is_allowed() -> None:
         {"training": {"algorithm": "TD3"}, "env": {"action_every_n_steps": 5}}
     )
     assert config.env.action_every_n_steps == 5
+
+
+@pytest.mark.parametrize(
+    ("env", "match"),
+    [
+        (
+            {
+                "backend": "gym_trading_env.continuous",
+                "reward_type": "differential_sharpe",
+            },
+            "reward_type",
+        ),
+        (
+            {"backend": "gym_trading_env.discrete", "reward_scale": 10000.0},
+            "reward_scale",
+        ),
+        (
+            {
+                "backend": "gym_anytrading.forex",
+                "reward_type": "log_return",
+                "reward_scale": 10000.0,
+            },
+            "reward_scale",
+        ),
+    ],
+)
+def test_backend_incompatible_reward_is_rejected(env: dict, match: str) -> None:
+    # The env builder raised on these only after data preparation (#1871).
+    with pytest.raises(ValueError, match=match):
+        ExperimentConfig.from_dict({"env": env})
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"backend": "tradingenv", "reward_type": "log_return", "reward_scale": 10000.0},
+        {"backend": "tradingenv", "reward_type": "differential_sharpe"},
+        {
+            "backend": "gym_anytrading.forex",
+            "reward_type": "differential_sharpe",
+            "reward_scale": 10.0,
+        },
+    ],
+)
+def test_backend_compatible_reward_is_allowed(env: dict) -> None:
+    config = ExperimentConfig.from_dict({"env": env})
+    assert config.env.backend == env["backend"]
