@@ -139,3 +139,23 @@ def test_run_length_checks_count_whole_collected_batches() -> None:
     assert finding is not None
     assert "only 800 collected steps" in finding.message
     assert "~4 collection iterations" in finding.message
+
+
+def test_sample_size_vs_init_rand_uses_first_update_fill() -> None:
+    # The first update sees the whole batch that crosses init_rand_steps (#1899).
+    from trading_rl.config_guardrails_checks import _check_sample_size_vs_init_rand
+
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.frames_per_batch = 200
+    config.training.sample_size = 64
+    config.training.buffer_size = 100_000
+    for init_rand in (0, 40):
+        config.training.init_rand_steps = init_rand
+        assert _check_sample_size_vs_init_rand(config) is None, init_rand
+
+    config.training.frames_per_batch = 32
+    config.training.init_rand_steps = 0
+    finding = _check_sample_size_vs_init_rand(config)
+    assert finding is not None
+    assert "32 transitions" in finding.message

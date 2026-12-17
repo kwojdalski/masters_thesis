@@ -118,22 +118,39 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
 # ---------------------------------------------------------------------------
 
 
+def _buffer_fill_at_first_update(config: ExperimentConfig) -> int:
+    """Transitions in the replay buffer when the first gradient step runs.
+
+    The loop extends the buffer with the whole collected batch before it
+    optimizes, and optimizes only once the cumulative count exceeds
+    init_rand_steps, so the first update sees every frame up to the end of
+    batch ``_first_trained_batch``, capped by the buffer capacity.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    filled = (_first_trained_batch(config) + 1) * fpb
+    return min(config.training.buffer_size, filled)
+
+
 def _check_sample_size_vs_init_rand(config: ExperimentConfig) -> Finding | None:
-    """WARN (off-policy): sample_size > init_rand_steps → early batches repeat rows.
+    """WARN (off-policy): sample_size > buffer fill at the first update.
 
     The replay buffer samples with replacement, so an undersized buffer does not
-    crash; the first updates just reuse the same few transitions.
+    crash; the first updates just reuse the same few transitions. The fill is
+    measured at the first update, not as init_rand_steps: the whole batch that
+    crosses init_rand_steps is already in the buffer by then (#1899).
     """
     if not _is_off_policy(config.training.algorithm):
         return None
     s = config.training.sample_size
     r = config.training.init_rand_steps
-    if s > r:
+    first_fill = _buffer_fill_at_first_update(config)
+    if s > first_fill:
         return Finding(
             severity=Severity.WARN,
             parameter="training.sample_size / training.init_rand_steps",
             message=(
-                f"sample_size={s} > init_rand_steps={r}: the first updates may draw "
+                f"sample_size={s} > {first_fill:_} transitions in the buffer at the "
+                f"first update (init_rand_steps={r:_}): the first updates draw "
                 f"batches of {s} with replacement from fewer than {s} transitions, "
                 "so early gradients repeat the same few rows."
             ),
