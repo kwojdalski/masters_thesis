@@ -205,6 +205,9 @@ def _resolve_runtime(
             additional_steps=additional_steps,
             logger=runtime.logger,
             setup_mlflow_experiment_fn=setup_mlflow_experiment,
+            feature_pipeline_state=getattr(
+                runtime.prepared_dataset, "feature_pipeline_state", None
+            ),
         )
     except BaseException:
         _teardown_trainer_hooks(runtime)

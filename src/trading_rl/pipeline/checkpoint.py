@@ -12,6 +12,7 @@ import pandas as pd
 
 from trading_rl.callbacks import MLflowTrainingCallback
 from trading_rl.config import REPO_ROOT, ExperimentConfig, absolute_tracking_uri
+from trading_rl.data.loading import feature_pipeline_state_mismatches
 from trading_rl.trainers.checkpointing import (
     _read_checkpoint,
     check_feature_columns_match,
@@ -376,6 +377,48 @@ def _reseed_for_resume(
     )
 
 
+def check_resume_feature_state(
+    stored: dict[str, Any] | None,
+    refit: dict[str, Any] | None,
+    checkpoint_path: str | Path,
+    logger: Any,
+) -> None:
+    """Refuse to resume on features normalized unlike the checkpoint's.
+
+    The pipeline is refit from the current feature file on resume. An edited
+    transform, window or normalization keeps the column names, so the policy
+    would continue training on other inputs, and the next checkpoint would
+    store the new state, hiding the switch from evaluate's check (#1969).
+
+    Args:
+        stored: ``feature_pipeline_state`` saved in the checkpoint.
+        refit: State of the pipeline fitted for this resume.
+        checkpoint_path: Checkpoint path, for messages.
+        logger: Logger instance.
+
+    Raises:
+        ValueError: If the two states differ.
+    """
+    if not stored:
+        # Checkpoints without normalized features, or written before the state
+        # was stored, have nothing to compare.
+        logger.info(
+            "checkpoint stores no feature pipeline state, normalization not "
+            "checked path={}",
+            checkpoint_path,
+        )
+        return
+    problems = feature_pipeline_state_mismatches(stored, refit)
+    if problems:
+        raise ValueError(
+            f"Feature normalization of this run differs from the state stored in "
+            f"{checkpoint_path}; resuming would continue training the policy on "
+            "inputs it was not trained on. Has the feature file or the data "
+            "changed since training? Start a new run instead. Differences:\n  - "
+            + "\n  - ".join(problems)
+        )
+
+
 def setup_checkpoint_resumption(
     checkpoint_path: str,
     trainer: Any,
@@ -385,6 +428,8 @@ def setup_checkpoint_resumption(
     additional_steps: int | None,
     logger: Any,
     setup_mlflow_experiment_fn: Any,
+    *,
+    feature_pipeline_state: dict[str, Any] | None,
 ) -> CheckpointResumptionResult:
     """Load checkpoint, setup MLflow tracking, and create callback for resumed training.
 
@@ -397,6 +442,8 @@ def setup_checkpoint_resumption(
         additional_steps: Optional additional training steps.
         logger: Any instance.
         setup_mlflow_experiment_fn: Callable matching setup_mlflow_experiment's signature.
+        feature_pipeline_state: Scaler state of the pipeline refit for this
+            resume; compared with the checkpoint's before anything is loaded.
 
     Returns:
         CheckpointResumptionResult with callback, experiment name, and original steps.
@@ -417,6 +464,12 @@ def setup_checkpoint_resumption(
         observed_feature_columns(config.env, train_df.columns if frame_order else None),
         checkpoint_path,
         ordered=stored_columns_in_observation_order(checkpoint_meta, config.env),
+    )
+    check_resume_feature_state(
+        checkpoint_meta.get("feature_pipeline_state"),
+        feature_pipeline_state,
+        checkpoint_path,
+        logger,
     )
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count
