@@ -62,6 +62,9 @@ def per_symbol_eval_frames(config) -> list[tuple[str, object, object]]:
     return out
 
 
+# Checks that compare train with val/test; they need both from one symbol.
+_RELATION_CHECKS = frozenset({"temporal order", "index overlap"})
+
 # Checks that look at one frame at a time, so they apply to a lone train shard.
 _TRAIN_SHARD_CHECKS = frozenset(
     {
@@ -96,6 +99,29 @@ def _memmap_train_view(mp) -> SimpleNamespace:
     return SimpleNamespace(
         train_df=train_df, val_df=pd.DataFrame(), test_df=pd.DataFrame()
     )
+
+
+def _align_index_tz(train_df, val_df):
+    """Give a memmap frame's naive UTC index the val frame's time zone.
+
+    Memmaps store UTC nanoseconds without a zone; a naive index does not
+    compare with a tz-aware val index in the temporal-order check (#1509).
+
+    Args:
+        train_df: Frame read from a training memmap shard.
+        val_df: Validation frame of the same symbol.
+
+    Returns:
+        ``train_df`` with its index localized to UTC and converted to the val
+        index's zone, or unchanged when either index is naive or not datetime.
+    """
+    import pandas as pd
+
+    tz = getattr(val_df.index, "tz", None)
+    index = train_df.index
+    if tz is None or not isinstance(index, pd.DatetimeIndex) or index.tz is not None:
+        return train_df
+    return train_df.set_axis(index.tz_localize("UTC").tz_convert(tz))
 
 
 @dataclass
@@ -387,6 +413,8 @@ class ValidateDataCommand(BaseCommand):
 
         if train_only:
             checks = [c for c in checks if c[1] in _TRAIN_SHARD_CHECKS]
+        elif getattr(dataset, "skip_relation_checks", False):
+            checks = [c for c in checks if c[1] not in _RELATION_CHECKS]
         for label, desc_key, fn in checks:
             try:
                 fn()
@@ -419,11 +447,26 @@ class ValidateDataCommand(BaseCommand):
         frames = per_symbol_eval_frames(config)
         if len(frames) < 2:
             return [("", dataset)]
+        shards = list(getattr(dataset, "memmap_train_paths", None) or [])
         views = []
         for symbol, val_df, test_df in frames:
-            view = SimpleNamespace(
-                train_df=dataset.train_df, val_df=val_df, test_df=test_df
-            )
+            # dataset.train_df is the eval symbol's sample day. Instruments do
+            # not share a calendar, so pairing another symbol's val/test with
+            # it reported valid data as leaking (#1892). Use the symbol's own
+            # last training shard; without one, skip the split-relation checks.
+            own = [mp for mp in shards if mp.symbol == symbol]
+            if own:
+                train_df = _align_index_tz(_memmap_train_view(own[-1]).train_df, val_df)
+                view = SimpleNamespace(
+                    train_df=train_df, val_df=val_df, test_df=test_df
+                )
+            else:
+                view = SimpleNamespace(
+                    train_df=dataset.train_df,
+                    val_df=val_df,
+                    test_df=test_df,
+                    skip_relation_checks=True,
+                )
             views.append((f" [{symbol}]", view))
         self.console.print(
             f"[cyan]Checking val/test of {len(frames)} symbols separately.[/cyan]"

@@ -197,3 +197,73 @@ def test_every_training_memmap_shard_is_checked(tmp_path: Path, monkeypatch):
     assert "1 check(s) failed" in out
     assert "inf values [train shard 1: BBB]" in out
     assert "inf values [train shard 0: AAA]" in out
+
+
+def _per_symbol_check_output(tmp_path: Path, monkeypatch, aapl_train_day: str) -> str:
+    """Run ``data check`` on two symbols whose calendars do not overlap.
+
+    AAPL trains on ``aapl_train_day`` and validates on 2026-03-02; MSFT trains
+    on 2026-03-03 and validates on 2026-03-05. The dataset's train sample is
+    MSFT's, as for a rotated eval symbol MSFT.
+    """
+    from rich.console import Console
+
+    import cli.commands.validate_data_command as mod
+    import trading_rl.data as data_pkg
+    from trading_rl.data_loading import load_memmap_paths, save_symbol_memmap
+
+    def frame(day: str, time: str = "14:30") -> pd.DataFrame:
+        idx = pd.date_range(f"{day} {time}", periods=6, freq="s", tz="UTC")
+        return pd.DataFrame(
+            {"close": range(1, 7), "feature_a": [1.0, 2, 3, 4, 5, 7]}, index=idx
+        )
+
+    def naive(df: pd.DataFrame) -> pd.DataFrame:
+        # Memmaps store naive UTC nanoseconds.
+        return df.set_axis(df.index.tz_localize(None))
+
+    save_symbol_memmap(naive(frame(aapl_train_day)), tmp_path, "0", symbol="AAPL")
+    msft_train = frame("2026-03-03")
+    save_symbol_memmap(naive(msft_train), tmp_path, "1", symbol="MSFT")
+    config = SimpleNamespace(
+        data=SimpleNamespace(validation_size=None, test_size=None),
+        env=SimpleNamespace(feature_columns=["feature_a"]),
+    )
+    dataset = SimpleNamespace(
+        train_df=msft_train,
+        val_df=frame("2026-03-05"),
+        test_df=frame("2026-03-06"),
+        memmap_train_paths=load_memmap_paths(tmp_path),
+    )
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(
+        mod,
+        "per_symbol_eval_frames",
+        lambda _c: [
+            ("AAPL", frame("2026-03-02"), frame("2026-03-02", "15:00")),
+            ("MSFT", frame("2026-03-05"), frame("2026-03-05", "15:00")),
+        ],
+    )
+    cmd = mod.ValidateDataCommand(Console(record=True, width=400))
+    monkeypatch.setattr(cmd, "_load_experiment_config", lambda *a, **k: config)
+    try:
+        cmd.execute(mod.ValidateDataParams(scenario="x", check_lob_deltas=False))
+    except typer.Exit:
+        pass
+    return cmd.console.export_text()
+
+
+def test_per_symbol_temporal_order_uses_the_symbols_own_training_days(
+    tmp_path: Path, monkeypatch
+):
+    """#1892: AAPL's val precedes MSFT's training days; that is not a leak."""
+    out = _per_symbol_check_output(tmp_path, monkeypatch, "2026-02-26")
+    assert "All checks passed" in out
+
+
+def test_per_symbol_temporal_order_flags_the_symbols_own_overlap(
+    tmp_path: Path, monkeypatch
+):
+    out = _per_symbol_check_output(tmp_path, monkeypatch, "2026-03-04")
+    assert "Temporal ordering violated" in out
+    assert "1 check(s) failed" in out
