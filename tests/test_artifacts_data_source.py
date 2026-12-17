@@ -62,3 +62,25 @@ def test_changed_data_source_on_resume_does_not_raise(tmp_path, monkeypatch):
 
     params = mlflow.MlflowClient().get_run(run.info.run_id).data.params
     assert params["data_source"] == "a.parquet"
+
+
+def test_long_pooled_data_source_is_not_truncated():
+    """Issue #1943: 18 pooled paths (~1300 chars) were cut at 500."""
+    paths = [
+        f"data/raw/stocks_1s/daily/AVGO/AVGO_2026-02-{d:02d}.parquet"
+        for d in range(1, 19)
+    ]
+    assert _logged_source(None, paths) == ("data_source", ",".join(paths))
+
+
+def test_data_source_over_mlflow_limit_goes_to_an_artifact():
+    paths = [f"{'x' * 100}_{i}.parquet" for i in range(100)]
+    config = SimpleNamespace(data=SimpleNamespace(data_path=None, data_paths=paths))
+    with (
+        patch.object(artifacts_data, "_log_param_once") as log_param,
+        patch.object(artifacts_data, "_log_overview_impl", MagicMock()),
+        patch.object(artifacts_data, "mlflow") as mlflow,
+    ):
+        artifacts_data.log_raw_data_overview(pd.DataFrame({"a": [1]}), config)
+    assert log_param.call_args.args[1].startswith("100 files")
+    assert mlflow.log_artifact.call_args.args[1] == "raw_data_overview"

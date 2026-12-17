@@ -15,6 +15,14 @@ from logger import get_logger as get_project_logger
 from trading_rl.callbacks._tmp import private_tmp_dir
 from trading_rl.callbacks.artifacts_config import _log_param_once
 
+# MLflow's limit for a param value (6000 characters in MLflow 3).
+try:
+    from mlflow.utils.validation import MAX_PARAM_VAL_LENGTH
+except ImportError:  # pragma: no cover
+    MAX_PARAM_VAL_LENGTH = 6000
+
+_SOURCES_FILE = "raw_data_overview/data_sources.txt"
+
 
 def _log_overview_impl(
     df: pd.DataFrame,
@@ -152,9 +160,20 @@ def log_raw_data_overview(df: pd.DataFrame, config: Any) -> None:
     raw_df = df[raw_cols] if raw_cols else df
     # data_path is ignored when data_paths is set (pooled runs).
     sources = config.data.data_paths or [config.data.data_path]
-    # The same data may be spelled differently on resume (symlink, relative
-    # path); an optional overview must never abort the resume (#1940).
-    _log_param_once("data_source", ",".join(str(p) for p in sources)[:500])
+    joined = ",".join(str(p) for p in sources)
+    if len(joined) > MAX_PARAM_VAL_LENGTH:
+        # Too long for a param: log the file count and the complete list as an
+        # artifact rather than a silently cut path list (#1943).
+        _log_param_once("data_source", f"{len(sources)} files, see {_SOURCES_FILE}")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sources_path = os.path.join(tmp_dir, "data_sources.txt")
+            with open(sources_path, "w") as fh:
+                fh.write("\n".join(str(p) for p in sources) + "\n")
+            mlflow.log_artifact(sources_path, "raw_data_overview")
+    else:
+        # The same data may be spelled differently on resume (symlink, relative
+        # path); an optional overview must never abort the resume (#1940).
+        _log_param_once("data_source", joined)
     _log_overview_impl(raw_df, config, "raw_data_overview", "Raw Data")
 
 
