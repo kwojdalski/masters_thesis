@@ -89,3 +89,24 @@ def test_bid_ask_columns_are_price_columns_when_filling_at_them() -> None:
         "bid_px_00",
         "ask_px_00",
     ]
+
+
+@pytest.mark.parametrize("value", [0.0, 0.3, 123.456, 0.01 / 185.37 * 1e4])
+def test_constant_feature_is_zero_variance_whatever_its_value(value: float) -> None:
+    # #1884: a constant 0.3 has std ~1e-16 from round-off and passed `std == 0`.
+    splits = [
+        _frame(start, 1000) for start in ("2024-01-01", "2024-03-01", "2024-05-01")
+    ]
+    for split in splits:
+        split["feature_spread_bps"] = value
+    with pytest.raises(ValueError, match="train data has zero-variance"):
+        DataValidator().check_zero_variance_features(*splits)
+
+
+def test_varying_feature_is_not_zero_variance() -> None:
+    splits = [
+        _frame(start, 1000) for start in ("2024-01-01", "2024-03-01", "2024-05-01")
+    ]
+    for split in splits:
+        split["feature_x"] = [1e6 + 1e-3 * i for i in range(len(split))]
+    DataValidator().check_zero_variance_features(*splits)

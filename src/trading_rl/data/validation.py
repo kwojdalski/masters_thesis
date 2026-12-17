@@ -252,8 +252,22 @@ class DataValidator:
                     c for c in split_df.columns if str(c).startswith("feature_")
                 ]
             if feat_cols_in_split:
-                stds = split_df[feat_cols_in_split].std()
-                zero_var = stds[stds == 0].index.tolist()
+                values = split_df[feat_cols_in_split].astype("float64")
+                # A constant column whose value is not a dyadic float (0.3,
+                # 1/3, a one-tick spread in bps) has a std of ~1e-16 from
+                # round-off, so `std == 0` missed it (#1884). Compare the range
+                # against a relative tolerance instead. Columns with fewer than
+                # two non-NaN values keep the old behavior (std is NaN there);
+                # an inf makes both range and tolerance inf, and inf values are
+                # reported by their own check, so require a finite range.
+                value_range = values.max() - values.min()
+                tolerance = 1e-12 * np.maximum(1.0, values.mean().abs())
+                constant = (
+                    np.isfinite(value_range)
+                    & (value_range <= tolerance)
+                    & (values.count() >= 2)
+                )
+                zero_var = value_range.index[constant].tolist()
                 if zero_var:
                     raise ValueError(
                         f"{split_name} data has zero-variance feature columns: {zero_var}. "
