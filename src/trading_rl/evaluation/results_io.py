@@ -147,6 +147,43 @@ def _has_metrics(entry: object) -> bool:
     return isinstance(entry, dict) and isinstance(entry.get("metrics"), dict)
 
 
+def _per_symbol_entries(
+    data: dict[str, Any], split: str
+) -> list[tuple[str, dict[str, Any]]]:
+    """``(symbol, entry)`` pairs of the ``<split>_<SYMBOL>`` entries with metrics."""
+    prefix = f"{split}_"
+    return [
+        # Training writes "<split>__SYM", evaluate writes "<split>_SYM"; both
+        # must name the same symbol or basis_warning flags comparable rows.
+        (key[len(prefix) :].lstrip("_"), entry)
+        for key, entry in data.items()
+        if key.startswith(prefix) and _has_metrics(entry)
+    ]
+
+
+def raw_split_entries(
+    results_json: Path, split: str
+) -> list[tuple[str, dict[str, Any]]]:
+    """Entries :func:`load_split_entry` resolves a split from, before averaging.
+
+    Returns ``[("", pooled_entry)]`` when a pooled entry with metrics exists,
+    otherwise one ``(symbol, entry)`` pair per per-symbol entry, sorted by
+    symbol. Callers use this to tell which instrument lacks a sub-tree that
+    the averaged entry dropped (#1977).
+    """
+    try:
+        with results_json.open() as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    pooled = data.get(split)
+    if _has_metrics(pooled):
+        return [("", pooled)]
+    return sorted(_per_symbol_entries(data, split), key=lambda pair: pair[0])
+
+
 def load_split_entry(results_json: Path, split: str) -> SplitEntry:
     """Resolve one split from a results.json, averaging per-symbol entries.
 
@@ -176,14 +213,7 @@ def load_split_entry(results_json: Path, split: str) -> SplitEntry:
         kind = "training" if generator == _TRAINING_RESULTS_GENERATOR else "pooled"
         return SplitEntry(pooled, kind, [])
 
-    prefix = f"{split}_"
-    per_symbol = [
-        # Training writes "<split>__SYM", evaluate writes "<split>_SYM"; both
-        # must name the same symbol or basis_warning flags comparable rows.
-        (key[len(prefix) :].lstrip("_"), entry)
-        for key, entry in data.items()
-        if key.startswith(prefix) and _has_metrics(entry)
-    ]
+    per_symbol = _per_symbol_entries(data, split)
     if not per_symbol:
         return SplitEntry({}, "", [])
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,9 @@ from trading_rl.evaluation.results_io import (
     load_run_entry,
     load_seed_entries,
     metric_distribution,
+    raw_split_entries,
+    seed_label,
+    seed_result_files,
 )
 
 _DEFAULT_CONFIG = Path("src/configs/h1_performance.yaml")
@@ -66,6 +70,50 @@ def load_results(log_dir: Path, split: str) -> SplitEntry:
     return load_run_entry(log_dir, split)
 
 
+def _has_benchmark(entry: Mapping[str, Any], name: str) -> bool:
+    bench = (entry.get("benchmarks") or {}).get(name)
+    return isinstance(bench, dict) and bool(bench.get("benchmark_metrics"))
+
+
+def benchmark_coverage_gaps(
+    log_dir: Path, split: str, bench_names: Sequence[str]
+) -> dict[str, list[str]]:
+    """Benchmarks present for some, but not all, of the averaged runs.
+
+    The agent row is the mean over symbols and seeds, and a benchmark leaf is
+    kept only when every one of them carries it, so a benchmark missing for
+    one symbol or seed came out empty and its row vanished without notice
+    (#1977).
+
+    Args:
+        log_dir: Scenario result directory, as given to ``load_results``.
+        split: Split name, e.g. ``"test"``.
+        bench_names: Configured benchmark names.
+
+    Returns:
+        ``{benchmark: [entries lacking it]}`` for each partially covered
+        benchmark. Entries are labelled by symbol, by seed, or both. A
+        benchmark absent from every entry was not evaluated at all and is
+        left out.
+    """
+    files = seed_result_files(log_dir, split)
+    labelled: list[tuple[str, Mapping[str, Any]]] = []
+    for path in files:
+        seed = f"seed {seed_label(path)}" if len(files) > 1 else ""
+        for symbol, entry in raw_split_entries(path, split):
+            label = "/".join(part for part in (seed, symbol) if part)
+            labelled.append((label or "pooled", entry))
+
+    gaps: dict[str, list[str]] = {}
+    for name in bench_names:
+        missing = [
+            label for label, entry in labelled if not _has_benchmark(entry, name)
+        ]
+        if missing and len(missing) < len(labelled):
+            gaps[name] = missing
+    return gaps
+
+
 def fmt(key: str, val: Any, fmt_str: str) -> str:
     if val is None or not isinstance(val, int | float):
         return "—"
@@ -88,7 +136,12 @@ def build_agent_table(
     agent_label: str,
     resolved: SplitEntry | dict[str, Any],
     bench_specs: list[dict[str, str]],
+    partial: Mapping[str, Sequence[str]] | None = None,
 ) -> Table:
+    # ``partial`` maps a benchmark to the symbols/seeds lacking it (see
+    # benchmark_coverage_gaps); such a benchmark keeps a blank row marked
+    # "(partial)" instead of disappearing.
+    partial = partial or {}
     # Accepts a bare results entry as well as a SplitEntry. Provenance is only
     # needed for the title suffix, so requiring callers to wrap a plain entry
     # just to render a table would couple the two for no benefit.
@@ -145,7 +198,9 @@ def build_agent_table(
         bench_m = bench_data.get("benchmark_metrics") or {}
         rel_m = bench_data.get("relative_metrics") or {}
 
-        if not bench_m:
+        if bench_name in partial:
+            bench_label = f"{bench_label} (partial)"
+        elif not bench_m:
             continue
 
         bench_vals = []
@@ -252,8 +307,20 @@ def main() -> None:
             continue
         found_any = True
         resolved_rows.append(resolved)
-        table = build_agent_table(label, resolved, bench_specs)
+        gaps = benchmark_coverage_gaps(
+            log_dir, split, [spec["name"] for spec in bench_specs]
+        )
+        table = build_agent_table(label, resolved, bench_specs, gaps)
         console.print(table)
+        for bench_name, missing in gaps.items():
+            # Blank rather than a subset mean: the agent row covers every
+            # symbol and seed, so a mean over fewer would not be comparable.
+            console.print(
+                f"[yellow]  {escape(bench_name)}: missing for "
+                f"{escape(', '.join(missing))}; its row is left blank because "
+                "a mean over the remaining entries would not match the agent "
+                "row's basis.[/yellow]"
+            )
         console.print()
         seed_entries = load_seed_entries(log_dir, split)
         if len(seed_entries) > 1:
