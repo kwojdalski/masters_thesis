@@ -569,7 +569,7 @@ def test_resolve_splits_streaming_without_val_paths_labels_one_symbol(
     config = SimpleNamespace(
         seed=1,
         data=SimpleNamespace(
-            data_paths=[f"d/{s}/x.parquet" for s in ("AAA", "BBB")],
+            data_paths=[f"d/{s}/{s}_x.parquet" for s in ("AAA", "BBB")],
             val_data_paths=None,
             memmap_dir="data/memmap",
             eval_symbol_selection="first",

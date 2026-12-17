@@ -2094,6 +2094,7 @@ class EvaluationRunParams:
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "EvaluationRunParams":
+        from trading_rl.data.preparation import symbol_from_path
         from trading_rl.evaluation.benchmarks import benchmarks_from_config
 
         price_column = config.env.price_column or "close"
@@ -2107,10 +2108,10 @@ class EvaluationRunParams:
             allocation_ma_window=config.training.allocation_ma_window,
             eval_plots=tuple(config.evaluation.eval_plots),
             benchmarks=benchmarks_from_config(config.benchmarks),
-            # Per-day scenarios list one file per (symbol, day); count symbols,
-            # as build_final_metrics does, not files.
+            # Per-day scenarios list one file per (symbol, day); count symbols
+            # by filename prefix, as build_final_metrics does, not files (#1895).
             n_total_symbols=(
-                len({Path(p).parent.name for p in data_paths}) if data_paths else None
+                len({symbol_from_path(p) for p in data_paths}) if data_paths else None
             ),
             env_name=config.env.name,
             positions=config.env.positions,

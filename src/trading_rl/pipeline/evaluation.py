@@ -1037,7 +1037,8 @@ def build_final_metrics(
     training_duration_s = duration_entries[-1] if duration_entries else None
 
     if config.data.data_paths:
-        unique_symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
+        # Filename prefix, as data preparation groups files (#1895).
+        unique_symbols = sorted({symbol_from_path(p) for p in config.data.data_paths})
     else:
         unique_symbols = _single_file_symbols(config.data)
 
@@ -1061,9 +1062,9 @@ def build_final_metrics(
         idx = _resolve_symbol_index(
             strategy, len(eval_paths), seed=getattr(config, "seed", None)
         )
-        val_test_symbols = [Path(eval_paths[min(idx, len(eval_paths) - 1)]).parent.name]
+        val_test_symbols = [symbol_from_path(eval_paths[min(idx, len(eval_paths) - 1)])]
     elif val_data_paths:
-        val_test_symbols = sorted({Path(p).parent.name for p in val_data_paths})
+        val_test_symbols = sorted({symbol_from_path(p) for p in val_data_paths})
     else:
         val_test_symbols = unique_symbols
 

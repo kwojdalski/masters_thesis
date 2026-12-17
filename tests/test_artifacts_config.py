@@ -102,7 +102,10 @@ def test_log_training_parameters_logs_trained_symbols_not_crypto_defaults(
     config = ExperimentConfig()
     config.seed = 1
     config.data.download_data = False
-    config.data.data_paths = ["stocks/AAPL/a.parquet", "stocks/MSFT/b.parquet"]
+    config.data.data_paths = [
+        "stocks/AAPL/AAPL_2026-02-25.parquet",
+        "stocks/MSFT/MSFT_2026-02-25.parquet",
+    ]
 
     log_training_parameters(config)
 

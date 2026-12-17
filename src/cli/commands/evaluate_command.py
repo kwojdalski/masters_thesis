@@ -28,6 +28,7 @@ from trading_rl.data.preparation import (
     _apply_warmup_skip,
     _stamp_dataset_periods_per_year,
     resolve_feature_pipeline,
+    symbol_from_path,
 )
 from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation.asset_meta import write_asset_meta
@@ -266,8 +267,9 @@ class EvaluateCommand(BaseCommand):
         from trading_rl.data_utils import build_prepared_dataset
 
         if getattr(config.data, "data_paths", None):
+            # Filename prefix, as data preparation groups files (#1895).
             train_symbols = sorted(
-                {Path(p).parent.name for p in config.data.data_paths}
+                {symbol_from_path(p) for p in config.data.data_paths}
             )
         else:
             # Same label rule as the training pipeline: DataConfig.symbols
@@ -277,7 +279,7 @@ class EvaluateCommand(BaseCommand):
             train_symbols = _single_file_symbols(config.data)
         if getattr(config.data, "val_data_paths", None):
             val_symbols = sorted(
-                {Path(p).parent.name for p in config.data.val_data_paths}
+                {symbol_from_path(p) for p in config.data.val_data_paths}
             )
         else:
             val_symbols = train_symbols
@@ -303,7 +305,7 @@ class EvaluateCommand(BaseCommand):
                 seed=getattr(config, "seed", None),
             )
             train_symbols = [
-                Path(eval_paths[min(idx, len(eval_paths) - 1)]).parent.name
+                symbol_from_path(eval_paths[min(idx, len(eval_paths) - 1)])
             ]
             if not has_val_paths:
                 val_symbols = train_symbols
