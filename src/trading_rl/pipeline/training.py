@@ -68,10 +68,31 @@ class ExperimentEnvironment:
     effective_experiment_name: str
 
 
+# Loguru id of the per-run file sink added under an embedding host (#1986).
+_run_sink_id: int | None = None
+
+
+def release_run_log_sink() -> None:
+    """Remove the per-run file sink :func:`setup_logging` added, if any.
+
+    Only used when an embedding host owns the sinks (TRADING_RL_LOGGING_OWNED);
+    the host calls this when a job ends so the run's file stops collecting
+    unrelated output.
+    """
+    global _run_sink_id
+    if _run_sink_id is not None:
+        try:
+            logger.remove(_run_sink_id)
+        except ValueError:
+            pass  # already removed, e.g. by a later full reconfiguration
+        _run_sink_id = None
+
+
 def setup_logging(
     params: LoggingParams, experiment_name: str | None = None
 ) -> logging.Logger:
     """Setup logging configuration."""
+    global _run_sink_id
     log_level = os.getenv("LOG_LEVEL") or params.log_level
     Path(params.log_dir).mkdir(parents=True, exist_ok=True)
     log_file_path = (
@@ -87,6 +108,21 @@ def setup_logging(
             console_output=True,
             colored_output=True,
         )
+    else:
+        # Keep the host's sinks but still honor the run's own log file and
+        # level; skipping them silently left no run log (#1986). A previous
+        # run's sink (an earlier trial) is replaced, not stacked.
+        release_run_log_sink()
+        if log_file_path is not None:
+            _run_sink_id = get_project_logger(__name__).add(
+                log_file_path, level=log_level.upper(), encoding="utf-8"
+            )
+        elif log_level.upper() != "INFO":
+            get_project_logger(__name__).warning(
+                "log_level={} applies only to the run log file under a host that "
+                "owns logging; set logging.log_to_file=true to keep that output",
+                log_level,
+            )
 
     import warnings
 

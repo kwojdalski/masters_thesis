@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import io
+import sys
 import threading
 import uuid
 from collections.abc import Callable
@@ -117,6 +118,7 @@ class JobManager:
                 job.error = "interrupted: MCP server shut down"
                 job.status = JobStatus.FAILED
             finally:
+                _release_run_log_sink()
                 job.finished_at = datetime.now(UTC)
                 self._run_lock.release()
 
@@ -184,6 +186,17 @@ class JobManager:
     def list(self) -> list[Job]:
         with self._lock:
             return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
+
+
+def _release_run_log_sink() -> None:
+    """Close the run's own log file sink once its job ends (#1986).
+
+    The training pipeline is imported only if a job ran it; a job that never
+    did has no sink to close, so the heavy import is skipped.
+    """
+    training = sys.modules.get("trading_rl.pipeline.training")
+    if training is not None:
+        training.release_run_log_sink()
 
 
 def _raise_in_thread(thread: threading.Thread, exc_type: type[BaseException]) -> None:
