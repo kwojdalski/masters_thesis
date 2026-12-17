@@ -2286,10 +2286,11 @@ def _check_action_bounds_asymmetry(config: ExperimentConfig) -> Finding | None:
     if not _uses_continuous_action_thresholds(config):
         return None
     thresholds = config.env.continuous_action_thresholds
-    if not thresholds or len(thresholds) < 2:
+    if not thresholds:
         return None
     # The outermost thresholds bound the extreme buckets; inner ones (for four
     # or more positions) do not decide how easy the extremes are to reach.
+    # With two positions the single threshold is both bounds (#1903).
     lo, hi = thresholds[0], thresholds[-1]
     if abs(lo + hi) > 0.3:  # Not symmetric around 0
         mid = (lo + hi) / 2
@@ -2297,12 +2298,15 @@ def _check_action_bounds_asymmetry(config: ExperimentConfig) -> Finding | None:
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds=[{lo}, {hi}] are asymmetric around 0 "
+                f"continuous_action_thresholds={list(thresholds)} are asymmetric around 0 "
                 f"(midpoint={mid:.2f}). The tanh output is symmetric, so asymmetric "
                 "thresholds create a bias where one extreme position is easier to reach "
                 "than the other. The agent may learn to favor one side."
             ),
-            suggestion="Use symmetric thresholds around 0, e.g. [-0.33, 0.33].",
+            suggestion=(
+                "Use symmetric thresholds around 0, e.g. "
+                f"{'[0.0]' if len(thresholds) == 1 else '[-0.33, 0.33]'}."
+            ),
         )
     return None
 

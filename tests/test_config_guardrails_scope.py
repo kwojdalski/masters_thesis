@@ -198,3 +198,19 @@ def test_effective_eval_steps_applies_split_cap() -> None:
     assert _check_temp_eval_shorter_than_final(config) is None
     config.training.temp_eval.max_steps = 4_000
     assert _check_temp_eval_shorter_than_final(config) is not None
+
+
+def test_action_bounds_asymmetry_checks_single_threshold() -> None:
+    # Two positions have one threshold; [0.6] maps 80% of tanh range to short (#1903).
+    from trading_rl.config_guardrails_checks import _check_action_bounds_asymmetry
+
+    config = ExperimentConfig()
+    config.env.backend = "gym_trading_env.continuous"
+    config.env.positions = [-1, 1]
+    config.env.continuous_action_thresholds = [0.6]
+    finding = _check_action_bounds_asymmetry(config)
+    assert finding is not None
+    assert "[0.6]" in finding.message
+
+    config.env.continuous_action_thresholds = [0.0]
+    assert _check_action_bounds_asymmetry(config) is None
