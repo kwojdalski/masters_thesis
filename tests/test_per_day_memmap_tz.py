@@ -8,6 +8,7 @@ from loguru import logger
 from omegaconf import OmegaConf
 
 from trading_rl.data.preparation import (
+    _symbol_periods_per_year,
     _train_sample_from_memmap,
     build_prepared_dataset,
 )
@@ -41,6 +42,21 @@ def test_train_sample_takes_the_requested_time_zone(tmp_path: Path) -> None:
     aware = _train_sample_from_memmap(mp, tz="UTC")
     assert str(aware.index.tz) == "UTC"
     assert aware.index.equals(idx)
+
+
+def test_train_sample_without_timestamps_gets_a_range_index(tmp_path: Path) -> None:
+    """#1961: a row counter read as nanoseconds gave 1 ns steps and a factor
+    of about 5.9e15 periods per year."""
+    df = pd.DataFrame({"close": np.arange(1.0, 6.0)})
+    mp = save_symbol_memmap(df, tmp_path, "0", symbol="AAA")
+
+    sample = _train_sample_from_memmap(mp, tz="UTC")
+    assert isinstance(sample.index, pd.RangeIndex)
+    assert "dataset_periods_per_year" not in sample.attrs
+
+    val = pd.DataFrame({"close": [1.0, 2.0]})
+    test = pd.DataFrame({"close": [3.0, 4.0]}, index=pd.RangeIndex(2, 4))
+    assert _symbol_periods_per_year([mp], "AAA", val, test) is None
 
 
 def test_per_day_memmap_build_with_tz_aware_data(tmp_path: Path) -> None:

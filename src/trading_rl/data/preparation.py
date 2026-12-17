@@ -55,6 +55,7 @@ from trading_rl.data_loading import (
     load_memmap_paths,
     load_prepared_splits,
     memmap_limits,
+    memmap_window_index,
     save_prepared_splits,
     save_symbol_memmap,
 )
@@ -765,9 +766,11 @@ def _train_sample_from_memmap(mp: MemmapPaths, tz: Any = None) -> pd.DataFrame:
     """
     data = np.load(mp.data_path, mmap_mode="r")
     idx_ns = np.load(mp.index_path, allow_pickle=True)
-    # Index is stored as int64 nanosecond timestamps; restore as DatetimeIndex.
-    index = pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]")
-    if tz is not None:
+    # Index is stored as int64 nanosecond timestamps, or as a row counter for
+    # data without timestamps. A counter read as nanoseconds gives 1 ns steps
+    # and an absurd annualization factor (#1961), so it becomes a RangeIndex.
+    index = memmap_window_index(idx_ns.astype("int64"))
+    if tz is not None and isinstance(index, pd.DatetimeIndex):
         index = index.tz_localize("UTC").tz_convert(tz)
     return pd.DataFrame(data, index=index, columns=mp.columns)
 
@@ -792,9 +795,9 @@ def _symbol_periods_per_year(
     frames: list[pd.DataFrame] = []
     if mp is not None:
         idx_ns = np.load(mp.index_path, allow_pickle=True)
-        index = pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]")
+        index = memmap_window_index(idx_ns.astype("int64"))
         tz = getattr(val_df.index, "tz", None)
-        if tz is not None:
+        if tz is not None and isinstance(index, pd.DatetimeIndex):
             index = index.tz_localize("UTC").tz_convert(tz)
         frames.append(pd.DataFrame(index=index))
     # Index-only copies: the stamp writes attrs on what it is given.
