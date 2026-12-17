@@ -46,6 +46,7 @@ from trading_rl.data.loading import (
 from trading_rl.data.validation import (
     MIN_SPLIT_ROWS,
     DataValidator,
+    price_columns,
     validate_prepared_data,
 )
 from trading_rl.data_loading import (
@@ -463,6 +464,8 @@ class _WorkerArgs:
     n_workers_total: int
     feature_cache_dir_str: str | None
     filter_lob_keep_trades: bool = False
+    # Resolved from the config in the parent; the worker gets plain types only.
+    price_columns: tuple[str, ...] = ("close",)
 
 
 def _per_symbol_worker(
@@ -530,6 +533,17 @@ def _per_symbol_worker(
 
     memmap_dir = _Path(memmap_dir_str) if memmap_dir_str else None
     tmp_dir = _Path(tmp_dir_str)
+
+    from trading_rl.data.validation import DataValidator as _DataValidator
+
+    def _check_prices(df: _pd.DataFrame, path: str) -> None:
+        # validate_prepared_data sees one sample day only, so every other day
+        # would reach the env unchecked (#1957).
+        empty = df.iloc[:0]
+        try:
+            _DataValidator().check_positive_prices(df, empty, empty, args.price_columns)
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
 
     def _load(path: str) -> _pd.DataFrame:
         df = load_trading_data(path)
@@ -639,6 +653,7 @@ def _per_symbol_worker(
             train_df_i = _derive_close_hft_single(
                 train_df_i, f"train_{orig_idx}", _logger
             )
+        _check_prices(train_df_i, train_path)
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             train_df_i = _deduplicate_hft_index_single(
                 train_df_i, f"train_{orig_idx}", _logger
@@ -709,6 +724,7 @@ def _per_symbol_worker(
 
         if mode == EnvMode.HFT:
             val_df_j = _derive_close_hft_single(val_df_j, f"val_{val_index}", _logger)
+        _check_prices(val_df_j, val_path)
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             val_df_j = _deduplicate_hft_index_single(
                 val_df_j, f"val_{val_index}", _logger
@@ -1000,6 +1016,7 @@ def _build_per_day_splits(
                 feature_cache_dir_str=str(feature_cache_dir)
                 if feature_cache_dir
                 else None,
+                price_columns=tuple(price_columns(config)),
             )
         )
 
