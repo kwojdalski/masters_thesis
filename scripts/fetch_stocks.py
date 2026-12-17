@@ -400,7 +400,9 @@ def download_stocks(
             timeframe = timeframe_map.get(timeframe_choice, "1h")
 
     # Parse symbols
-    symbols_list = [s.strip().upper() for s in symbols.split(",")]
+    # Same normalization as batch jobs: drops empty entries (a trailing comma)
+    # and repeated tickers, which would be bought twice in parallel (#1885).
+    symbols_list = _job_symbols(symbols, "download-stocks")
     logger.info(f"Symbols to download: {symbols_list}")
 
     # Download

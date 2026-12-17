@@ -324,3 +324,29 @@ def test_fetch_crypto_keeps_first_candle_and_drops_unfinished_one():
 
     hours = [ts.hour for ts in df.index]
     assert hours == [0, 1, 2, 3, 4]
+
+
+def test_fetch_stocks_download_stocks_deduplicates_symbols(monkeypatch):
+    """Issue #1885: ``--symbols AAPL,MSFT,aapl,`` bought AAPL twice and sent ""."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_stocks
+
+    _stub_batch(monkeypatch)
+    seen: list[list[str]] = []
+
+    def fake_parallel(_f, _t, symbols, *a, **k):
+        seen.append(list(symbols))
+        return [
+            {"symbol": s, "status": "success", "rows": 1, "file": f"{s}.parquet"}
+            for s in symbols
+        ]
+
+    monkeypatch.setattr(fetch_stocks, "download_symbols_parallel", fake_parallel)
+    result = CliRunner().invoke(
+        fetch_stocks.app,
+        ["download-stocks", "--symbols", "AAPL,MSFT,aapl,"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen == [["AAPL", "MSFT"]]
