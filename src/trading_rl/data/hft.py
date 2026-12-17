@@ -9,6 +9,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, EnvMode, SplitName
+from trading_rl.data.validation import check_quotes_not_crossed
 
 logger = get_logger(__name__)
 
@@ -42,7 +43,12 @@ def _derive_close_hft_single(
     split_name: str,
     logger: Any,
 ) -> pd.DataFrame:
-    """Derive 'close' mid-price column for one HFT split if not already present."""
+    """Derive 'close' mid-price column for one HFT split if not already present.
+
+    Raises ValueError on a crossed or locked L1 quote, so neither the mid nor
+    the bid/ask fills are built from an inverted book (#1888).
+    """
+    check_quotes_not_crossed(df, str(split_name))
     if "close" in df.columns:
         return df
     required = {"ask_px_00", "bid_px_00"}

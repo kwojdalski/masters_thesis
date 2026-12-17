@@ -1704,6 +1704,11 @@ def prepare_data(
     # log-return feature with no mention of the split (#1862). The transform
     # runs on every row, so rows past the test split are checked as well.
     DataValidator().check_positive_prices(train_df_raw, val_df_raw, test_df_raw)
+    # Raw quotes are checked here because feature engineering may drop the
+    # bid/ask columns before validate_prepared_data sees them (#1888). Only the
+    # default L1 names are known at this point; validate_prepared_data checks
+    # the configured env.bid_column / env.ask_column.
+    DataValidator().check_quotes(train_df_raw, val_df_raw, test_df_raw)
     if "close" in df.columns and (df["close"].iloc[test_end:] <= 0).any():
         raise ValueError(
             f"{data_path} has non-positive 'close' values after the test split "

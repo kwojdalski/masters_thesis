@@ -155,3 +155,15 @@ def test_hft_tradingenv_enforces_min_1us_gap_even_when_index_is_unique():
 
     min_gap = train_out.index.to_series().diff().dropna().min()
     assert min_gap >= pd.Timedelta(microseconds=1)
+
+
+def test_derive_close_rejects_crossed_quotes() -> None:
+    # #1888: the mid and the bid/ask fills were built from an inverted book.
+    from trading_rl.data.hft import _derive_close_hft_single
+
+    df = pd.DataFrame(
+        {"bid_px_00": [100.0, 100.02], "ask_px_00": [100.01, 100.0]},
+        index=pd.date_range("2024-01-01", periods=2, freq="1s"),
+    )
+    with pytest.raises(ValueError, match="crossed or locked"):
+        _derive_close_hft_single(df, "train", logging.getLogger("t"))

@@ -137,6 +137,35 @@ class DataValidator:
                         "must be positive."
                     )
 
+    def check_quotes(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        bid_column: str = "bid_px_00",
+        ask_column: str = "ask_px_00",
+    ) -> None:
+        """Raise ValueError if a split holds a crossed or locked best quote.
+
+        The broker buys at the ask, sells at the bid and marks positions at
+        the opposite side, so a row with ``bid >= ask`` turns the spread cost
+        into a riskless gain (crossed) or into zero (locked) (#1888). Splits
+        without both columns are skipped.
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            bid_column: Best-bid price column.
+            ask_column: Best-ask price column.
+        """
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            check_quotes_not_crossed(split_df, split_name, bid_column, ask_column)
+
     def check_feature_columns(self, train_df: pd.DataFrame) -> None:
         """Raise ValueError if no feature_* columns are present."""
         feature_cols = [
@@ -466,6 +495,7 @@ class DataValidator:
         self.check_empty_splits(train_df, val_df, test_df)
         self.check_close_column(train_df)
         self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
+        self.check_quotes(train_df, val_df, test_df, *quote_columns(config))
         self.check_feature_columns(train_df)
         self.check_env_feature_columns_prefix(config)
 
@@ -527,6 +557,48 @@ def price_columns(config: Any) -> list[str]:
         cols.append(str(getattr(env, "bid_column", "bid_px_00")))
         cols.append(str(getattr(env, "ask_column", "ask_px_00")))
     return list(dict.fromkeys(cols))
+
+
+def quote_columns(config: Any) -> tuple[str, str]:
+    """Best-bid and best-ask column names configured for the env."""
+    env = getattr(config, "env", None)
+    return (
+        str(getattr(env, "bid_column", "bid_px_00")),
+        str(getattr(env, "ask_column", "ask_px_00")),
+    )
+
+
+def check_quotes_not_crossed(
+    df: pd.DataFrame,
+    split_name: str,
+    bid_column: str = "bid_px_00",
+    ask_column: str = "ask_px_00",
+) -> None:
+    """Raise ValueError if ``df`` has a row with ``bid >= ask``.
+
+    Rows where either side is NaN (an empty book side) are not compared; the
+    NaN checks report those.
+
+    Args:
+        df: Frame to check; skipped unless it has both quote columns.
+        split_name: Name used in the error message.
+        bid_column: Best-bid price column.
+        ask_column: Best-ask price column.
+    """
+    if bid_column not in df.columns or ask_column not in df.columns:
+        return
+    bid = pd.to_numeric(df[bid_column], errors="coerce").to_numpy()
+    ask = pd.to_numeric(df[ask_column], errors="coerce").to_numpy()
+    bad = bid >= ask
+    if bad.any():
+        pos = int(np.flatnonzero(bad)[0])
+        raise ValueError(
+            f"{split_name} data has {int(bad.sum())} crossed or locked quote "
+            f"row(s) ({bid_column} >= {ask_column}); the first is "
+            f"bid={bid[pos]} ask={ask[pos]} at {df.index[pos]}. Drop them, "
+            "e.g. with trading_rl.data.lob_filters.filter_valid_lob, before "
+            "building the dataset."
+        )
 
 
 def splits_pool_symbols(config: Any) -> bool:

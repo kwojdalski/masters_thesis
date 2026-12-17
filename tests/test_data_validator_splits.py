@@ -110,3 +110,37 @@ def test_varying_feature_is_not_zero_variance() -> None:
     for split in splits:
         split["feature_x"] = [1e6 + 1e-3 * i for i in range(len(split))]
     DataValidator().check_zero_variance_features(*splits)
+
+
+def _quoted(start: str, rows: int, half_spread: float) -> pd.DataFrame:
+    df = _frame(start, rows)
+    df["bid_px_00"] = df["close"] - half_spread
+    df["ask_px_00"] = df["close"] + half_spread
+    return df
+
+
+@pytest.mark.parametrize("half_spread", [-0.01, 0.0])
+def test_crossed_or_locked_quotes_are_rejected(half_spread: float) -> None:
+    # #1888: bid >= ask turned the bid_ask spread cost into a free gain.
+    good = _quoted("2024-01-01", 5, 0.01)
+    bad = _quoted("2024-01-02", 5, 0.01)
+    bad.iloc[2, bad.columns.get_loc("bid_px_00")] = bad["close"].iloc[2] - half_spread
+    bad.iloc[2, bad.columns.get_loc("ask_px_00")] = bad["close"].iloc[2] + half_spread
+    with pytest.raises(ValueError, match="val data has 1 crossed or locked"):
+        DataValidator().check_quotes(good, bad, _quoted("2024-01-03", 5, 0.01))
+
+
+def test_normal_quotes_and_missing_quote_columns_pass() -> None:
+    DataValidator().check_quotes(
+        _quoted("2024-01-01", 5, 0.01),
+        _frame("2024-01-02", 5),
+        _quoted("2024-01-03", 5, 0.01),
+    )
+
+
+def test_custom_quote_columns_are_checked() -> None:
+    df = _frame("2024-01-01", 3)
+    df["b"] = df["close"] + 0.01
+    df["a"] = df["close"] - 0.01
+    with pytest.raises(ValueError, match="b >= a"):
+        DataValidator().check_quotes(df, df, df, bid_column="b", ask_column="a")

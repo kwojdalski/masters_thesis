@@ -237,7 +237,11 @@ class ValidateDataCommand(BaseCommand):
         frames, so only the per-frame checks in ``_TRAIN_SHARD_CHECKS`` run;
         split-relation checks would compare against empty frames.
         """
-        from trading_rl.data.validation import price_columns, splits_pool_symbols
+        from trading_rl.data.validation import (
+            price_columns,
+            quote_columns,
+            splits_pool_symbols,
+        )
 
         lob_label = f"LOB deltas (L{params.lob_levels})"
         checks: list[tuple[str, str, object]] = [
@@ -261,6 +265,16 @@ class ValidateDataCommand(BaseCommand):
                     dataset.val_df,
                     dataset.test_df,
                     price_columns(config),
+                ),
+            ),
+            (
+                "quotes not crossed",
+                "quotes not crossed",
+                lambda: validator.check_quotes(
+                    dataset.train_df,
+                    dataset.val_df,
+                    dataset.test_df,
+                    *quote_columns(config),
                 ),
             ),
             (
