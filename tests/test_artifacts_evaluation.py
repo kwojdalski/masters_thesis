@@ -139,6 +139,7 @@ def test_log_statistical_tests_skips_non_dict_baseline(monkeypatch):
     metrics: dict[str, float] = {}
     monkeypatch.setattr(mlflow, "active_run", lambda: True)
     monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "set_tag", lambda *a, **k: None)
     monkeypatch.setattr(mlflow, "log_artifact", lambda *a, **k: None)
     monkeypatch.setattr(mlflow, "log_metric", lambda k, v, **_: metrics.update({k: v}))
 
@@ -250,6 +251,7 @@ def test_log_statistical_tests_logs_top_level_baseline_scalars(monkeypatch):
     metrics: dict[str, float] = {}
     monkeypatch.setattr(mlflow, "active_run", lambda: True)
     monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "set_tag", lambda *a, **k: None)
     monkeypatch.setattr(mlflow, "log_artifact", lambda *a, **k: None)
     monkeypatch.setattr(mlflow, "log_metric", lambda k, v, **_: metrics.update({k: v}))
 
@@ -291,6 +293,7 @@ def test_artifacts_use_stable_file_names(monkeypatch):
     logged: list[tuple[str, str]] = []
     monkeypatch.setattr(mlflow, "active_run", lambda: True)
     monkeypatch.setattr(mlflow, "log_param", lambda *a, **k: None)
+    monkeypatch.setattr(mlflow, "set_tag", lambda *a, **k: None)
     monkeypatch.setattr(mlflow, "log_metric", lambda *a, **k: None)
     monkeypatch.setattr(
         mlflow,
@@ -314,3 +317,22 @@ def test_artifacts_use_stable_file_names(monkeypatch):
     assert ("benchmark_comparison_table.csv", "statistical_tests/test") in logged
     assert ("last_positions.json", "position_data") in logged
     assert not any(name.startswith("tmp") for name, _ in logged)
+
+
+def test_resume_with_changed_test_list_still_logs_tests(tmp_path, monkeypatch):
+    """#1939: a changed statistical_testing.tests must not block logging."""
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/m.db")
+    mlflow.set_experiment("stat_resume_params")
+    with mlflow.start_run() as run:
+        ae.log_statistical_tests(_stat_results("volume", 0.5), split_prefix="test")
+    second = _stat_results("size", 0.01)
+    second["tests_configured"] = ["t_test", "sharpe_bootstrap"]
+    second["vwap_schedule"] = "ex_ante"
+    with mlflow.start_run(run_id=run.info.run_id):
+        ae.log_statistical_tests(second, split_prefix="test")
+
+    data = mlflow.MlflowClient().get_run(run.info.run_id).data
+    assert data.metrics["stat_test_vwap_t_test_p_value"] == 0.01
+    assert data.tags["stat_tests_configured"] == "t_test,sharpe_bootstrap"

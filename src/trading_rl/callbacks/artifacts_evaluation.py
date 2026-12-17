@@ -18,6 +18,7 @@ import pandas as pd
 
 from logger import get_logger as get_project_logger
 from trading_rl.callbacks._tmp import private_tmp_dir
+from trading_rl.callbacks.artifacts_config import _log_param_once
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.metrics import MetricReport
 
@@ -319,10 +320,14 @@ def log_statistical_tests(
     )
     split_infix = f"{split_prefix}_" if split_prefix else ""
 
-    mlflow.log_param("stat_tests_enabled", True)
-    mlflow.log_param(
-        "stat_tests_configured", ",".join(test_results.get("tests_configured", []))
-    )
+    # A resume reopens the run with the new segment's config, so the test list
+    # can legitimately change. A plain log_param raised on the changed value
+    # and skipped every metric and artifact below (#1939); the tag always
+    # holds the latest segment's list.
+    tests_configured = ",".join(test_results.get("tests_configured", []))
+    _log_param_once("stat_tests_enabled", True)
+    _log_param_once("stat_tests_configured", tests_configured)
+    mlflow.set_tag("stat_tests_configured", tests_configured)
 
     # Every stat metric written by this call; used below to mark keys left
     # over from an earlier segment of a reopened run as NaN (#1937).
@@ -398,11 +403,11 @@ def log_statistical_tests(
     # and skip its benchmark table and research summary.
     vwap_volume_source = test_results.get("vwap_volume_source")
     if isinstance(vwap_volume_source, str) and vwap_volume_source:
-        mlflow.log_param(f"stat_{split_infix}vwap_volume_source", vwap_volume_source)
+        _log_param_once(f"stat_{split_infix}vwap_volume_source", vwap_volume_source)
 
     vwap_schedule = test_results.get("vwap_schedule")
     if isinstance(vwap_schedule, str) and vwap_schedule:
-        mlflow.log_param(f"stat_{split_infix}vwap_schedule", vwap_schedule)
+        _log_param_once(f"stat_{split_infix}vwap_schedule", vwap_schedule)
 
     benchmark_table = test_results.get("benchmark_comparison_table")
     if isinstance(benchmark_table, list) and benchmark_table:
