@@ -325,14 +325,14 @@ def test_per_symbol_eval_stops_on_ctrl_c_and_keeps_finished_symbols(
     )
     calls: list[str] = []
     if mode == "load_interrupt":
-        real_read = pd.read_parquet
+        real_read = ev.load_trading_data
 
         def interrupting_read(path, *a, **k):
             if "BBB" in str(path):
                 raise KeyboardInterrupt
             return real_read(path, *a, **k)
 
-        monkeypatch.setattr(ev.pd, "read_parquet", interrupting_read)
+        monkeypatch.setattr(ev, "load_trading_data", interrupting_read)
 
     def fake_eval(*, split, **_kw):
         calls.append(split)

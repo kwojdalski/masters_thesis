@@ -92,11 +92,17 @@ def _per_symbol_config(val_path, validation_size=None):
     )
 
 
-def _run_per_symbol(monkeypatch, tmp_path, validation_size=None) -> pd.DataFrame:
+def _run_per_symbol(
+    monkeypatch, tmp_path, validation_size=None, suffix=".parquet"
+) -> pd.DataFrame:
     sym_dir = tmp_path / "AAPL"
     sym_dir.mkdir()
-    val_path = sym_dir / "AAPL_2024-01-02.parquet"
-    pd.DataFrame({"close": np.arange(10, dtype=float)}).to_parquet(val_path)
+    val_path = sym_dir / f"AAPL_2024-01-02{suffix}"
+    df = pd.DataFrame({"close": np.arange(10, dtype=float)})
+    if suffix == ".parquet":
+        df.to_parquet(val_path)
+    else:
+        df.to_pickle(val_path)
 
     seen: dict[str, pd.DataFrame] = {}
 
@@ -120,6 +126,12 @@ def _run_per_symbol(monkeypatch, tmp_path, validation_size=None) -> pd.DataFrame
         logger=logging.getLogger(__name__),
     )
     return seen["val__AAPL"]
+
+
+def test_per_symbol_val_reads_pickle_files(monkeypatch, tmp_path) -> None:
+    # Data preparation accepts .pkl val files; per-symbol eval must too (#1893).
+    df = _run_per_symbol(monkeypatch, tmp_path, suffix=".pkl")
+    assert df["close"].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0]
 
 
 def test_per_symbol_val_scores_only_first_half(monkeypatch, tmp_path) -> None:

@@ -21,7 +21,10 @@ from trading_rl.constants import (
     SplitName,
 )
 from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
-from trading_rl.data.loading import build_feature_pipeline_with_state
+from trading_rl.data.loading import (
+    build_feature_pipeline_with_state,
+    load_trading_data,
+)
 from trading_rl.data.preparation import (
     _drop_incomplete_rows,
     _stamp_dataset_periods_per_year,
@@ -749,7 +752,8 @@ def evaluate_per_symbol(
         split_key = f"val__{symbol}"
         logger.info("per-symbol eval symbol={} path={}", symbol, data_path)
         try:
-            df = pd.read_parquet(data_path)
+            # Same loader as data preparation, which also accepts pickles (#1893).
+            df = load_trading_data(str(data_path))
             if max_rows_per_file is not None:
                 df = df.iloc[:max_rows_per_file]
             df = _drop_incomplete_rows(df, str(data_path), logger)
