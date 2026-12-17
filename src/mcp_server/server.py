@@ -532,7 +532,12 @@ def main() -> None:
     )
     # Tell the training pipeline not to replace our sinks (#1300).
     os.environ["TRADING_RL_LOGGING_OWNED"] = "1"
-    mcp_server.run()
+    try:
+        mcp_server.run()
+    finally:
+        # run() returns when the client disconnects; stop running jobs
+        # cleanly instead of letting interpreter exit kill them (#1984).
+        JOBS.shutdown()
 
 
 if __name__ == "__main__":

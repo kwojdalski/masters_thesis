@@ -11,6 +11,26 @@ from logger import get_logger
 
 logger = get_logger(__name__)
 
+# Set by a host process (the MCP server) that is shutting down. Its jobs run in
+# worker threads, where no Ctrl-C arrives, so the training loop polls this at
+# batch boundaries and stops the way a Ctrl-C would (#1984).
+_STOP_REQUESTED = threading.Event()
+
+
+def request_stop() -> None:
+    """Ask running training loops to stop at their next batch boundary."""
+    _STOP_REQUESTED.set()
+
+
+def clear_stop() -> None:
+    """Withdraw a stop request made with :func:`request_stop`."""
+    _STOP_REQUESTED.clear()
+
+
+def stop_requested() -> bool:
+    """Whether :func:`request_stop` has been called and not cleared."""
+    return _STOP_REQUESTED.is_set()
+
 
 class SigintGuard:
     """Lets a caller postpone the ``KeyboardInterrupt`` of a Ctrl-C.

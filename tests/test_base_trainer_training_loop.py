@@ -445,3 +445,19 @@ def test_in_warmup_follows_the_collector_policy_not_the_loss_log() -> None:
 
     controller.maybe_switch(6)
     assert trainer._in_warmup() is False
+
+
+def test_stop_request_ends_the_loop_with_an_interrupt_checkpoint() -> None:
+    """#1984: the MCP server cannot Ctrl-C a worker thread; it requests a stop."""
+    from trading_rl.signals import clear_stop, request_stop
+
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=10)
+    request_stop()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            trainer._run_training_loop()
+    finally:
+        clear_stop()
+
+    assert trainer.total_count == 3
+    assert trainer.checkpoint_manager.interrupt_saved is True

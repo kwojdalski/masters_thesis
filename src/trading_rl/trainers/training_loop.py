@@ -8,7 +8,7 @@ from typing import Any
 
 from logger import get_logger, is_level_enabled, log_banner
 from trading_rl.profiler import get_profiler
-from trading_rl.signals import sigint_as_keyboard_interrupt
+from trading_rl.signals import sigint_as_keyboard_interrupt, stop_requested
 from trading_rl.trainers.episode_stats import NullEpisodeStatsCallback
 
 logger = get_logger(__name__)
@@ -229,6 +229,12 @@ class TrainingLoop:
 
                     if on_batch_end is not None:
                         on_batch_end(i, data)
+
+                    # A host shutting down (the MCP server) cannot send a
+                    # Ctrl-C to this worker thread; stopping here, with the
+                    # batch fully booked, saves the interrupt checkpoint (#1984).
+                    if stop_requested():
+                        raise KeyboardInterrupt()
 
                     if trainer.total_count >= trainer.config.max_steps:
                         logger.info(
