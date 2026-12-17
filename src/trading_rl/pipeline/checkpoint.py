@@ -73,12 +73,14 @@ CHECKPOINT_PREFIX_TAG = "checkpoint_prefix"
 def _run_progressed_past(run: Any, step: int, trainer: Any) -> bool:
     """Whether the MLflow run trained past *step*, the checkpoint's step.
 
-    A finished run logs its final ``total_env_steps``. A run that died before
-    that may still have left later periodic checkpoints of its own.
+    A finished segment logs its final ``total_env_steps``. A later segment
+    that died before logging it may still have left later periodic
+    checkpoints of its own, so a metric at or below *step* is not conclusive:
+    it can be stale from an earlier segment (#1938).
     """
     final_steps = run.data.metrics.get("total_env_steps")
-    if final_steps is not None:
-        return float(final_steps) > step
+    if final_steps is not None and float(final_steps) > step:
+        return True
 
     manager = getattr(trainer, "checkpoint_manager", None)
     directory = getattr(manager, "directory", None)

@@ -169,3 +169,26 @@ def test_reopened_branch_run_tracks_its_resumed_periodic_checkpoint(
         while mlflow.active_run():
             mlflow.end_run()
         mlflow.set_tracking_uri(previous_uri)
+
+
+def test_stale_total_env_steps_does_not_hide_later_checkpoints(
+    tmp_path: Path, finished_run: str
+) -> None:
+    """Issue #1938: a crashed later segment leaves total_env_steps stale.
+
+    The run logged 300 at the end of its first segment, then a reopened
+    segment wrote periodic checkpoints up to 500 and died. Resuming from 400
+    must branch, not reopen the run and overwrite its step-500 file.
+    """
+    import torch
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    torch.save({"mlflow_run_id": finished_run}, logs / "exp_checkpoint_step_500.pt")
+    trainer = _trainer(tmp_path, finished_run)
+
+    _start_mlflow_run_for_resumption(trainer, 400, _LOG)
+
+    active = mlflow.active_run()
+    assert active.info.run_id != finished_run
+    assert trainer.checkpoint_prefix.startswith("exp_from_step_400_")
