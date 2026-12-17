@@ -176,3 +176,25 @@ def test_init_rand_too_small_uses_batch_rounded_warmup() -> None:
     finding = _check_init_rand_too_small(config)
     assert finding is not None
     assert "800 transitions" in finding.message
+
+
+def test_effective_eval_steps_applies_split_cap() -> None:
+    # The evaluator runs min(resolved, len(val) - 1) steps (#1900).
+    from trading_rl.config_guardrails_checks import (
+        _check_eval_steps_too_small,
+        _check_temp_eval_shorter_than_final,
+    )
+
+    config = ExperimentConfig()
+    config.data.validation_size = 10
+    config.evaluation.eval_fraction = 1.0
+    assert _check_eval_steps_too_small(config) is not None
+
+    config = ExperimentConfig()
+    config.data.validation_size = 5_000
+    config.evaluation.eval_steps = 5_000
+    config.training.temp_eval.interval = 1_000
+    config.training.temp_eval.max_steps = 4_999
+    assert _check_temp_eval_shorter_than_final(config) is None
+    config.training.temp_eval.max_steps = 4_000
+    assert _check_temp_eval_shorter_than_final(config) is not None

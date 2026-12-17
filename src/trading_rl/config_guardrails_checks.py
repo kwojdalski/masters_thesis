@@ -87,7 +87,9 @@ def _trains_neural_networks(algorithm: str) -> bool:
     return algorithm.upper() not in {"RANDOM", "LINEAR"}
 
 
-def _effective_eval_steps(config: ExperimentConfig) -> int | None:
+def _effective_eval_steps(
+    config: ExperimentConfig, *, cap_to_split: bool = True
+) -> int | None:
     """Return the eval step count actually used at runtime, or None if unknown.
 
     EvaluationConfig.resolve_eval_steps ignores the raw eval_steps field
@@ -97,10 +99,20 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
     configured (see #487). config.data.validation_size is used as the
     val_len proxy available at guardrail-check time; if it is unset (e.g.
     per-day/unbounded mode) the effective value cannot be resolved here.
+
+    Args:
+        config: The experiment configuration.
+        cap_to_split: Apply the evaluator's ``len(val) - 1`` cap
+            (``pipeline.evaluation``), as the runtime does (#1900). Pass False
+            to get the uncapped request, e.g. to report the shortfall itself.
+
+    Returns:
+        The eval step count, or None when it cannot be resolved from config.
     """
+    vs = config.data.validation_size
     if config.evaluation.eval_fraction is None:
-        return config.evaluation.eval_steps
-    if config.data.validation_size is None:
+        steps = config.evaluation.eval_steps
+    elif vs is None:
         # Under eval_fraction the true length is int(val_len * fraction), and
         # val_len is only knowable by loading the data -- which guardrails,
         # being config-only checks, must not do. Skipping is correct here;
@@ -110,7 +122,12 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
         # scenarios that leave validation_size unset; catching those needs a
         # data-aware check in the CLI validation service, not here.
         return None
-    return config.evaluation.resolve_eval_steps(config.data.validation_size)
+    else:
+        steps = config.evaluation.resolve_eval_steps(vs)
+    if cap_to_split and vs is not None:
+        # n rows give n - 1 transitions; the evaluator never runs more.
+        steps = min(steps, max(0, vs - 1))
+    return steps
 
 
 # ---------------------------------------------------------------------------
@@ -999,7 +1016,7 @@ def _check_validation_size_vs_eval_steps(config: ExperimentConfig) -> Finding | 
     if config.evaluation.eval_fraction is not None:
         return None
     vs = config.data.validation_size
-    es = _effective_eval_steps(config)
+    es = _effective_eval_steps(config, cap_to_split=False)
     if vs is not None and es is not None and vs - 1 < es:
         cap = max(0, vs - 1)
         return Finding(
@@ -1586,7 +1603,11 @@ def _check_temp_eval_shorter_than_final(config: ExperimentConfig) -> Finding | N
         return None
     temp_max = config.training.temp_eval.max_steps
     final_steps = _effective_eval_steps(config)
-    if final_steps is not None and temp_max < final_steps:
+    # Both evaluations are capped at len(val) - 1 steps, so a temp_eval cap
+    # above that runs exactly as long as the final evaluation (#1900).
+    vs = config.data.validation_size
+    temp_steps = temp_max if vs is None else min(temp_max, max(0, vs - 1))
+    if final_steps is not None and temp_steps < final_steps:
         return Finding(
             severity=Severity.WARN,
             parameter="training.temp_eval.max_steps / evaluation.eval_steps",
