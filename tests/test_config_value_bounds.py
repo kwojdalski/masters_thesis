@@ -288,3 +288,19 @@ def test_invalid_dense_improvement_threshold_is_rejected_1923(value: object) -> 
 def test_valid_dense_improvement_threshold_loads_1923(value: float) -> None:
     cfg = ExperimentConfig.from_dict(_dense(dense_improvement_threshold=value))
     assert cfg.training.temp_eval.dense_improvement_threshold == value
+
+
+@pytest.mark.parametrize("value", ["None", "Auto", "foo", "-1.0", float("nan")])
+def test_invalid_sac_target_entropy_is_rejected_1945(value: object) -> None:
+    with pytest.raises(ValueError, match=r"training\.sac\.target_entropy="):
+        ExperimentConfig.from_dict(
+            {"training": {"algorithm": "SAC", "sac": {"target_entropy": value}}}
+        )
+
+
+@pytest.mark.parametrize("value", [None, "auto", -1.0, -2])
+def test_valid_sac_target_entropy_loads_1945(value: object) -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"training": {"algorithm": "SAC", "sac": {"target_entropy": value}}}
+    )
+    assert cfg.training.sac.target_entropy == value

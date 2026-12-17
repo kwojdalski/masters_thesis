@@ -1965,7 +1965,7 @@ def _check_sac_target_entropy_implausible(config: ExperimentConfig) -> Finding |
     if not _is_sac(config.training.algorithm):
         return None
     target = config.training.sac.target_entropy
-    if target is None:
+    if target is None or target == "auto":
         return None  # Auto-set to -dim, which is correct
 
     # For continuous actions with TanhNormal, max entropy is -dim (uniform distribution)

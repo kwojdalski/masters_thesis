@@ -412,7 +412,7 @@ class SACConfig:
 
     alpha_lr: float = 3e-4
     initial_alpha: float = 0.2
-    target_entropy: float | None = None
+    target_entropy: float | str | None = None  # null, 'auto' or a number
 
 
 @dataclass
@@ -1147,6 +1147,20 @@ def _validate_experiment_config(
             # SACLoss parameterizes alpha as log(alpha), so it must be positive.
             errors.append(
                 f"training.sac.initial_alpha must be > 0, got {cfg.training.sac.initial_alpha}"
+            )
+        # SACLoss special-cases only the exact string "auto" and calls
+        # torch.tensor on anything else at the first critic update, so a
+        # string such as 'None' from an untyped override crashed after the
+        # whole random warm-up (#1945).
+        target_entropy = cfg.training.sac.target_entropy
+        if not (
+            target_entropy is None
+            or target_entropy == "auto"
+            or (_is_number(target_entropy) and math.isfinite(target_entropy))
+        ):
+            errors.append(
+                f"training.sac.target_entropy={target_entropy!r} must be null, "
+                "'auto' or a finite number"
             )
 
     if cfg.training.algorithm.upper() == Algorithm.LINEAR:
