@@ -786,3 +786,66 @@ def test_per_day_val_half_drops_the_cold_start_warmup(tmp_path, monkeypatch):
     # 400 rows -> 200 val / 200 test; the val half loses its 20 warm-up rows.
     assert len(ds.val_df) == 180
     assert len(ds.test_df) == 200
+
+
+def test_per_day_per_symbol_files_carry_the_dataset_annualization(
+    tmp_path, monkeypatch
+):
+    """#1874: the per-symbol val/test files were written before the dataset
+    factor was stamped, so evaluate --per-symbol inferred 3024 from the half
+    day of 24/7 hourly data instead of the training-time 8760."""
+    from trading_rl.data_loading import save_symbol_memmap
+    from trading_rl.evaluation.report import _periods_per_year_from_index
+
+    paths = {
+        name: str(tmp_path / f"{name}.parquet") for name in ("BTC_train", "BTC_val")
+    }
+    for p in paths.values():
+        pd.DataFrame({"close": [1.0]}).to_parquet(p)
+
+    def _worker(args):
+        train_index = pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC")
+        df = pd.DataFrame({"close": np.linspace(100, 101, 24)}, index=train_index)
+        mp = save_symbol_memmap(df, Path(args.memmap_dir_str), "0", symbol="BTC")
+        entry = {
+            "data_path": str(mp.data_path),
+            "index_path": str(mp.index_path),
+            "n_rows": mp.n_rows,
+            "columns": mp.columns,
+            "symbol": mp.symbol,
+        }
+        day = pd.DataFrame(
+            {"close": np.linspace(100, 101, 24)},
+            index=pd.date_range("2026-01-02", periods=24, freq="h", tz="UTC"),
+        )
+        vp = Path(args.tmp_dir_str) / f"{args.val_index}_val.parquet"
+        tp = Path(args.tmp_dir_str) / f"{args.val_index}_test.parquet"
+        day.iloc[:12].to_parquet(vp)
+        day.iloc[12:].to_parquet(tp)
+        return (
+            args.symbol,
+            [(0, entry)],
+            {"val": str(vp), "test": str(tp)},
+            args.val_index,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+    monkeypatch.setattr("trading_rl.data.preparation._per_symbol_worker", _worker)
+    prepared_dir = tmp_path / "prepared"
+    _, val_df, test_df, _, _ = _build_per_day_splits(
+        _make_config(train_size=24, validation_size=None, test_size=None),
+        _TEST_LOGGER,
+        train_paths=[paths["BTC_train"]],
+        val_paths=[paths["BTC_val"]],
+        memmap_dir=tmp_path / "mm",
+        prepared_dir=prepared_dir,
+    )
+
+    assert _periods_per_year_from_index(val_df) == 8760
+    assert _periods_per_year_from_index(test_df) == 8760
+    for split in ("val", "test"):
+        on_disk = pd.read_parquet(prepared_dir / f"{split}_BTC_prepared.parquet")
+        assert _periods_per_year_from_index(on_disk) == 8760

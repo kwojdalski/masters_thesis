@@ -85,9 +85,7 @@ class LazyDataFrame:
         try:
             import pyarrow.parquet as pq
 
-            raw = (pq.read_schema(self.file_path).metadata or {}).get(
-                b"PANDAS_ATTRS"
-            )
+            raw = (pq.read_schema(self.file_path).metadata or {}).get(b"PANDAS_ATTRS")
             if raw:
                 attrs = json.loads(raw)
         except Exception:

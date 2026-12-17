@@ -307,16 +307,26 @@ def _finalize_splits(
     return train_df, val_df, test_df
 
 
-def _stamp_dataset_periods_per_year(*splits: pd.DataFrame | LazyDataFrame) -> None:
+def _stamp_dataset_periods_per_year(
+    *splits: pd.DataFrame | LazyDataFrame,
+) -> int | None:
     """Store one annualization factor, inferred from all splits, on each split.
 
     Inferring it per split made it depend on the split length: a gapless 24/7
     split shorter than a day looked like one short trading session and got a
     smaller factor than the longer splits of the same series (#1861).
 
+    A factor already stored on one of the splits is reused rather than inferred
+    again: the per-day builder stamps the per-symbol val/test files it writes
+    to disk and the frames it returns with one factor, and the stamp in
+    ``_make_dataset`` must not replace it with one from the sliced frames (#1874).
+
     A ``LazyDataFrame`` split is read for its index only and stamped through
     ``set_attr``: touching ``.index`` or ``.attrs`` on the wrapper loads and pins
     the whole split, which a prepared-cache hit must not do (#1876).
+
+    Returns:
+        The stored factor, or None when it cannot be inferred.
     """
     # Local import: the evaluation package pulls in torch/torchrl.
     from trading_rl.evaluation.report import (
@@ -324,25 +334,38 @@ def _stamp_dataset_periods_per_year(*splits: pd.DataFrame | LazyDataFrame) -> No
         infer_periods_per_year_from_index,
     )
 
-    split_indexes = [
-        s.read_index() if isinstance(s, LazyDataFrame) else s.index for s in splits
-    ]
-    indexes = [i for i in split_indexes if isinstance(i, pd.DatetimeIndex)]
-    if not indexes:
-        return
-    try:
-        combined = indexes[0].append(indexes[1:]) if len(indexes) > 1 else indexes[0]
-        ppy = infer_periods_per_year_from_index(combined)
-    except (TypeError, ValueError):
-        # Mixed time zones across splits: fall back to per-split inference.
-        return
+    ppy: int | None = None
+    for split in splits:
+        attrs = (
+            split.stored_attrs() if isinstance(split, LazyDataFrame) else split.attrs
+        )
+        stored = attrs.get(DATASET_PERIODS_PER_YEAR_ATTR)
+        if isinstance(stored, (int, np.integer)) and stored > 0:
+            ppy = int(stored)
+            break
     if ppy is None:
-        return
+        split_indexes = [
+            s.read_index() if isinstance(s, LazyDataFrame) else s.index for s in splits
+        ]
+        indexes = [i for i in split_indexes if isinstance(i, pd.DatetimeIndex)]
+        if not indexes:
+            return None
+        try:
+            combined = (
+                indexes[0].append(indexes[1:]) if len(indexes) > 1 else indexes[0]
+            )
+            ppy = infer_periods_per_year_from_index(combined)
+        except (TypeError, ValueError):
+            # Mixed time zones across splits: fall back to per-split inference.
+            return None
+        if ppy is None:
+            return None
     for split in splits:
         if isinstance(split, LazyDataFrame):
             split.set_attr(DATASET_PERIODS_PER_YEAR_ATTR, int(ppy))
         else:
             split.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = int(ppy)
+    return int(ppy)
 
 
 def _make_dataset(
@@ -1012,8 +1035,17 @@ def _build_per_day_splits(
             mp0, tz=getattr(val_df.index, "tz", None)
         )
 
+    # One factor for the whole dataset, stored on the returned frames and on the
+    # per-symbol files below: evaluate --per-symbol reads those files from disk,
+    # and inferring from a half-day file alone annualized 24/7 hourly data with
+    # 3024 instead of 8760 (#1874). attrs round-trip through parquet.
+    frames_for_ppy = [f for f in (first_train_df, val_df, test_df) if f is not None]
+    dataset_ppy = _stamp_dataset_periods_per_year(*frames_for_ppy)
+
     # Before cleaning up tmp_dir, persist per-symbol val/test for rotation support
     if prepared_dir is not None and memmap_dir and val_tmp:
+        from trading_rl.evaluation.report import DATASET_PERIODS_PER_YEAR_ATTR
+
         prepared_dir.mkdir(parents=True, exist_ok=True)
         for j, vpath in enumerate(val_paths):
             sym = _symbol_of(vpath, known_symbols)
@@ -1024,6 +1056,9 @@ def _build_per_day_splits(
                 sym_test = _deduplicate_hft_index_single(
                     sym_test, f"test_{sym}", logger
                 )
+            if dataset_ppy is not None:
+                sym_val.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = dataset_ppy
+                sym_test.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = dataset_ppy
             sym_val.to_parquet(prepared_dir / f"val_{sym}_prepared.parquet")
             sym_test.to_parquet(prepared_dir / f"test_{sym}_prepared.parquet")
             logger.info(
@@ -1438,6 +1473,8 @@ def build_prepared_dataset(
     if lazy_load and prepared_dir:
         logger.info("save prepared splits cache_dir={}", prepared_dir)
         prepared_dir.mkdir(parents=True, exist_ok=True)
+        # Stamped before saving so the cached files carry the dataset factor.
+        _stamp_dataset_periods_per_year(train_df, val_df, test_df)
         save_prepared_splits(train_df, val_df, test_df, prepared_dir)
         _write_prepared_cache_metadata(
             config,

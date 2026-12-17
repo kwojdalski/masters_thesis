@@ -26,6 +26,7 @@ from trading_rl.callbacks.artifacts import (
 from trading_rl.data.cache import prepared_splits_match_config
 from trading_rl.data.preparation import (
     _apply_warmup_skip,
+    _stamp_dataset_periods_per_year,
     resolve_feature_pipeline,
 )
 from trading_rl.envs.latency import latency_price_frame
@@ -998,6 +999,10 @@ class EvaluateCommand(BaseCommand):
                     == "RANDOM",
                     anchor_test_half=True,
                 )
+                # Annualize both halves with the factor of the whole file, as
+                # the prepared per-symbol files are; a half-day of 24/7 data
+                # alone infers too small a factor (#1874).
+                _stamp_dataset_periods_per_year(df)
                 mid = len(df) // 2
                 # Training strips the cold-start rows from each val file before
                 # evaluating; mirror that so metrics match (#1426).

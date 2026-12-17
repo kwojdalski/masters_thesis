@@ -24,6 +24,7 @@ from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft
 from trading_rl.data.loading import build_feature_pipeline_with_state
 from trading_rl.data.preparation import (
     _drop_incomplete_rows,
+    _stamp_dataset_periods_per_year,
     resolve_feature_pipeline,
     symbol_from_path,
 )
@@ -783,6 +784,10 @@ def evaluate_per_symbol(
             # and test (second half); scoring the whole file would leak the
             # held-out test rows into the "val" metrics.
             # The cold-start warm-up rows are dropped as in data preparation.
+            # Annualized with the factor of the whole file, as the prepared
+            # per-symbol files are; the half alone infers too small a factor
+            # for 24/7 data (#1874).
+            _stamp_dataset_periods_per_year(df)
             df = df.iloc[: len(df) // 2]
             warmup_rows = getattr(config.data, "warmup_rows", 0) or 0
             if warmup_rows:
