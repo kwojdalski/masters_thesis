@@ -593,7 +593,15 @@ class BaseTrainer(ABC):
         """Last fire steps of checkpoint/eval/explainability, for exact resumption."""
         state: dict = {}
         manager = self.__dict__.get("checkpoint_manager")
-        if manager is not None and hasattr(manager, "_last_checkpoint_step"):
+        # Only while periodic saving is on: a run that never saves records 0,
+        # which would make a resume that enables it save after one batch and
+        # anchor the cadence there; without the key resume anchors it at the
+        # resume step (#1966).
+        if (
+            manager is not None
+            and hasattr(manager, "_last_checkpoint_step")
+            and getattr(manager, "_interval", 1) > 0
+        ):
             state["checkpoint"] = int(manager._last_checkpoint_step)
         hooks = getattr(self, "runtime_hooks", None)
         if hooks is not None and hasattr(hooks, "schedule_state"):

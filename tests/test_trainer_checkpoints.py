@@ -617,3 +617,15 @@ def test_action_mapping_stored_and_reordered_positions_refused(
     # Older checkpoints and backends without a positions mapping pass.
     check_action_mapping_match(None, action_mapping(reversed_positions), path)
     assert action_mapping(SimpleNamespace(backend="tradingenv")) is None
+
+
+def test_schedule_state_omits_checkpoint_step_when_periodic_saving_is_off() -> None:
+    """#1966: a run with checkpoint_interval=0 must not anchor a later cadence at 0."""
+    off = TD3Trainer.__new__(TD3Trainer)
+    off.checkpoint_manager = CheckpointManager(None, None, interval=0)
+    assert "checkpoint" not in off._schedule_state()
+
+    on = TD3Trainer.__new__(TD3Trainer)
+    on.checkpoint_manager = CheckpointManager(None, None, interval=100)
+    on.checkpoint_manager._last_checkpoint_step = 300
+    assert on._schedule_state()["checkpoint"] == 300
