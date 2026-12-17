@@ -96,3 +96,22 @@ def test_no_progress_bar_is_a_safe_no_op(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr("builtins.input", lambda: "y")
 
     run_guardrail_check(_warn_config(), progress_bar=None)
+
+
+def test_prompt_shows_y_n_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Rich would otherwise consume "[y/N]" as a markup tag (#1905).
+    import io
+
+    from rich.console import Console
+
+    buf = io.StringIO()
+    monkeypatch.setattr(
+        "trading_rl.config_guardrails_runner._console",
+        Console(file=buf, force_terminal=False, width=200),
+    )
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: "y")
+
+    run_guardrail_check(_warn_config())
+
+    assert "Proceed anyway? [y/N]" in buf.getvalue()
