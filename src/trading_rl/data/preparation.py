@@ -35,6 +35,7 @@ from trading_rl.data.hft import (
     ensure_unique_index_for_hft_tradingenv,
 )
 from trading_rl.data.loading import (
+    _SYMBOL_STATES,
     PreparedDataset,
     download_trading_data,
     dump_pipeline_state,
@@ -121,6 +122,26 @@ def symbol_from_path(path: str | Path) -> str:
     when day files are not stored in per-symbol folders (#1603).
     """
     return Path(path).name.split("_")[0]
+
+
+def _rotate_pipeline_state(state: dict | None, symbol: str) -> dict | None:
+    """Make ``symbol``'s saved scaler state the top level of ``state``.
+
+    The per-symbol block is kept unchanged. When ``symbol`` has no saved
+    state, ``state`` is returned as is.
+
+    Args:
+        state: Pipeline state as built by ``with_symbol_states``.
+        symbol: Eval symbol of this run.
+
+    Returns:
+        The state a fresh build with ``symbol`` as eval symbol would return.
+    """
+    by_symbol = (state or {}).get(_SYMBOL_STATES) or {}
+    sym_state = by_symbol.get(symbol)
+    if not sym_state:
+        return state
+    return with_symbol_states(sym_state, by_symbol)
 
 
 def _record_eval_symbol(config: Any, symbol: str) -> None:
@@ -1429,6 +1450,13 @@ def build_prepared_dataset(
                         "train sample (may be another symbol)",
                         _sym,
                     )
+                # The cached top-level scaler state belongs to the symbol that
+                # built the cache. A fresh build puts the eval symbol's state
+                # there, and checkpoints and evaluate's state check read it, so
+                # serve this run's eval symbol's state (#1890).
+                cached_pipeline_state = _rotate_pipeline_state(
+                    cached_pipeline_state, _sym
+                )
                 _record_eval_symbol(config, _sym)
                 logger.info("cache-hit rotated val/test sym={} idx={}", _sym, _idx)
 

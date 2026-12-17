@@ -653,6 +653,78 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
     assert float(train.iloc[0]["x"]) == 1.0
 
 
+def test_per_day_cache_hit_pipeline_state_follows_rotated_symbol(
+    tmp_path, monkeypatch
+) -> None:
+    """#1890: on a rotated cache hit the top-level scaler state must be the
+    eval symbol's, as a fresh build returns, not the building run's."""
+    from types import SimpleNamespace
+
+    from trading_rl.data import preparation as prep
+    from trading_rl.data.loading import with_symbol_states
+    from trading_rl.data_loading import MemmapPaths
+
+    prepared = tmp_path / "prepared"
+    memmap = tmp_path / "memmap"
+    prepared.mkdir()
+    memmap.mkdir()
+    syms = ["AAA", "BBB"]
+    idx = pd.date_range("2024-01-01", periods=10, freq="s")
+    mps = []
+    for k, s in enumerate(syms):
+        for split in ("val", "test"):
+            pd.DataFrame({"x": [float(k)] * 10}, index=idx).to_parquet(
+                prepared / f"{split}_{s}_prepared.parquet"
+            )
+        np.save(memmap / f"{s}.npy", np.full((10, 1), float(k), dtype="float32"))
+        np.save(memmap / f"{s}_idx.npy", idx.as_unit("ns").asi8)
+        mps.append(
+            MemmapPaths(memmap / f"{s}.npy", memmap / f"{s}_idx.npy", 10, ["x"], s)
+        )
+    by_symbol = {
+        "AAA": {"feature_x": {"mean": 1.0, "var": 1.0}},
+        "BBB": {"feature_x": {"mean": 2.0, "var": 4.0}},
+    }
+    # Cache built by a run whose eval symbol was AAA.
+    cached_state = with_symbol_states(by_symbol["AAA"], by_symbol)
+    cached = pd.DataFrame({"x": [0.0] * 10}, index=idx)
+    captured = {}
+
+    monkeypatch.setattr(prep, "_prepared_cache_compatible", lambda *a, **k: True)
+    monkeypatch.setattr(
+        prep, "_load_prepared_pipeline_state", lambda *a, **k: cached_state
+    )
+    monkeypatch.setattr(
+        prep,
+        "load_prepared_splits",
+        lambda d: {"train": cached, "val": cached, "test": cached},
+    )
+    monkeypatch.setattr(prep, "load_memmap_paths", lambda *a, **k: mps)
+    monkeypatch.setattr(prep, "memmap_limits", lambda d: (None, None))
+    monkeypatch.setattr(prep, "_record_eval_symbol", lambda *a, **k: None)
+    monkeypatch.setattr(
+        prep,
+        "_make_dataset",
+        lambda tr, va, te, cfg, mp, state: captured.setdefault("state", state),
+    )
+    data = SimpleNamespace(
+        lazy_load=True,
+        prepared_data_dir=str(prepared),
+        memmap_dir=str(memmap),
+        data_paths=[f"/x/{s}_train.parquet" for s in syms],
+        val_data_paths=[f"/x/{s}_val.parquet" for s in syms],
+        eval_symbol_selection="rotated",
+        train_size=None,
+        validation_size=None,
+        test_size=None,
+    )
+    prep.build_prepared_dataset(
+        SimpleNamespace(data=data, seed=1),
+        SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
+    )
+    assert captured["state"] == with_symbol_states(by_symbol["BBB"], by_symbol)
+
+
 def test_per_day_without_memmap_trains_on_the_training_days(tmp_path, monkeypatch):
     """#1250: without memmap_dir, train_df was symbol 0's validation half."""
     from trading_rl.data.preparation import build_prepared_dataset
