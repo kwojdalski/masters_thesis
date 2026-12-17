@@ -304,3 +304,17 @@ def test_valid_sac_target_entropy_loads_1945(value: object) -> None:
         {"training": {"algorithm": "SAC", "sac": {"target_entropy": value}}}
     )
     assert cfg.training.sac.target_entropy == value
+
+
+def test_duplicate_env_feature_columns_are_rejected_1955() -> None:
+    with pytest.raises(ValueError, match=r"duplicates: \['feature_a'\]"):
+        ExperimentConfig.from_dict(
+            {"env": {"feature_columns": ["feature_a", "feature_b", "feature_a"]}}
+        )
+
+
+def test_distinct_env_feature_columns_load_1955() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"env": {"feature_columns": ["feature_a", "feature_b"]}}
+    )
+    assert cfg.env.feature_columns == ["feature_a", "feature_b"]

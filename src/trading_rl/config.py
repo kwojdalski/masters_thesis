@@ -1442,6 +1442,13 @@ def _validate_experiment_config(
             )
     _check_latency_fits_windows(cfg, errors)
 
+    # A repeated column crashed the tradingenv backend with an observation-space
+    # error that did not name it, and fed it twice on gym_trading_env (#1955).
+    feature_cols = getattr(cfg.env, "feature_columns", None) or []
+    dups = sorted({c for c in feature_cols if feature_cols.count(c) > 1})
+    if dups:
+        errors.append(f"env.feature_columns contains duplicates: {dups}")
+
     # 0 or null ran unthrottled in memory but crashed the streaming env (#1623);
     # rejecting it also keeps a typo from silently meaning "every tick".
     every_n = getattr(cfg.env, "action_every_n_steps", 1)
