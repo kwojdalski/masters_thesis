@@ -22,6 +22,7 @@ from typing import Any
 
 import yaml
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from trading_rl.evaluation.results_io import (
@@ -110,8 +111,10 @@ def build_agent_table(
     else:
         basis = ""
 
+    # Rich parses titles as markup, so a lowercase bracketed basis such as
+    # " [pooled]" was swallowed as an unknown style tag and never shown (#1976).
     t = Table(
-        title=f"{agent_label} vs Benchmarks{basis}",
+        title=escape(f"{agent_label} vs Benchmarks{basis}"),
         show_header=True,
         header_style="bold",
     )
