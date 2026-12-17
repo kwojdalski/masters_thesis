@@ -88,6 +88,25 @@ class DataGeneratorCommand(BaseCommand):
     ) -> None:
         """Execute data generation command."""
         try:
+            # Copying and listing read only the input/output locations. The MCP
+            # tool takes these modes next to the sampling options, which were
+            # then dropped silently, and a generator scenario even replaced the
+            # copy with generated data (#1981).
+            if params.copy or params.list_files:
+                unused = {
+                    "scenario": params.scenario,
+                    "start_date": start_date or params.start_date,
+                    "end_date": params.end_date,
+                    "sample_size": params.sample_size,
+                }
+                given = [name for name, value in unused.items() if value is not None]
+                if given:
+                    mode = "copy" if params.copy else "list"
+                    raise typer.BadParameter(
+                        f"{mode} takes only an input and an output location; "
+                        f"got {', '.join(given)}."
+                    )
+
             # Load scenario defaults
             defaults = self._load_scenario_defaults(params.scenario)
 
