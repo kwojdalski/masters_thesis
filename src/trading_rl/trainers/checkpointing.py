@@ -544,6 +544,8 @@ class TrainingCheckpoint:
     feature_columns_order: str | None = None
     # Positions (and continuous thresholds) the policy's actions map to (#1972).
     action_mapping: dict | None = None
+    # Fingerprint of each feature's definition by output name (#1974).
+    feature_definitions: dict | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

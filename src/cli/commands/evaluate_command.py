@@ -327,6 +327,21 @@ class EvaluateCommand(BaseCommand):
             if not has_val_paths:
                 val_symbols = train_symbols
 
+        val_data_paths = getattr(config.data, "val_data_paths", None)
+        wants_val_or_test = params.split == "all" or params.split in {
+            SplitName.VAL,
+            SplitName.TEST,
+        }
+        if params.data_path is not None or (
+            val_data_paths and wants_val_or_test and params.per_symbol
+        ):
+            # These paths restore the stored scaler state by feature name
+            # instead of refitting it, so the refit comparison of the standard
+            # path does not apply; compare the definitions instead (#1974).
+            _check_feature_definitions_match_checkpoint(
+                config, checkpoint_path, self.logger
+            )
+
         if params.data_path is not None:
             if not params.data_path.exists():
                 raise FileNotFoundError(f"--input not found: {params.data_path}")
@@ -352,11 +367,6 @@ class EvaluateCommand(BaseCommand):
             split_name = f"input_{_input_symbol(params.data_path)}"
             return [split_name], {split_name: arbitrary_df}, train_symbols, val_symbols
 
-        val_data_paths = getattr(config.data, "val_data_paths", None)
-        wants_val_or_test = params.split == "all" or params.split in {
-            SplitName.VAL,
-            SplitName.TEST,
-        }
         if val_data_paths and wants_val_or_test and params.per_symbol:
             # Per-symbol eval: each symbol evaluated independently to avoid
             # cross-symbol price artefacts; results go to per_symbol/{SYMBOL}/.
@@ -1392,6 +1402,51 @@ def _check_feature_state_matches_checkpoint(
             f"stored in {checkpoint_path}; the policy would be scored on "
             "observations it was not trained on. Has the feature file changed "
             "since training? Differences:\n  - " + "\n  - ".join(problems)
+        )
+
+
+def _check_feature_definitions_match_checkpoint(
+    config: Any, checkpoint_path: Path | None, logger: Any
+) -> None:
+    """Refuse to restore scaler state into features defined unlike in training.
+
+    ``--input`` and ``--per-symbol`` copy the stored statistics into whatever
+    the current feature file computes under the same name, so an edited
+    formula or a dropped normalization was scored without warning (#1974).
+
+    Args:
+        config: Experiment config.
+        checkpoint_path: Evaluated checkpoint; None (RANDOM) skips the check.
+        logger: Logger instance.
+
+    Raises:
+        ValueError: If the current feature definitions differ from the ones the
+            checkpoint was trained on.
+    """
+    if checkpoint_path is None:
+        return
+    from trading_rl.data.loading import feature_definition_mismatches
+    from trading_rl.features import create_default_pipeline
+    from trading_rl.trainers.checkpointing import _read_checkpoint
+
+    meta = _read_checkpoint(Path(checkpoint_path))
+    stored_definitions = meta.get("feature_definitions")
+    if not stored_definitions:
+        logger.warning(
+            "checkpoint records no feature definitions, only the normalized "
+            "feature set is checked path={}",
+            checkpoint_path,
+        )
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    problems = feature_definition_mismatches(
+        stored_definitions, meta.get("feature_pipeline_state"), pipeline
+    )
+    if problems:
+        raise ValueError(
+            f"Features of this evaluation are not the ones {checkpoint_path} was "
+            "trained on; the stored normalization would be applied to other "
+            "inputs. Has the feature file changed since training? "
+            "Differences:\n  - " + "\n  - ".join(problems)
         )
 
 

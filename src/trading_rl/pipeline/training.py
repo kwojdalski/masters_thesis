@@ -149,6 +149,22 @@ def _build_train_env(
     return env
 
 
+def config_feature_definitions(config: Any, logger: Any) -> dict[str, str] | None:
+    """Definition fingerprints of the features a config computes.
+
+    Stored in checkpoints so evaluate --input / --per-symbol, which restore the
+    scaler state by feature name, can refuse an edited feature (#1974).
+    """
+    if getattr(config, "data", None) is None:
+        return None
+    from trading_rl.data.loading import feature_definition_fingerprints
+    from trading_rl.data.preparation import resolve_feature_pipeline
+    from trading_rl.features import create_default_pipeline
+
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    return feature_definition_fingerprints(pipeline) or None
+
+
 def _build_trainer(
     env: Any,
     config: ExperimentConfig,
@@ -195,6 +211,7 @@ def _build_trainer(
     # has to come from the frame the env was built from (#1967).
     trainer.feature_columns = observed_feature_columns(config.env, frame_columns)
     trainer.action_mapping = action_mapping(config.env)
+    trainer.feature_definitions = config_feature_definitions(config, logger)
     return trainer
 
 

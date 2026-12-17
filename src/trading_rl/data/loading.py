@@ -163,6 +163,119 @@ def feature_pipeline_state_mismatches(
     return problems
 
 
+def feature_definition_fingerprints(pipeline: Any) -> dict[str, str]:
+    """Fingerprint of each feature's definition, keyed by output name.
+
+    Covers the feature type, parameters and normalization settings, plus the
+    code-side formula and normalizer versions the caches key on. Only fields
+    set away from their defaults are hashed, so a new ``FeatureConfig`` field
+    does not change every fingerprint.
+
+    Args:
+        pipeline: A FeaturePipeline (or anything with ``feature_configs``).
+
+    Returns:
+        Mapping from feature output name to an MD5 hex digest.
+    """
+    import dataclasses
+    import hashlib
+    import json
+
+    from trading_rl.data.cache import (
+        _epsilon_signature,
+        _formula_signature,
+        _normalization_signature,
+    )
+
+    fingerprints: dict[str, str] = {}
+    for fc in getattr(pipeline, "feature_configs", None) or []:
+        definition: dict[str, Any] = {}
+        if dataclasses.is_dataclass(fc):
+            for f in dataclasses.fields(fc):
+                # The domain is a validation tag; it does not change the values.
+                if f.name in {"domain", "name", "output_name"}:
+                    continue
+                value = getattr(fc, f.name)
+                default = (
+                    f.default
+                    if f.default is not dataclasses.MISSING
+                    else (
+                        f.default_factory()
+                        if f.default_factory is not dataclasses.MISSING
+                        else dataclasses.MISSING
+                    )
+                )
+                if f.name == "params" and not value:
+                    continue
+                if value != default:
+                    definition[f.name] = value
+        definition["code"] = {
+            **_formula_signature(fc),
+            **_epsilon_signature(fc),
+            **_normalization_signature(fc),
+        }
+        payload = json.dumps(definition, sort_keys=True, default=str)
+        fingerprints[fc.get_output_name()] = hashlib.md5(
+            payload.encode(), usedforsecurity=False
+        ).hexdigest()
+    return fingerprints
+
+
+def _stateful_feature_names(pipeline: Any) -> set[str]:
+    """Output names of the features whose scaler has train-time statistics."""
+    from trading_rl.features.base import RollingWindowScaler
+
+    names = set()
+    for feature in getattr(pipeline, "features", None) or []:
+        scaler = getattr(feature, "scaler", None)
+        if scaler is None or isinstance(scaler, RollingWindowScaler):
+            continue
+        if hasattr(scaler, "state_dict") or isinstance(scaler, StandardScaler):
+            names.add(feature.get_output_name())
+    return names
+
+
+def feature_definition_mismatches(
+    stored_definitions: dict[str, str] | None,
+    stored_state: dict[str, Any] | None,
+    pipeline: Any,
+) -> list[str]:
+    """Differences between the checkpoint's features and the current pipeline.
+
+    Restoring the stored scaler state copies statistics by output name only, so
+    a changed formula, window or normalization under the same name would be
+    scored with the training statistics of another feature (#1974).
+
+    Args:
+        stored_definitions: ``feature_definitions`` saved with the checkpoint;
+            None for checkpoints written before they were stored.
+        stored_state: ``feature_pipeline_state`` saved with the checkpoint.
+        pipeline: The pipeline built from the current feature config.
+
+    Returns:
+        Human-readable descriptions of each difference; empty when they agree.
+    """
+    problems = []
+    stored_names = {
+        k for k, v in (stored_state or {}).items() if v and k != _SYMBOL_STATES
+    }
+    if stored_names:
+        stateful_now = _stateful_feature_names(pipeline)
+        if missing := sorted(stored_names - stateful_now):
+            problems.append(f"features normalized in training but not now: {missing}")
+        if added := sorted(stateful_now - stored_names):
+            problems.append(f"features normalized now but not in training: {added}")
+    if stored_definitions:
+        current = feature_definition_fingerprints(pipeline)
+        if changed := sorted(
+            name
+            for name in set(stored_definitions) | set(current)
+            if stored_definitions.get(name) != current.get(name)
+        ):
+            problems.append(f"feature definitions changed since training: {changed}")
+    return problems
+
+
 def build_feature_pipeline_with_state(
     feature_config: Any,
     *,

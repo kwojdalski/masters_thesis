@@ -515,6 +515,9 @@ class BaseTrainer(ABC):
         # Action-to-position mapping stored so evaluate/resume can refuse an
         # edited env.positions of the same length (#1972).
         self.action_mapping: dict[str, list[float]] | None = None
+        # Feature definition fingerprints, checked where evaluation restores the
+        # scaler state by name instead of refitting it (#1974).
+        self.feature_definitions: dict[str, str] | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -1067,6 +1070,7 @@ class BaseTrainer(ABC):
             if getattr(self, "feature_columns", None) is not None
             else None,
             action_mapping=getattr(self, "action_mapping", None),
+            feature_definitions=getattr(self, "feature_definitions", None),
             network_state=self._get_checkpoint_network_state(),
         )
 
