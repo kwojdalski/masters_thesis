@@ -629,3 +629,33 @@ def test_schedule_state_omits_checkpoint_step_when_periodic_saving_is_off() -> N
     on.checkpoint_manager = CheckpointManager(None, None, interval=100)
     on.checkpoint_manager._last_checkpoint_step = 300
     assert on._schedule_state()["checkpoint"] == 300
+
+
+def test_legacy_checkpoint_recovers_critic_updates_from_logs(tmp_path) -> None:
+    """#1968: files without critic_updates must not restart the policy_delay phase."""
+    base = {
+        "algorithm": "td3",
+        "actor_params_state": {},
+        "value_params_state": {},
+        "logs": {"loss_value": [0.1] * 5, "loss_actor": [0.2] * 2},
+    }
+    manager = _no_op_manager()
+
+    legacy = tmp_path / "legacy.pt"
+    torch.save(base, legacy)
+    assert manager.load(str(legacy)).critic_updates == 5
+
+    with_steps = tmp_path / "steps.pt"
+    torch.save(
+        {**base, "logs": {"loss_value": [0.1] * 3, "loss_value_step": [50, 51, 52]}},
+        with_steps,
+    )
+    assert manager.load(str(with_steps)).critic_updates == 3
+
+    stored = tmp_path / "stored.pt"
+    torch.save({**base, "critic_updates": 7}, stored)
+    assert manager.load(str(stored)).critic_updates == 7
+
+    empty = tmp_path / "empty.pt"
+    torch.save({**base, "logs": {}}, empty)
+    assert manager.load(str(empty)).critic_updates == 0

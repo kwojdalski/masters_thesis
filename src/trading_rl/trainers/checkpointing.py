@@ -621,6 +621,18 @@ class CheckpointManager:
         if common.get("algorithm") is None:
             raise KeyError("Checkpoint missing required 'algorithm' key")
 
+        if common.get("critic_updates") is None:
+            # Files written before #1344 have no counter, and 0 restarted TD3's
+            # policy_delay phase on resume. Every critic update logs one value
+            # loss, so the count is recoverable from the stored logs (#1968).
+            # The longer list: a run resumed from a file older than the step
+            # lists (#1104) has fewer step entries than value losses.
+            logs = common.get("logs") or {}
+            common["critic_updates"] = max(
+                len(logs.get("loss_value_step") or []),
+                len(logs.get("loss_value") or []),
+            )
+
         # Fill safe defaults for optional counters absent in older files.
         # `raw.get(k)` above already inserted None for every missing key, so
         # setdefault() would be a no-op: replace None explicitly.
