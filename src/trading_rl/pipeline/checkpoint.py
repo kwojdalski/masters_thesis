@@ -16,6 +16,8 @@ from trading_rl.trainers.checkpointing import (
     _read_checkpoint,
     check_feature_columns_match,
     observed_feature_columns,
+    observes_in_frame_order,
+    stored_columns_in_observation_order,
 )
 
 
@@ -406,10 +408,15 @@ def setup_checkpoint_resumption(
 
     # Checked before any state is loaded: resuming on another column list would
     # continue training a policy on inputs it was not trained on (#1882).
+    checkpoint_meta = _read_checkpoint(Path(checkpoint_path))
+    frame_order = observes_in_frame_order(config.env)
+    # gym_trading_env observes the selection in the frame's order, which a
+    # reordered feature file changes without touching the config (#1967).
     check_feature_columns_match(
-        _read_checkpoint(Path(checkpoint_path)).get("feature_columns"),
-        observed_feature_columns(config.env),
+        checkpoint_meta.get("feature_columns"),
+        observed_feature_columns(config.env, train_df.columns if frame_order else None),
         checkpoint_path,
+        ordered=stored_columns_in_observation_order(checkpoint_meta, config.env),
     )
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count

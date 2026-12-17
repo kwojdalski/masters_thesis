@@ -43,9 +43,11 @@ from trading_rl.evaluation.statistical_benchmarks import (
 )
 from trading_rl.trainers.checkpointing import (
     check_feature_columns_match,
+    check_frame_feature_order,
     checkpoint_algorithm_matches,
     checkpoint_fingerprint,
     observed_feature_columns,
+    observes_in_frame_order,
     record_evaluated_checkpoint,
 )
 
@@ -149,10 +151,13 @@ class EvaluateCommand(BaseCommand):
                     "Pass a checkpoint of the configured algorithm, or override "
                     "training.algorithm to match the checkpoint."
                 )
+            # On gym_trading_env the order is the frame's and is checked once
+            # the data is prepared; only the selection is known here (#1967).
             check_feature_columns_match(
                 meta.get("feature_columns"),
                 observed_feature_columns(config.env),
                 checkpoint_path,
+                ordered=not observes_in_frame_order(config.env),
             )
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
@@ -175,6 +180,11 @@ class EvaluateCommand(BaseCommand):
         splits_to_eval, split_dfs, train_symbols, val_symbols = self._resolve_splits(
             config, params, checkpoint_path
         )
+        if checkpoint_path is not None and observes_in_frame_order(config.env):
+            for split in splits_to_eval:
+                check_frame_feature_order(
+                    meta, config.env, split_dfs[split].columns, checkpoint_path
+                )
 
         all_results: dict[str, Any] = {}
 

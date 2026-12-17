@@ -8,7 +8,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -231,26 +231,51 @@ def load_optimizer_state(
 
 
 _RUNTIME_POSITION_FEATURE = "feature_position"
+# Marks checkpoints whose feature_columns are in observation order (#1967).
+FEATURE_COLUMNS_ORDER = "observation"
 
 
-def observed_feature_columns(env_config: Any) -> list[str] | None:
+def observes_in_frame_order(env_config: Any) -> bool:
+    """Whether the backend observes the selected columns in dataframe order.
+
+    gym_trading_env observes every column whose name contains 'feature', in the
+    order of the frame; ``env.feature_columns`` only selects which of them are
+    kept (#1407). The other backends observe the configured list in its order.
+    """
+    return str(getattr(env_config, "backend", "")).startswith("gym_trading_env.")
+
+
+def observed_feature_columns(
+    env_config: Any,
+    frame_columns: Sequence[Any] | None = None,
+) -> list[str] | None:
     """Columns the observation is built from, in order, for an env config.
 
     Parameters
     ----------
     env_config : Any
         The ``env`` section of an experiment config.
+    frame_columns : sequence, optional
+        Columns of the frame the environment is built from. On gym_trading_env
+        backends the observation follows the frame order, so the selected
+        columns are returned in that order. Without it the configured order is
+        returned, which on those backends is only correct as a set.
 
     Returns
     -------
     list of str or None
-        ``env.feature_columns`` with the runtime position feature appended when
+        The observed columns, with the runtime position feature appended when
         ``include_position_feature`` is set, as the tradingenv wrapper does.
         None when the config lists no columns (every feature column is used).
     """
     columns = getattr(env_config, "feature_columns", None)
     if columns is None:
         return None
+    if frame_columns is not None and observes_in_frame_order(env_config):
+        selection = {str(c) for c in columns}
+        return [
+            str(c) for c in frame_columns if "feature" in str(c) and str(c) in selection
+        ]
     observed = [str(c) for c in columns]
     if (
         getattr(env_config, "include_position_feature", False)
@@ -260,16 +285,31 @@ def observed_feature_columns(env_config: Any) -> list[str] | None:
     return observed
 
 
+def stored_columns_in_observation_order(
+    checkpoint_meta: Mapping[str, Any], env_config: Any
+) -> bool:
+    """Whether the checkpoint's ``feature_columns`` are in observation order.
+
+    Checkpoints written before #1967 stored the configured order, which on
+    gym_trading_env is not the order the policy observed.
+    """
+    if not observes_in_frame_order(env_config):
+        return True
+    return checkpoint_meta.get("feature_columns_order") == FEATURE_COLUMNS_ORDER
+
+
 def check_feature_columns_match(
     stored: list[str] | None,
     current: list[str] | None,
     checkpoint: str | Path,
+    *,
+    ordered: bool = True,
 ) -> None:
     """Refuse a config whose observed columns differ from the checkpoint's.
 
     A same-length list in another order or with other columns passes the
     ``n_obs`` shape check, and the policy is then fed inputs it was never
-    trained on (#1882). The comparison is order-sensitive.
+    trained on (#1882).
 
     Parameters
     ----------
@@ -279,6 +319,10 @@ def check_feature_columns_match(
         Columns the current config observes (``observed_feature_columns``).
     checkpoint : str or Path
         Checkpoint path, for messages.
+    ordered : bool, default True
+        Compare order-sensitively. False compares the column sets only, for
+        lists whose order is not the observation order (gym_trading_env before
+        the frame is known, or checkpoints written before #1967).
 
     Raises
     ------
@@ -300,14 +344,62 @@ def check_feature_columns_match(
             stored,
         )
         return
-    if list(stored) != list(current):
-        raise ValueError(
-            f"Checkpoint {checkpoint} was trained on observation columns "
-            f"{list(stored)}, but the current config observes {list(current)}. "
-            "The order matters. Set env.feature_columns (and "
-            "env.include_position_feature) to the trained columns, e.g. with "
-            "--config-override env.feature_columns=[...]."
+    if ordered:
+        if list(stored) == list(current):
+            return
+    elif set(stored) == set(current):
+        return
+    raise ValueError(
+        f"Checkpoint {checkpoint} was trained on observation columns "
+        f"{list(stored)}, but the current config observes {list(current)}. "
+        "The order matters. Set env.feature_columns (and "
+        "env.include_position_feature) to the trained columns, e.g. with "
+        "--config-override env.feature_columns=[...]; on gym_trading_env "
+        "backends the observation follows the feature file's column order."
+    )
+
+
+def check_frame_feature_order(
+    checkpoint_meta: Mapping[str, Any],
+    env_config: Any,
+    frame_columns: Sequence[Any],
+    checkpoint: str | Path,
+) -> None:
+    """Check the frame-order observation of gym_trading_env against a checkpoint.
+
+    On gym_trading_env a reordered feature file permutes the observation while
+    ``env.feature_columns`` stays the same, so the column check has to use the
+    prepared frame (#1967). No-op for the other backends, whose order is the
+    configured one and is checked without the frame.
+
+    Parameters
+    ----------
+    checkpoint_meta : Mapping
+        The checkpoint's stored fields.
+    env_config : Any
+        The ``env`` section of the current config.
+    frame_columns : sequence
+        Columns of a prepared frame the environment will be built from.
+    checkpoint : str or Path
+        Checkpoint path, for messages.
+
+    Raises
+    ------
+    ValueError
+        If the frame's observed columns differ from the stored ones.
+    """
+    if not observes_in_frame_order(env_config):
+        return
+    stored = checkpoint_meta.get("feature_columns")
+    current = observed_feature_columns(env_config, frame_columns)
+    ordered = stored_columns_in_observation_order(checkpoint_meta, env_config)
+    if not ordered and stored is not None and current is not None:
+        logger.warning(
+            "checkpoint predates observation-order feature_columns, column order "
+            "of the gym_trading_env observation not checked path={}",
+            checkpoint,
         )
+    check_feature_columns_match(stored, current, checkpoint, ordered=ordered)
 
 
 def evaluated_steps(output_dir: Path) -> int | None:
@@ -374,6 +466,9 @@ class TrainingCheckpoint:
     # Observed columns in observation order; n_obs alone accepts a reordered or
     # swapped list of the same length (#1882).
     feature_columns: list[str] | None = None
+    # FEATURE_COLUMNS_ORDER when feature_columns is in observation order; older
+    # files stored the configured order, which gym_trading_env does not follow.
+    feature_columns_order: str | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

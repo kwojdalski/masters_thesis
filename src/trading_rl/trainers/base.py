@@ -23,7 +23,11 @@ from trading_rl.config import EvaluationConfig, TrainingConfig, absolute_trackin
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
 from trading_rl.profiler import get_profiler
-from trading_rl.trainers.checkpointing import CheckpointManager, TrainingCheckpoint
+from trading_rl.trainers.checkpointing import (
+    FEATURE_COLUMNS_ORDER,
+    CheckpointManager,
+    TrainingCheckpoint,
+)
 from trading_rl.trainers.episode_stats import EpisodeStatsTracker
 from trading_rl.trainers.health_monitor import TrainingHealthMonitor
 from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
@@ -1056,6 +1060,9 @@ class BaseTrainer(ABC):
             feature_pipeline_state=feature_pipeline_state,
             seed=getattr(self, "seed", None),
             feature_columns=getattr(self, "feature_columns", None),
+            feature_columns_order=FEATURE_COLUMNS_ORDER
+            if getattr(self, "feature_columns", None) is not None
+            else None,
             network_state=self._get_checkpoint_network_state(),
         )
 

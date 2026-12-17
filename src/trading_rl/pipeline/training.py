@@ -30,7 +30,10 @@ from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.envs.trading_envs import EnvBackend
 from trading_rl.profiler import get_profiler
 from trading_rl.trainers.base import BaseTrainer
-from trading_rl.trainers.checkpointing import observed_feature_columns
+from trading_rl.trainers.checkpointing import (
+    observed_feature_columns,
+    observes_in_frame_order,
+)
 from trading_rl.trainers.registry import TrainerRegistry
 
 
@@ -154,6 +157,7 @@ def _build_trainer(
     *,
     eval_env: Any | None = None,
     eval_data_len: int | None = None,
+    frame_columns: Any | None = None,
 ) -> Any:
     import math
 
@@ -186,7 +190,9 @@ def _build_trainer(
         checkpoint_prefix=trainer_params.checkpoint_prefix,
     )
     trainer.seed = config.seed
-    trainer.feature_columns = observed_feature_columns(config.env)
+    # gym_trading_env observes the selection in frame order, so the stored list
+    # has to come from the frame the env was built from (#1967).
+    trainer.feature_columns = observed_feature_columns(config.env, frame_columns)
     return trainer
 
 
@@ -255,6 +261,10 @@ def _build_training_bundle(
         # periodic eval budget stopped deriving from it, this value is used
         # solely in a log line.
         eval_data_len=getattr(dataset.val_df, "n_rows", None) or len(dataset.val_df),
+        # Only read where the order matters: .columns loads a lazy split.
+        frame_columns=dataset.train_df.columns
+        if observes_in_frame_order(getattr(config, "env", None))
+        else None,
     )
 
     mlflow_callback = None

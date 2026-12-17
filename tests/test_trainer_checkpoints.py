@@ -511,3 +511,49 @@ def test_checkpoint_stores_feature_columns_and_rejects_reordered_config(
         check_feature_columns_match(stored, observed_feature_columns(reordered), path)
     # Checkpoints written before the field existed are not refused.
     check_feature_columns_match(None, observed_feature_columns(reordered), path)
+
+
+def test_gym_trading_env_columns_follow_frame_order() -> None:
+    """#1967: gym_trading_env observes the selection in the frame's order."""
+    import pytest
+
+    from trading_rl.trainers.checkpointing import (
+        FEATURE_COLUMNS_ORDER,
+        check_feature_columns_match,
+        check_frame_feature_order,
+        observed_feature_columns,
+    )
+
+    frame = ["close", "feature_lag1", "feature_lag2", "feature_trend", "feature_x"]
+    trained = SimpleNamespace(
+        backend="gym_trading_env.discrete",
+        feature_columns=["feature_trend", "feature_lag2", "feature_lag1"],
+    )
+    stored = observed_feature_columns(trained, frame)
+    assert stored == ["feature_lag1", "feature_lag2", "feature_trend"]
+    meta = {"feature_columns": stored, "feature_columns_order": FEATURE_COLUMNS_ORDER}
+
+    # A permuted env.feature_columns leaves the observation unchanged.
+    permuted = SimpleNamespace(
+        backend="gym_trading_env.discrete",
+        feature_columns=["feature_lag1", "feature_trend", "feature_lag2"],
+    )
+    check_feature_columns_match(
+        stored, observed_feature_columns(permuted), "ckpt", ordered=False
+    )
+    check_frame_feature_order(meta, permuted, frame, "ckpt")
+
+    # A reordered feature file permutes the observation and is refused.
+    reordered = ["close", "feature_lag2", "feature_lag1", "feature_trend"]
+    with pytest.raises(ValueError, match="observation columns"):
+        check_frame_feature_order(meta, permuted, reordered, "ckpt")
+
+    # Older checkpoints stored the configured order: only the set is checked.
+    legacy = {"feature_columns": ["feature_trend", "feature_lag2", "feature_lag1"]}
+    check_frame_feature_order(legacy, permuted, reordered, "ckpt")
+    with pytest.raises(ValueError, match="observation columns"):
+        check_frame_feature_order(legacy, permuted, ["feature_lag1"], "ckpt")
+
+    # tradingenv observes the configured order; the frame is irrelevant.
+    tradingenv = SimpleNamespace(backend="tradingenv", feature_columns=["b", "a"])
+    assert observed_feature_columns(tradingenv, ["a", "b"]) == ["b", "a"]
