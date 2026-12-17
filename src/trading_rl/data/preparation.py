@@ -1672,6 +1672,19 @@ def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
     return cfg.train_size, val_end, test_end
 
 
+def _feature_cache_state_path(cache_entry: Path, train_size: int | None) -> Path:
+    """Scaler-state file of a feature-cache entry for one train size.
+
+    Args:
+        cache_entry: Feature-cache entry directory.
+        train_size: Number of rows the pipeline was fitted on.
+
+    Returns:
+        ``pipeline_state_train<train_size>.pkl`` inside the entry.
+    """
+    return cache_entry / f"pipeline_state_train{train_size}.pkl"
+
+
 def prepare_data(
     data_path: str,
     cfg: PrepareDataConfig,
@@ -1731,7 +1744,25 @@ def prepare_data(
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
         _full_cache = _cache_entry / _ALL_ROWS_FILE
-        if _full_cache.exists():
+        _state_path = _feature_cache_state_path(_cache_entry, cfg.train_size)
+        # The key leaves train_size out for session-aware normalizers, so one
+        # entry serves several train sizes, but the scaler state is fitted on
+        # the train rows: it is stored per train size, and a hit without the
+        # state for this one recomputes it instead of restoring the state of
+        # the run that built the entry (#1958).
+        _state_missing = (
+            feature_pipeline is not None
+            and dump_pipeline_state(feature_pipeline) is not None
+            and not _state_path.exists()
+        )
+        if _full_cache.exists() and _state_missing:
+            logger.info(
+                "feature cache entry has no pipeline state for train_size={}; "
+                "recomputing key={}",
+                cfg.train_size,
+                _cache_key[:8],
+            )
+        elif _full_cache.exists():
             logger.info(
                 "feature cache hit key={} path={}", _cache_key[:8], _cache_entry
             )
@@ -1739,12 +1770,11 @@ def prepare_data(
             # Restore pipeline state from the companion file so callers always
             # get a pipeline that reflects training-time scaler statistics,
             # even when the feature cache was populated in a previous run.
-            _state_path = _cache_entry / "pipeline_state.pkl"
             if feature_pipeline is not None and _state_path.exists():
                 import pickle
 
                 # Verify checksum before loading pickle for security
-                _checksum_path = _cache_entry / "pipeline_state.pkl.sha256"
+                _checksum_path = _state_path.with_name(f"{_state_path.name}.sha256")
                 _state_bytes = _state_path.read_bytes()
                 _actual_checksum = hashlib.sha256(_state_bytes).hexdigest()
                 if _checksum_path.exists():
@@ -1780,7 +1810,8 @@ def prepare_data(
                 full_df.iloc[train_end:val_end],
                 full_df.iloc[val_end:test_end],
             )
-        logger.info("feature cache miss key={}", _cache_key[:8])
+        if not _full_cache.exists():
+            logger.info("feature cache miss key={}", _cache_key[:8])
 
     # Check if data exists
     if not Path(data_path).exists():
@@ -1903,8 +1934,9 @@ def prepare_data(
             import pickle
 
             _pkl_bytes = pickle.dumps(_pstate)
-            (_cache_entry / "pipeline_state.pkl").write_bytes(_pkl_bytes)
-            (_cache_entry / "pipeline_state.pkl.sha256").write_text(
+            _state_path = _feature_cache_state_path(_cache_entry, cfg.train_size)
+            _state_path.write_bytes(_pkl_bytes)
+            _state_path.with_name(f"{_state_path.name}.sha256").write_text(
                 hashlib.sha256(_pkl_bytes).hexdigest()
             )
         logger.info("save feature cache key={} path={}", _cache_key[:8], _cache_entry)

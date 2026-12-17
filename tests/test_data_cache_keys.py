@@ -157,3 +157,39 @@ def test_prepared_cache_hit_rejects_memmaps_it_was_not_built_with(
     streamed = np.load(memmap.data_path)[:, memmap.columns.index("close")]
     expected = pd.read_parquet(path)["close"].to_numpy()[: len(streamed)]
     np.testing.assert_allclose(streamed, expected, rtol=1e-5)
+
+
+def test_feature_cache_hit_returns_state_fitted_on_this_train_size(
+    tmp_path: Path,
+) -> None:
+    """A shared feature-cache entry must not serve another train size's scaler (#1958)."""
+    path = _write_ohlcv(tmp_path, "BTC", 600)
+    features = tmp_path / "features.yaml"
+    features.write_text(
+        "features:\n"
+        "  - {name: log_return, feature_type: log_return, normalize: true}\n"
+        "  - {name: high, feature_type: high, normalize: true}\n"
+    )
+
+    def state(train_size: int, cache: str | None) -> dict:
+        dataset = build_prepared_dataset(
+            _config(
+                tmp_path,
+                data_path=path,
+                feature_config=str(features),
+                feature_cache_dir=cache,
+                train_size=train_size,
+            ),
+            _LOG,
+        )
+        return dataset.feature_pipeline_state
+
+    cache = str(tmp_path / "fc")
+    state(200, cache)
+    hit = state(400, cache)
+    fresh = state(400, None)
+
+    assert hit == fresh
+    # The 400-row state is now stored as well, and the 200-row one is kept.
+    assert state(200, cache) == state(200, None)
+    assert state(400, cache) == fresh
