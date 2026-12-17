@@ -204,6 +204,9 @@ def test_metadata_lists_memmap_files_as_absolute_paths(
     raw = tmp_path / "raw.parquet"
     raw.write_bytes(b"x")
     frame = pd.DataFrame({"a": [1.0]})
+    # The metadata stamps each memmap's size and mtime (#1962), so it must exist.
+    (tmp_path / "data/memmap/x").mkdir(parents=True)
+    (tmp_path / "data/memmap/x/0_train_data.npy").write_bytes(b"x")
     memmap = MemmapPaths(
         data_path=Path("data/memmap/x/0_train_data.npy"),
         index_path=Path("data/memmap/x/0_train_index.npy"),
