@@ -19,6 +19,8 @@ from typing import Any
 
 from rich.console import Console
 
+from .support import new_capture_console
+
 
 class JobStatus(StrEnum):
     PENDING = "pending"
@@ -71,10 +73,7 @@ class JobManager:
         self, kind: str, run: Callable[[Console, io.StringIO], dict[str, Any]]
     ) -> str:
         job_id = uuid.uuid4().hex[:12]
-        buffer = io.StringIO()
-        console = Console(
-            file=buffer, force_terminal=False, no_color=True, width=100, highlight=False
-        )
+        console, buffer = new_capture_console()
         job = Job(id=job_id, kind=kind, console=console, buffer=buffer)
         with self._lock:
             self._jobs[job_id] = job
