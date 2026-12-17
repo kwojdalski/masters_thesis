@@ -46,12 +46,14 @@ def _normalization_signature(feature_config: Any) -> dict[str, Any]:
     Rolling-normalised features also carry ``rolling_constant_guard: 1``
     (#1833: a row whose prior window is constant outputs 0 instead of a
     ~50-sigma spike from pandas' online rolling variance), so rolling features
-    cached before that fix are rebuilt too (#1875).
+    cached before that fix are rebuilt too (#1875). ``flat_guard: 3`` marks
+    the scale-free flatness test (#1911): the old tolerance grew with mean**2
+    and zeroed the z-scores of quiet high-priced levels.
     """
     entry: dict[str, Any] = {}
     fc = feature_config
     if fc.normalize and fc.normalization_method in ("running", "rolling"):
-        entry["flat_guard"] = 2
+        entry["flat_guard"] = 3
     if fc.normalize and fc.normalization_method == "rolling":
         entry["rolling_constant_guard"] = 1
     if fc.normalize and fc.normalization_method == "running":

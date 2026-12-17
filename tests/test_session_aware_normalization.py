@@ -284,3 +284,57 @@ def test_session_aware_running_without_datetime_index_is_causal(use_time_weights
         # One session on regular bars: same result as with a DatetimeIndex.
         dt = pd.date_range("2024-01-02 09:30", periods=200, freq="1s")
         assert full == pytest.approx(_running(values, dt, **kwargs))
+
+
+@pytest.mark.parametrize(
+    ("method", "use_time_weights"),
+    [("running", False), ("running", True), ("rolling", False)],
+)
+def test_flatness_test_is_scale_free_for_high_priced_levels(method, use_time_weights):
+    """#1911: a 3-cent std on a 100,000 price is real variance, as at 100."""
+    idx = pd.date_range("2024-01-02 15:00", periods=40, freq="1s")
+    noise = np.round(np.random.default_rng(0).normal(0.0, 0.03, 40), 2)
+    outputs = {}
+    for base in (100.0, 100_000.0):
+        df = pd.DataFrame({"x": base + noise}, index=idx)
+        feature = ColumnValueFeature(
+            FeatureConfig(
+                name="x",
+                feature_type="column_value",
+                params={"column": "x"},
+                normalize=True,
+                normalization_method=method,
+                rolling_window=20,
+                use_time_weights=use_time_weights,
+            )
+        )
+        outputs[base] = feature.fit(df).transform(df).to_numpy()
+    assert np.abs(outputs[100_000.0][10:]).max() > 0.5
+    np.testing.assert_allclose(outputs[100_000.0], outputs[100.0], atol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["running", "rolling"])
+def test_constant_high_priced_level_still_reads_flat(method):
+    """The scale-free test must still map exact constancy to 0 (#1394, #1911)."""
+    idx = pd.date_range("2024-01-02 15:00", periods=30, freq="1s")
+    df = pd.DataFrame({"x": np.full(30, 98_765.43)}, index=idx)
+    feature = ColumnValueFeature(
+        FeatureConfig(
+            name="x",
+            feature_type="column_value",
+            params={"column": "x"},
+            normalize=True,
+            normalization_method=method,
+            rolling_window=10,
+        )
+    )
+    assert (feature.fit(df).transform(df).to_numpy() == 0.0).all()
+
+
+def test_frozen_running_scaler_keeps_small_variance_of_high_level():
+    """#1911: the frozen RunningMeanStd path used the same mean**2 tolerance."""
+    from trading_rl.features.base import RunningMeanStd
+
+    x = 100_000.0 + np.round(np.random.default_rng(1).normal(0.0, 0.03, 50), 2)
+    out = RunningMeanStd(epsilon=1e-12).fit(x).transform(x)
+    np.testing.assert_allclose(out, (x - x.mean()) / x.std(), rtol=1e-6)

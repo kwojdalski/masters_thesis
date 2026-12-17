@@ -62,16 +62,36 @@ def _forward_gap_weights(
     return gaps.to_numpy(dtype=float)
 
 
-_FLAT_VARIANCE_RTOL = 1e-12
+# Welford/parallel updates leave a constant series with variance of order
+# (eps * mean)**2 ~ 5e-32 * mean**2 (the mean can be off by an ulp). The old
+# 1e-12 * (1 + mean**2) bound was ~1e-6 * |mean| in std terms, which discarded
+# real variance of high-priced levels (a 3-cent std on a 100,000 price, #1911).
+_FLAT_VARIANCE_RTOL = 1e-20
+# E[y^2] - E[y]^2 from cumulative sums cancels with relative error of order
+# n * eps; y is shifted by the session's first value so the scale is the
+# session's own displacement, not the price level.
+_FLAT_CANCELLATION_RTOL = 1e-10
+# A non-constant window of n values has variance >= range**2 / (2 * n), so a
+# variance below 1e-12 * range**2 can only be round-off for any usable window.
+_FLAT_RANGE_RTOL = 1e-12
 
 
-def _is_flat(var, mean):
+def _is_flat(var, scale, rtol: float = _FLAT_VARIANCE_RTOL):
     """True where prior statistics carry no variance (history is constant).
 
-    The tolerance is relative to the mean's scale so float round-off in
-    ``E[x^2] - E[x]^2`` on a constant series does not read as variance.
+    Args:
+        var: Variance estimate(s).
+        scale: Magnitude the round-off in ``var`` is proportional to (the mean
+            for Welford statistics, the shifted mean for cumulative sums, the
+            window range for rolling statistics).
+        rtol: Tolerance relative to ``scale**2``.
+
+    Returns:
+        Boolean (array) that is True where ``var`` is indistinguishable from 0.
+        The test is scale-free: the same relative moves read the same at a
+        price of 100 and of 100,000.
     """
-    return np.asarray(var) <= _FLAT_VARIANCE_RTOL * (1.0 + np.asarray(mean) ** 2)
+    return np.asarray(var) <= rtol * np.asarray(scale) ** 2
 
 
 class RollingWindowScaler:
@@ -141,7 +161,13 @@ class RollingWindowScaler:
         normalized = (s - rolling_mean) / denom
         # No prior variance (flat history): the first move would be scaled by
         # 1/sqrt(epsilon); treat it like the warm-up instead (#1394).
-        flat = _is_flat(rolling_std**2, rolling_mean) | constant_window.to_numpy()
+        # Tolerance relative to the window range, not the mean: a quiet window
+        # of a 100,000 price still carries real variance (#1911).
+        window_range = (rolling.max() - rolling.min()).shift(1)
+        flat = (
+            _is_flat(rolling_std**2, window_range, rtol=_FLAT_RANGE_RTOL)
+            | constant_window.to_numpy()
+        )
         normalized = normalized.where(~flat)
 
         n_zero_std = int((rolling_std == 0.0).sum())
@@ -995,6 +1021,12 @@ class Feature(ABC):
 
         nan_mask = ~np.isfinite(vals)
         valid = ~nan_mask
+        # The z-score is shift-invariant; shifting by the first finite value
+        # removes the price level from E[x^2] - E[x]^2, whose cancellation
+        # error otherwise scales with mean**2 and swamps the variance of a
+        # quiet high-priced series (#1911).
+        if valid.any():
+            vals = vals - vals[np.argmax(valid)]
         clean = np.where(valid, vals, 0.0)
 
         # Causal cumulative sums: stats at index t use only vals[0..t-1].
@@ -1012,7 +1044,8 @@ class Feature(ABC):
             epsilon = self.scaler.epsilon
             min_periods = max(self.config.normalization_min_periods, 1)
             normalized = np.where(
-                (counts >= min_periods) & ~nan_mask & ~_is_flat(var, mean),
+                (counts >= min_periods) & ~nan_mask
+                & ~_is_flat(var, mean, rtol=_FLAT_CANCELLATION_RTOL),
                 (vals - mean) / np.sqrt(var + epsilon),
                 0.0,
             )

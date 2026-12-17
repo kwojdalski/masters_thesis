@@ -32,7 +32,7 @@ def test_prepared_signature_follows_normalizer_changes(monkeypatch) -> None:
     # The default pipeline has running-normalised features, all with the guard.
     assert signature["feature_normalization"]
     assert all(
-        entry.get("flat_guard") == 2
+        entry.get("flat_guard") == 3
         for entry in signature["feature_normalization"].values()
     )
 

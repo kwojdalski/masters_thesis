@@ -603,7 +603,7 @@ def test_normalized_features_carry_flat_guard_cache_entry():
         normalization_min_periods=1,
     )
     plain = FeatureConfig(name="b", feature_type="log_return", normalize=False)
-    assert _normalization_signature(running)["flat_guard"] == 2
+    assert _normalization_signature(running)["flat_guard"] == 3
     assert _normalization_signature(plain) == {}
 
 
