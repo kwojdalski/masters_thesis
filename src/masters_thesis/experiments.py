@@ -440,16 +440,23 @@ def _run_parallel_jobs(
         _watch_hint(label, [log for _, log in jobs])
         _con.print(f"Waiting for [bold]{len(futures)}[/bold] {label} job(s)...")
         failed: list[Path] = []
-        for future in concurrent.futures.as_completed(futures):
-            log = futures[future]
-            try:
-                future.result()
-                _con.print(f"  [green]done:[/green] {log.name}")
-            except subprocess.CalledProcessError as exc:
-                _con.print(
-                    f"  [red]FAILED[/red] (rc={exc.returncode}): {escape(str(log))}"
-                )
-                failed.append(log)
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                log = futures[future]
+                try:
+                    future.result()
+                    _con.print(f"  [green]done:[/green] {log.name}")
+                except subprocess.CalledProcessError as exc:
+                    _con.print(
+                        f"  [red]FAILED[/red] (rc={exc.returncode}): {escape(str(log))}"
+                    )
+                    failed.append(log)
+        except BaseException:
+            # Ctrl-C: the with-block's shutdown(wait=True) would otherwise start
+            # every queued job, which never saw the SIGINT, and wait hours for
+            # them (#1868). Running children got the SIGINT themselves.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
     if failed:
         _err.print(
