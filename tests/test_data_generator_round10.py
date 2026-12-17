@@ -141,3 +141,21 @@ def test_cli_accepts_n_samples_matching_shared_sine_default(tmp_path: Path) -> N
     _run_cli(str(cfg), output_file=str(tmp_path / "out.parquet"))
 
     assert len(pd.read_parquet(tmp_path / "out.parquet")) == 500
+
+
+def test_default_output_name_follows_the_config(tmp_path: Path) -> None:
+    """Issue #1917: every sine_wave config wrote sine_wave_pattern.parquet."""
+    out = tmp_path / "out"
+    for name, periods in [("small", 2), ("large", 4)]:
+        (tmp_path / f"{name}.yaml").write_text(
+            "data_generator:\n  pattern_type: sine_wave\n"
+            f"  n_periods: {periods}\n  samples_per_period: 10\n  seed: 1\n"
+        )
+        _run_cli(str(tmp_path / f"{name}.yaml"), output_dir=str(out))
+    mr = tmp_path / "mr.yaml"
+    mr.write_text("data_generator:\n  pattern_type: mean_reversion\n  n_samples: 30\n")
+    PriceDataGenerator(str(tmp_path), str(out)).generate_from_config(str(mr))
+
+    assert len(pd.read_parquet(out / "small.parquet")) == 20
+    assert len(pd.read_parquet(out / "large.parquet")) == 40
+    assert len(pd.read_parquet(out / "mr.parquet")) == 30

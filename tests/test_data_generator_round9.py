@@ -61,4 +61,4 @@ def test_config_pattern_type_is_case_insensitive(tmp_path: Path) -> None:
     df = gen.generate_from_config(str(config))
 
     assert len(df) == 50
-    assert (tmp_path / "mean_reversion_validation.parquet").exists()
+    assert (tmp_path / "mr.parquet").exists()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -125,6 +126,25 @@ def random_walk_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def default_output_name(config_path: str | Path) -> str:
+    """Name the file generated from a config after the config itself.
+
+    A pattern-based name (``sine_wave_pattern.parquet``) made every config of
+    one pattern silently overwrite the others in the same directory (#1917).
+
+    Parameters
+    ----------
+    config_path : str | Path
+        Path of the generator config.
+
+    Returns
+    -------
+    str
+        ``<config stem>.parquet``.
+    """
+    return f"{Path(config_path).stem}.parquet"
+
+
 def dispatch_from_config(
     generator: Any,
     config_path: str,
@@ -140,7 +160,7 @@ def dispatch_from_config(
     )
 
     if output_file is None:
-        output_file = f"{pattern_type}_validation.parquet"
+        output_file = default_output_name(config_path)
 
     generator.logger.info(
         "generate pattern type={} config={}", pattern_type, config_path

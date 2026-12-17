@@ -9,6 +9,7 @@ import typer
 from data_generator import PatternType
 from data_generator._config import (
     check_sine_wave_size,
+    default_output_name,
     random_walk_kwargs,
     sine_wave_kwargs,
     upward_drift_kwargs,
@@ -152,6 +153,10 @@ class DataGeneratorCommand(BaseCommand):
                 params.output_dir, params.output_file = self._resolve_output_targets(
                     params.output_dir, params.output_file, defaults.data
                 )
+                if params.output_file is None and defaults.path:
+                    # Named after the config, not the pattern, so configs of
+                    # one pattern do not overwrite each other (#1917).
+                    params.output_file = default_output_name(defaults.path)
 
             # Initialize generator
             generator = self._create_generator(params, defaults)
