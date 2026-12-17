@@ -405,3 +405,20 @@ def test_random_split_rollout_is_reseeded_before_evaluate(monkeypatch):
         except Stop:
             pass
     assert len(seen) == 2 and seen[0] == seen[1]
+
+
+def test_evaluate_input_metrics_table_shows_input_symbol():
+    """Issue #1929: --input splits showed the config's validation symbols."""
+    from cli.commands.evaluate_command import _split_symbols
+
+    kwargs = {"train_symbols": ["TRAIN"], "val_symbols": ["SINE/WAVE"]}
+    path = Path("data/MSFT_2026-03-02.parquet")
+    assert _split_symbols(
+        "input_MSFT", per_symbol_sym=None, data_path=path, **kwargs
+    ) == ["MSFT"]
+    assert _split_symbols("val", per_symbol_sym=None, data_path=None, **kwargs) == [
+        "SINE/WAVE"
+    ]
+    assert _split_symbols("train", per_symbol_sym=None, data_path=None, **kwargs) == [
+        "TRAIN"
+    ]

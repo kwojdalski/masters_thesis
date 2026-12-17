@@ -558,12 +558,13 @@ class EvaluateCommand(BaseCommand):
             enabled_metrics = enabled_metric_names(config)
             filtered_metrics = filter_metric_report(result.metrics, enabled_metrics)
             split_output["metrics"] = filtered_metrics
-            if per_symbol_sym is not None:
-                split_symbols = [per_symbol_sym]
-            elif str(split).startswith("train"):
-                split_symbols = train_symbols
-            else:
-                split_symbols = val_symbols
+            split_symbols = _split_symbols(
+                split,
+                per_symbol_sym=per_symbol_sym,
+                data_path=params.data_path,
+                train_symbols=train_symbols,
+                val_symbols=val_symbols,
+            )
             # Metrics cover only the bars the rollout stepped through
             # (evaluation.eval_steps may cap it), so report that window (#1365).
             n_scored = len(result.simple_returns)
@@ -1414,6 +1415,29 @@ def _evaluation_config_hash(config: Any) -> str:
 def _input_symbol(data_path: Path) -> str:
     """Symbol of an ``--input`` file: its stem up to the first underscore."""
     return data_path.stem.split("_", 1)[0] or data_path.stem
+
+
+def _split_symbols(
+    split: str,
+    *,
+    per_symbol_sym: str | None,
+    data_path: Path | None,
+    train_symbols: list[str],
+    val_symbols: list[str],
+) -> list[str]:
+    """Symbols shown in a split's metrics table.
+
+    An ``--input`` split is evaluated on the file, not on the config's
+    validation data, so falling through to ``val_symbols`` attributed its
+    metrics to another instrument (#1929).
+    """
+    if per_symbol_sym is not None:
+        return [per_symbol_sym]
+    if data_path is not None:
+        return [_input_symbol(Path(data_path))]
+    if str(split).startswith("train"):
+        return train_symbols
+    return val_symbols
 
 
 def _same_checkpoint(recorded: str | None, checkpoint_path: Path | None) -> bool:
