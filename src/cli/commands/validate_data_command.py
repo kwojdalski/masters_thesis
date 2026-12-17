@@ -169,10 +169,13 @@ class ValidateDataCommand(BaseCommand):
 
         self.console.print("[cyan]Building prepared dataset…[/cyan]")
         try:
-            dataset = build_prepared_dataset(config, _log)
+            # Preparation would otherwise run every DataValidator check and
+            # abort on the first failure, including checks the user disabled;
+            # the flag-configured validator below runs them instead (#1932).
+            dataset = build_prepared_dataset(config, _log, validate=False)
         except ValueError as exc:
-            # Preparation runs the same DataValidator checks and raises on the
-            # first failure; report it as a failed check, not a traceback.
+            # Other preparation errors (bad config, unusable files) are
+            # reported as a failed check, not a traceback.
             self.console.print(
                 f"[red bold]Data preparation failed:[/red bold] {escape(str(exc))}"
             )

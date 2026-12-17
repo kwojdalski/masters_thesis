@@ -56,7 +56,7 @@ def test_execute_labels_results_per_symbol(tmp_path: Path, monkeypatch):
         env=SimpleNamespace(feature_columns=["feature_a"]),
     )
     dataset = SimpleNamespace(train_df=df, val_df=df, test_df=df)
-    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_a, **_k: dataset)
     monkeypatch.setattr(
         mod,
         "per_symbol_eval_frames",
@@ -104,7 +104,7 @@ def test_zero_variance_check_uses_env_feature_columns(monkeypatch):
         env=SimpleNamespace(feature_columns=["feature_a"]),
     )
     dataset = SimpleNamespace(train_df=df, val_df=df, test_df=df)
-    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_a, **_k: dataset)
     monkeypatch.setattr(mod, "per_symbol_eval_frames", lambda _c: [])
     cmd = mod.ValidateDataCommand(Console(record=True, width=200))
     monkeypatch.setattr(cmd, "_load_experiment_config", lambda *a, **k: config)
@@ -178,7 +178,7 @@ def test_every_training_memmap_shard_is_checked(tmp_path: Path, monkeypatch):
         test_df=df,
         memmap_train_paths=load_memmap_paths(tmp_path),
     )
-    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_a, **_k: dataset)
     monkeypatch.setattr(mod, "per_symbol_eval_frames", lambda _c: [])
     cmd = mod.ValidateDataCommand(Console(record=True, width=400))
     monkeypatch.setattr(cmd, "_load_experiment_config", lambda *a, **k: config)
@@ -235,7 +235,7 @@ def _per_symbol_check_output(tmp_path: Path, monkeypatch, aapl_train_day: str) -
         test_df=frame("2026-03-06"),
         memmap_train_paths=load_memmap_paths(tmp_path),
     )
-    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_: dataset)
+    monkeypatch.setattr(data_pkg, "build_prepared_dataset", lambda *_a, **_k: dataset)
     monkeypatch.setattr(
         mod,
         "per_symbol_eval_frames",

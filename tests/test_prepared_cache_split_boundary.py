@@ -143,7 +143,7 @@ def test_failed_build_leaves_no_acceptable_cache(tmp_path: Path, monkeypatch) ->
     config.data.prepared_data_dir = str(prepared)
     config.data.lazy_load = True
 
-    def failing_build(cfg, logger):
+    def failing_build(cfg, logger, **_kwargs):
         # Per-symbol files are written before validation fails.
         pd.DataFrame({"a": [1.0]}).to_parquet(prepared / "val_AAPL_prepared.parquet")
         raise ValueError("validation failed")

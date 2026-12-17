@@ -192,7 +192,9 @@ def test_single_symbol_splits_persist_default_pipeline_state(
         preparation.PrepareDataConfig, "from_config", staticmethod(lambda d: None)
     )
     monkeypatch.setattr(
-        preparation, "_finalize_splits", lambda tr, va, te, config, logger: (tr, va, te)
+        preparation,
+        "_finalize_splits",
+        lambda tr, va, te, config, logger, **_k: (tr, va, te),
     )
     config = SimpleNamespace(
         data=SimpleNamespace(

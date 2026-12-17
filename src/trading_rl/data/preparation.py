@@ -314,8 +314,10 @@ def _finalize_splits(
     test_df: pd.DataFrame,
     config: Any,
     logger: Any,
+    *,
+    validate: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Apply post-processing transforms and validation."""
+    """Apply post-processing transforms and, if *validate*, validation."""
     train_df, val_df, test_df = ensure_close_column_for_hft(
         train_df, val_df, test_df, config, logger
     )
@@ -324,7 +326,8 @@ def _finalize_splits(
     )
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     train_df = _apply_warmup_skip(train_df, warmup_rows, logger)
-    validate_prepared_data(train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(train_df, val_df, test_df, config)
     return train_df, val_df, test_df
 
 
@@ -422,7 +425,7 @@ def _make_dataset(
 
 
 def _build_single_symbol_splits(
-    config: Any, logger: Any
+    config: Any, logger: Any, *, validate: bool = True
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict | None]:
     """Load and process one symbol through the full feature engineering pipeline."""
     from trading_rl.features import create_default_pipeline
@@ -435,7 +438,7 @@ def _build_single_symbol_splits(
     train_df, val_df, test_df = prepare_data(config.data.data_path, prep_cfg, pipeline)
     pipeline_state = dump_pipeline_state(pipeline)
     train_df, val_df, test_df = _finalize_splits(
-        train_df, val_df, test_df, config, logger
+        train_df, val_df, test_df, config, logger, validate=validate
     )
     return train_df, val_df, test_df, pipeline_state
 
@@ -819,6 +822,8 @@ def _build_per_day_splits(
     symbol_index: int = 0,
     progress_callback: Callable[[str], None] | None = None,
     prepared_dir: Path | None = None,
+    *,
+    validate: bool = True,
 ) -> tuple[
     pd.DataFrame, pd.DataFrame, pd.DataFrame, list[MemmapPaths] | None, dict | None
 ]:
@@ -1128,7 +1133,8 @@ def _build_per_day_splits(
         len(val_df),
         len(test_df),
     )
-    validate_prepared_data(first_train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(first_train_df, val_df, test_df, config)
 
     eval_pipeline_state = with_symbol_states(
         pipeline_states_by_val_idx.get(target_val_idx), pipeline_states_by_symbol
@@ -1150,6 +1156,8 @@ def _build_pooled_splits(
     symbol_index: int = 0,
     progress_callback: Callable[[str], None] | None = None,
     prepared_dir: Path | None = None,
+    *,
+    validate: bool = True,
 ) -> tuple[
     pd.DataFrame, pd.DataFrame, pd.DataFrame, list[MemmapPaths] | None, dict | None
 ]:
@@ -1179,6 +1187,7 @@ def _build_pooled_splits(
             symbol_index,
             progress_callback,
             prepared_dir,
+            validate=validate,
         )
 
     pipeline = resolve_feature_pipeline(config, logger)
@@ -1283,7 +1292,8 @@ def _build_pooled_splits(
     train_df, val_df, test_df = ensure_unique_index_for_hft_tradingenv(
         train_df, val_df, test_df, config, logger
     )
-    validate_prepared_data(train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(train_df, val_df, test_df, config)
 
     return (
         train_df,
@@ -1298,8 +1308,23 @@ def build_prepared_dataset(
     config: Any,
     logger: Any,
     progress_callback: Callable[[str], None] | None = None,
+    *,
+    validate: bool = True,
 ) -> PreparedDataset:
-    """Build a prepared dataset bundle for RL training and evaluation."""
+    """Build a prepared dataset bundle for RL training and evaluation.
+
+    Args:
+        config: Experiment configuration.
+        logger: Logger for progress messages.
+        progress_callback: Optional callback receiving progress messages.
+        validate: Run ``validate_prepared_data`` on the built splits. ``data
+            check`` passes False so its own flag-configured ``DataValidator``
+            decides which checks run (#1932). An unvalidated build is not
+            written to the prepared cache, whose hits skip validation.
+
+    Returns:
+        The prepared dataset bundle.
+    """
     lazy_load = getattr(config.data, "lazy_load", False)
     prepared_dir = (
         Path(d) if (d := getattr(config.data, "prepared_data_dir", None)) else None
@@ -1505,16 +1530,17 @@ def build_prepared_dataset(
             _symbol_index,
             progress_callback,
             prepared_dir,
+            validate=validate,
         )
     else:
         train_df, val_df, test_df, pipeline_state = _build_single_symbol_splits(
-            config, logger
+            config, logger, validate=validate
         )
         memmap_paths = (
             [save_symbol_memmap(train_df, memmap_dir, "0")] if memmap_dir else None
         )
 
-    if lazy_load and prepared_dir:
+    if lazy_load and prepared_dir and validate:
         logger.info("save prepared splits cache_dir={}", prepared_dir)
         prepared_dir.mkdir(parents=True, exist_ok=True)
         # Stamped before saving so the cached files carry the dataset factor.
