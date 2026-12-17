@@ -314,3 +314,26 @@ def test_latest_checkpoint_skips_other_algorithms(tmp_path: Path) -> None:
 
     assert _latest_checkpoint(tmp_path, "exp")[0] == linear
     assert _latest_checkpoint(tmp_path, "exp", "TD3")[0] == td3
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+def test_feature_stats_export_keeps_every_feature(limit: int) -> None:
+    """#1987: the --limit display cap also cut the exported feature_stats.csv."""
+    rng = np.random.default_rng(0)
+    cols = [f"feature_{i}" for i in range(5)]
+    dataset = SimpleNamespace(
+        train_df=pd.DataFrame(rng.normal(size=(50, 5)), columns=cols),
+        feature_columns=cols,
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(feature_columns=None), data=SimpleNamespace()
+    )
+
+    command = PeekCommand(Console(file=io.StringIO(), width=300))
+
+    exported = command._print_feature_stats(dataset, config, limit, 0, 0, 0, None)
+
+    assert list(exported["feature"]) == cols
+    table = command.console.file.getvalue().split("more features hidden")[0]
+    assert ("feature_1" in table) is (limit == 2)
+    assert "feature_4" not in table
