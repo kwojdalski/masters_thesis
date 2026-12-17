@@ -13,7 +13,7 @@ from urllib.request import url2pathname
 
 import typer
 
-from ..services.mlflow_uri import resolve_tracking_uri
+from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
 from .base_command import BaseCommand
 
 if TYPE_CHECKING:
@@ -46,6 +46,8 @@ class ExperimentsCommand(BaseCommand):
             )
             return
 
+        # Opening a missing sqlite store would create it and list it as empty.
+        require_existing_store(resolve_tracking_uri(params.tracking_uri))
         if not params.delete and not params.delete_all:
             self._list_experiments(params.tracking_uri)
             return

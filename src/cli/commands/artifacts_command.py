@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import typer
 from rich.table import Table
 
-from ..services.mlflow_uri import resolve_tracking_uri
+from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
 from .base_command import BaseCommand
 
 
@@ -43,6 +43,8 @@ class ArtifactsCommand(BaseCommand):
 
         # Explicit URI: never read or write mlflow's process-global tracking URI.
         params.tracking_uri = resolve_tracking_uri(params.tracking_uri)
+        # Opening a missing sqlite store would create it and list it as empty.
+        require_existing_store(params.tracking_uri)
 
         if params.run_id:
             try:
