@@ -44,7 +44,8 @@ def test_frames_per_batch_check_silent_when_episode_covers_batch() -> None:
     config.data.memmap_dir = None
     config.data.train_size = 1_000
     config.data.warmup_rows = 300
-    config.training.frames_per_batch = 700
+    # 700 rows give 699 steps (#1902).
+    config.training.frames_per_batch = 699
 
     assert _check_frames_per_batch_vs_train_size(config) is None
 
@@ -351,3 +352,23 @@ def test_null_action_thresholds_rejected_at_load() -> None:
         ExperimentConfig.load(
             _SCENARIO, overrides=["env.continuous_action_thresholds=null"]
         )
+
+
+def test_frames_per_batch_check_counts_steps_not_rows() -> None:
+    # An n-row episode has n - 1 steps, and gym_anytrading also skips its
+    # observation window (24 for forex-v0) (#1902).
+    config = ExperimentConfig()
+    config.data.memmap_dir = None
+    config.data.train_size = 450
+    config.data.warmup_rows = 300
+    config.env.backend = "gym_trading_env.continuous"
+    config.training.frames_per_batch = 150
+    assert _check_frames_per_batch_vs_train_size(config) is not None
+    config.training.frames_per_batch = 149
+    assert _check_frames_per_batch_vs_train_size(config) is None
+
+    config.env.backend = "gym_anytrading.forex"
+    config.training.frames_per_batch = 126
+    assert _check_frames_per_batch_vs_train_size(config) is not None
+    config.training.frames_per_batch = 125
+    assert _check_frames_per_batch_vs_train_size(config) is None

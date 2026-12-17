@@ -39,7 +39,8 @@ def _config_that_would_trip_the_size_checks() -> ExperimentConfig:
     config.data.memmap_dir = "memmap-dir-placeholder"  # defeats streaming early-returns
     config.data.warmup_rows = 10_000
     config.env.streaming_episode_length = 1_000_000
-    config.training.frames_per_batch = 1_000_000
+    # One step fewer than the episode's rows, so a batch fits exactly (#1902).
+    config.training.frames_per_batch = 999_999
     return config
 
 

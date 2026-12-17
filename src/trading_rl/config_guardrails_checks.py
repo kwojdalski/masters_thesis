@@ -664,29 +664,57 @@ def _check_warmup_rows(config: ExperimentConfig) -> Finding | None:
     return None
 
 
+def _anytrading_window_size(backend: str) -> int:
+    """Observation window gym_anytrading skips at the start of every episode.
+
+    The builder relies on the registered default (24 for forex-v0, 30 for
+    stocks-v0), so read it from the gymnasium spec rather than hard-coding it.
+    Returns 0 for every other backend.
+    """
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder
+
+    env_id = AlgorithmicEnvironmentBuilder._ANYTRADING_ENV_IDS.get(backend)
+    if env_id is None:
+        return 0
+    import gym_anytrading  # noqa: F401 -- registers forex-v0 / stocks-v0
+    import gymnasium as gym
+
+    return int(gym.spec(env_id).kwargs["window_size"])
+
+
 def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding | None:
     """WARN: frames_per_batch > episode length → env resets multiple times per batch.
 
-    The episode length is what the collector actually steps through: in
-    streaming mode (``data.memmap_dir``) it is ``env.streaming_episode_length``;
-    in memory it is ``train_size - warmup_rows``, because ``_finalize_splits``
-    drops the warm-up rows from the training split before the env is built.
+    The episode is measured in steps, the unit the collector counts. Its row
+    count is ``env.streaming_episode_length`` in streaming mode
+    (``data.memmap_dir``) and ``train_size - warmup_rows`` in memory, because
+    ``_finalize_splits`` drops the warm-up rows from the training split before
+    the env is built. An n-row episode has n - 1 steps, and gym_anytrading
+    starts after its observation window, so it has ``window_size`` fewer (#1902).
     """
     f = config.training.frames_per_batch
     if getattr(config.data, "memmap_dir", None):
-        ep = config.env.streaming_episode_length
-        source = f"streaming_episode_length={ep:_}"
+        rows = config.env.streaming_episode_length
+        source = f"streaming_episode_length={rows:_}"
         parameter = "training.frames_per_batch / env.streaming_episode_length"
     else:
         ts = config.data.train_size
         if ts is None:  # train_size: null means "use every row" — no ratio to check
             return None
         w = getattr(config.data, "warmup_rows", 0) or 0
-        ep = ts - w
-        source = f"train_size - warmup_rows = {ts:_} - {w:_} = {ep:_}"
+        rows = ts - w
+        source = f"train_size - warmup_rows = {ts:_} - {w:_} = {rows:_}"
         parameter = "training.frames_per_batch / data.train_size / data.warmup_rows"
-    if ep <= 0:
+    if rows <= 0:
         # An empty split is reported FATAL by _check_train_size_vs_warmup_rows.
+        return None
+    window = _anytrading_window_size(str(config.env.backend))
+    ep = rows - 1 - window
+    if window:
+        source += f" rows, minus 1 and the window_size={window}"
+    else:
+        source += " rows, minus 1"
+    if ep <= 0:
         return None
     if f > ep:
         resets = math.ceil(f / ep)
@@ -694,7 +722,8 @@ def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding |
             severity=Severity.WARN,
             parameter=parameter,
             message=(
-                f"frames_per_batch={f:_} > episode length ({source} rows): the "
+                f"frames_per_batch={f:_} > episode length of {ep:_} steps "
+                f"({source}): the "
                 f"collector will reset the environment ~{resets}× per batch. Each "
                 "reset replays the same data from the beginning, increasing temporal "
                 "correlation within the batch and reducing effective data diversity."
