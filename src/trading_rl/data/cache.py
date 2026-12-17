@@ -473,6 +473,58 @@ def _cache_truncated(
     return False
 
 
+def _memmap_stamps(memmap_paths: list[MemmapPaths]) -> dict[str, list[int]]:
+    """Size and mtime of each memmap data file, keyed by its resolved path."""
+    stamps: dict[str, list[int]] = {}
+    for p in memmap_paths:
+        stat = p.data_path.stat()
+        stamps[str(p.data_path.resolve())] = [stat.st_size, stat.st_mtime_ns]
+    return stamps
+
+
+def _memmaps_belong_to_cache(
+    config: Any, memmap_dir: Path, metadata: dict[str, Any], logger: Any
+) -> bool:
+    """Whether the memmaps in ``memmap_dir`` were written by the cached build.
+
+    A build without ``memmap_dir`` rewrites the prepared parquets but leaves the
+    memmap directory alone, so a later hit with ``memmap_dir`` set streamed
+    memmaps of an older feature config for training (#1962). The file count,
+    format and row count checks of ``_memmap_cache_compatible`` cannot tell
+    such files apart; the metadata's file list and stamps can.
+
+    Args:
+        config: Experiment configuration.
+        memmap_dir: Configured memmap directory.
+        metadata: Parsed prepared-cache metadata.
+        logger: Logger for the mismatch reason.
+
+    Returns:
+        False when the cache was built without memmaps, or the memmap files
+        differ from (or were rewritten since) those the build recorded.
+    """
+    cached_files = metadata.get("memmap_files") or []
+    if not cached_files:
+        logger.info("prepared cache was built without memmaps dir={}", memmap_dir)
+        return False
+    paths = load_memmap_paths(memmap_dir, memmap_limits(config.data)[0])
+    current = {str(p.data_path.resolve()) for p in paths}
+    if current != {str(Path(f).resolve()) for f in cached_files}:
+        logger.info(
+            "memmap files differ from the prepared cache build dir={}", memmap_dir
+        )
+        return False
+    # Metadata written before the stamps were recorded has only the file list.
+    cached_stamps = metadata.get("memmap_stamps")
+    if cached_stamps is not None and cached_stamps != _memmap_stamps(paths):
+        logger.info(
+            "memmap files were rewritten after the prepared cache build dir={}",
+            memmap_dir,
+        )
+        return False
+    return True
+
+
 def _prepared_cache_compatible(
     config: Any,
     prepared_dir: Path,
@@ -502,6 +554,10 @@ def _prepared_cache_compatible(
                 "configured path={}",
                 metadata_path,
             )
+            return False
+        if memmap_dir and not _memmaps_belong_to_cache(
+            config, memmap_dir, metadata, logger
+        ):
             return False
         expected_rows = _expected_cached_split_rows(config, memmap_dir)
         metadata_rows = metadata.get("split_rows", {})
@@ -583,6 +639,7 @@ def _write_prepared_cache_metadata(
         # Absolute: memmap_dir is usually cwd-relative, and readers of this
         # file (validate_prepared_data.py) may run from anywhere (#1948).
         "memmap_files": [str(Path(p.data_path).resolve()) for p in memmap_paths or []],
+        "memmap_stamps": _memmap_stamps(memmap_paths or []),
     }
     _prepared_cache_metadata_path(prepared_dir).write_text(
         json.dumps(metadata, indent=2, sort_keys=True)

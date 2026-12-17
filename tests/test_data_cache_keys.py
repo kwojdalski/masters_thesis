@@ -12,6 +12,7 @@ import pytest
 
 from logger import get_logger
 from trading_rl.constants import EnvMode
+from trading_rl.data.loading import PreparedDataset
 from trading_rl.data.preparation import build_prepared_dataset
 
 _LOG = get_logger(__name__)
@@ -123,3 +124,36 @@ def test_prepared_cache_is_not_served_to_a_bid_ask_run(tmp_path: Path) -> None:
     run("mid")
     with pytest.raises(ValueError, match="bid_px_00"):
         run("bid_ask")
+
+
+def test_prepared_cache_hit_rejects_memmaps_it_was_not_built_with(
+    tmp_path: Path,
+) -> None:
+    """A cache built without memmaps must not adopt stale ones (#1962)."""
+    path = str(tmp_path / "BTC.parquet")
+    memmaps = str(tmp_path / "mm")
+
+    def run(memmap_dir: str | None) -> PreparedDataset:
+        return build_prepared_dataset(
+            _config(
+                tmp_path,
+                data_path=path,
+                lazy_load=True,
+                prepared_data_dir=str(tmp_path / "prep"),
+                memmap_dir=memmap_dir,
+            ),
+            _LOG,
+        )
+
+    _write_ohlcv(tmp_path, "BTC", 400, seed=1)
+    run(memmap_dir=memmaps)
+    # New data, so the signature changes and the cache is rebuilt without
+    # touching the memmaps of the first build.
+    _write_ohlcv(tmp_path, "BTC", 400, seed=2)
+    run(memmap_dir=None)
+    dataset = run(memmap_dir=memmaps)
+
+    (memmap,) = dataset.memmap_train_paths
+    streamed = np.load(memmap.data_path)[:, memmap.columns.index("close")]
+    expected = pd.read_parquet(path)["close"].to_numpy()[: len(streamed)]
+    np.testing.assert_allclose(streamed, expected, rtol=1e-5)
