@@ -99,7 +99,9 @@ def infer_periods_per_year_from_index(index: pd.Index) -> int | None:
     """Derive the annualization factor from a DatetimeIndex.
 
     For daily-or-lower frequency data we use the median positive delta (so
-    overnight/weekend gaps do not dilute the inferred bar frequency).
+    overnight/weekend gaps do not dilute the inferred bar frequency). Daily
+    bars count 252 trading days per year, or 365 when the index has bars on
+    weekend dates (a 24/7 market, #1926).
     For sub-daily data we average positive in-session deltas instead of using
     the median, because LOB / tick data is bursty. Gaps longer than one hour
     (or 1.5 typical bars, for bars over 40 minutes) are treated as session
@@ -144,8 +146,15 @@ def infer_periods_per_year_from_index(index: pd.Index) -> int | None:
         # bars 2-4x too many periods per year (inflating annualized vol/Sharpe).
         calendar_days = median_delta / seconds_per_day
         if calendar_days < 5:
-            # Daily-ish bars skip weekends, so count trading days.
-            return max(1, round(252 / calendar_days))
+            # Business-day bars skip weekends, so count trading days. Bars on
+            # weekend dates mean a market without closures (24/7 crypto), which
+            # the sub-daily rule already annualizes on 365 days; 252 here
+            # understated daily Sharpe by about 17 percent (#1926). A share
+            # threshold rather than any() keeps a stray weekend row in equity
+            # data from switching the calendar.
+            weekend_share = float(np.mean(index.day_of_week >= 5))
+            days_per_year = 365 if weekend_share > 0.1 else 252
+            return max(1, round(days_per_year / calendar_days))
         return max(1, round(365.25 / calendar_days))
 
     # Sub-daily: preserve quiet periods within a session while excluding market

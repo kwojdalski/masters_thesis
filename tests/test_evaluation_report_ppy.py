@@ -26,7 +26,15 @@ def test_hourly_bars_unchanged():
 
 @pytest.mark.parametrize(
     ("freq", "expected"),
-    [("B", 252), ("D", 252), ("W-FRI", 52), ("MS", 12), ("QS", 4), ("2B", 126)],
+    [
+        ("B", 252),
+        ("D", 365),
+        ("2D", 182),
+        ("W-FRI", 52),
+        ("MS", 12),
+        ("QS", 4),
+        ("2B", 126),
+    ],
 )
 def test_index_ppy_scales_with_daily_or_lower_spacing(freq: str, expected: int) -> None:
     # Monthly/quarterly bars were mapped to 52 and 2-day bars to 252 (#1523).
@@ -66,3 +74,20 @@ def test_short_gapless_window_infers_from_whole_index_not_window_length():
     assert len(test) == 20
     for split in (train, val, test, test.iloc[1:], test.iloc[:5]):
         assert _periods_per_year_from_index(split) == 8760
+
+
+def test_daily_24_7_bars_use_calendar_year():
+    # Daily crypto bars got 252 while the same market at 12h got 730 (#1926).
+    index = pd.date_range("2022-01-01", periods=730, freq="D")
+    assert _periods_per_year_from_index(pd.DataFrame({"c": 0.0}, index=index)) == 365
+    half_day = pd.date_range("2022-01-01", periods=1460, freq="12h")
+    frame = pd.DataFrame({"c": 0.0}, index=half_day)
+    assert _periods_per_year_from_index(frame) == 730
+
+
+def test_business_day_bars_with_a_stray_weekend_row_keep_252():
+    index = pd.bdate_range("2022-01-03", periods=500).append(
+        pd.DatetimeIndex([pd.Timestamp("2024-01-06")])
+    )
+    frame = pd.DataFrame({"c": 0.0}, index=index.sort_values())
+    assert _periods_per_year_from_index(frame) == 252
