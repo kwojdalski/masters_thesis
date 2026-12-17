@@ -110,12 +110,27 @@ def seed_distribution(metrics: object) -> dict | None:
     return None
 
 
-def metric_value(metrics: dict, key: str) -> object:
-    """The value a results table reports: the seed mean when there is one."""
+def metric_value(metrics: dict, key: str, require_all: bool = False) -> object:
+    """The value a results table reports: the seed mean when there is one.
+
+    Args:
+        metrics: Scenario snapshot, single-run or multi-seed.
+        key: Metric name.
+        require_all: Return None when the seed mean covers fewer seeds than
+            the sweep. Prose quotes a bare number with no ``[n=k]`` mark, so a
+            subset mean would pass for the full sweep's (#1877).
+
+    Returns:
+        The value, or None when absent.
+    """
     block = seed_distribution(metrics)
     if block is None:
         return metrics.get(key)
-    return (block["summary"].get(key) or {}).get("mean")
+    stats = block["summary"].get(key) or {}
+    n = stats.get("n")
+    if require_all and isinstance(n, int) and n < block["n_seeds"]:
+        return None
+    return stats.get("mean")
 
 
 def fmt_metric(metrics: dict, key: str, fmt: str) -> str:

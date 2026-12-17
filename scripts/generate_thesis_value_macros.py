@@ -144,8 +144,10 @@ def build_definitions() -> tuple[list[str], list[str]]:
             name = f"val{infix}{suffix}"
             # The seed mean for a multi-seed snapshot, whose top-level fields
             # hold only the reference seed: the prose must quote the figure
-            # Table 4 reports for the same agent (#1754).
-            body = _render(metric_value(metrics, key), spec)
+            # Table 4 reports for the same agent (#1754). A mean over only some
+            # seeds is reported missing: the macro cannot carry Table 4's
+            # [n=k] mark (#1877).
+            body = _render(metric_value(metrics, key, require_all=True), spec)
             if body is None:
                 missing.append(f"{scenario}:{key}")
                 continue

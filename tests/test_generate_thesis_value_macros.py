@@ -38,3 +38,20 @@ def test_single_run_snapshot_quotes_its_own_value(monkeypatch) -> None:
     lines, _missing = macros.build_definitions()
 
     assert r"\newcommand{\valTdThreeReturn}{305.0\%}" in lines
+
+
+def test_subset_seed_mean_is_reported_missing(monkeypatch) -> None:
+    """#1877: a mean over 2 of 3 seeds was quoted as the sweep mean."""
+    snapshot = {
+        "total_return": 3.05,
+        "__seed_distribution__": {
+            "n_seeds": 3,
+            "summary": {"total_return": {"n": 2, "mean": 1.5, "std": 0.71}},
+        },
+    }
+    monkeypatch.setattr(macros, "load_scenario_metrics", lambda _name: snapshot)
+
+    lines, missing = macros.build_definitions()
+
+    assert not any(r"\valTdThreeReturn}" in line for line in lines)
+    assert any(entry.endswith(":total_return") for entry in missing)
