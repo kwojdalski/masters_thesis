@@ -659,3 +659,35 @@ def test_legacy_checkpoint_recovers_critic_updates_from_logs(tmp_path) -> None:
     empty = tmp_path / "empty.pt"
     torch.save({**base, "logs": {}}, empty)
     assert manager.load(str(empty)).critic_updates == 0
+
+
+def test_restore_backfills_loss_steps_of_pre_1104_checkpoints() -> None:
+    """#1970: resumed losses keep their steps instead of falling back to positions."""
+    from trading_rl.plotting import loss_frame
+
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer._use_replay_buffer = True
+    trainer.policy_delay = 2
+    trainer.logs = defaultdict(list, {"loss_value": [0.1] * 6, "loss_actor": [0.2] * 3})
+    trainer._backfill_loss_steps(last_optimization_step=55)
+    assert trainer.logs["loss_value_step"] == [50, 51, 52, 53, 54, 55]
+    assert trainer.logs["loss_actor_step"] == [51, 53, 55]
+
+    # Post-resume updates append real steps; the plot uses steps throughout.
+    trainer.logs["loss_value"].append(0.1)
+    trainer.logs["loss_value_step"].append(56)
+    frame = loss_frame(trainer.logs)
+    assert frame[frame["Loss Type"] == "Value Loss"]["step"].tolist()[-2:] == [55, 56]
+    assert frame[frame["Loss Type"] == "Actor Loss"]["step"].tolist() == [51, 53, 55]
+
+    # Files that already have the lists, and on-policy trainers, are untouched.
+    modern = TD3Trainer.__new__(TD3Trainer)
+    modern._use_replay_buffer = True
+    modern.logs = defaultdict(list, {"loss_value": [0.1], "loss_value_step": [9]})
+    modern._backfill_loss_steps(last_optimization_step=100)
+    assert modern.logs["loss_value_step"] == [9]
+    ppo = PPOTrainer.__new__(PPOTrainer)
+    ppo._use_replay_buffer = False
+    ppo.logs = defaultdict(list, {"loss_value": [0.1]})
+    ppo._backfill_loss_steps(last_optimization_step=100)
+    assert "loss_value_step" not in ppo.logs

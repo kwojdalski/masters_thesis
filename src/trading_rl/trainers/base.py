@@ -1135,6 +1135,7 @@ class BaseTrainer(ABC):
         # In place: the episode tracker holds a reference to this dict.
         self.logs.clear()
         self.logs.update(checkpoint.logs)
+        self._backfill_loss_steps(checkpoint.last_optimization_step)
         # Why the previous segment stopped is not why this one will.
         self.logs.pop("early_stop_reason", None)
         self.mlflow_run_id = checkpoint.mlflow_run_id
@@ -1142,6 +1143,46 @@ class BaseTrainer(ABC):
         self.mlflow_tracking_uri = checkpoint.mlflow_tracking_uri
         self.mlflow_experiment_id = checkpoint.mlflow_experiment_id
         self.mlflow_experiment_name = checkpoint.mlflow_experiment_name
+
+    def _backfill_loss_steps(self, last_optimization_step: int | None) -> None:
+        """Reconstruct the loss step lists of a checkpoint written before #1104.
+
+        The resumed run appends steps only for its own updates, so the lists
+        stay shorter than the losses and the plot fell back to list positions
+        for the whole series (#1970). Critic updates are consecutive
+        optimization steps ending at ``last_optimization_step``; the actor
+        updated after every ``policy_delay``-th of them. Skipped batches are
+        not recoverable, so this is the best available reconstruction.
+        """
+        if not getattr(self, "_use_replay_buffer", False):
+            return  # only the off-policy loop records loss steps
+        values = self.logs.get("loss_value") or []
+        if not values or self.logs.get("loss_value_step"):
+            return
+        n = len(values)
+        end = last_optimization_step if last_optimization_step is not None else n - 1
+        start = max(end + 1 - n, 0)
+        critic_steps = list(range(start, start + n))
+        self.logs["loss_value_step"] = critic_steps
+        actor = self.logs.get("loss_actor") or []
+        if actor and not self.logs.get("loss_actor_step"):
+            delay = max(int(getattr(self, "policy_delay", 1) or 1), 1)
+            actor_steps = [
+                step for i, step in enumerate(critic_steps) if (i + 1) % delay == 0
+            ]
+            if len(actor_steps) == len(actor):
+                self.logs["loss_actor_step"] = actor_steps
+            else:
+                logger.debug(
+                    "actor loss steps not reconstructed losses={} steps={}",
+                    len(actor),
+                    len(actor_steps),
+                )
+        logger.info(
+            "reconstructed loss steps of an older checkpoint n_value={} n_actor={}",
+            n,
+            len(actor),
+        )
 
     def save_checkpoint(
         self,
