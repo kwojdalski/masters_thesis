@@ -43,11 +43,17 @@ def _normalization_signature(feature_config: Any) -> dict[str, Any]:
     their own entry, but every running/rolling normalised feature carries
     ``flat_guard: 2`` (#1394: flat prior statistics output 0 instead of a
     1/sqrt(epsilon) spike), so features cached before that fix are not served.
+    Rolling-normalised features also carry ``rolling_constant_guard: 1``
+    (#1833: a row whose prior window is constant outputs 0 instead of a
+    ~50-sigma spike from pandas' online rolling variance), so rolling features
+    cached before that fix are rebuilt too (#1875).
     """
     entry: dict[str, Any] = {}
     fc = feature_config
     if fc.normalize and fc.normalization_method in ("running", "rolling"):
         entry["flat_guard"] = 2
+    if fc.normalize and fc.normalization_method == "rolling":
+        entry["rolling_constant_guard"] = 1
     if fc.normalize and fc.normalization_method == "running":
         if fc.reset_on_session_break and fc.normalization_min_periods != 1:
             entry["normalization_min_periods"] = fc.normalization_min_periods

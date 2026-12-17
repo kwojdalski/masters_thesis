@@ -745,3 +745,27 @@ def test_checkpoint_with_legacy_split_enum_keys_still_loads(tmp_path):
     resumed.resume_at(100, saved)
     assert [type(k) for k in resumed._progression_history] == [str]
     assert resumed._evaluation.dense_reward_history == {"val": [(100, 0.1)]}
+
+
+def test_rolling_normalized_features_key_on_constant_window_guard():
+    """#1875: the #1833 constant-window fix changed rolling z-scores, so caches
+    keyed before it must miss; running features keep their key."""
+    from trading_rl.data.cache import _normalization_signature
+    from trading_rl.features.base import FeatureConfig
+
+    rolling = FeatureConfig(
+        name="a",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="rolling",
+        normalization_min_periods=10,
+    )
+    running = FeatureConfig(
+        name="b",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="running",
+        normalization_min_periods=1,
+    )
+    assert _normalization_signature(rolling)["rolling_constant_guard"] == 1
+    assert "rolling_constant_guard" not in _normalization_signature(running)
