@@ -304,6 +304,13 @@ def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
     args.experiment_set = experiment_set
     # Set defaults come first so explicit CLI overrides remain authoritative.
     args.overrides = [*experiment_set.overrides, *args.overrides]
+    if args.dev:
+        # The output directory alone does not hide a dev run: training and
+        # evaluate still log to the canonical MLflow store under the canonical
+        # experiment name, where the rollout-plots export picks the newest run
+        # (#1867). Appended last so it wins over any set or CLI value.
+        dev_store = (experiment_set.output_root / "mlflow.db").as_posix()
+        args.overrides.append(f"tracking.tracking_uri=sqlite:///{dev_store}")
     _con.print(
         f"[dim]experiment set:[/dim] [cyan]{experiment_set.name}[/cyan]  "
         f"[dim]output:[/dim] {escape(str(experiment_set.output_root))}"

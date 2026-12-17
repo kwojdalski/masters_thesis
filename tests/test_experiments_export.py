@@ -110,3 +110,16 @@ def test_duplicate_scenario_directories_are_rejected_1865(tmp_path):
     )
     with pytest.raises(typer.BadParameter, match="unique directory names"):
         ex.run_hypothesis("h4", args)
+
+
+def test_dev_run_logs_to_a_separate_mlflow_store_1867():
+    """Issue #1867: dev runs must not reach the canonical MLflow store."""
+    canonical = ex._apply_experiment_set(ex.RunArgs(), "full")
+    dev = ex._apply_experiment_set(
+        ex.RunArgs(dev=True, overrides=["tracking.tracking_uri=sqlite:///mlflow.db"]),
+        "full",
+    )
+    assert not any(o.startswith("tracking.tracking_uri") for o in canonical.overrides)
+    last = [o for o in dev.overrides if o.startswith("tracking.tracking_uri=")][-1]
+    expected = (dev.experiment_set.output_root / "mlflow.db").as_posix()
+    assert last == f"tracking.tracking_uri=sqlite:///{expected}"
