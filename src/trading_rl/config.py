@@ -1724,7 +1724,11 @@ class ExperimentConfig:
 
         derived_name = _derive_experiment_name(yaml_path)
         _apply_derived_defaults(config_dict, derived_name)
-        return cls.from_dict(config_dict)
+        config = cls.from_dict(config_dict)
+        # A plain attribute, not a field: it is provenance, not configuration,
+        # and must not enter to_dict(). MLflow logs this exact file (#1953).
+        config.source_path = yaml_path.resolve()
+        return config
 
     @classmethod
     def from_scenario(
@@ -1822,7 +1826,9 @@ class ExperimentConfig:
         # Derive experiment name from scenario directory (same logic as from_yaml)
         derived_name = _derive_experiment_name(scenario_dir)
         _apply_derived_defaults(config_dict, derived_name)
-        return cls.from_dict(config_dict)
+        config = cls.from_dict(config_dict)
+        config.source_path = train_path.resolve()  # see from_yaml (#1953)
+        return config
 
     @classmethod
     def load(

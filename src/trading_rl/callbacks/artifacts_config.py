@@ -35,28 +35,18 @@ def log_config_artifact(config) -> None:
     """Log effective runtime config as an MLflow artifact.
 
     Always serializes the in-memory config (including any CLI overrides) to
-    ``config/effective_config.yaml``.  If the originating scenario YAML can be
-    identified it is also logged to ``config/source_scenario.yaml`` for
-    reference, but it never replaces the effective config.
+    ``config/effective_config.yaml``.  When the config was loaded from a file
+    (``config.source_path``), that file is also logged under
+    ``config/source/`` for reference, but it never replaces the effective
+    config.
     """
     import yaml
 
-    from trading_rl.config import _derive_experiment_name
-
-    # Log source YAML as reference only -- do not return early. Names are
-    # derived exactly as the config loader derives experiment_name, which drops
-    # the train/evaluate/experiment file stem: building the name from the full
-    # path gave "<group>_<scenario>_train", which never matched. A scenario dir
-    # can hold several YAMLs with the same derived name, so train.yaml, the one
-    # that defines the run, is preferred.
-    config_dir = Path("src/configs/scenarios")
-    matches = [
-        candidate
-        for candidate in sorted(config_dir.rglob("*.yaml"))
-        if _derive_experiment_name(candidate) == config.experiment_name
-    ]
-    if matches:
-        source = next((m for m in matches if m.name == "train.yaml"), matches[0])
+    # Log the YAML the config was loaded from, as reference only. Matching by
+    # experiment name in the cwd's src/configs/scenarios logged another
+    # checkout's file, or none, when the run's scenario lived elsewhere (#1953).
+    source = getattr(config, "source_path", None)
+    if source is not None and Path(source).is_file():
         mlflow.log_artifact(str(source), "config/source")
 
     # Always log the effective in-memory config (captures overrides).
