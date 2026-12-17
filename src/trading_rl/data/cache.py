@@ -685,6 +685,27 @@ def pipeline_anchors_to_splits(
     )
 
 
+def data_file_identity(data_path: str | Path) -> str:
+    """Cache-key fragment that identifies one input file.
+
+    The base name and ``st_mtime_ns`` alone are shared by same-named files in
+    different folders (``AAPL/bars_1h.parquet``, ``MSFT/bars_1h.parquet``)
+    written within the file system's timestamp granularity or copied with
+    ``cp -p``, so one symbol was served the other's cached prices (#1965). The
+    resolved path tells such files apart, and the size catches a rewrite that
+    keeps the mtime.
+
+    Args:
+        data_path: Path of the input data file; must exist.
+
+    Returns:
+        ``"<resolved path>|<size>|<mtime_ns>"``.
+    """
+    path = Path(data_path)
+    stat = path.stat()
+    return f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}"
+
+
 def lob_filter_signature(levels: int | None, keep_trades: bool = False) -> str:
     """Cache-key fragment for the LOB filter; unchanged when keep_trades is off."""
     return f"lob{levels}" + ("+trades" if keep_trades else "")
@@ -718,7 +739,7 @@ def _feature_cache_key(
     filter_lob_levels and filter_lob_keep_trades are included because they change
     the raw row set before feature computation.
     """
-    file_mtime = Path(data_path).stat().st_mtime_ns
+    file_identity = data_file_identity(data_path)
     uses_global = False
 
     if feature_pipeline is None and not (
@@ -765,7 +786,7 @@ def _feature_cache_key(
         f"|train{train_size}" if (uses_global and train_size is not None) else ""
     )
     raw = (
-        f"{Path(data_path).name}|{file_mtime}"
+        f"{file_identity}"
         f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
         f"|maxrows{max_rows_per_file}|{config_sig}{train_suffix}"
         + (f"|episodes{list(episode_starts)}" if episode_starts else "")

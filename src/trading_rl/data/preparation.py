@@ -521,6 +521,7 @@ def _per_symbol_worker(
 
     from trading_rl.constants import EnvBackend, EnvMode
     from trading_rl.data.cache import (
+        data_file_identity,
         lob_filter_signature,
         pipeline_anchors_to_splits,
         pipeline_formula_signature,
@@ -562,7 +563,6 @@ def _per_symbol_worker(
     def _feat_cache_path(path: str, val_file: bool = False) -> _Path | None:
         if not feature_cache_dir_str:
             return None
-        mtime = _Path(path).stat().st_mtime_ns
         _cfg = _Path(feature_config) if feature_config else None
         cfg_sig = (
             _hashlib.md5(_cfg.read_bytes(), usedforsecurity=False).hexdigest()[:12]
@@ -587,7 +587,9 @@ def _per_symbol_worker(
             formula_sig += f"|warmup_anchor{warmup_rows}"
         key = _hashlib.md5(
             (
-                f"{_Path(path).name}|{mtime}"
+                # Full path, size and mtime: same-named day files of two
+                # symbols must not share an entry (#1965).
+                f"{data_file_identity(path)}"
                 f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
                 f"|maxrows{max_rows_per_file}|{cfg_sig}{formula_sig}"
             ).encode(),
