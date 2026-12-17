@@ -100,6 +100,31 @@ def _log_param_once(key: str, value) -> None:
         )
 
 
+def _code_git_commit() -> str:
+    """Return the git commit of the running package, or ``"unknown"``.
+
+    git is run in the package directory rather than the process cwd, so a run
+    launched from outside the repository (MCP server, ``uv run --project``)
+    still records the commit of the code that ran (#1941).
+    """
+    import shutil
+    import subprocess
+
+    git_bin = shutil.which("git") or "git"
+    try:
+        return (
+            subprocess.check_output(  # noqa: S603 -- resolved git binary, fixed args
+                [git_bin, "rev-parse", "HEAD"],
+                cwd=Path(__file__).resolve().parent,
+                stderr=subprocess.DEVNULL,
+            )
+            .decode()
+            .strip()
+        )
+    except Exception:
+        return "unknown"
+
+
 def log_training_parameters(config) -> None:
     """Log core training parameters to MLflow."""
     from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
@@ -228,21 +253,10 @@ def log_parameter_faq_artifact() -> None:
         with open(faq_path, encoding="utf-8") as f:
             md_content = f.read()
 
-        try:
-            import shutil
-            import subprocess
-
-            git_bin = shutil.which("git") or "git"
-            commit = (
-                subprocess.check_output(  # noqa: S603 -- resolved git binary, fixed args
-                    [git_bin, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-                )
-                .decode()
-                .strip()
-            )
-            short = commit[:8]
-        except Exception:
-            commit, short = "unknown", "unknown"
+        commit = _code_git_commit()
+        short = commit[:8]
+        if commit != "unknown":
+            mlflow.set_tag("code_git_commit", commit)
 
         run_header = (
             f"<!-- generated -->\n"
