@@ -11,7 +11,7 @@ import mlflow
 import pandas as pd
 
 from trading_rl.callbacks import MLflowTrainingCallback
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import REPO_ROOT, ExperimentConfig, absolute_tracking_uri
 from trading_rl.trainers.checkpointing import (
     _read_checkpoint,
     check_feature_columns_match,
@@ -29,9 +29,15 @@ class CheckpointResumptionResult:
 
 
 def _setup_mlflow_tracking_from_checkpoint(trainer: Any) -> str | None:
-    """Extract and setup MLflow tracking URI from checkpoint."""
+    """Extract and setup MLflow tracking URI from checkpoint.
+
+    Checkpoints written before #1947 hold a cwd-relative URI such as
+    ``sqlite:///mlflow.db``; it is resolved against the repo root (the
+    documented place to run train from) rather than the resume's cwd.
+    """
     tracking_uri = getattr(trainer, "mlflow_tracking_uri", None)
     if tracking_uri:
+        tracking_uri = absolute_tracking_uri(tracking_uri, REPO_ROOT)
         mlflow.set_tracking_uri(tracking_uri)
     return tracking_uri
 

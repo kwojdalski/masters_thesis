@@ -19,7 +19,7 @@ from torchrl.data import LazyTensorStorage, ReplayBuffer
 from torchrl.envs.utils import set_exploration_type
 
 from logger import get_logger, is_level_enabled
-from trading_rl.config import EvaluationConfig, TrainingConfig
+from trading_rl.config import EvaluationConfig, TrainingConfig, absolute_tracking_uri
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
 from trading_rl.profiler import get_profiler
@@ -195,7 +195,9 @@ def _collect_mlflow_meta() -> dict:
     try:
         import mlflow
 
-        meta: dict = {"tracking_uri": mlflow.get_tracking_uri()}
+        # Store an absolute URI: a relative sqlite path would be resolved
+        # against whatever cwd a later resume runs in (#1947).
+        meta: dict = {"tracking_uri": absolute_tracking_uri(mlflow.get_tracking_uri())}
         run = mlflow.active_run()
         if run is None:
             return meta

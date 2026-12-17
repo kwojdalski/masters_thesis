@@ -11,6 +11,7 @@ from trading_rl.cache_utils import (
     clear_configured_caches,
     get_cache_info,
 )
+from trading_rl.config import REPO_ROOT, absolute_tracking_uri
 from trading_rl.pipeline.checkpoint import (
     _create_resumption_callback,
     _get_episode_count_from_trainer,
@@ -104,8 +105,54 @@ def test_setup_mlflow_tracking_from_checkpoint_sets_uri(monkeypatch) -> None:
         SimpleNamespace(mlflow_tracking_uri="sqlite:///run.db")
     )
 
-    assert uri == "sqlite:///run.db"
-    assert calls == ["sqlite:///run.db"]
+    # A pre-#1947 relative URI is anchored at the repo root, not the cwd.
+    expected = f"sqlite:///{(REPO_ROOT / 'run.db').resolve()}"
+    assert uri == expected
+    assert calls == [expected]
+
+
+def test_setup_mlflow_tracking_from_checkpoint_ignores_cwd(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(
+        "trading_rl.pipeline.checkpoint.mlflow.set_tracking_uri", lambda uri: None
+    )
+    monkeypatch.chdir(tmp_path)
+
+    uri = _setup_mlflow_tracking_from_checkpoint(
+        SimpleNamespace(mlflow_tracking_uri="sqlite:///mlflow.db")
+    )
+
+    assert uri == f"sqlite:///{REPO_ROOT / 'mlflow.db'}"
+
+
+def test_collect_mlflow_meta_stores_absolute_tracking_uri(
+    monkeypatch, tmp_path
+) -> None:
+    import mlflow
+
+    from trading_rl.trainers.base import _collect_mlflow_meta
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "sqlite:///mlflow.db")
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+
+    meta = _collect_mlflow_meta()
+
+    assert meta["tracking_uri"] == f"sqlite:///{tmp_path.resolve() / 'mlflow.db'}"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "sqlite:////abs/mlflow.db",
+        "http://localhost:5000",
+        "databricks",
+        "file:///abs/mlruns",
+    ],
+)
+def test_absolute_tracking_uri_leaves_non_relative_uris(uri: str) -> None:
+    assert absolute_tracking_uri(uri) == uri
 
 
 def test_resolve_experiment_name_updates_config_and_checkpoint_prefix(

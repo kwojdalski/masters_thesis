@@ -53,6 +53,51 @@ EXPERIMENT_OUTPUT_DIR = Path(
 # the env var later in the process.
 DEFAULT_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI") or "sqlite:///mlflow.db"
 
+# Repository checkout root (src/trading_rl/config.py -> repo). Anchors paths
+# that must not depend on the working directory a command is started from.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_SQLITE_PREFIX = "sqlite:///"
+
+
+def absolute_tracking_uri(uri: str, base: Path | None = None) -> str:
+    """Return ``uri`` with a relative local store path made absolute.
+
+    MLflow resolves ``sqlite:///mlflow.db`` and bare paths against the current
+    working directory, so a URI saved verbatim points at a different store
+    when it is reused from another directory.
+
+    Parameters
+    ----------
+    uri : str
+        MLflow tracking URI.
+    base : Path or None
+        Directory a relative path is resolved against; defaults to the cwd.
+
+    Returns
+    -------
+    str
+        The URI with an absolute path for relative ``sqlite:///`` and bare
+        path stores; every other URI (http, databricks, absolute paths, ...)
+        unchanged.
+    """
+    anchor = Path.cwd() if base is None else Path(base)
+    if uri.startswith(_SQLITE_PREFIX):
+        db_path = uri[len(_SQLITE_PREFIX) :]
+        if not db_path or db_path.startswith("/") or db_path.startswith(":memory:"):
+            return uri
+        return f"{_SQLITE_PREFIX}{(anchor / db_path).resolve()}"
+    # A bare path is a local file store; "databricks" is a scheme-less URI.
+    is_bare_path = (
+        uri
+        and ":" not in uri
+        and not uri.startswith("databricks")
+        and not Path(uri).is_absolute()
+    )
+    if is_bare_path:
+        return str((anchor / uri).resolve())
+    return uri
+
 
 def _derive_experiment_name(path: Path) -> str:
     """Derive a unique experiment name from a config file or scenario path.
