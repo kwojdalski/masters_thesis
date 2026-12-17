@@ -65,3 +65,27 @@ def test_floats_differing_after_six_digits_are_reported(
     assert "33333.333333333336" in out
     # An int 0 and a float 0.0 are the same setting.
     assert "train.env.fee" not in out
+
+
+def test_omitted_key_differs_from_explicit_null(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """An omitted key takes the default, an explicit null overrides it (#1975)."""
+    dirs = []
+    for name, body in (
+        ("a", "env:\n  fee: 0\n"),
+        ("b", "env:\n  fee: 0\n  obs_clip: null\n"),
+    ):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(body)
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", *dirs])
+    diff_scenarios.main()
+
+    out = capsys.readouterr().out
+    assert "All configs are identical" not in out
+    assert "train.env.obs_clip" in out
+    assert "(unset)" in out
+    assert "null" in out

@@ -39,6 +39,12 @@ _SCENARIOS_ROOT = Path("src/configs/scenarios")
 # Keys whose values are long lists — show length instead of full value
 _SUMMARISE_LISTS = {"data_paths", "val_data_paths"}
 
+# Marks a key absent from a scenario. It must differ from None: an omitted key
+# takes the dataclass default, while an explicit null overrides it (e.g.
+# env.obs_clip: default 5.0, null = no clipping), so the two are different
+# settings (#1975).
+_MISSING: Any = object()
+
 
 def _resolve(name: str) -> Path:
     p = Path(name)
@@ -93,8 +99,10 @@ def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
 
 
 def _str(v: Any) -> str:
+    if v is _MISSING:
+        return "[dim](unset)[/dim]"
     if v is None:
-        return "[dim]—[/dim]"
+        return "null"
     if isinstance(v, bool):
         return str(v).lower()
     if isinstance(v, float):
@@ -155,7 +163,9 @@ def main() -> None:
     # Filter to only differing keys unless --all
     if not args.all:
         all_keys = [
-            k for k in all_keys if len({_str(cfg.get(k)) for cfg in configs}) > 1
+            k
+            for k in all_keys
+            if len({_str(cfg.get(k, _MISSING)) for cfg in configs}) > 1
         ]
 
     if not all_keys:
@@ -168,7 +178,7 @@ def main() -> None:
         t.add_column(label, justify="left")
 
     for key in all_keys:
-        values = [_str(cfg.get(key)) for cfg in configs]
+        values = [_str(cfg.get(key, _MISSING)) for cfg in configs]
         # Highlight cells that differ from the first column
         styled = []
         for i, v in enumerate(values):
