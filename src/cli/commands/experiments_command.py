@@ -116,7 +116,12 @@ class ExperimentsCommand(BaseCommand):
         # store that was trashed and never mlflow's mutable global URI.
         uri = resolve_tracking_uri(tracking_uri)
         if uri.startswith("sqlite:///"):
-            return uri[len("sqlite:///") :]
+            db_path = uri[len("sqlite:///") :]
+            # sqlite3.connect would create an empty file for a mistyped path,
+            # which later commands then take for the store (#1933).
+            if not Path(db_path).is_file():
+                raise typer.BadParameter(f"Tracking store {db_path} not found")
+            return db_path
         raise typer.BadParameter(
             f"Pruning only supports sqlite:/// tracking URIs, got: {uri}"
         )

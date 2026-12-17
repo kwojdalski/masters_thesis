@@ -153,3 +153,16 @@ def test_remove_deletes_run_artifacts(tmp_path, monkeypatch):
 
     assert not run_dir.exists()
     assert not (tmp_path / "mlruns" / "x").exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_prune_missing_store_errors_without_creating_it(tmp_path, dry_run):
+    """#1933: a mistyped sqlite path left a 0-byte database behind."""
+    db = tmp_path / "typo.db"
+    with pytest.raises(typer.BadParameter, match="not found"):
+        ExperimentsCommand(Console()).execute(
+            ExperimentsParams(
+                tracking_uri=f"sqlite:///{db}", purge=True, dry_run=dry_run
+            )
+        )
+    assert not db.exists()
