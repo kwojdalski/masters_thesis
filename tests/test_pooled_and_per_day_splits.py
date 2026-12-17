@@ -208,6 +208,16 @@ class TestBuildPooledSplits:
         )
         assert sum(reset_calls) == 3
 
+    def test_default_pipeline_state_is_returned_without_feature_file(self, tmp_path):
+        """#1959: the default pipeline was built inside prepare_data and its
+        train statistics were discarded."""
+        path = _write_ohlcv(tmp_path, "AAPL", n_rows=150)
+        cfg = _make_config(train_size=60, validation_size=30, test_size=30)
+        _, _, _, _, state = _build_pooled_splits(
+            cfg, _TEST_LOGGER, [path], memmap_dir=None
+        )
+        assert state
+
     def test_delegates_to_per_day_splits_when_val_data_paths_set(
         self, tmp_path, monkeypatch
     ):

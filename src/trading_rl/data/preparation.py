@@ -1253,7 +1253,11 @@ def _build_pooled_splits(
             validate=validate,
         )
 
-    pipeline = resolve_feature_pipeline(config, logger)
+    from trading_rl.features import create_default_pipeline
+
+    # Without a feature file prepare_data built a private default pipeline,
+    # so its train statistics were never saved with the dataset (#1959).
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
     prep_cfg = PrepareDataConfig.from_config(config.data)
 
     logger.info("pooled training n_symbols={}", len(data_paths))
