@@ -50,3 +50,60 @@ def test_temp_eval_check_skipped_when_periodic_eval_disabled() -> None:
 
 def test_temp_eval_check_fires_when_periodic_eval_enabled() -> None:
     assert TEMP_EVAL in _parameters(_long_eval_config(10_000))
+
+
+def test_replay_settings_ignored_by_on_policy_and_baselines() -> None:
+    # buffer_size, optim_steps_per_batch and sample_size are not read by
+    # algorithms without a replay buffer or minibatches (#1896).
+    cases = {
+        "PPO": {"training.sample_size / training.buffer_size"},
+        "RECURRENT_PPO": {
+            "training.sample_size / training.buffer_size",
+            "training.sample_size",
+        },
+        "RANDOM": {
+            "training.sample_size / training.buffer_size",
+            "training.sample_size",
+            "training.checkpoint_interval / training.max_steps",
+        },
+    }
+    for algorithm, absent in cases.items():
+        config = ExperimentConfig()
+        config.training.algorithm = algorithm
+        config.training.optim_steps_per_batch = 500
+        config.training.buffer_size = 4
+        config.training.sample_size = 8
+        config.training.max_steps = 200_000
+        config.training.checkpoint_interval = 0
+        params = _parameters(config)
+        assert "training.optim_steps_per_batch" not in params, algorithm
+        assert not absent & params, (algorithm, absent & params)
+
+
+def test_network_and_lr_checks_skip_linear_and_random() -> None:
+    for algorithm in ("LINEAR", "RANDOM"):
+        config = ExperimentConfig()
+        config.training.algorithm = algorithm
+        config.network.actor_hidden_dims = [4]
+        config.training.actor_lr = 0.05
+        config.training.value_lr = 1e-3
+        config.training.log_interval = 5_000
+        config.training.eval_interval = 1_000
+        params = _parameters(config)
+        assert "network.actor_hidden_dims" not in params, algorithm
+        assert "training.actor_lr / training.value_lr" not in params, algorithm
+        assert "training.log_interval / training.eval_interval" not in params
+
+
+def test_replay_and_network_checks_still_fire_for_td3() -> None:
+    config = ExperimentConfig()
+    config.training.algorithm = "TD3"
+    config.training.optim_steps_per_batch = 500
+    config.training.buffer_size = 4
+    config.training.sample_size = 8
+    config.network.actor_hidden_dims = [4]
+    params = _parameters(config)
+    assert "training.optim_steps_per_batch" in params
+    assert "training.sample_size / training.buffer_size" in params
+    assert "training.sample_size" in params
+    assert "network.actor_hidden_dims" in params

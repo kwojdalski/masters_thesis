@@ -77,6 +77,16 @@ def _uses_ppo_minibatching(algorithm: str) -> bool:
     return algorithm.upper() == "PPO"
 
 
+def _trains_neural_networks(algorithm: str) -> bool:
+    """Whether the algorithm fits Adam-optimized actor/value networks.
+
+    RANDOM does no training at all, and LINEAR is a closed-form ridge fit with
+    no hidden layers, optimiser or loss logging, so learning-rate, network
+    shape and log-cadence checks describe settings they never read (#1896).
+    """
+    return algorithm.upper() not in {"RANDOM", "LINEAR"}
+
+
 def _effective_eval_steps(config: ExperimentConfig) -> int | None:
     """Return the eval step count actually used at runtime, or None if unknown.
 
@@ -137,6 +147,9 @@ def _check_sample_size_vs_buffer(config: ExperimentConfig) -> Finding | None:
 
     Sampling is with replacement, so this trains, but each batch holds duplicates.
     """
+    # PPO and RECURRENT_PPO build no replay buffer, so buffer_size is unused.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     s = config.training.sample_size
     b = config.training.buffer_size
     if s > b:
@@ -916,6 +929,8 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
 
 def _check_learning_rates(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr or value_lr > 1e-2 → likely to diverge with Adam."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     findings_parts = []
     if config.training.actor_lr > 1e-2:
         findings_parts.append(f"actor_lr={config.training.actor_lr:.2e}")
@@ -987,8 +1002,9 @@ def _check_no_checkpoints_long_run(config: ExperimentConfig) -> Finding | None:
     if config.training.checkpoint_interval != 0:
         return None
     # LINEAR's train() is a rollout plus a closed-form fit and writes only the
-    # final checkpoint; periodic checkpoints do not apply to it.
-    if config.training.algorithm.upper() == "LINEAR":
+    # final checkpoint; RANDOM's train() returns at once. Neither has progress
+    # that periodic checkpoints could save.
+    if config.training.algorithm.upper() in {"LINEAR", "RANDOM"}:
         return None
     threshold = 100_000
     if config.training.max_steps > threshold:
@@ -1011,6 +1027,8 @@ def _check_no_checkpoints_long_run(config: ExperimentConfig) -> Finding | None:
 
 def _check_log_interval_vs_eval_interval(config: ExperimentConfig) -> Finding | None:
     """WARN: log_interval > eval_interval → loss logs are coarser than eval cadence."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     li = config.training.log_interval
     ei = config.training.eval_interval
     if ei > 0 and li > ei:
@@ -1138,6 +1156,8 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
 
 def _check_grad_norm_too_tight(config: ExperimentConfig) -> Finding | None:
     """WARN: max_grad_norm enabled but < 0.01 → gradients nearly zeroed; network stalls."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     gn = getattr(config.training, "max_grad_norm", 0.0)
     if gn <= 0:
         return None
@@ -1184,6 +1204,8 @@ def _check_exploration_noise_too_large(config: ExperimentConfig) -> Finding | No
 
 def _check_actor_lr_dominates_value_lr(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr > value_lr × 10 → unusually large actor step relative to critic."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     alr = config.training.actor_lr
     vlr = config.training.value_lr
     if alr > vlr * 10:
@@ -1479,6 +1501,8 @@ def _check_ppo_frames_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_actor_network_bottleneck(config: ExperimentConfig) -> Finding | None:
     """WARN: narrowest actor layer < 8 → almost certainly too small to learn non-trivial policies."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     min_dim = min(config.network.actor_hidden_dims)
     if min_dim < 8:
         return Finding(
@@ -1975,6 +1999,8 @@ def _check_td3_policy_delay_too_small(config: ExperimentConfig) -> Finding | Non
 
 def _check_actor_lr_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr < 1e-5 → policy essentially never updates."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     lr = config.training.actor_lr
     if lr < 1e-5:
         return Finding(
@@ -1993,6 +2019,8 @@ def _check_actor_lr_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_value_lr_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: value_lr < 1e-5 → critic essentially never learns."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     lr = config.training.value_lr
     if lr < 1e-5:
         return Finding(
@@ -2010,6 +2038,8 @@ def _check_value_lr_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_weight_decay_imbalance(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_weight_decay and value_weight_decay differ by > 100×."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     awd = config.training.actor_weight_decay
     vwd = config.training.value_weight_decay
     if awd == 0 and vwd == 0:
@@ -2034,6 +2064,10 @@ def _check_weight_decay_imbalance(config: ExperimentConfig) -> Finding | None:
 
 def _check_sample_size_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: sample_size < 16 → gradient estimates are very noisy."""
+    # RECURRENT_PPO never reads sample_size; RANDOM/LINEAR take no gradient steps.
+    algo = config.training.algorithm
+    if not (_is_off_policy(algo) or _uses_ppo_minibatching(algo)):
+        return None
     s = config.training.sample_size
     if s < 16:
         return Finding(
@@ -2051,6 +2085,9 @@ def _check_sample_size_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_optim_steps_excessive(config: ExperimentConfig) -> Finding | None:
     """WARN: optim_steps_per_batch > 100 → risk of overfitting to a single batch."""
+    # Only the off-policy loop reads optim_steps_per_batch.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     steps = config.training.optim_steps_per_batch
     if steps > 100:
         return Finding(
@@ -2108,6 +2145,8 @@ def _check_buffer_size_vs_sample_size(config: ExperimentConfig) -> Finding | Non
 
 def _check_first_layer_bottleneck(config: ExperimentConfig) -> Finding | None:
     """WARN: first hidden layer narrower than observation dim → input information bottleneck."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     if not config.network.actor_hidden_dims:
         return None
     first_layer = config.network.actor_hidden_dims[0]
@@ -2130,6 +2169,8 @@ def _check_first_layer_bottleneck(config: ExperimentConfig) -> Finding | None:
 
 def _check_network_depth_mismatch(config: ExperimentConfig) -> Finding | None:
     """WARN: actor and value networks have vastly different depths."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     actor_depth = len(config.network.actor_hidden_dims)
     value_depth = len(config.network.value_hidden_dims)
     if abs(actor_depth - value_depth) >= 3:
