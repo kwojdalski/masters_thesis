@@ -921,3 +921,81 @@ def test_per_day_per_symbol_files_carry_the_dataset_annualization(
     for split in ("val", "test"):
         on_disk = pd.read_parquet(prepared_dir / f"{split}_BTC_prepared.parquet")
         assert _periods_per_year_from_index(on_disk) == 8760
+
+
+def test_per_day_per_symbol_files_carry_their_own_annualization(tmp_path, monkeypatch):
+    """#1946: every per-symbol val/test file was stamped with the building
+    run's eval-symbol factor, so a rotated cache hit annualized another
+    symbol with it while a fresh build for that symbol inferred its own."""
+    from trading_rl.data_loading import save_symbol_memmap
+    from trading_rl.evaluation.report import _periods_per_year_from_index
+
+    # Different event rates per symbol give different inferred factors.
+    freqs = {"AAA": "h", "BBB": "30min"}
+    paths = {
+        f"{s}_{kind}": str(tmp_path / f"{s}_{kind}.parquet")
+        for s in freqs
+        for kind in ("train", "val")
+    }
+    for p in paths.values():
+        pd.DataFrame({"close": [1.0]}).to_parquet(p)
+
+    def _worker(args):
+        freq = freqs[args.symbol]
+        train_index = pd.date_range("2026-01-01", "2026-01-01 23:59", freq=freq)
+        train_index = train_index.tz_localize("UTC")
+        df = pd.DataFrame({"close": 100.0}, index=train_index)
+        mp = save_symbol_memmap(
+            df, Path(args.memmap_dir_str), args.symbol, symbol=args.symbol
+        )
+        entry = {
+            "data_path": str(mp.data_path),
+            "index_path": str(mp.index_path),
+            "n_rows": mp.n_rows,
+            "columns": mp.columns,
+            "symbol": mp.symbol,
+        }
+        day_index = pd.date_range("2026-01-02", "2026-01-02 23:59", freq=freq, tz="UTC")
+        day = pd.DataFrame({"close": 100.0}, index=day_index)
+        mid = len(day) // 2
+        vp = Path(args.tmp_dir_str) / f"{args.val_index}_val.parquet"
+        tp = Path(args.tmp_dir_str) / f"{args.val_index}_test.parquet"
+        day.iloc[:mid].to_parquet(vp)
+        day.iloc[mid:].to_parquet(tp)
+        train_idx = 0 if args.symbol == "AAA" else 1
+        return (
+            args.symbol,
+            [(train_idx, entry)],
+            {"val": str(vp), "test": str(tp)},
+            args.val_index,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+    monkeypatch.setattr("trading_rl.data.preparation._per_symbol_worker", _worker)
+
+    def _build(symbol_index: int, name: str):
+        prepared_dir = tmp_path / f"prepared_{name}"
+        _, val_df, _, _, _ = _build_per_day_splits(
+            _make_config(train_size=None, validation_size=None, test_size=None),
+            _TEST_LOGGER,
+            train_paths=[paths["AAA_train"], paths["BBB_train"]],
+            val_paths=[paths["AAA_val"], paths["BBB_val"]],
+            memmap_dir=tmp_path / f"mm_{name}",
+            symbol_index=symbol_index,
+            prepared_dir=prepared_dir,
+        )
+        return prepared_dir, val_df
+
+    built_by_aaa, _ = _build(0, "aaa")
+    _, fresh_bbb_val = _build(1, "bbb")
+
+    fresh = _periods_per_year_from_index(fresh_bbb_val)
+    assert fresh == 2 * 8760
+    for split in ("val", "test"):
+        on_disk = pd.read_parquet(built_by_aaa / f"{split}_BBB_prepared.parquet")
+        assert _periods_per_year_from_index(on_disk) == fresh
+        aaa = pd.read_parquet(built_by_aaa / f"{split}_AAA_prepared.parquet")
+        assert _periods_per_year_from_index(aaa) == 8760

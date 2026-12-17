@@ -756,6 +756,36 @@ def _train_sample_from_memmap(mp: MemmapPaths, tz: Any = None) -> pd.DataFrame:
     return pd.DataFrame(data, index=index, columns=mp.columns)
 
 
+def _symbol_periods_per_year(
+    memmap_paths: list[MemmapPaths],
+    symbol: str,
+    val_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+) -> int | None:
+    """Annualization factor of one symbol, as a fresh per-day build infers it.
+
+    Mirrors the eval-symbol path of ``_build_per_day_splits``: the training
+    sample is the symbol's first memmap (or none if it has no memmap), read in
+    the val frame's time zone, combined with the val/test halves. Only the
+    memmap index is read, not its data. ``val_df``/``test_df`` are not changed.
+
+    Returns:
+        The inferred factor, or None when it cannot be inferred.
+    """
+    mp = next((m for m in memmap_paths if m.symbol == symbol), None)
+    frames: list[pd.DataFrame] = []
+    if mp is not None:
+        idx_ns = np.load(mp.index_path, allow_pickle=True)
+        index = pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]")
+        tz = getattr(val_df.index, "tz", None)
+        if tz is not None:
+            index = index.tz_localize("UTC").tz_convert(tz)
+        frames.append(pd.DataFrame(index=index))
+    # Index-only copies: the stamp writes attrs on what it is given.
+    frames += [pd.DataFrame(index=val_df.index), pd.DataFrame(index=test_df.index)]
+    return _stamp_dataset_periods_per_year(*frames)
+
+
 def _parquet_index_tz(path: Path) -> Any:
     """Time zone of a parquet file's DatetimeIndex (None if naive or other)."""
     index = pd.read_parquet(path, columns=[]).index
@@ -1077,9 +1107,10 @@ def _build_per_day_splits(
             mp0, tz=getattr(val_df.index, "tz", None)
         )
 
-    # One factor for the whole dataset, stored on the returned frames and on the
-    # per-symbol files below: evaluate --per-symbol reads those files from disk,
-    # and inferring from a half-day file alone annualized 24/7 hourly data with
+    # The eval symbol's factor, inferred from its training sample and val/test
+    # halves together, stored on the returned frames and on its per-symbol
+    # files below (the other symbols get their own): evaluate --per-symbol reads those files from disk, and
+    # inferring from a half-day file alone annualized 24/7 hourly data with
     # 3024 instead of 8760 (#1874). attrs round-trip through parquet.
     frames_for_ppy = [f for f in (first_train_df, val_df, test_df) if f is not None]
     dataset_ppy = _stamp_dataset_periods_per_year(*frames_for_ppy)
@@ -1098,9 +1129,21 @@ def _build_per_day_splits(
                 sym_test = _deduplicate_hft_index_single(
                     sym_test, f"test_{sym}", logger
                 )
-            if dataset_ppy is not None:
-                sym_val.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = dataset_ppy
-                sym_test.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = dataset_ppy
+            # Each symbol's files carry the factor inferred from that symbol's
+            # own frames, as a fresh build with it as eval symbol computes. A
+            # rotated cache hit reuses the stored factor, so stamping the
+            # building run's eval-symbol factor on every symbol made the
+            # numbers depend on which seed built the cache (#1946).
+            sym_ppy = (
+                dataset_ppy
+                if j == target_val_idx
+                else _symbol_periods_per_year(
+                    collected_memmap_paths, sym, sym_val, sym_test
+                )
+            )
+            if sym_ppy is not None:
+                sym_val.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = sym_ppy
+                sym_test.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = sym_ppy
             sym_val.to_parquet(prepared_dir / f"val_{sym}_prepared.parquet")
             sym_test.to_parquet(prepared_dir / f"test_{sym}_prepared.parquet")
             logger.info(
