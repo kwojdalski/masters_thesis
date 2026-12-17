@@ -254,3 +254,16 @@ def test_allocation_ma_window_ignored_when_line_hidden_1812() -> None:
         {"training": {"show_allocation_ma": False, "allocation_ma_window": 0}}
     )
     assert cfg.training.allocation_ma_window == 0
+
+
+def test_duplicate_temp_eval_splits_are_rejected_1922() -> None:
+    cfg = {"training": {"temp_eval": {"interval": 1000, "splits": ["val", "val"]}}}
+    with pytest.raises(ValueError, match=r"duplicate value\(s\) \['val'\]"):
+        ExperimentConfig.from_dict(cfg)
+
+
+def test_distinct_temp_eval_splits_load_1922() -> None:
+    cfg = ExperimentConfig.from_dict(
+        {"training": {"temp_eval": {"interval": 1000, "splits": ["val", "test"]}}}
+    )
+    assert [str(s) for s in cfg.training.temp_eval.splits] == ["val", "test"]

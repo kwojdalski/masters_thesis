@@ -815,6 +815,15 @@ def _validate_experiment_config(
         bad = [str(v) for v in values if str(v) not in valid]
         if bad:
             errors.append(f"{path} has unknown value(s) {bad}; allowed {sorted(valid)}")
+    # A repeated split builds two eval contexts for it: every periodic eval runs
+    # twice and the dense vote compares a step's eval with its own copy (#1922).
+    eval_splits = [str(v) for v in cfg.training.temp_eval.splits]
+    dup_splits = sorted({v for v in eval_splits if eval_splits.count(v) > 1})
+    if dup_splits:
+        errors.append(
+            f"training.temp_eval.splits has duplicate value(s) {dup_splits}; "
+            "list each split once"
+        )
     # 0 would leave no LOB columns to compare and drop every row but the first
     # (#1512); null is the way to turn the filter off.
     if cfg.data.filter_lob_levels is not None and cfg.data.filter_lob_levels < 1:
