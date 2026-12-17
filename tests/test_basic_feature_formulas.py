@@ -226,6 +226,18 @@ def test_return_lag_uses_past_return_not_current_return() -> None:
     np.testing.assert_allclose(result.to_numpy(), [0.0, 0.0, 0.10, -0.10])
 
 
+def test_return_lag_treats_zero_previous_value_as_undefined() -> None:
+    """#1912: a 0 -> 50 step gave +inf; it now reads 0.0 like volume_change."""
+    df = pd.DataFrame(
+        {"volume": [100.0, 120.0, 0.0, 50.0, 80.0, 0.0, 0.0]},
+        index=pd.date_range("2024-01-02 09:00", periods=7, freq="1h"),
+    )
+    result = ReturnLagFeature(_cfg("return_lag", column="volume", lag=1)).compute(df)
+
+    assert np.isfinite(result.to_numpy()).all()
+    np.testing.assert_allclose(result.to_numpy(), [0.0, 0.0, 0.2, -1.0, 0.0, 0.6, -1.0])
+
+
 def test_rsi_is_normalized_to_minus_one_one_range() -> None:
     result = RSIFeature(_cfg("rsi", period=2)).compute(_priced_frame())
 

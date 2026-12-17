@@ -48,12 +48,25 @@ def test_velocity_does_not_count_the_overnight_gap():
     assert list(legacy) == pytest.approx([0, 0, 3, 0])
 
 
+def _output_unchanged_by_correction(node: dict) -> bool:
+    """True where the formula fix cannot change a shipped feature's values.
+
+    return_lag v2 (#1912) only differs from v1 on a zero previous value, which a
+    close price never has, so its checkpoints need no pin.
+    """
+    params = node.get("params") or {}
+    return node.get("feature_type") == "return_lag" and params.get(
+        "column", "close"
+    ) in ("close", "open", "high", "low")
+
+
 def _walk(node, found):
     if isinstance(node, dict):
         feature_class = FeatureRegistry._registry.get(node.get("feature_type"))
         if (
             feature_class is not None
             and getattr(feature_class, "FORMULA_VERSION", 1) > 1
+            and not _output_unchanged_by_correction(node)
         ):
             found.append(node)
         for value in node.values():

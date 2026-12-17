@@ -200,6 +200,8 @@ class ReturnLagFeature(Feature):
     Useful for building autoregressive signals without leaking future data.
     """
 
+    # 2: a zero previous value reads as 0.0 instead of +inf (#1912)
+    FORMULA_VERSION = 2
     SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
     def __init__(self, config) -> None:
@@ -224,5 +226,11 @@ class ReturnLagFeature(Feature):
         """Compute lagged simple return."""
         column = self.config.params.get("column", "close")
         lag = int(self.config.params.get("lag", 1))
-        returns = df[column].pct_change().fillna(0)
-        return returns.shift(lag).fillna(0)
+        values = df[column].astype(float)
+        prev = values.shift(1)
+        # A zero previous value (volume, book sizes) has no defined return;
+        # pct_change gave +inf there, which reached unnormalized observations,
+        # crashed the global scaler and read as 0 under running/rolling. Treat
+        # it as undefined like volume_change does.
+        returns = (values / prev.where(prev != 0) - 1.0).fillna(0.0)
+        return returns.shift(lag).fillna(0.0)
