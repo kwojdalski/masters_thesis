@@ -82,7 +82,9 @@ def copy_data(
     source_path = source_dir / source_file
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
-    dest = output_dir / (output_file or source_file)
+    # Name the default copy after the file only, so a source_file given as a
+    # path still lands in output_dir instead of onto the input itself (#1979).
+    dest = output_dir / (output_file or Path(source_file).name)
     if dest.resolve() == source_path.resolve():
         raise ValueError(
             f"Refusing to copy {source_path} onto itself; "

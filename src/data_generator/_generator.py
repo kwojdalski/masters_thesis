@@ -137,11 +137,11 @@ class PriceDataGenerator:
 
         if output_file is None:
             # str.replace(".parquet", ...) left names like "prices.pq" unchanged,
-            # so the default output was the input itself (#1822).
+            # so the default output was the input itself (#1822). Only the file
+            # name is kept: a source_file given as a path would otherwise carry
+            # its directory into the output name and bypass output_dir (#1979).
             src = Path(source_file)
-            output_file = str(
-                src.with_name(f"{src.stem}_synthetic{src.suffix or '.parquet'}")
-            )
+            output_file = f"{src.stem}_synthetic{src.suffix or '.parquet'}"
         output_path = self.output_dir / output_file
         if output_path.resolve() == (self.source_dir / source_file).resolve():
             raise ValueError(
