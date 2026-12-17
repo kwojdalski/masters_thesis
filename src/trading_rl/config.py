@@ -911,6 +911,18 @@ def _validate_experiment_config(
             f"training.temp_eval.dense_interval={temp_eval.dense_interval!r} must "
             "be >= 1 or null (half of interval)"
         )
+    # The vote is relative_change > threshold: null raises TypeError mid-run,
+    # NaN/inf never vote dense, and a negative value votes dense on a falling
+    # signal (#1923).
+    threshold = temp_eval.dense_improvement_threshold
+    if temp_eval.dense_enabled and not (
+        _is_number(threshold) and math.isfinite(threshold) and threshold >= 0
+    ):
+        errors.append(
+            "training.temp_eval.dense_improvement_threshold="
+            f"{threshold!r} must be a finite number >= 0 (a fraction, e.g. 0.05 "
+            "for 5%)"
+        )
     if (
         temp_eval.dense_enabled
         and temp_eval.dense_min_evals < temp_eval.dense_window + 1

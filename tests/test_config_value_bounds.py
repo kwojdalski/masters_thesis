@@ -267,3 +267,15 @@ def test_distinct_temp_eval_splits_load_1922() -> None:
         {"training": {"temp_eval": {"interval": 1000, "splits": ["val", "test"]}}}
     )
     assert [str(s) for s in cfg.training.temp_eval.splits] == ["val", "test"]
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), -0.5, "0.05"])
+def test_invalid_dense_improvement_threshold_is_rejected_1923(value: object) -> None:
+    with pytest.raises(ValueError, match="dense_improvement_threshold="):
+        ExperimentConfig.from_dict(_dense(dense_improvement_threshold=value))
+
+
+@pytest.mark.parametrize("value", [0, 0.0, 0.05])
+def test_valid_dense_improvement_threshold_loads_1923(value: float) -> None:
+    cfg = ExperimentConfig.from_dict(_dense(dense_improvement_threshold=value))
+    assert cfg.training.temp_eval.dense_improvement_threshold == value
