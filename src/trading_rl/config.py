@@ -1404,7 +1404,8 @@ def _validate_experiment_config(
 # every scenario referencing them. Do not add new entries here without
 # opening a matching issue -- this list should shrink, not grow.
 _LEGACY_UNKNOWN_KEYS: dict[str, frozenset[str]] = {
-    # data.data_config: a data-config file path, never read by anything.
+    # data.data_config: the generator config path; read only by `data generate`
+    # (#1915), never by training.
     "data": frozenset({"data_config"}),
 }
 

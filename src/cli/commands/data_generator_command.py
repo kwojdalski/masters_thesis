@@ -120,6 +120,18 @@ class DataGeneratorCommand(BaseCommand):
                     "generator configs; set start_date in the config."
                 )
 
+            if (
+                params.scenario
+                and not defaults.pattern_type
+                and (sine_wave.enabled or upward_drift.enabled)
+            ):
+                # Generating with --kind from a scenario that defines no
+                # generator would silently use unrelated CLI defaults (#1915).
+                raise typer.BadParameter(
+                    f"Scenario '{params.scenario}' defines no generator "
+                    "parameters (no data_generator section or data.data_config)."
+                )
+
             self._reject_unused_pattern_options(
                 sine_wave, upward_drift, defaults.pattern_type
             )
@@ -183,6 +195,20 @@ class DataGeneratorCommand(BaseCommand):
 
         pattern_defaults = scenario_config.get("data_generator") or {}
         data_defaults = scenario_config.get("data") or {}
+        if not pattern_defaults and data_defaults.get("data_config"):
+            # A training scenario names its generator config in
+            # data.data_config; reading only a top-level data_generator
+            # section fell back to unrelated CLI defaults (#1915). The
+            # scenario's own data_path stays the output target.
+            config_path = self._resolve_data_config_path(
+                str(data_defaults["data_config"]), config_path
+            )
+            self.logger.info("read generator config path={}", config_path)
+            pattern_defaults = self.load_config(config_path).get("data_generator") or {}
+            if not pattern_defaults:
+                raise typer.BadParameter(
+                    f"data_config {config_path} has no data_generator section"
+                )
         raw_pattern = pattern_defaults.get("pattern_type")
         pattern_type = str(raw_pattern).lower() if raw_pattern else None
 
@@ -212,6 +238,27 @@ class DataGeneratorCommand(BaseCommand):
 
         raise typer.BadParameter(
             f"Scenario '{scenario}' not found. Provide a valid path or name in src/configs/scenarios."
+        )
+
+    @staticmethod
+    def _resolve_data_config_path(data_config: str, scenario_path: Path) -> Path:
+        """Locate a scenario's ``data.data_config`` file.
+
+        Shipped scenarios give the path relative to the repository root (the
+        working directory); a path relative to the scenario file is also
+        accepted.
+
+        Raises
+        ------
+        typer.BadParameter
+            If the file exists in neither place.
+        """
+        candidate = Path(data_config)
+        for path in (candidate, scenario_path.parent / candidate):
+            if path.is_file():
+                return path.resolve()
+        raise typer.BadParameter(
+            f"data_config '{data_config}' of scenario {scenario_path} not found"
         )
 
     @staticmethod

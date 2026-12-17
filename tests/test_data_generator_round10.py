@@ -43,3 +43,77 @@ def test_overflowing_upward_drift_is_rejected(
             )
 
     assert not (tmp_path / "inf.parquet").exists()
+
+
+def _run_cli(scenario: str | None = None, *, sine: bool = False, **params) -> None:
+    import io
+
+    from rich.console import Console
+
+    from cli.commands.data_generator_command import (
+        DataGenerationParams,
+        DataGeneratorCommand,
+        SineWaveParams,
+        UpwardDriftParams,
+    )
+
+    DataGeneratorCommand(Console(file=io.StringIO())).execute(
+        DataGenerationParams(scenario=scenario, **params),
+        SineWaveParams(enabled=sine),
+        UpwardDriftParams(),
+    )
+
+
+def _write_training_scenario(tmp_path: Path) -> Path:
+    gen_cfg = tmp_path / "gen.yaml"
+    gen_cfg.write_text(
+        "data_generator:\n  pattern_type: sine_wave\n  n_periods: 4\n"
+        "  samples_per_period: 25\n  amplitude: 800.0\n  seed: 7\n"
+    )
+    scenario = tmp_path / "train.yaml"
+    scenario.write_text(
+        f"data:\n  data_path: {tmp_path / 'data' / 'scen.parquet'}\n"
+        f"  data_config: {gen_cfg}\n  train_size: 90\n"
+    )
+    return scenario
+
+
+@pytest.mark.parametrize("sine", [False, True])
+def test_scenario_data_config_drives_generation(tmp_path: Path, sine: bool) -> None:
+    """Issue #1915: data.data_config was ignored for CLI defaults (3x120 rows)."""
+    scenario = _write_training_scenario(tmp_path)
+
+    _run_cli(str(scenario), sine=sine)
+
+    df = pd.read_parquet(tmp_path / "data" / "scen.parquet")
+    assert len(df) == 100
+    assert df["close"].max() - df["close"].min() > 1000
+
+
+def test_shipped_scenario_resolves_its_data_config() -> None:
+    import io
+
+    from rich.console import Console
+
+    from cli.commands.data_generator_command import DataGeneratorCommand
+
+    defaults = DataGeneratorCommand(
+        Console(file=io.StringIO())
+    )._load_scenario_defaults("sine_wave/td3_no_trend")
+
+    assert defaults.pattern_type == "sine_wave"
+    assert defaults.pattern["amplitude"] == 8000.0
+    assert defaults.path.name == "sine_wave_standard.yaml"
+    assert defaults.data["data_path"].endswith("sine_wave_ppo_no_trend.parquet")
+
+
+def test_kind_with_generatorless_scenario_is_rejected(tmp_path: Path) -> None:
+    import typer
+
+    scenario = tmp_path / "train.yaml"
+    scenario.write_text(f"data:\n  data_path: {tmp_path / 'real.parquet'}\n")
+
+    with pytest.raises(typer.Exit):
+        _run_cli(str(scenario), sine=True)
+
+    assert not (tmp_path / "real.parquet").exists()
