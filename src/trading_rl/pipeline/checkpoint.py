@@ -12,6 +12,11 @@ import pandas as pd
 
 from trading_rl.callbacks import MLflowTrainingCallback
 from trading_rl.config import ExperimentConfig
+from trading_rl.trainers.checkpointing import (
+    _read_checkpoint,
+    check_feature_columns_match,
+    observed_feature_columns,
+)
 
 
 @dataclass
@@ -391,6 +396,13 @@ def setup_checkpoint_resumption(
 
     logger.info("resume training from checkpoint path={}", checkpoint_path)
 
+    # Checked before any state is loaded: resuming on another column list would
+    # continue training a policy on inputs it was not trained on (#1882).
+    check_feature_columns_match(
+        _read_checkpoint(Path(checkpoint_path)).get("feature_columns"),
+        observed_feature_columns(config.env),
+        checkpoint_path,
+    )
     trainer.load_checkpoint(str(checkpoint_path))
     original_steps = trainer.total_count
     logger.info("load checkpoint step={}", original_steps)

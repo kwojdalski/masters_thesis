@@ -30,6 +30,7 @@ from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.envs.trading_envs import EnvBackend
 from trading_rl.profiler import get_profiler
 from trading_rl.trainers.base import BaseTrainer
+from trading_rl.trainers.checkpointing import observed_feature_columns
 from trading_rl.trainers.registry import TrainerRegistry
 
 
@@ -186,6 +187,7 @@ def _build_trainer(
         checkpoint_prefix=trainer_params.checkpoint_prefix,
     )
     trainer.seed = config.seed
+    trainer.feature_columns = observed_feature_columns(config.env)
     return trainer
 
 

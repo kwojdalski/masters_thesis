@@ -228,6 +228,86 @@ def load_optimizer_state(
     )
 
 
+_RUNTIME_POSITION_FEATURE = "feature_position"
+
+
+def observed_feature_columns(env_config: Any) -> list[str] | None:
+    """Columns the observation is built from, in order, for an env config.
+
+    Parameters
+    ----------
+    env_config : Any
+        The ``env`` section of an experiment config.
+
+    Returns
+    -------
+    list of str or None
+        ``env.feature_columns`` with the runtime position feature appended when
+        ``include_position_feature`` is set, as the tradingenv wrapper does.
+        None when the config lists no columns (every feature column is used).
+    """
+    columns = getattr(env_config, "feature_columns", None)
+    if columns is None:
+        return None
+    observed = [str(c) for c in columns]
+    if (
+        getattr(env_config, "include_position_feature", False)
+        and _RUNTIME_POSITION_FEATURE not in observed
+    ):
+        observed.append(_RUNTIME_POSITION_FEATURE)
+    return observed
+
+
+def check_feature_columns_match(
+    stored: list[str] | None,
+    current: list[str] | None,
+    checkpoint: str | Path,
+) -> None:
+    """Refuse a config whose observed columns differ from the checkpoint's.
+
+    A same-length list in another order or with other columns passes the
+    ``n_obs`` shape check, and the policy is then fed inputs it was never
+    trained on (#1882). The comparison is order-sensitive.
+
+    Parameters
+    ----------
+    stored : list of str or None
+        ``feature_columns`` saved in the checkpoint; None for older files.
+    current : list of str or None
+        Columns the current config observes (``observed_feature_columns``).
+    checkpoint : str or Path
+        Checkpoint path, for messages.
+
+    Raises
+    ------
+    ValueError
+        If both lists are known and differ.
+    """
+    if stored is None:
+        logger.warning(
+            "checkpoint records no feature_columns, observation columns not checked "
+            "path={}",
+            checkpoint,
+        )
+        return
+    if current is None:
+        logger.warning(
+            "config lists no env.feature_columns, observation columns not checked "
+            "path={} checkpoint_columns={}",
+            checkpoint,
+            stored,
+        )
+        return
+    if list(stored) != list(current):
+        raise ValueError(
+            f"Checkpoint {checkpoint} was trained on observation columns "
+            f"{list(stored)}, but the current config observes {list(current)}. "
+            "The order matters. Set env.feature_columns (and "
+            "env.include_position_feature) to the trained columns, e.g. with "
+            "--config-override env.feature_columns=[...]."
+        )
+
+
 def evaluated_steps(output_dir: Path) -> int | None:
     """Training steps of the evaluated policy, or None for older results."""
     path = output_dir / _EVALUATED_FILE
@@ -289,6 +369,9 @@ class TrainingCheckpoint:
     env_reward_state: dict | None = None
     # Experiment seed of the run, so evaluate/resume can use it (#1845).
     seed: int | None = None
+    # Observed columns in observation order; n_obs alone accepts a reordered or
+    # swapped list of the same length (#1882).
+    feature_columns: list[str] | None = None
 
 
 # All fields except `network_state`, which is merged flat into the on-disk dict for

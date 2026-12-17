@@ -41,8 +41,10 @@ from trading_rl.evaluation.statistical_benchmarks import (
     resolve_random_benchmark_seed,
 )
 from trading_rl.trainers.checkpointing import (
+    check_feature_columns_match,
     checkpoint_algorithm_matches,
     checkpoint_fingerprint,
+    observed_feature_columns,
     record_evaluated_checkpoint,
 )
 
@@ -146,6 +148,11 @@ class EvaluateCommand(BaseCommand):
                     "Pass a checkpoint of the configured algorithm, or override "
                     "training.algorithm to match the checkpoint."
                 )
+            check_feature_columns_match(
+                meta.get("feature_columns"),
+                observed_feature_columns(config.env),
+                checkpoint_path,
+            )
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
                 f"n_obs={meta.get('n_obs')}  n_act={meta.get('n_act')}[/dim]"

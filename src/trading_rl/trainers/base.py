@@ -503,6 +503,9 @@ class BaseTrainer(ABC):
         # Experiment seed stored in checkpoints; it picks the rotated eval
         # symbol and benchmark seeds when the checkpoint is evaluated (#1845).
         self.seed: int | None = None
+        # Observed columns stored in checkpoints so evaluate/resume can refuse
+        # a reordered or swapped column list (#1882).
+        self.feature_columns: list[str] | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -1023,6 +1026,7 @@ class BaseTrainer(ABC):
             mlflow_experiment_name=mlflow_meta.get("experiment_name"),
             feature_pipeline_state=feature_pipeline_state,
             seed=getattr(self, "seed", None),
+            feature_columns=getattr(self, "feature_columns", None),
             network_state=self._get_checkpoint_network_state(),
         )
 

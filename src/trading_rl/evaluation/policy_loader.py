@@ -186,7 +186,7 @@ class PolicyLoader:
             Dict with keys: ``algorithm``, ``n_obs``, ``n_act``,
             ``actor_hidden_dims``, ``value_hidden_dims``, ``action_low``,
             ``action_high``, ``total_count``, ``total_episodes``,
-            ``mlflow_run_id``, ``mlflow_experiment_name``.
+            ``mlflow_run_id``, ``mlflow_experiment_name``, ``feature_columns``.
         """
         import torch
 
@@ -203,5 +203,6 @@ class PolicyLoader:
             "total_episodes",
             "mlflow_run_id",
             "mlflow_experiment_name",
+            "feature_columns",
         )
         return {k: checkpoint.get(k) for k in keys}

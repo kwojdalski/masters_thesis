@@ -449,3 +449,65 @@ def test_td3_resume_applies_configured_learning_rates(tmp_path, monkeypatch) -> 
 
     assert restored.optimizer_actor.param_groups[0]["lr"] == 0.001
     assert restored.optimizer_value.param_groups[0]["lr"] == 0.0001
+
+
+def test_checkpoint_stores_feature_columns_and_rejects_reordered_config(
+    tmp_path, monkeypatch
+) -> None:
+    """#1882: a reordered column list of the same length must be refused."""
+    import mlflow
+    import pytest
+
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        check_feature_columns_match,
+        observed_feature_columns,
+    )
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "file://unit-test")
+
+    trained = SimpleNamespace(
+        feature_columns=["feature_log_return", "feature_high", "feature_low"],
+        include_position_feature=True,
+    )
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.feature_pipeline_state = None
+    trainer.feature_columns = observed_feature_columns(trained)
+    trainer.logs = defaultdict(list)
+    trainer.checkpoint_manager = _no_op_manager()
+    trainer.actor = _linear(0.3)
+    trainer.value_net = _linear(0.4)
+    trainer.optimizer_actor = torch.optim.Adam(trainer.actor.parameters())
+    trainer.optimizer_value = torch.optim.Adam(trainer.value_net.parameters())
+    trainer.td3_loss = _Td3Loss()
+    trainer.env = SimpleNamespace(action_spec=None)
+    trainer.config = SimpleNamespace(save_buffer=False)
+    trainer.replay_buffer = None
+    trainer.total_count = 1
+    trainer.total_episodes = 1
+    trainer.n_obs = 4
+    trainer.n_act = 1
+    trainer.actor_hidden_dims = [8]
+    trainer.value_hidden_dims = [16]
+    trainer._replay_buffer_max_step_count = 0
+    path = tmp_path / "td3.pt"
+    trainer.save_checkpoint(str(path))
+
+    stored = _read_checkpoint(path)["feature_columns"]
+    assert stored == [
+        "feature_log_return",
+        "feature_high",
+        "feature_low",
+        "feature_position",
+    ]
+    check_feature_columns_match(stored, observed_feature_columns(trained), path)
+
+    reordered = SimpleNamespace(
+        feature_columns=["feature_log_return", "feature_low", "feature_high"],
+        include_position_feature=True,
+    )
+    with pytest.raises(ValueError, match="observation columns"):
+        check_feature_columns_match(stored, observed_feature_columns(reordered), path)
+    # Checkpoints written before the field existed are not refused.
+    check_feature_columns_match(None, observed_feature_columns(reordered), path)
