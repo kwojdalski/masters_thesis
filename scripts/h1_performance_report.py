@@ -216,6 +216,23 @@ def build_agent_table(
     return t
 
 
+def evaluate_hint(log_dir: Path) -> str:
+    """Evaluate command that writes the results this report reads from ``log_dir``.
+
+    Args:
+        log_dir: Result directory of one agent; its name is the scenario name
+            under ``src/configs/scenarios/pooled/``.
+
+    Returns:
+        A shell command line, indented for display.
+    """
+    return (
+        f"  uv run python src/cli.py evaluate pooled/{log_dir.name} --per-symbol "
+        "--only metrics --only benchmarks "
+        f"--output {log_dir} --config-override logging.log_dir={log_dir}"
+    )
+
+
 def build_seed_table(
     agent_label: str, seed_entries: list[tuple[str, SplitEntry]]
 ) -> Table:
@@ -296,6 +313,7 @@ def main() -> None:
 
     found_any = False
     resolved_rows: list[SplitEntry] = []
+    missing_dirs: list[Path] = []
     for agent in agents:
         label = agent.get("label", "?")
         log_dir = Path(agent.get("log_dir", ""))
@@ -304,6 +322,7 @@ def main() -> None:
         resolved = load_results(log_dir, split)
         if not resolved.entry:
             console.print(f"[yellow]  {label}: no results.json — skipping[/yellow]")
+            missing_dirs.append(log_dir)
             continue
         found_any = True
         resolved_rows.append(resolved)
@@ -328,10 +347,22 @@ def main() -> None:
             console.print()
 
     if not found_any:
-        console.print(
-            "[yellow]No results found. Run `cli.py evaluate --components metrics benchmarks` "
-            "for each agent scenario first.[/yellow]"
-        )
+        # The previous hint named a nonexistent --components option, and even
+        # corrected it lacked --per-symbol (every H1 scenario sets
+        # val_data_paths) and --output, so results never reached log_dir
+        # (#1978). These mirror what thesis-experiments runs per scenario.
+        console.print("[yellow]No results found.[/yellow]")
+        if args.results_root is None:
+            console.print(
+                "  Train and evaluate every arm with "
+                "[bold]uv run thesis-experiments h1[/bold] "
+                "(add --no-train to evaluate existing checkpoints), "
+                "or evaluate each trained agent:"
+            )
+        else:
+            console.print("  Evaluate each trained agent:")
+        for log_dir in missing_dirs:
+            console.print(escape(evaluate_hint(log_dir)), soft_wrap=True)
         sys.exit(0)
 
     # The agent tables are read against each other, so an inconsistent basis

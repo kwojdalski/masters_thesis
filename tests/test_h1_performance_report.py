@@ -92,3 +92,38 @@ def test_partially_covered_benchmark_keeps_a_row_and_notice(
     assert h1.benchmark_coverage_gaps(run, "test", ["buy_and_hold", "vwap"]) == {
         "vwap": ["TSLA"]
     }
+
+
+def test_no_results_hint_names_a_working_evaluate_command(
+    h1, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The hint used a nonexistent --components option and wrote elsewhere (#1978)."""
+    import sys
+
+    import yaml
+
+    config = tmp_path / "h1.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "agents": [{"label": "TD3", "log_dir": "output/experiments/td3_x"}],
+                "benchmarks": [],
+            }
+        )
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["h1", "--config", str(config), "--results-root", str(tmp_path / "r")],
+    )
+    with pytest.raises(SystemExit):
+        h1.main()
+    out = capsys.readouterr().out
+
+    assert "--components" not in out
+    log_dir = tmp_path / "r" / "td3_x"
+    assert (
+        "uv run python src/cli.py evaluate pooled/td3_x --per-symbol "
+        "--only metrics --only benchmarks "
+        f"--output {log_dir} --config-override logging.log_dir={log_dir}"
+    ) in out
