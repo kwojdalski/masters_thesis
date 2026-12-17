@@ -101,3 +101,33 @@ def test_periodic_eval_setup_reads_only_the_prefix_of_a_lazy_split(
 
     assert seen_rows == [21]
     assert val._df is None
+
+
+def test_dataset_annualization_stamp_does_not_load_lazy_splits(tmp_path) -> None:
+    # #1876: the #1861 stamp read .index and .attrs on each LazyDataFrame,
+    # which loaded and pinned every split on a prepared-cache hit.
+    from trading_rl.data.preparation import _stamp_dataset_periods_per_year
+    from trading_rl.evaluation.report import (
+        DATASET_PERIODS_PER_YEAR_ATTR,
+        _periods_per_year_from_index,
+    )
+
+    idx = pd.date_range("2026-01-01", periods=48, freq="h", tz="UTC")
+    full = pd.DataFrame({"close": np.linspace(100.0, 101.0, 48)}, index=idx)
+    paths = {}
+    for name, part in (
+        ("train", full.iloc[:24]),
+        ("val", full.iloc[24:36]),
+        ("test", full.iloc[36:]),
+    ):
+        paths[name] = tmp_path / f"{name}.parquet"
+        part.to_parquet(paths[name])
+    splits = [LazyDataFrame(paths[name]) for name in ("train", "val", "test")]
+
+    _stamp_dataset_periods_per_year(*splits)
+
+    assert all(split._df is None for split in splits)
+    assert splits[1].stored_attrs()[DATASET_PERIODS_PER_YEAR_ATTR] == 8760
+    # Applied once the split is evaluated: the 12-row half day alone gives 3024.
+    assert _periods_per_year_from_index(splits[1]) == 8760
+    assert splits[2].head_rows(5).attrs[DATASET_PERIODS_PER_YEAR_ATTR] == 8760

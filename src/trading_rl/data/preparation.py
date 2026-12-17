@@ -307,12 +307,16 @@ def _finalize_splits(
     return train_df, val_df, test_df
 
 
-def _stamp_dataset_periods_per_year(*splits: pd.DataFrame) -> None:
+def _stamp_dataset_periods_per_year(*splits: pd.DataFrame | LazyDataFrame) -> None:
     """Store one annualization factor, inferred from all splits, on each split.
 
     Inferring it per split made it depend on the split length: a gapless 24/7
     split shorter than a day looked like one short trading session and got a
     smaller factor than the longer splits of the same series (#1861).
+
+    A ``LazyDataFrame`` split is read for its index only and stamped through
+    ``set_attr``: touching ``.index`` or ``.attrs`` on the wrapper loads and pins
+    the whole split, which a prepared-cache hit must not do (#1876).
     """
     # Local import: the evaluation package pulls in torch/torchrl.
     from trading_rl.evaluation.report import (
@@ -320,7 +324,10 @@ def _stamp_dataset_periods_per_year(*splits: pd.DataFrame) -> None:
         infer_periods_per_year_from_index,
     )
 
-    indexes = [s.index for s in splits if isinstance(s.index, pd.DatetimeIndex)]
+    split_indexes = [
+        s.read_index() if isinstance(s, LazyDataFrame) else s.index for s in splits
+    ]
+    indexes = [i for i in split_indexes if isinstance(i, pd.DatetimeIndex)]
     if not indexes:
         return
     try:
@@ -332,7 +339,10 @@ def _stamp_dataset_periods_per_year(*splits: pd.DataFrame) -> None:
     if ppy is None:
         return
     for split in splits:
-        split.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = int(ppy)
+        if isinstance(split, LazyDataFrame):
+            split.set_attr(DATASET_PERIODS_PER_YEAR_ATTR, int(ppy))
+        else:
+            split.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = int(ppy)
 
 
 def _make_dataset(

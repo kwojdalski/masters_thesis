@@ -49,14 +49,56 @@ class LazyDataFrame:
         self.cache_after_load = cache_after_load
         self._df: pd.DataFrame | None = None
         self._loaded = False
+        # Set through set_attr before the frame is loaded; applied on every load
+        # so stamping metadata does not force the split into memory (#1876).
+        self._attrs_on_load: dict[str, Any] = {}
 
     def _load_if_needed(self) -> pd.DataFrame:
         """Load DataFrame from file if not already cached."""
         if self._df is None or (not self.cache_after_load and self._loaded):
             logger.debug("lazy load path={}", self.file_path)
             self._df = pd.read_parquet(self.file_path)
+            self._df.attrs.update(self._attrs_on_load)
             self._loaded = True
         return self._df
+
+    def set_attr(self, key: str, value: Any) -> None:
+        """Set ``attrs[key]`` without loading the frame.
+
+        Assigning through ``lazy_df.attrs`` reaches ``__getattr__`` and loads
+        (and pins) the whole split. The value is kept on the wrapper and applied
+        to the frame whenever it is loaded (#1876).
+        """
+        self._attrs_on_load[key] = value
+        if self._df is not None:
+            self._df.attrs[key] = value
+
+    def stored_attrs(self) -> dict[str, Any]:
+        """Return the frame's ``attrs`` without loading the frame.
+
+        Reads the attrs pandas writes into the parquet schema metadata, merged
+        with those set through ``set_attr``.
+        """
+        if self._df is not None:
+            return dict(self._df.attrs)
+        attrs: dict[str, Any] = {}
+        try:
+            import pyarrow.parquet as pq
+
+            raw = (pq.read_schema(self.file_path).metadata or {}).get(
+                b"PANDAS_ATTRS"
+            )
+            if raw:
+                attrs = json.loads(raw)
+        except Exception:
+            logger.debug("parquet attrs read failed path={}", self.file_path)
+        return {**attrs, **self._attrs_on_load}
+
+    def read_index(self) -> pd.Index:
+        """Return the row index without loading or caching the columns."""
+        if self._df is not None:
+            return self._df.index
+        return pd.read_parquet(self.file_path, columns=[]).index
 
     @property
     def columns(self) -> pd.Index:
@@ -123,7 +165,9 @@ class LazyDataFrame:
                     break
             if not batches:
                 return self._load_if_needed().iloc[:n]
-            return pa.Table.from_batches(batches).to_pandas().iloc[:n]
+            prefix = pa.Table.from_batches(batches).to_pandas().iloc[:n]
+            prefix.attrs.update(self._attrs_on_load)
+            return prefix
         except Exception:
             logger.debug(
                 "incremental parquet read failed, falling back to load path={}",
