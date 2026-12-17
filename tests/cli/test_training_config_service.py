@@ -204,3 +204,24 @@ def test_explicit_seed_wins_over_the_checkpoint_seed(
     )
 
     assert prepared.config.seed == 3
+
+
+@pytest.mark.parametrize("overridden, expected", [(False, 7), (True, 3)])
+def test_explicit_seed_wins_over_the_sweep_trial_seed(
+    tmp_path: Path, overridden: bool, expected: int
+) -> None:
+    """#1935: a seed override beats the seed_<N> folder seed, as in #1845."""
+    from cli.services.training_config_service import adopt_trial_dir_seed
+
+    config = ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    config.seed = 3
+    trial_dir = tmp_path / "seed_7"
+    trial_dir.mkdir()
+    checkpoint = trial_dir / "trial_checkpoint_step_5.pt"
+    checkpoint.touch()
+
+    adopt_trial_dir_seed(config, checkpoint, seed_overridden=overridden)
+
+    assert config.seed == expected
+    assert config.logging.log_dir == str(trial_dir)

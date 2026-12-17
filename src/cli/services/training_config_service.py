@@ -39,7 +39,8 @@ def adopt_trial_dir_seed(
 
     A sweep stores trial ``N`` under ``<log_dir>/seed_<seed>``. The seed drives
     the rotated/random eval symbol and benchmark seeds, so a checkpoint from a
-    trial must run with that trial's seed, not the YAML default. Checkpoints
+    trial must run with that trial's seed, not the YAML default, unless the user
+    set one explicitly (#1935). Checkpoints
     outside a ``seed_<N>`` directory directly under ``log_dir`` use the seed
     stored in the checkpoint instead, unless the user set one explicitly
     (#1845); a run trained with ``--config-override seed=N`` writes into the
@@ -52,15 +53,25 @@ def adopt_trial_dir_seed(
     checkpoint : str or Path
         Checkpoint file that will be loaded.
     seed_overridden : bool, default False
-        Whether the user passed a seed explicitly; it then wins over the
-        checkpoint's stored seed, which only triggers a warning.
+        Whether the user passed a seed explicitly; it then wins over both the
+        ``seed_<N>`` trial seed and the checkpoint's stored seed, which only
+        trigger a warning.
     """
     log_dir = Path(config.logging.log_dir)
     trial_dir = Path(checkpoint).parent
     seed = trial_dir.name.removeprefix("seed_")
     if trial_dir.parent.resolve() == log_dir.resolve() and seed.isdigit():
+        # The log_dir still follows the trial so outputs land next to its
+        # checkpoint; only the seed yields to an explicit override (#1935).
         config.logging.log_dir = str(trial_dir)
-        config.seed = int(seed)
+        if not seed_overridden:
+            config.seed = int(seed)
+        elif int(seed) != config.seed:
+            logger.warning(
+                "seed override differs from trial seed seed={} trial_seed={}",
+                config.seed,
+                int(seed),
+            )
         return
 
     from trading_rl.trainers.checkpointing import _read_checkpoint
