@@ -9,6 +9,7 @@ import pandas as pd
 import trading_rl.pipeline.evaluation as evaluation_module
 from logger import get_logger
 from trading_rl.evaluation import EvaluationContext
+from trading_rl.features import FeaturePipeline
 
 
 class _NoRolloutEnv:
@@ -104,8 +105,11 @@ def _run_per_symbol(monkeypatch, tmp_path, validation_size=None) -> pd.DataFrame
         return None
 
     monkeypatch.setattr(evaluation_module, "evaluate_split", fake_evaluate_split)
+    # A pipeline without features: these tests are about the row selection.
     monkeypatch.setattr(
-        evaluation_module, "resolve_feature_pipeline", lambda config, logger: None
+        evaluation_module,
+        "resolve_feature_pipeline",
+        lambda config, logger: FeaturePipeline([]),
     )
     evaluation_module.evaluate_per_symbol(
         trainer=object(),
@@ -127,6 +131,58 @@ def test_per_symbol_val_scores_only_first_half(monkeypatch, tmp_path) -> None:
 def test_per_symbol_val_honours_validation_size(monkeypatch, tmp_path) -> None:
     df = _run_per_symbol(monkeypatch, tmp_path, validation_size=3)
     assert df["close"].tolist() == [0.0, 1.0, 2.0]
+
+
+def test_per_symbol_eval_applies_default_pipeline_without_feature_config(
+    monkeypatch, tmp_path
+) -> None:
+    """#1891: without a feature file, per-day training observes the default
+    pipeline's columns, so per-symbol eval must compute them too."""
+    from trading_rl.data.loading import dump_pipeline_state, with_symbol_states
+    from trading_rl.features import create_default_pipeline
+
+    sym_dir = tmp_path / "AAPL"
+    sym_dir.mkdir()
+    val_path = sym_dir / "AAPL_2024-01-02.parquet"
+    rng = np.random.default_rng(0)
+    close = 100 + np.cumsum(rng.normal(0, 0.1, 200))
+    raw = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 0.05,
+            "low": close - 0.05,
+            "close": close,
+            "volume": rng.integers(100, 1000, 200).astype(float),
+        },
+        index=pd.date_range("2024-01-02", periods=200, freq="min"),
+    )
+    raw.to_parquet(val_path)
+    fitted = create_default_pipeline()
+    fitted.fit(raw)
+    state = with_symbol_states(
+        dump_pipeline_state(fitted), {"AAPL": dump_pipeline_state(fitted)}
+    )
+
+    seen: dict[str, pd.DataFrame] = {}
+
+    def fake_evaluate_split(*, split, split_df, **kwargs):
+        seen[split] = split_df
+        return None
+
+    monkeypatch.setattr(evaluation_module, "evaluate_split", fake_evaluate_split)
+    monkeypatch.setattr(
+        evaluation_module, "resolve_feature_pipeline", lambda config, logger: None
+    )
+    evaluation_module.evaluate_per_symbol(
+        trainer=object(),
+        config=_per_symbol_config(val_path),
+        feature_pipeline_state=state,
+        algorithm="TD3",
+        logs={},
+        logger=logging.getLogger(__name__),
+    )
+    cols = {c for c in seen["val__AAPL"].columns if c.startswith("feature_")}
+    assert cols == set(fitted.get_feature_names())
 
 
 def test_enabled_metric_names_follows_default_metrics_config() -> None:

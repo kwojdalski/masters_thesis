@@ -318,7 +318,11 @@ def test_per_symbol_eval_stops_on_ctrl_c_and_keeps_finished_symbols(
     from trading_rl.pipeline import evaluation as ev
 
     cfg, log = _per_symbol_inputs(tmp_path)
-    monkeypatch.setattr(ev, "resolve_feature_pipeline", lambda c, lg: None)
+    from trading_rl.features import FeaturePipeline
+
+    monkeypatch.setattr(
+        ev, "resolve_feature_pipeline", lambda c, lg: FeaturePipeline([])
+    )
     calls: list[str] = []
     if mode == "load_interrupt":
         real_read = pd.read_parquet

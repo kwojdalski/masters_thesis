@@ -56,6 +56,7 @@ from trading_rl.evaluation.statistical_benchmarks import (
     random_policy_positions,
     resolve_random_benchmark_seed,
 )
+from trading_rl.features import create_default_pipeline
 from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
 
@@ -760,20 +761,23 @@ def evaluate_per_symbol(
                     df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
                 )
 
-            pipeline = resolve_feature_pipeline(config, logger)
-            if pipeline is not None:
-                restored = build_feature_pipeline_with_state(
-                    pipeline,
-                    feature_pipeline_state=feature_pipeline_state,
-                    symbol=symbol,
+            # Without a feature file, per-day preparation trains on the default
+            # pipeline, so the policy expects its columns (#1891, as #1626).
+            pipeline = (
+                resolve_feature_pipeline(config, logger) or create_default_pipeline()
+            )
+            restored = build_feature_pipeline_with_state(
+                pipeline,
+                feature_pipeline_state=feature_pipeline_state,
+                symbol=symbol,
+            )
+            if not restored.restored:
+                raise RuntimeError(
+                    "pooled feature pipeline state unavailable — refusing to "
+                    "fit a fresh pipeline on validation data (would leak "
+                    "eval-set statistics into GLOBAL-normalized features)"
                 )
-                if not restored.restored:
-                    raise RuntimeError(
-                        "pooled feature pipeline state unavailable — refusing to "
-                        "fit a fresh pipeline on validation data (would leak "
-                        "eval-set statistics into GLOBAL-normalized features)"
-                    )
-                df = pd.concat([df, pipeline.transform(df)], axis=1)
+            df = pd.concat([df, pipeline.transform(df)], axis=1)
 
             if mode == EnvMode.HFT:
                 df = _derive_close_hft_single(df, data_path.stem, logger)
