@@ -377,3 +377,61 @@ def test_eval_window_follows_the_scored_steps_of_an_early_ended_rollout() -> Non
     # Never past the planned horizon.
     assert evaluation_module._scored_steps(split_ctx, np.zeros(500)) == 100
     assert evaluation_module._scored_steps(split_ctx, None) == 100
+
+
+def test_statistical_tests_failed_flag_reset_on_success(tmp_path, monkeypatch) -> None:
+    """#1942: a later successful segment must clear the failed flag."""
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/m.db")
+    mlflow.set_experiment("failed_flag")
+    split_ctx = EvaluationContext(
+        split="test",
+        df=pd.DataFrame({"close": [100.0, 101.0, 102.0]}),
+        env=_NoRolloutEnv(),
+        max_steps=2,
+    )
+    config = SimpleNamespace(
+        env=SimpleNamespace(
+            price_column="close", reward_type="log_return", backend="gym_anytrading"
+        ),
+        benchmarks=SimpleNamespace(is_random=False),
+        data=SimpleNamespace(timeframe="1d"),
+        statistical_testing=SimpleNamespace(
+            log_to_research_artifacts=False, research_artifact_subdir="s"
+        ),
+    )
+    monkeypatch.setattr(
+        evaluation_module.BenchmarkEngine,
+        "build",
+        staticmethod(lambda *a, **k: ({"buy_hold": np.array([0.0, 0.0])}, {})),
+    )
+    monkeypatch.setattr(
+        evaluation_module.MLflowTrainingCallback,
+        "log_statistical_tests",
+        staticmethod(lambda *a, **k: None),
+    )
+
+    def _run() -> None:
+        evaluation_module.run_statistical_tests_for_split(
+            trainer=SimpleNamespace(actor=object()),
+            split_ctx=split_ctx,
+            config=config,
+            logger=get_logger(__name__),
+            strategy_simple_returns=np.array([0.0, 0.0]),
+        )
+
+    def _fail(**kwargs):
+        raise ValueError("boom")
+
+    with mlflow.start_run() as run:
+        monkeypatch.setattr(evaluation_module, "run_all_statistical_tests", _fail)
+        _run()
+    with mlflow.start_run(run_id=run.info.run_id):
+        monkeypatch.setattr(
+            evaluation_module, "run_all_statistical_tests", lambda **kw: {}
+        )
+        _run()
+
+    metrics = mlflow.MlflowClient().get_run(run.info.run_id).data.metrics
+    assert metrics["test_statistical_tests_failed"] == 0

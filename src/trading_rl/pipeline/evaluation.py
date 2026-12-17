@@ -361,6 +361,12 @@ def run_statistical_tests_for_split(
             research_artifact_subdir=config.statistical_testing.research_artifact_subdir,
         )
         logger.info("statistical significance tests complete split={}", split_ctx.split)
+        import mlflow
+
+        # A resume reopens the run; without an explicit 0 an earlier segment's
+        # failure flag would stay the run's latest value (#1942).
+        if mlflow.active_run():
+            mlflow.log_metric(f"{split_ctx.split}_statistical_tests_failed", 0)
     except Exception:
         logger.opt(exception=True).error(
             "statistical tests failed split={}", split_ctx.split
