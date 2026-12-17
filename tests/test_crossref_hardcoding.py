@@ -304,3 +304,23 @@ def test_lowercase_and_chapter_level_references_are_checked(
         ("hardcoded-section", 4),
         ("hardcoded-section", 4),
     ]
+
+
+def test_subsection_references_are_checked(tmp_path: Path, monkeypatch) -> None:
+    """#1907: "subsection 1.9" never matched, so a missing number passed."""
+    import crossref_hardcoding
+
+    _scratch_document(
+        tmp_path,
+        monkeypatch,
+        {
+            "01.qmd": "# One\n\n## A\n\n### A1\n\n"
+            "See subsection 1.1.1 and Subsection 1.1.7.\n"
+            "Also subsections 9.9 and 1.1.\n"
+        },
+    )
+    monkeypatch.setattr(crossref_hardcoding, "count_algorithms", lambda: 0)
+    monkeypatch.setattr(crossref_hardcoding, "count_appendix_letters", lambda: 0)
+
+    found = [(v.kind, v.line) for v in crossref_hardcoding.find_violations()]
+    assert found == [("hardcoded-section", 7), ("hardcoded-section", 8)]

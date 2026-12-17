@@ -296,8 +296,10 @@ _SECTION_NUM = r"\d+(?:\.\d+)*\b"
 # since mid-sentence references drift just like capitalized ones (#1803). The
 # appendix letter and Roman numerals stay case-sensitive so that ordinary
 # words ("appendix a", "chapter in") do not match.
+# "subsection 1.9" has no word boundary before "section", so the optional
+# "sub" prefix must be part of the keyword for it to be checked (#1907).
 _SECTION_REF_RE = re.compile(
-    rf"\b(?i:sections?)\s+({_SECTION_NUM}(?:{_LIST_SEP}{_SECTION_NUM})*)"
+    rf"\b(?i:(?:sub)*sections?)\s+({_SECTION_NUM}(?:{_LIST_SEP}{_SECTION_NUM})*)"
 )
 _ALGORITHM_REF_RE = re.compile(
     r"\b(?i:algorithms?)\s+(\d+\b(?:" + _LIST_SEP + r"\d+\b)*)"
