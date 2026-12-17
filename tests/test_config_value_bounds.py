@@ -205,6 +205,15 @@ def test_non_integral_float_in_int_list_is_rejected_1809() -> None:
             {"training": {"algorithm": "TD3", "td3": {"exploration_noise_std": None}}},
             "training.td3.exploration_noise_std=",
         ),
+        # DDPG reads the TD3 noise block too (#1944).
+        (
+            {"training": {"algorithm": "DDPG", "td3": {"exploration_noise_std": None}}},
+            "training.td3.exploration_noise_std=",
+        ),
+        (
+            {"training": {"algorithm": "DDPG", "td3": {"exploration_noise_std": -0.1}}},
+            "training.td3.exploration_noise_std=",
+        ),
         ({"profiling": {"level": None}}, "profiling.level="),
         ({"profiling": {"level": 3}}, "profiling.level="),
         ({"logging": {"log_level": None}}, "logging.log_level="),

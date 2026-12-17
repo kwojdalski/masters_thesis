@@ -1130,6 +1130,11 @@ def _validate_experiment_config(
             errors.append(
                 f"training.td3.policy_noise must be >= 0, got {cfg.training.td3.policy_noise}"
             )
+
+    if cfg.training.algorithm.upper() in {Algorithm.TD3, Algorithm.DDPG}:
+        # DDPG has no noise block of its own and reads the TD3 one, so a null
+        # or negative value crashed it in AdditiveGaussianModule only after
+        # data preparation (#1944).
         noise_std = cfg.training.td3.exploration_noise_std
         if not _is_number(noise_std) or noise_std < 0:
             errors.append(
