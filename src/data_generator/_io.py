@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 
@@ -35,16 +36,25 @@ def require_positive_prices(df: pd.DataFrame, *, context: str) -> pd.DataFrame:
     whose high/low no longer bracketed open/close (#1700). A non-positive
     price means the parameters are impossible for a price series.
 
+    NaN and inf fail the ``<= 0`` test, so an overflowing ``exp`` used to
+    write a file of NaN/inf prices without error (#1920); they are rejected
+    here as well.
+
     Raises
     ------
     ValueError
-        If any open/high/low/close value is not strictly positive.
+        If any open/high/low/close value is non-finite or not strictly positive.
     """
-    prices = df[["open", "high", "low", "close"]]
-    if (prices <= 0).to_numpy().any():
+    prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all():
+        raise ValueError(
+            f"{context}: parameters make the price overflow to inf/NaN;"
+            " lower n_samples, the drift, trend or volatility"
+        )
+    if (prices <= 0).any():
         raise ValueError(
             f"{context}: parameters drive the price to or below zero"
-            f" (min low {prices['low'].min():.6g}); lower the amplitude,"
+            f" (min low {df['low'].min():.6g}); lower the amplitude,"
             " trend or volatility, or raise base_price"
         )
     return df
