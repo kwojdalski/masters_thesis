@@ -724,6 +724,14 @@ def evaluate(
             "Without this flag, val/test evaluation of multi-symbol configs is refused; use --split train for the training split."
         ),
     ),
+    experiment_name: str | None = typer.Option(
+        None,
+        "--name",
+        help=(
+            "Experiment name given to train --name; selects that run's latest "
+            "checkpoint (defaults to the config's experiment_name)"
+        ),
+    ),
 ):
     """Evaluate a trained policy from a checkpoint without re-running training.
 
@@ -781,6 +789,7 @@ def evaluate(
         save_rollout=save_rollout,
         save_trades=save_trades,
         per_symbol=per_symbol,
+        experiment_name=experiment_name,
     )
     EvaluateCommand(console).execute(params)
 

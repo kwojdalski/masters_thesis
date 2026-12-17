@@ -826,3 +826,39 @@ def test_merge_drops_splits_of_an_overwritten_checkpoint(tmp_path) -> None:
     assert set(_merge_earlier_splits(out, new, ckpt, 400)) == {"test", "val"}
     ckpt.write_bytes(b"policy B")
     assert set(_merge_earlier_splits(out, new, ckpt, 400)) == {"val"}
+
+
+def test_named_run_is_selected_by_experiment_name_and_flagged_otherwise(
+    monkeypatch, tmp_path
+) -> None:
+    """#1983: a train --name run shares the log_dir but was never auto-selected."""
+    import os
+    from pathlib import Path
+
+    import torch
+
+    old = tmp_path / "amber-nebula-juliet_checkpoint.pt"
+    named = tmp_path / "lunar-beacon-papa_checkpoint.pt"
+    for path, exp, mtime in ((old, "exp", 1_000), (named, "p1_named", 2_000)):
+        torch.save({"mlflow_experiment_name": exp, "total_count": 400}, path)
+        os.utime(path, (mtime, mtime))
+
+    def load(*args, **kwargs):
+        return SimpleNamespace(
+            experiment_name="exp", logging=SimpleNamespace(log_dir=str(tmp_path))
+        )
+
+    command = _command()
+    monkeypatch.setattr(command, "_load_experiment_config", load)
+
+    params = EvaluateParams(config_file=Path("x"), checkpoint=None)
+    chosen = command._resolve_checkpoint(command._load_config(params), params)
+    assert chosen == old
+    out = command.console.export_text()
+    assert "p1_named" in out and "Warning" in out
+
+    params = EvaluateParams(
+        config_file=Path("x"), checkpoint=None, experiment_name="p1_named"
+    )
+    chosen = command._resolve_checkpoint(command._load_config(params), params)
+    assert chosen == named

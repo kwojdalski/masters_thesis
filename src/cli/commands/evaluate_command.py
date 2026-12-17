@@ -80,6 +80,10 @@ class EvaluateParams:
     save_rollout: bool = False
     save_trades: bool = False
     per_symbol: bool = False
+    # Experiment whose checkpoints are auto-selected, as given to train --name.
+    # A named run shares the scenario's log_dir, so without it the scenario's
+    # default experiment was evaluated instead (#1983).
+    experiment_name: str | None = None
 
 
 class EvaluateCommand(BaseCommand):
@@ -1168,6 +1172,8 @@ class EvaluateCommand(BaseCommand):
         config = self._load_experiment_config(
             params.config_file, command="evaluate", overrides=params.config_overrides
         )
+        if params.experiment_name:
+            config.experiment_name = params.experiment_name
         self.console.print(f"[dim]Config: {params.config_file}[/dim]")
         return config
 
@@ -1210,7 +1216,42 @@ class EvaluateCommand(BaseCommand):
         self.console.print(
             f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"
         )
+        self._warn_newer_other_experiment(log_dir, chosen, matches, config)
         return chosen
+
+    def _warn_newer_other_experiment(
+        self, log_dir: Path, chosen: Path, matches: list[Path], config: Any
+    ) -> None:
+        """Warn when *log_dir* holds a newer checkpoint of another experiment.
+
+        A run trained with ``--name`` writes into the scenario's log_dir under
+        its own experiment name, so the auto-selection above skips it and
+        silently evaluates an older run (#1983).
+
+        Args:
+            log_dir: Directory searched for checkpoints.
+            chosen: The auto-selected checkpoint.
+            matches: Checkpoints of the configured experiment.
+            config: Loaded experiment config.
+        """
+        from trading_rl.trainers.checkpointing import _read_checkpoint
+
+        chosen_mtime = chosen.stat().st_mtime
+        own = {p.resolve() for p in matches}
+        others: set[str] = set()
+        for path in log_dir.rglob("*_checkpoint*.pt"):
+            if path.resolve() in own or path.stat().st_mtime <= chosen_mtime:
+                continue
+            name = _read_checkpoint(path).get("mlflow_experiment_name")
+            if name and name != config.experiment_name:
+                others.add(str(name))
+        if others:
+            self.console.print(
+                f"[yellow]Warning: {log_dir} holds newer checkpoints of other "
+                f"experiment(s) {sorted(others)}; evaluating "
+                f"'{config.experiment_name}'. Pass --name (MCP: experiment_name) "
+                "or --checkpoint to evaluate one of those.[/yellow]"
+            )
 
     # ------------------------------------------------------------------
     # Display helpers

@@ -143,10 +143,13 @@ def evaluate_start(
     save_rollout: bool = False,
     save_trades: bool = False,
     per_symbol: bool = False,
+    experiment_name: str | None = None,
 ) -> dict[str, Any]:
     """Start evaluating a trained checkpoint in the background; poll with job_status/job_logs.
 
     `config` accepts a scenario name (e.g. "sine_wave/ppo_no_trend") or a config file path.
+    `experiment_name` matches train_start's: without `checkpoint`, the latest
+    checkpoint of that experiment is evaluated instead of the scenario default's.
     """
     params = EvaluateParams(
         config_file=Path(config),
@@ -161,6 +164,7 @@ def evaluate_start(
         save_rollout=save_rollout,
         save_trades=save_trades,
         per_symbol=per_symbol,
+        experiment_name=experiment_name,
     )
     job_id = JOBS.start(
         "evaluate", lambda c, b: run_command(c, b, EvaluateCommand, params)
