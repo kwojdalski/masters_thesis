@@ -145,12 +145,13 @@ class DataValidator:
         bid_column: str = "bid_px_00",
         ask_column: str = "ask_px_00",
     ) -> None:
-        """Raise ValueError if a split holds a crossed or locked best quote.
+        """Raise ValueError if a split holds a crossed best quote.
 
         The broker buys at the ask, sells at the bid and marks positions at
-        the opposite side, so a row with ``bid >= ask`` turns the spread cost
-        into a riskless gain (crossed) or into zero (locked) (#1888). Splits
-        without both columns are skipped.
+        the opposite side, so a row with ``bid > ask`` turns the spread cost
+        into a riskless gain (#1888). Locked rows (``bid == ask``) only zero
+        the cost and occur in real feeds, so they pass. Splits without both
+        columns are skipped.
 
         Args:
             train_df: Training split.
@@ -574,9 +575,11 @@ def check_quotes_not_crossed(
     bid_column: str = "bid_px_00",
     ask_column: str = "ask_px_00",
 ) -> None:
-    """Raise ValueError if ``df`` has a row with ``bid >= ask``.
+    """Raise ValueError if ``df`` has a crossed row (``bid > ask``).
 
-    Rows where either side is NaN (an empty book side) are not compared; the
+    Locked rows (``bid == ask``) are allowed: they occur in real equity feeds
+    and a zero spread cannot turn the bid/ask fill cost into a gain, whereas a
+    crossed book can. Rows where either side is NaN (an empty book side) are not compared; the
     NaN checks report those.
 
     Args:
@@ -589,12 +592,12 @@ def check_quotes_not_crossed(
         return
     bid = pd.to_numeric(df[bid_column], errors="coerce").to_numpy()
     ask = pd.to_numeric(df[ask_column], errors="coerce").to_numpy()
-    bad = bid >= ask
+    bad = bid > ask
     if bad.any():
         pos = int(np.flatnonzero(bad)[0])
         raise ValueError(
-            f"{split_name} data has {int(bad.sum())} crossed or locked quote "
-            f"row(s) ({bid_column} >= {ask_column}); the first is "
+            f"{split_name} data has {int(bad.sum())} crossed quote "
+            f"row(s) ({bid_column} > {ask_column}); the first is "
             f"bid={bid[pos]} ask={ask[pos]} at {df.index[pos]}. Drop them, "
             "e.g. with trading_rl.data.lob_filters.filter_valid_lob, before "
             "building the dataset."

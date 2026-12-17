@@ -165,5 +165,5 @@ def test_derive_close_rejects_crossed_quotes() -> None:
         {"bid_px_00": [100.0, 100.02], "ask_px_00": [100.01, 100.0]},
         index=pd.date_range("2024-01-01", periods=2, freq="1s"),
     )
-    with pytest.raises(ValueError, match="crossed or locked"):
+    with pytest.raises(ValueError, match="crossed quote"):
         _derive_close_hft_single(df, "train", logging.getLogger("t"))

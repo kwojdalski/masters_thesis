@@ -45,7 +45,7 @@ def _derive_close_hft_single(
 ) -> pd.DataFrame:
     """Derive 'close' mid-price column for one HFT split if not already present.
 
-    Raises ValueError on a crossed or locked L1 quote, so neither the mid nor
+    Raises ValueError on a crossed L1 quote, so neither the mid nor
     the bid/ask fills are built from an inverted book (#1888).
     """
     check_quotes_not_crossed(df, str(split_name))

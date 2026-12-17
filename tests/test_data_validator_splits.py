@@ -119,15 +119,23 @@ def _quoted(start: str, rows: int, half_spread: float) -> pd.DataFrame:
     return df
 
 
-@pytest.mark.parametrize("half_spread", [-0.01, 0.0])
-def test_crossed_or_locked_quotes_are_rejected(half_spread: float) -> None:
+@pytest.mark.parametrize("half_spread", [-0.01, -1e-6])
+def test_crossed_quotes_are_rejected(half_spread: float) -> None:
     # #1888: bid >= ask turned the bid_ask spread cost into a free gain.
     good = _quoted("2024-01-01", 5, 0.01)
     bad = _quoted("2024-01-02", 5, 0.01)
     bad.iloc[2, bad.columns.get_loc("bid_px_00")] = bad["close"].iloc[2] - half_spread
     bad.iloc[2, bad.columns.get_loc("ask_px_00")] = bad["close"].iloc[2] + half_spread
-    with pytest.raises(ValueError, match="val data has 1 crossed or locked"):
+    with pytest.raises(ValueError, match="val data has 1 crossed quote"):
         DataValidator().check_quotes(good, bad, _quoted("2024-01-03", 5, 0.01))
+
+
+def test_locked_quotes_pass() -> None:
+    # A zero spread occurs in real feeds and gives no free fill.
+    locked = _quoted("2024-01-02", 5, 0.0)
+    DataValidator().check_quotes(
+        _quoted("2024-01-01", 5, 0.01), locked, _quoted("2024-01-03", 5, 0.01)
+    )
 
 
 def test_normal_quotes_and_missing_quote_columns_pass() -> None:
@@ -142,5 +150,5 @@ def test_custom_quote_columns_are_checked() -> None:
     df = _frame("2024-01-01", 3)
     df["b"] = df["close"] + 0.01
     df["a"] = df["close"] - 0.01
-    with pytest.raises(ValueError, match="b >= a"):
+    with pytest.raises(ValueError, match="b > a"):
         DataValidator().check_quotes(df, df, df, bid_column="b", ask_column="a")
