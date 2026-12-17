@@ -208,30 +208,66 @@ _ORACLE_FEATURE_TYPES = frozenset({"mid_price_future_velocity"})
 _ORACLE_FEATURE_OUTPUTS = frozenset({"feature_future_close_vel"})
 
 
-def _pipeline_feature_specs(config: ExperimentConfig) -> list[tuple[str, str]]:
+# Shipped scenarios name feature sets with repo-root-relative paths. The
+# guardrail CLI finds scenarios from any cwd (#1655), so these paths must be
+# anchored to the repo root too, or the checks silently see no features (#1897).
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_feature_file(path: str) -> Path | None:
+    """Locate a feature-set YAML, preferring the repo root over the cwd.
+
+    Args:
+        path: The ``data.feature_config`` / ``data.feature_groups`` value.
+
+    Returns:
+        The existing file, or None when it is found neither under the repo
+        root nor relative to the cwd.
+    """
+    candidate = Path(path).expanduser()
+    if candidate.is_absolute():
+        return candidate if candidate.exists() else None
+    for base in (_REPO_ROOT, Path.cwd()):
+        if (base / candidate).exists():
+            return base / candidate
+    return None
+
+
+def _pipeline_feature_specs(config: ExperimentConfig) -> list[tuple[str, str]] | None:
     """(output_name, feature_type) for every feature the run's pipeline builds.
 
     Mirrors ``data.preparation.resolve_feature_pipeline``: ``data.feature_groups``
     wins when set and ``data.feature_config`` is only the fallback, so checks
     that inspect the feature set must read the same source the run uses.
-    A missing file yields no specs; data preparation reports that itself.
+
+    Returns:
+        The feature specs, ``[]`` when no feature set is configured, or None
+        when one is configured but its file cannot be found. Callers must not
+        treat None as "no features": the ``guardrail check`` CLI never prepares
+        data, so nothing else reports the missing file (#1897).
     """
     feature_groups = getattr(config.data, "feature_groups", None)
     if feature_groups:
-        if not Path(feature_groups).exists():
-            return []
+        groups_path = _resolve_feature_file(feature_groups)
+        if groups_path is None:
+            logger.warning("feature groups file not found path={}", feature_groups)
+            return None
         from trading_rl.features.groups import FeatureGroupResolver
 
-        resolver = FeatureGroupResolver.from_yaml(feature_groups)
+        resolver = FeatureGroupResolver.from_yaml(groups_path)
         return [
             (f.get_output_name(), str(f.feature_type))
             for f in resolver.resolve(resolver.list_groups())
         ]
 
     feature_config = getattr(config.data, "feature_config", None)
-    if not feature_config or not Path(feature_config).exists():
+    if not feature_config:
         return []
-    data = yaml.safe_load(Path(feature_config).read_text()) or {}
+    config_path = _resolve_feature_file(feature_config)
+    if config_path is None:
+        logger.warning("feature config file not found path={}", feature_config)
+        return None
+    data = yaml.safe_load(config_path.read_text()) or {}
     return [
         (
             str(f.get("output_name") or f"feature_{f.get('name', '')}"),
@@ -250,7 +286,7 @@ def _configured_oracle_features(config: ExperimentConfig) -> list[str]:
         if str(column) in _ORACLE_FEATURE_OUTPUTS:
             found.add(str(column))
 
-    for output_name, feature_type in _pipeline_feature_specs(config):
+    for output_name, feature_type in _pipeline_feature_specs(config) or []:
         if (
             feature_type in _ORACLE_FEATURE_TYPES
             or output_name in _ORACLE_FEATURE_OUTPUTS
@@ -267,6 +303,21 @@ def _check_oracle_features_require_opt_in(config: ExperimentConfig) -> Finding |
 
     oracle_features = _configured_oracle_features(config)
     if not oracle_features:
+        if _pipeline_feature_specs(config) is None:
+            # An unreadable feature set must not pass as "no oracle" (#1897).
+            return Finding(
+                severity=Severity.WARN,
+                parameter="data.feature_groups / data.feature_config",
+                message=(
+                    "The configured feature set file was not found (relative "
+                    "paths are resolved against the repo root, then the cwd), "
+                    "so the oracle-feature check could not run."
+                ),
+                suggestion=(
+                    "Point data.feature_groups / data.feature_config at an "
+                    "existing YAML file."
+                ),
+            )
         return None
 
     return Finding(
@@ -797,7 +848,7 @@ def _has_microstructure_feature(config: ExperimentConfig) -> bool:
     if not cols:
         # None means the env observes every feature_* column (#1381), i.e.
         # every output of the pipeline the run actually builds.
-        cols = [name for name, _ in _pipeline_feature_specs(config)]
+        cols = [name for name, _ in _pipeline_feature_specs(config) or []]
     return any(
         any(hint in str(col).lower() for hint in _MICROSTRUCTURE_FEATURE_HINTS)
         for col in cols
