@@ -39,6 +39,12 @@ _SCENARIOS_ROOT = Path("src/configs/scenarios")
 # Keys whose values are long lists — show length instead of full value
 _SUMMARISE_LISTS = {"data_paths", "val_data_paths"}
 
+# Marks a key absent from a scenario. It must differ from None: an omitted key
+# takes the dataclass default, while an explicit null overrides it (e.g.
+# env.obs_clip: default 5.0, null = no clipping), so the two are different
+# settings (#1975).
+_MISSING: Any = object()
+
 
 def _resolve(name: str) -> Path:
     p = Path(name)
@@ -93,13 +99,19 @@ def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
 
 
 def _str(v: Any) -> str:
+    if v is _MISSING:
+        return "[dim](unset)[/dim]"
     if v is None:
-        return "[dim]—[/dim]"
+        return "null"
     if isinstance(v, bool):
         return str(v).lower()
     if isinstance(v, float):
-        # Show scientific notation for very small floats
-        return f"{v:g}"
+        # The differing-keys filter compares these strings, so they must be
+        # exact: `:g` kept 6 significant digits and hid real differences such
+        # as 33333.333333333336 vs 33333.3 (#1791). repr is the shortest
+        # round-trip form; ".0" is dropped so 0.0 still matches an int 0.
+        text = repr(v)
+        return text[:-2] if text.endswith(".0") else text
     return str(v)
 
 
@@ -131,6 +143,19 @@ def main() -> None:
 
     dirs = [_resolve(s) for s in args.scenarios]
     labels = [d.name for d in dirs]
+
+    # A missing file loads as {}, so a mistyped --file (or "train" without
+    # ".yaml") would otherwise certify every scenario as identical (#1710).
+    if args.file is not None:
+        missing = [d.name for d in dirs if not (d / args.file).is_file()]
+        if len(missing) == len(dirs):
+            console.print(f"[red]{args.file!r} not found in any scenario.[/red]")
+            sys.exit(1)
+        if missing:
+            console.print(
+                f"[yellow]{args.file!r} missing from: {', '.join(missing)}[/yellow]"
+            )
+
     configs = [load_scenario(d, args.file) for d in dirs]
 
     all_keys = sorted({k for cfg in configs for k in cfg})
@@ -138,7 +163,9 @@ def main() -> None:
     # Filter to only differing keys unless --all
     if not args.all:
         all_keys = [
-            k for k in all_keys if len({_str(cfg.get(k)) for cfg in configs}) > 1
+            k
+            for k in all_keys
+            if len({_str(cfg.get(k, _MISSING)) for cfg in configs}) > 1
         ]
 
     if not all_keys:
@@ -151,7 +178,7 @@ def main() -> None:
         t.add_column(label, justify="left")
 
     for key in all_keys:
-        values = [_str(cfg.get(key)) for cfg in configs]
+        values = [_str(cfg.get(key, _MISSING)) for cfg in configs]
         # Highlight cells that differ from the first column
         styled = []
         for i, v in enumerate(values):

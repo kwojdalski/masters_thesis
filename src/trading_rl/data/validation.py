@@ -12,6 +12,10 @@ from trading_rl.constants import MBOAction
 
 logger = get_logger(__name__)
 
+#: Fewest rows a split can have and still be stepped: reset sits on row 0 and
+#: the first step moves to row 1 (#1857).
+MIN_SPLIT_ROWS = 2
+
 
 class DataValidator:
     """Validates prepared split data before building RL environments.
@@ -58,7 +62,11 @@ class DataValidator:
         val_df: pd.DataFrame,
         test_df: pd.DataFrame,
     ) -> None:
-        """Raise ValueError if any split is empty."""
+        """Raise ValueError if any split is empty or too short to step through.
+
+        A one-row split passed this check and then failed on the env's first
+        step with "step() called after the episode ended" (#1857).
+        """
         if train_df.empty:
             raise ValueError(
                 "Training data is empty. Check data_path or download settings."
@@ -69,6 +77,18 @@ class DataValidator:
             raise ValueError(
                 "Test data is empty. Check train/validation size settings."
             )
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            if len(split_df) < MIN_SPLIT_ROWS:
+                raise ValueError(
+                    f"{split_name} split has {len(split_df)} row(s); an episode "
+                    f"needs at least {MIN_SPLIT_ROWS} (reset row plus one step). "
+                    "Check data.train_size, data.warmup_rows, "
+                    "data.validation_size and data.test_size."
+                )
 
     def check_close_column(self, train_df: pd.DataFrame) -> None:
         """Raise ValueError if the 'close' column is missing from training data."""
@@ -77,6 +97,75 @@ class DataValidator:
                 f"Data must contain raw 'close' column for environment pricing. "
                 f"Found columns: {list(train_df.columns)}"
             )
+
+    def check_positive_prices(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        price_columns: list[str] | tuple[str, ...] = ("close",),
+    ) -> None:
+        """Raise ValueError if a price column holds a zero or negative value.
+
+        A local file never goes through ``BaseDataSource.validate_ohlcv``, so
+        non-positive prices passed validation and failed only after data
+        preparation, in the env or in a log-return feature (#1862).
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            price_columns: Columns to check; those missing from a split are
+                skipped.
+        """
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            for col in dict.fromkeys(price_columns):
+                if col not in split_df.columns:
+                    continue
+                values = pd.to_numeric(split_df[col], errors="coerce")
+                bad = (values <= 0).to_numpy()
+                if bad.any():
+                    pos = int(np.flatnonzero(bad)[0])
+                    raise ValueError(
+                        f"{split_name} data has {int(bad.sum())} non-positive "
+                        f"value(s) in price column {col!r}; the first is "
+                        f"{values.iloc[pos]} at {split_df.index[pos]}. Prices "
+                        "must be positive."
+                    )
+
+    def check_quotes(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        bid_column: str = "bid_px_00",
+        ask_column: str = "ask_px_00",
+    ) -> None:
+        """Raise ValueError if a split holds a crossed best quote.
+
+        The broker buys at the ask, sells at the bid and marks positions at
+        the opposite side, so a row with ``bid > ask`` turns the spread cost
+        into a riskless gain (#1888). Locked rows (``bid == ask``) only zero
+        the cost and occur in real feeds, so they pass. Splits without both
+        columns are skipped.
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            bid_column: Best-bid price column.
+            ask_column: Best-ask price column.
+        """
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            check_quotes_not_crossed(split_df, split_name, bid_column, ask_column)
 
     def check_feature_columns(self, train_df: pd.DataFrame) -> None:
         """Raise ValueError if no feature_* columns are present."""
@@ -193,8 +282,22 @@ class DataValidator:
                     c for c in split_df.columns if str(c).startswith("feature_")
                 ]
             if feat_cols_in_split:
-                stds = split_df[feat_cols_in_split].std()
-                zero_var = stds[stds == 0].index.tolist()
+                values = split_df[feat_cols_in_split].astype("float64")
+                # A constant column whose value is not a dyadic float (0.3,
+                # 1/3, a one-tick spread in bps) has a std of ~1e-16 from
+                # round-off, so `std == 0` missed it (#1884). Compare the range
+                # against a relative tolerance instead. Columns with fewer than
+                # two non-NaN values keep the old behavior (std is NaN there);
+                # an inf makes both range and tolerance inf, and inf values are
+                # reported by their own check, so require a finite range.
+                value_range = values.max() - values.min()
+                tolerance = 1e-12 * np.maximum(1.0, values.mean().abs())
+                constant = (
+                    np.isfinite(value_range)
+                    & (value_range <= tolerance)
+                    & (values.count() >= 2)
+                )
+                zero_var = value_range.index[constant].tolist()
                 if zero_var:
                     raise ValueError(
                         f"{split_name} data has zero-variance feature columns: {zero_var}. "
@@ -206,13 +309,37 @@ class DataValidator:
         train_df: pd.DataFrame,
         val_df: pd.DataFrame,
         test_df: pd.DataFrame,
+        within_split: bool = True,
     ) -> None:
         """Raise ValueError if splits are not in strict temporal order.
 
-        Checks train < val < test using the min/max of each split's index.
-        Only runs when all three splits have a DatetimeIndex.
+        Checks that each split's DatetimeIndex is non-decreasing (duplicates
+        are left to ``check_duplicate_index``) and then train < val < test using
+        the min/max of each split's index. Comparing only min/max let rows out
+        of order inside a split pass (#1858).
+
+        Args:
+            train_df: Training split.
+            val_df: Validation split.
+            test_df: Test split.
+            within_split: Check the order inside each split. Pass False for
+                pooled splits, which concatenate symbols and restart the clock
+                at each symbol.
         """
         frames = {"train": train_df, "val": val_df, "test": test_df}
+        if within_split:
+            for split_name, split_df in frames.items():
+                index = split_df.index
+                if not isinstance(index, pd.DatetimeIndex):
+                    continue
+                if index.is_monotonic_increasing:
+                    continue
+                pos = int(np.flatnonzero(np.diff(index.as_unit("ns").asi8) < 0)[0]) + 1
+                raise ValueError(
+                    f"Temporal ordering violated inside the {split_name} split: "
+                    f"row {pos} ({index[pos]}) comes before row {pos - 1} "
+                    f"({index[pos - 1]}). Sort the data by timestamp."
+                )
         if not all(isinstance(df.index, pd.DatetimeIndex) for df in frames.values()):
             return
         train_max = train_df.index.max()
@@ -368,6 +495,8 @@ class DataValidator:
         # Always-on structural checks
         self.check_empty_splits(train_df, val_df, test_df)
         self.check_close_column(train_df)
+        self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
+        self.check_quotes(train_df, val_df, test_df, *quote_columns(config))
         self.check_feature_columns(train_df)
         self.check_env_feature_columns_prefix(config)
 
@@ -398,7 +527,12 @@ class DataValidator:
                 ),
             )
         if self.check_temporal_order:
-            self.check_temporal_ordering(train_df, val_df, test_df)
+            self.check_temporal_ordering(
+                train_df,
+                val_df,
+                test_df,
+                within_split=not splits_pool_symbols(config),
+            )
         if self.check_overlap:
             self.check_no_index_overlap(train_df, val_df, test_df)
         if self.check_sizes:
@@ -411,6 +545,79 @@ class DataValidator:
             self.check_split_sizes(
                 val_df, test_df, expected_val_size, expected_test_size
             )
+
+
+def price_columns(config: Any) -> list[str]:
+    """Price columns that must be positive: close, the env price column, and
+    the bid/ask columns when trades fill at them."""
+    env = getattr(config, "env", None)
+    cols = ["close"]
+    if getattr(env, "price_column", None):
+        cols.append(str(env.price_column))
+    if str(getattr(env, "execution_price", "mid")) == "bid_ask":
+        cols.append(str(getattr(env, "bid_column", "bid_px_00")))
+        cols.append(str(getattr(env, "ask_column", "ask_px_00")))
+    return list(dict.fromkeys(cols))
+
+
+def quote_columns(config: Any) -> tuple[str, str]:
+    """Best-bid and best-ask column names configured for the env."""
+    env = getattr(config, "env", None)
+    return (
+        str(getattr(env, "bid_column", "bid_px_00")),
+        str(getattr(env, "ask_column", "ask_px_00")),
+    )
+
+
+def check_quotes_not_crossed(
+    df: pd.DataFrame,
+    split_name: str,
+    bid_column: str = "bid_px_00",
+    ask_column: str = "ask_px_00",
+) -> None:
+    """Raise ValueError if ``df`` has a crossed row (``bid > ask``).
+
+    Locked rows (``bid == ask``) are allowed: they occur in real equity feeds
+    and a zero spread cannot turn the bid/ask fill cost into a gain, whereas a
+    crossed book can. Rows where either side is NaN (an empty book side) are not compared; the
+    NaN checks report those.
+
+    Args:
+        df: Frame to check; skipped unless it has both quote columns.
+        split_name: Name used in the error message.
+        bid_column: Best-bid price column.
+        ask_column: Best-ask price column.
+    """
+    if bid_column not in df.columns or ask_column not in df.columns:
+        return
+    bid = pd.to_numeric(df[bid_column], errors="coerce").to_numpy()
+    ask = pd.to_numeric(df[ask_column], errors="coerce").to_numpy()
+    bad = bid > ask
+    if bad.any():
+        pos = int(np.flatnonzero(bad)[0])
+        raise ValueError(
+            f"{split_name} data has {int(bad.sum())} crossed quote "
+            f"row(s) ({bid_column} > {ask_column}); the first is "
+            f"bid={bid[pos]} ask={ask[pos]} at {df.index[pos]}. Drop them, "
+            "e.g. with trading_rl.data.lob_filters.filter_valid_lob, before "
+            "building the dataset."
+        )
+
+
+def splits_pool_symbols(config: Any) -> bool:
+    """Whether the prepared splits concatenate several symbols' frames.
+
+    Pooled mode without memmap streaming stacks every symbol's split, so the
+    index restarts at each symbol; per-day and streaming modes keep one file
+    per split.
+    """
+    data = getattr(config, "data", None)
+    paths = getattr(data, "data_paths", None) or []
+    return (
+        len(paths) > 1
+        and not getattr(data, "memmap_dir", None)
+        and not getattr(data, "val_data_paths", None)
+    )
 
 
 def validate_prepared_data(

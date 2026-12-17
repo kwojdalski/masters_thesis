@@ -77,7 +77,7 @@ def analyze_column_by_symbol(
 
 def _unit(column: str) -> tuple[str, str]:
     """Return (currency prefix, range label); only prices are in dollars."""
-    if column == "price":
+    if column == "price" or "_px_" in column:
         return "$", "Price range"
     return "", "Range"
 
@@ -197,12 +197,9 @@ def validate_split_per_symbol(
         return
     print(f"Symbols: {df['symbol'].nunique()} unique")
 
-    # Analyze key columns that vary by symbol
-    key_columns = [
-        col
-        for col in columns_to_analyze
-        if col in df.columns and col in ["price", "size", "volume"]
-    ]
+    # Every requested column that is present: a second hard-coded list
+    # silently dropped bid_px_00/ask_px_00, the quotes HFT envs trade at (#1716).
+    key_columns = [col for col in columns_to_analyze if col in df.columns]
 
     if not key_columns:
         print("⚠️  No key numeric columns found for analysis")

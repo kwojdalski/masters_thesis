@@ -221,3 +221,12 @@ class TestTimeWeightedRunningMeanStd:
         assert np.isfinite(scaler.mean)
         assert np.isfinite(scaler.var)
         assert scaler.total_weight == 11.1
+
+
+@pytest.mark.parametrize("scaler_cls", [RunningMeanStd, TimeWeightedRunningMeanStd])
+def test_frozen_running_scaler_maps_train_constant_feature_to_zero(scaler_cls):
+    """Issue #1590: zero train variance used to scale deviations by 100."""
+    scaler = scaler_cls().fit(pd.Series([0.01] * 50))
+    out = scaler.transform(pd.Series([0.02, 0.01, 0.5]))
+    assert np.asarray(out) == pytest.approx([0.0, 0.0, 0.0])
+    assert scaler.transform(np.array([0.02])) == pytest.approx([0.0])

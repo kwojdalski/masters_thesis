@@ -22,6 +22,7 @@ from trading_rl.data.cache import (
     _feature_cache_key,
     _invalidate_prepared_cache,
     _load_prepared_pipeline_state,
+    _mark_build_in_progress,
     _prepared_cache_compatible,
     _write_prepared_cache_metadata,
     _write_prepared_pipeline_state,
@@ -34,6 +35,7 @@ from trading_rl.data.hft import (
     ensure_unique_index_for_hft_tradingenv,
 )
 from trading_rl.data.loading import (
+    _SYMBOL_STATES,
     PreparedDataset,
     download_trading_data,
     dump_pipeline_state,
@@ -41,13 +43,19 @@ from trading_rl.data.loading import (
     restore_pipeline_state,
     with_symbol_states,
 )
-from trading_rl.data.validation import validate_prepared_data
+from trading_rl.data.validation import (
+    MIN_SPLIT_ROWS,
+    DataValidator,
+    price_columns,
+    validate_prepared_data,
+)
 from trading_rl.data_loading import (
     LazyDataFrame,
     MemmapPaths,
     load_memmap_paths,
     load_prepared_splits,
     memmap_limits,
+    memmap_window_index,
     save_prepared_splits,
     save_symbol_memmap,
 )
@@ -107,6 +115,37 @@ def _resolve_symbol_index(
     return 0
 
 
+def symbol_from_path(path: str | Path) -> str:
+    """Symbol of a day file: its filename prefix up to the first underscore.
+
+    ``AAPL_2026-02-25_raw_mbp-10_us_hours.parquet`` -> ``AAPL``. The per-day
+    builder names ``val_<SYM>_prepared.parquet`` and the memmaps this way, so
+    every lookup of those files must too; the parent folder is not the symbol
+    when day files are not stored in per-symbol folders (#1603).
+    """
+    return Path(path).name.split("_")[0]
+
+
+def _rotate_pipeline_state(state: dict | None, symbol: str) -> dict | None:
+    """Make ``symbol``'s saved scaler state the top level of ``state``.
+
+    The per-symbol block is kept unchanged. When ``symbol`` has no saved
+    state, ``state`` is returned as is.
+
+    Args:
+        state: Pipeline state as built by ``with_symbol_states``.
+        symbol: Eval symbol of this run.
+
+    Returns:
+        The state a fresh build with ``symbol`` as eval symbol would return.
+    """
+    by_symbol = (state or {}).get(_SYMBOL_STATES) or {}
+    sym_state = by_symbol.get(symbol)
+    if not sym_state:
+        return state
+    return with_symbol_states(sym_state, by_symbol)
+
+
 def _record_eval_symbol(config: Any, symbol: str) -> None:
     """Record the resolved eval symbol under this run's log_dir.
 
@@ -130,7 +169,8 @@ def _record_eval_symbol(config: Any, symbol: str) -> None:
 class PrepareDataConfig:
     """Parameters for prepare_data, decoupled from any specific config system."""
 
-    train_size: int
+    # None only in per-day mode; the single-file split requires it (#1759).
+    train_size: int | None
     validation_size: int | None = None
     test_size: int | None = None
     download_if_missing: bool = False
@@ -144,6 +184,9 @@ class PrepareDataConfig:
     filter_lob_levels: int | None = None
     max_rows_per_file: int | None = None
     filter_lob_keep_trades: bool = False
+    # Rows _finalize_splits drops from the train split; the train episode
+    # starts after them, so split-anchored features anchor there (#1863).
+    warmup_rows: int = 0
 
     @classmethod
     def from_config(cls, cfg: Any) -> PrepareDataConfig:
@@ -165,6 +208,7 @@ class PrepareDataConfig:
             filter_lob_levels=getattr(cfg, "filter_lob_levels", None),
             max_rows_per_file=getattr(cfg, "max_rows_per_file", None),
             filter_lob_keep_trades=getattr(cfg, "filter_lob_keep_trades", False),
+            warmup_rows=getattr(cfg, "warmup_rows", 0) or 0,
         )
 
 
@@ -242,15 +286,19 @@ def _config_needs_feature_pipeline_state(config: Any, logger: Any) -> bool:
 
 def _apply_warmup_skip(
     train_df: pd.DataFrame,
-    warmup_rows: int,
+    warmup_rows: int | None,
     logger: Any,
     label: str = "",
 ) -> pd.DataFrame:
+    # null means "no warm-up", as in the cache and memmap code (#1511).
+    warmup_rows = warmup_rows or 0
     if warmup_rows <= 0:
         return train_df
-    if warmup_rows >= len(train_df):
+    # At least two rows must remain: a one-row split cannot be stepped (#1857).
+    if warmup_rows > len(train_df) - MIN_SPLIT_ROWS:
         raise ValueError(
-            f"warmup_rows ({warmup_rows}) must be less than training split size ({len(train_df)})"
+            f"warmup_rows ({warmup_rows}) must leave at least {MIN_SPLIT_ROWS} rows "
+            f"of the training split ({len(train_df)} rows)"
             + (f" [{label}]" if label else "")
         )
     logger.info(
@@ -268,8 +316,10 @@ def _finalize_splits(
     test_df: pd.DataFrame,
     config: Any,
     logger: Any,
+    *,
+    validate: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Apply post-processing transforms and validation."""
+    """Apply post-processing transforms and, if *validate*, validation."""
     train_df, val_df, test_df = ensure_close_column_for_hft(
         train_df, val_df, test_df, config, logger
     )
@@ -278,8 +328,70 @@ def _finalize_splits(
     )
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     train_df = _apply_warmup_skip(train_df, warmup_rows, logger)
-    validate_prepared_data(train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(train_df, val_df, test_df, config)
     return train_df, val_df, test_df
+
+
+def _stamp_dataset_periods_per_year(
+    *splits: pd.DataFrame | LazyDataFrame,
+) -> int | None:
+    """Store one annualization factor, inferred from all splits, on each split.
+
+    Inferring it per split made it depend on the split length: a gapless 24/7
+    split shorter than a day looked like one short trading session and got a
+    smaller factor than the longer splits of the same series (#1861).
+
+    A factor already stored on one of the splits is reused rather than inferred
+    again: the per-day builder stamps the per-symbol val/test files it writes
+    to disk and the frames it returns with one factor, and the stamp in
+    ``_make_dataset`` must not replace it with one from the sliced frames (#1874).
+
+    A ``LazyDataFrame`` split is read for its index only and stamped through
+    ``set_attr``: touching ``.index`` or ``.attrs`` on the wrapper loads and pins
+    the whole split, which a prepared-cache hit must not do (#1876).
+
+    Returns:
+        The stored factor, or None when it cannot be inferred.
+    """
+    # Local import: the evaluation package pulls in torch/torchrl.
+    from trading_rl.evaluation.report import (
+        DATASET_PERIODS_PER_YEAR_ATTR,
+        infer_periods_per_year_from_index,
+    )
+
+    ppy: int | None = None
+    for split in splits:
+        attrs = (
+            split.stored_attrs() if isinstance(split, LazyDataFrame) else split.attrs
+        )
+        stored = attrs.get(DATASET_PERIODS_PER_YEAR_ATTR)
+        if isinstance(stored, (int, np.integer)) and stored > 0:
+            ppy = int(stored)
+            break
+    if ppy is None:
+        split_indexes = [
+            s.read_index() if isinstance(s, LazyDataFrame) else s.index for s in splits
+        ]
+        indexes = [i for i in split_indexes if isinstance(i, pd.DatetimeIndex)]
+        if not indexes:
+            return None
+        try:
+            combined = (
+                indexes[0].append(indexes[1:]) if len(indexes) > 1 else indexes[0]
+            )
+            ppy = infer_periods_per_year_from_index(combined)
+        except (TypeError, ValueError):
+            # Mixed time zones across splits: fall back to per-split inference.
+            return None
+        if ppy is None:
+            return None
+    for split in splits:
+        if isinstance(split, LazyDataFrame):
+            split.set_attr(DATASET_PERIODS_PER_YEAR_ATTR, int(ppy))
+        else:
+            split.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = int(ppy)
+    return int(ppy)
 
 
 def _make_dataset(
@@ -291,6 +403,7 @@ def _make_dataset(
     feature_pipeline_state: dict[str, dict[str, float]] | None = None,
 ) -> PreparedDataset:
     """Detect feature/price columns and construct a PreparedDataset."""
+    _stamp_dataset_periods_per_year(train_df, val_df, test_df)
     feature_columns = [
         col for col in train_df.columns if str(col).startswith("feature_")
     ]
@@ -314,15 +427,20 @@ def _make_dataset(
 
 
 def _build_single_symbol_splits(
-    config: Any, logger: Any
+    config: Any, logger: Any, *, validate: bool = True
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict | None]:
     """Load and process one symbol through the full feature engineering pipeline."""
-    pipeline = resolve_feature_pipeline(config, logger)
+    from trading_rl.features import create_default_pipeline
+
+    # Resolve the default pipeline here rather than inside prepare_data so its
+    # train-fitted scaler state is dumped into the checkpoint; evaluate --input
+    # needs it to rebuild the features the policy was trained on (#1626).
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
     prep_cfg = PrepareDataConfig.from_config(config.data)
     train_df, val_df, test_df = prepare_data(config.data.data_path, prep_cfg, pipeline)
     pipeline_state = dump_pipeline_state(pipeline)
     train_df, val_df, test_df = _finalize_splits(
-        train_df, val_df, test_df, config, logger
+        train_df, val_df, test_df, config, logger, validate=validate
     )
     return train_df, val_df, test_df, pipeline_state
 
@@ -347,6 +465,8 @@ class _WorkerArgs:
     n_workers_total: int
     feature_cache_dir_str: str | None
     filter_lob_keep_trades: bool = False
+    # Resolved from the config in the parent; the worker gets plain types only.
+    price_columns: tuple[str, ...] = ("close",)
 
 
 def _per_symbol_worker(
@@ -376,7 +496,7 @@ def _per_symbol_worker(
     filter_lob_levels = args.filter_lob_levels
     filter_lob_keep_trades = args.filter_lob_keep_trades
     max_rows_per_file = args.max_rows_per_file
-    warmup_rows = args.warmup_rows
+    warmup_rows = args.warmup_rows or 0
     memmap_dir_str = args.memmap_dir_str
     tmp_dir_str = args.tmp_dir_str
     worker_idx = args.worker_idx
@@ -400,7 +520,13 @@ def _per_symbol_worker(
     _logger.configure(patcher=_add_worker_tag)
 
     from trading_rl.constants import EnvBackend, EnvMode
-    from trading_rl.data.cache import lob_filter_signature, pipeline_formula_signature
+    from trading_rl.data.cache import (
+        data_file_identity,
+        lob_filter_signature,
+        pipeline_anchors_to_splits,
+        pipeline_formula_signature,
+        pipeline_normalization_signature,
+    )
     from trading_rl.data.hft import _deduplicate_hft_index_single
     from trading_rl.data.loading import load_trading_data
     from trading_rl.data_loading import save_symbol_memmap
@@ -409,6 +535,17 @@ def _per_symbol_worker(
 
     memmap_dir = _Path(memmap_dir_str) if memmap_dir_str else None
     tmp_dir = _Path(tmp_dir_str)
+
+    from trading_rl.data.validation import DataValidator as _DataValidator
+
+    def _check_prices(df: _pd.DataFrame, path: str) -> None:
+        # validate_prepared_data sees one sample day only, so every other day
+        # would reach the env unchecked (#1957).
+        empty = df.iloc[:0]
+        try:
+            _DataValidator().check_positive_prices(df, empty, empty, args.price_columns)
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
 
     def _load(path: str) -> _pd.DataFrame:
         df = load_trading_data(path)
@@ -423,10 +560,9 @@ def _per_symbol_worker(
             )
         return df
 
-    def _feat_cache_path(path: str) -> _Path | None:
+    def _feat_cache_path(path: str, val_file: bool = False) -> _Path | None:
         if not feature_cache_dir_str:
             return None
-        mtime = _Path(path).stat().st_mtime_ns
         _cfg = _Path(feature_config) if feature_config else None
         cfg_sig = (
             _hashlib.md5(_cfg.read_bytes(), usedforsecurity=False).hexdigest()[:12]
@@ -436,9 +572,24 @@ def _per_symbol_worker(
         # Appended only when a formula was corrected, so existing keys hold.
         formulas = pipeline_formula_signature(pipeline.feature_configs)
         formula_sig = f"|{sorted(formulas.items())}" if formulas else ""
+        # Normalizer changes (#1394) must invalidate these files too (#1597).
+        norms = pipeline_normalization_signature(pipeline.feature_configs)
+        formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
+        # Val files restart split-anchored features at the val/test cut (#1596).
+        # The cut is always the file's midpoint, which the file and row filters
+        # in the key already fix, so a marker is enough to drop older entries.
+        anchors = pipeline_anchors_to_splits(pipeline, None)
+        if val_file and anchors:
+            formula_sig += "|episodes_mid"
+        # Episodes start after the warm-up rows, where the trend is anchored
+        # since #1879; keyed only when set, so caches without it keep their keys.
+        if anchors and warmup_rows > 0:
+            formula_sig += f"|warmup_anchor{warmup_rows}"
         key = _hashlib.md5(
             (
-                f"{_Path(path).name}|{mtime}"
+                # Full path, size and mtime: same-named day files of two
+                # symbols must not share an entry (#1965).
+                f"{data_file_identity(path)}"
                 f"|{lob_filter_signature(filter_lob_levels, filter_lob_keep_trades)}"
                 f"|maxrows{max_rows_per_file}|{cfg_sig}{formula_sig}"
             ).encode(),
@@ -489,6 +640,11 @@ def _per_symbol_worker(
             train_df_i = _pd.read_parquet(_fcp)
         else:
             raw_df = _load(train_path)
+            # The training episode starts after the warm-up rows dropped below;
+            # anchor split-anchored features (trend) there, as prepare_data
+            # does since #1863, so the episode's trend starts at 1.0 (#1879).
+            if 0 < warmup_rows < len(raw_df):
+                raw_df.attrs["episode_starts"] = [warmup_rows]
             feats = pipeline.transform(raw_df)
             train_df_i = _pd.concat([raw_df, feats], axis=1)
             del raw_df, feats
@@ -500,6 +656,7 @@ def _per_symbol_worker(
             train_df_i = _derive_close_hft_single(
                 train_df_i, f"train_{orig_idx}", _logger
             )
+        _check_prices(train_df_i, train_path)
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             train_df_i = _deduplicate_hft_index_single(
                 train_df_i, f"train_{orig_idx}", _logger
@@ -526,6 +683,7 @@ def _per_symbol_worker(
                 "n_rows": mp.n_rows,
                 "columns": mp.columns,
                 "symbol": mp.symbol,
+                "format_version": mp.format_version,
             }
         else:
             # Without memmaps the parent trains on this frame directly, so it
@@ -541,12 +699,25 @@ def _per_symbol_worker(
     val_entry: dict[str, str] | None = None
     if val_path is not None and val_index is not None:
         _logger.info("transform val path={} symbol={}", val_path, symbol)
-        _fcp_val = _feat_cache_path(val_path) if not needs_full_concat else None
+        _fcp_val = (
+            _feat_cache_path(val_path, val_file=True) if not needs_full_concat else None
+        )
         if _fcp_val is not None and _fcp_val.exists():
             _logger.info("feature cache hit val path={}", val_path)
             val_df_j = _pd.read_parquet(_fcp_val)
         else:
             raw_val = _load(val_path)
+            # The file is cut at its midpoint into val and test below (the HFT
+            # steps keep the row count), so the test half starts an episode:
+            # anchor split-anchored features (trend) there too, as prepare_data
+            # does for single-file splits (#1596).
+            # The val half also loses its warm-up rows below, so its episode
+            # starts at warmup_rows (#1879).
+            val_mid = len(raw_val) // 2
+            raw_val.attrs["episode_starts"] = [
+                *([warmup_rows] if 0 < warmup_rows < val_mid else []),
+                val_mid,
+            ]
             val_feats = pipeline.transform(raw_val)
             val_df_j = _pd.concat([raw_val, val_feats], axis=1)
             del raw_val, val_feats
@@ -556,6 +727,7 @@ def _per_symbol_worker(
 
         if mode == EnvMode.HFT:
             val_df_j = _derive_close_hft_single(val_df_j, f"val_{val_index}", _logger)
+        _check_prices(val_df_j, val_path)
         if mode == EnvMode.HFT and backend == EnvBackend.TRADINGENV:
             val_df_j = _deduplicate_hft_index_single(
                 val_df_j, f"val_{val_index}", _logger
@@ -582,16 +754,114 @@ def _per_symbol_worker(
     return symbol, train_results, val_entry, val_index, pipeline_state
 
 
-def _train_sample_from_memmap(mp: MemmapPaths) -> pd.DataFrame:
-    """Read one memmapped training file back as a DataFrame (train-eval sample)."""
+def _train_sample_from_memmap(mp: MemmapPaths, tz: Any = None) -> pd.DataFrame:
+    """Read one memmapped training file back as a DataFrame (train-eval sample).
+
+    Parameters
+    ----------
+    mp
+        Memmap file paths.
+    tz
+        Time zone of the val/test frames. The memmap keeps UTC nanoseconds
+        without a zone, so a tz-aware val index would otherwise not compare with
+        the train index in the temporal-ordering check (#1509).
+    """
     data = np.load(mp.data_path, mmap_mode="r")
     idx_ns = np.load(mp.index_path, allow_pickle=True)
-    # Index is stored as int64 nanosecond timestamps; restore as DatetimeIndex.
-    return pd.DataFrame(
-        data,
-        index=pd.DatetimeIndex(idx_ns.astype("int64"), dtype="datetime64[ns]"),
-        columns=mp.columns,
-    )
+    # Index is stored as int64 nanosecond timestamps, or as a row counter for
+    # data without timestamps. A counter read as nanoseconds gives 1 ns steps
+    # and an absurd annualization factor (#1961), so it becomes a RangeIndex.
+    index = memmap_window_index(idx_ns.astype("int64"))
+    if tz is not None and isinstance(index, pd.DatetimeIndex):
+        index = index.tz_localize("UTC").tz_convert(tz)
+    return pd.DataFrame(data, index=index, columns=mp.columns)
+
+
+def _symbol_periods_per_year(
+    memmap_paths: list[MemmapPaths],
+    symbol: str,
+    val_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+) -> int | None:
+    """Annualization factor of one symbol, as a fresh per-day build infers it.
+
+    Mirrors the eval-symbol path of ``_build_per_day_splits``: the training
+    sample is the symbol's first memmap (or none if it has no memmap), read in
+    the val frame's time zone, combined with the val/test halves. Only the
+    memmap index is read, not its data. ``val_df``/``test_df`` are not changed.
+
+    Returns:
+        The inferred factor, or None when it cannot be inferred.
+    """
+    mp = next((m for m in memmap_paths if m.symbol == symbol), None)
+    frames: list[pd.DataFrame] = []
+    if mp is not None:
+        idx_ns = np.load(mp.index_path, allow_pickle=True)
+        index = memmap_window_index(idx_ns.astype("int64"))
+        tz = getattr(val_df.index, "tz", None)
+        if tz is not None and isinstance(index, pd.DatetimeIndex):
+            index = index.tz_localize("UTC").tz_convert(tz)
+        frames.append(pd.DataFrame(index=index))
+    # Index-only copies: the stamp writes attrs on what it is given.
+    frames += [pd.DataFrame(index=val_df.index), pd.DataFrame(index=test_df.index)]
+    return _stamp_dataset_periods_per_year(*frames)
+
+
+def _parquet_index_tz(path: Path) -> Any:
+    """Time zone of a parquet file's DatetimeIndex (None if naive or other)."""
+    index = pd.read_parquet(path, columns=[]).index
+    return index.tz if isinstance(index, pd.DatetimeIndex) else None
+
+
+def _resolve_n_workers(configured: int | None, n_symbols: int) -> int:
+    """Worker count for per-day feature engineering.
+
+    0 means auto, and so does null (#1601): ``None <= 0`` raised a TypeError,
+    the failure #1511 fixed for ``warmup_rows: null``.
+    """
+    configured = configured or 0
+    if configured <= 0:
+        return min(n_symbols, os.cpu_count() or 1)
+    return min(configured, n_symbols)
+
+
+def _check_memmaps_precede_val(
+    memmap_paths: list[MemmapPaths],
+    val_paths: list[str],
+    val_tmp: list[dict[str, Path]],
+) -> None:
+    """Raise unless every training memmap ends before its symbol's val file starts.
+
+    ``validate_prepared_data`` sees only the eval symbol's first training day in
+    memmap mode, so a later training day overlapping val/test passed (#1602).
+    Index values are compared as UTC nanoseconds, as the memmaps store them.
+
+    Parameters
+    ----------
+    memmap_paths
+        Training memmaps, one per training day file.
+    val_paths
+        Configured val files, one per symbol.
+    val_tmp
+        Transformed val/test halves, in ``val_paths`` order.
+    """
+    val_start: dict[str, tuple[int, str]] = {}
+    for vpath, halves in zip(val_paths, val_tmp, strict=True):
+        index = pd.read_parquet(halves["val"], columns=[]).index
+        if len(index) and isinstance(index, pd.DatetimeIndex):
+            val_start[symbol_from_path(vpath)] = (index[0].value, vpath)
+    for mp in memmap_paths:
+        if mp.symbol not in val_start or mp.n_rows == 0:
+            continue
+        last_ns = int(np.load(mp.index_path, allow_pickle=True)[-1])
+        start_ns, vpath = val_start[mp.symbol]
+        if last_ns >= start_ns:
+            raise ValueError(
+                f"Training memmap {mp.data_path} of symbol {mp.symbol!r} ends at "
+                f"{pd.Timestamp(last_ns)} (UTC), not before its val file {vpath} "
+                f"starts at {pd.Timestamp(start_ns)} (UTC): training would overlap "
+                "the val/test rows."
+            )
 
 
 def _build_per_day_splits(
@@ -603,6 +873,8 @@ def _build_per_day_splits(
     symbol_index: int = 0,
     progress_callback: Callable[[str], None] | None = None,
     prepared_dir: Path | None = None,
+    *,
+    validate: bool = True,
 ) -> tuple[
     pd.DataFrame, pd.DataFrame, pd.DataFrame, list[MemmapPaths] | None, dict | None
 ]:
@@ -638,12 +910,16 @@ def _build_per_day_splits(
     filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
     filter_lob_keep_trades = getattr(config.data, "filter_lob_keep_trades", False)
     max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
+    # prepare_data rejects this too; without the check iloc[:-N] silently drops
+    # the last N rows of every day file (#1513).
+    if max_rows_per_file is not None and max_rows_per_file <= 0:
+        raise ValueError("max_rows_per_file must be greater than zero")
     warmup_rows = getattr(config.data, "warmup_rows", 0)
     feature_cache_dir = getattr(config.data, "feature_cache_dir", None)
 
     def _symbol_of(path: str, known_symbols: set[str] | None = None) -> str:
         name = Path(path).name
-        sym = name.split("_")[0]
+        sym = symbol_from_path(path)
         if not sym or sym[0].isdigit():
             raise ValueError(
                 f"Cannot extract symbol from '{name}': expected SYMBOL_YYYY-MM-DD_*.parquet "
@@ -679,7 +955,24 @@ def _build_per_day_splits(
     symbol_val_path: dict[str, tuple[str, int]] = {}
     for j, vp in enumerate(val_paths):
         sym = _symbol_of(vp, known_symbols)
+        if sym in symbol_val_path:
+            raise ValueError(
+                f"data.val_data_paths has more than one file for symbol {sym!r}: "
+                f"{symbol_val_path[sym][0]!r} and {vp!r}. Per-day mode takes one "
+                "validation file per symbol."
+            )
         symbol_val_path[sym] = (vp, j)
+
+    # The checks on the train sample see one training day only, so a val file
+    # also listed as a training day would be trained on unnoticed (#1602).
+    overlap = {Path(p).resolve() for p in train_paths} & {
+        Path(p).resolve() for p in val_paths
+    }
+    if overlap:
+        raise ValueError(
+            "data.data_paths and data.val_data_paths share files; the agent would "
+            f"train on its val/test rows: {sorted(str(p) for p in overlap)}"
+        )
 
     # Validate all val symbols have a fitted pipeline available
     all_symbols = sorted(symbol_train_paths.keys())
@@ -694,11 +987,8 @@ def _build_per_day_splits(
     if memmap_dir:
         memmap_dir.mkdir(parents=True, exist_ok=True)
 
-    _cfg_workers = getattr(getattr(config, "data", None), "n_workers", 0)
-    n_workers = (
-        min(len(all_symbols), os.cpu_count() or 1)
-        if _cfg_workers <= 0
-        else min(_cfg_workers, len(all_symbols))
+    n_workers = _resolve_n_workers(
+        getattr(getattr(config, "data", None), "n_workers", 0), len(all_symbols)
     )
     logger.info(
         "per-day mode: processing {} symbols with {} workers",
@@ -731,6 +1021,7 @@ def _build_per_day_splits(
                 feature_cache_dir_str=str(feature_cache_dir)
                 if feature_cache_dir
                 else None,
+                price_columns=tuple(price_columns(config)),
             )
         )
 
@@ -782,6 +1073,7 @@ def _build_per_day_splits(
                     n_rows=entry["n_rows"],
                     columns=entry["columns"],
                     symbol=entry.get("symbol", ""),
+                    format_version=entry.get("format_version", 1),
                 )
             )
 
@@ -792,6 +1084,9 @@ def _build_per_day_splits(
         if entry is None:
             raise RuntimeError(f"Missing val result for val_paths[{j}]")
         val_tmp.append({"val": Path(entry["val"]), "test": Path(entry["test"])})
+
+    if memmap_dir:
+        _check_memmaps_precede_val(collected_memmap_paths, val_paths, val_tmp)
 
     # first_train_df: with memmaps it is a train-eval sample read back from the
     # eval symbol's memmap; without them it is the frame the env trains on, so
@@ -805,7 +1100,8 @@ def _build_per_day_splits(
             (mp for mp in collected_memmap_paths if mp.symbol == eval_symbol),
             collected_memmap_paths[0],
         )
-        first_train_df = _train_sample_from_memmap(mp0)
+        # Rebuilt below, once val/test are loaded and their time zone is known.
+        first_train_df = None
     elif not memmap_dir:
         first_train_df = pd.concat(
             [
@@ -828,8 +1124,23 @@ def _build_per_day_splits(
         val_df = pd.concat([pd.read_parquet(p["val"]) for p in val_tmp])
         test_df = pd.concat([pd.read_parquet(p["test"]) for p in val_tmp])
 
+    if memmap_dir and collected_memmap_paths:
+        first_train_df = _train_sample_from_memmap(
+            mp0, tz=getattr(val_df.index, "tz", None)
+        )
+
+    # The eval symbol's factor, inferred from its training sample and val/test
+    # halves together, stored on the returned frames and on its per-symbol
+    # files below (the other symbols get their own): evaluate --per-symbol reads those files from disk, and
+    # inferring from a half-day file alone annualized 24/7 hourly data with
+    # 3024 instead of 8760 (#1874). attrs round-trip through parquet.
+    frames_for_ppy = [f for f in (first_train_df, val_df, test_df) if f is not None]
+    dataset_ppy = _stamp_dataset_periods_per_year(*frames_for_ppy)
+
     # Before cleaning up tmp_dir, persist per-symbol val/test for rotation support
     if prepared_dir is not None and memmap_dir and val_tmp:
+        from trading_rl.evaluation.report import DATASET_PERIODS_PER_YEAR_ATTR
+
         prepared_dir.mkdir(parents=True, exist_ok=True)
         for j, vpath in enumerate(val_paths):
             sym = _symbol_of(vpath, known_symbols)
@@ -840,6 +1151,21 @@ def _build_per_day_splits(
                 sym_test = _deduplicate_hft_index_single(
                     sym_test, f"test_{sym}", logger
                 )
+            # Each symbol's files carry the factor inferred from that symbol's
+            # own frames, as a fresh build with it as eval symbol computes. A
+            # rotated cache hit reuses the stored factor, so stamping the
+            # building run's eval-symbol factor on every symbol made the
+            # numbers depend on which seed built the cache (#1946).
+            sym_ppy = (
+                dataset_ppy
+                if j == target_val_idx
+                else _symbol_periods_per_year(
+                    collected_memmap_paths, sym, sym_val, sym_test
+                )
+            )
+            if sym_ppy is not None:
+                sym_val.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = sym_ppy
+                sym_test.attrs[DATASET_PERIODS_PER_YEAR_ATTR] = sym_ppy
             sym_val.to_parquet(prepared_dir / f"val_{sym}_prepared.parquet")
             sym_test.to_parquet(prepared_dir / f"test_{sym}_prepared.parquet")
             logger.info(
@@ -872,7 +1198,8 @@ def _build_per_day_splits(
         len(val_df),
         len(test_df),
     )
-    validate_prepared_data(first_train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(first_train_df, val_df, test_df, config)
 
     eval_pipeline_state = with_symbol_states(
         pipeline_states_by_val_idx.get(target_val_idx), pipeline_states_by_symbol
@@ -894,6 +1221,8 @@ def _build_pooled_splits(
     symbol_index: int = 0,
     progress_callback: Callable[[str], None] | None = None,
     prepared_dir: Path | None = None,
+    *,
+    validate: bool = True,
 ) -> tuple[
     pd.DataFrame, pd.DataFrame, pd.DataFrame, list[MemmapPaths] | None, dict | None
 ]:
@@ -923,9 +1252,14 @@ def _build_pooled_splits(
             symbol_index,
             progress_callback,
             prepared_dir,
+            validate=validate,
         )
 
-    pipeline = resolve_feature_pipeline(config, logger)
+    from trading_rl.features import create_default_pipeline
+
+    # Without a feature file prepare_data built a private default pipeline,
+    # so its train statistics were never saved with the dataset (#1959).
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
     prep_cfg = PrepareDataConfig.from_config(config.data)
 
     logger.info("pooled training n_symbols={}", len(data_paths))
@@ -1027,7 +1361,8 @@ def _build_pooled_splits(
     train_df, val_df, test_df = ensure_unique_index_for_hft_tradingenv(
         train_df, val_df, test_df, config, logger
     )
-    validate_prepared_data(train_df, val_df, test_df, config)
+    if validate:
+        validate_prepared_data(train_df, val_df, test_df, config)
 
     return (
         train_df,
@@ -1042,13 +1377,65 @@ def build_prepared_dataset(
     config: Any,
     logger: Any,
     progress_callback: Callable[[str], None] | None = None,
+    *,
+    validate: bool = True,
 ) -> PreparedDataset:
-    """Build a prepared dataset bundle for RL training and evaluation."""
+    """Build a prepared dataset bundle for RL training and evaluation.
+
+    Args:
+        config: Experiment configuration.
+        logger: Logger for progress messages.
+        progress_callback: Optional callback receiving progress messages.
+        validate: Run ``validate_prepared_data`` on the built splits. ``data
+            check`` passes False so its own flag-configured ``DataValidator``
+            decides which checks run (#1932). An unvalidated build is not
+            written to the prepared cache, whose hits skip validation.
+
+    Returns:
+        The prepared dataset bundle.
+    """
     lazy_load = getattr(config.data, "lazy_load", False)
     prepared_dir = (
         Path(d) if (d := getattr(config.data, "prepared_data_dir", None)) else None
     )
     memmap_dir = Path(d) if (d := getattr(config.data, "memmap_dir", None)) else None
+    if getattr(config.data, "val_data_paths", None) and not getattr(
+        config.data, "data_paths", None
+    ):
+        # Only data_paths reaches the per-day builder; the single-file path
+        # would ignore the val files and carve val/test out of data_path (#1599).
+        raise ValueError(
+            "data.val_data_paths requires data.data_paths (per-day mode); "
+            "list the training day files in data.data_paths"
+        )
+
+    # Checked before the cache fast path: the cache signature does not record
+    # memmap_dir, so a cache hit without memmaps would train on the cached
+    # train sample, which a memmap build fills with one day only (#1758).
+    data_paths = getattr(config.data, "data_paths", None)
+    if data_paths:
+        # A repeated day gets its own memmap and is fitted twice, so the
+        # streaming env would sample it twice as often, without any warning
+        # (#1760).
+        seen: set[Path] = set()
+        repeated = []
+        for p in data_paths:
+            resolved = Path(p).resolve()
+            if resolved in seen:
+                repeated.append(str(p))
+            seen.add(resolved)
+        if repeated:
+            raise ValueError(
+                "data.data_paths lists the same file more than once: "
+                f"{sorted(set(repeated))}"
+            )
+    if data_paths and len(data_paths) > 1 and not memmap_dir:
+        raise ValueError(
+            f"Multi-symbol pooled training requires data.memmap_dir to be set. "
+            f"Got {len(data_paths)} symbols in data.data_paths but memmap_dir is not configured. "
+            "Use the pooled_streaming scenario configs (e.g. pooled/td3_hft_lob_state_space_pooled_streaming) "
+            "which set memmap_dir and use StreamingTradingEnvXY for correct per-symbol episode resets."
+        )
 
     # Fast path: skip feature engineering only when prepared and memmap caches
     # match the current split sizes, data sources, and feature config.
@@ -1105,9 +1492,17 @@ def build_prepared_dataset(
         # Also for "first": the shared cache holds whichever symbol was selected by
         # the run that built it.
         if _val_paths_cfg and memmap_dir and prepared_dir:
-            _syms = [Path(p).parent.name for p in _val_paths_cfg]
+            _syms = [symbol_from_path(p) for p in _val_paths_cfg]
             _per_sym_val = [prepared_dir / f"val_{s}_prepared.parquet" for s in _syms]
-            if all(p.exists() for p in _per_sym_val):
+            if not all(p.exists() for p in _per_sym_val):
+                # The cached bare val/test belong to whichever symbol built the
+                # cache, so the eval symbol would silently not follow the config.
+                logger.warning(
+                    "cache-hit: per-symbol val files missing in {}; serving the "
+                    "cached val/test, which may be another symbol",
+                    prepared_dir,
+                )
+            else:
                 _idx = _resolve_symbol_index(
                     _strategy,
                     len(_val_paths_cfg),
@@ -1135,7 +1530,12 @@ def build_prepared_dataset(
                     (mp for mp in (memmap_paths or []) if mp.symbol == _sym), None
                 )
                 if _mp_sym is not None:
-                    train_df = _train_sample_from_memmap(_mp_sym)
+                    train_df = _train_sample_from_memmap(
+                        _mp_sym,
+                        tz=_parquet_index_tz(
+                            prepared_dir / f"val_{_sym}_prepared.parquet"
+                        ),
+                    )
                     if train_size_cfg is not None:
                         train_df = train_df.iloc[:train_size_cfg]
                 else:
@@ -1144,6 +1544,13 @@ def build_prepared_dataset(
                         "train sample (may be another symbol)",
                         _sym,
                     )
+                # The cached top-level scaler state belongs to the symbol that
+                # built the cache. A fresh build puts the eval symbol's state
+                # there, and checkpoints and evaluate's state check read it, so
+                # serve this run's eval symbol's state (#1890).
+                cached_pipeline_state = _rotate_pipeline_state(
+                    cached_pipeline_state, _sym
+                )
                 _record_eval_symbol(config, _sym)
                 logger.info("cache-hit rotated val/test sym={} idx={}", _sym, _idx)
 
@@ -1162,15 +1569,11 @@ def build_prepared_dataset(
     # cache, so drop it up front (#1268).
     if prepared_dir:
         _invalidate_prepared_cache(prepared_dir, logger)
+        # Without metadata the directory would read as a legacy cache, so
+        # evaluate/data check would accept per-symbol files written below by a
+        # build that then fails (#1600).
+        _mark_build_in_progress(prepared_dir)
 
-    data_paths = getattr(config.data, "data_paths", None)
-    if data_paths and len(data_paths) > 1 and not memmap_dir:
-        raise ValueError(
-            f"Multi-symbol pooled training requires data.memmap_dir to be set. "
-            f"Got {len(data_paths)} symbols in data.data_paths but memmap_dir is not configured. "
-            "Use the pooled_streaming scenario configs (e.g. pooled/td3_hft_lob_state_space_pooled_streaming) "
-            "which set memmap_dir and use StreamingTradingEnvXY for correct per-symbol episode resets."
-        )
     if data_paths:
         _strategy = getattr(
             getattr(config, "data", None),
@@ -1184,9 +1587,9 @@ def build_prepared_dataset(
         _symbol_index = _resolve_symbol_index(
             _strategy, len(_val_paths), seed=getattr(config, "seed", None)
         )
-        _eval_symbol = Path(
+        _eval_symbol = symbol_from_path(
             _val_paths[min(_symbol_index, len(_val_paths) - 1)]
-        ).parent.name
+        )
         _record_eval_symbol(config, _eval_symbol)
         train_df, val_df, test_df, memmap_paths, pipeline_state = _build_pooled_splits(
             config,
@@ -1196,18 +1599,21 @@ def build_prepared_dataset(
             _symbol_index,
             progress_callback,
             prepared_dir,
+            validate=validate,
         )
     else:
         train_df, val_df, test_df, pipeline_state = _build_single_symbol_splits(
-            config, logger
+            config, logger, validate=validate
         )
         memmap_paths = (
             [save_symbol_memmap(train_df, memmap_dir, "0")] if memmap_dir else None
         )
 
-    if lazy_load and prepared_dir:
+    if lazy_load and prepared_dir and validate:
         logger.info("save prepared splits cache_dir={}", prepared_dir)
         prepared_dir.mkdir(parents=True, exist_ok=True)
+        # Stamped before saving so the cached files carry the dataset factor.
+        _stamp_dataset_periods_per_year(train_df, val_df, test_df)
         save_prepared_splits(train_df, val_df, test_df, prepared_dir)
         _write_prepared_cache_metadata(
             config,
@@ -1230,6 +1636,12 @@ _ALL_ROWS_FILE = "all_rows.parquet"
 
 def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
     """Return the validated (train, val, test) end positions for *n_rows* rows."""
+    if cfg.train_size is None:
+        # Config loading rejects this, but configs built in code bypass it (#1759).
+        raise ValueError(
+            "data.train_size is required unless data.val_data_paths "
+            "(per-day mode) is set"
+        )
     if cfg.train_size >= n_rows:
         raise ValueError(
             f"train_size ({cfg.train_size}) must be smaller than dataset length "
@@ -1258,6 +1670,19 @@ def _split_bounds(cfg: PrepareDataConfig, n_rows: int) -> tuple[int, int, int]:
             f"dataset length ({n_rows})"
         )
     return cfg.train_size, val_end, test_end
+
+
+def _feature_cache_state_path(cache_entry: Path, train_size: int | None) -> Path:
+    """Scaler-state file of a feature-cache entry for one train size.
+
+    Args:
+        cache_entry: Feature-cache entry directory.
+        train_size: Number of rows the pipeline was fitted on.
+
+    Returns:
+        ``pipeline_state_train<train_size>.pkl`` inside the entry.
+    """
+    return cache_entry / f"pipeline_state_train{train_size}.pkl"
 
 
 def prepare_data(
@@ -1292,6 +1717,13 @@ def prepare_data(
     # differ only in split sizes.
     _cache_entry: Path | None = None
     _cache_key: str | None = None
+    # The train episode starts after the warm-up rows; anchor there too, else
+    # the train trend starts at close[warmup] / close[0] instead of 1.0 (#1863).
+    warmup_anchor = (
+        int(cfg.warmup_rows)
+        if cfg.train_size is not None and 0 < (cfg.warmup_rows or 0) < cfg.train_size
+        else 0
+    )
     if cfg.feature_cache_dir and Path(data_path).exists():
         _cache_key = _feature_cache_key(
             data_path,
@@ -1302,14 +1734,35 @@ def prepare_data(
             max_rows_per_file=cfg.max_rows_per_file,
             filter_lob_keep_trades=cfg.filter_lob_keep_trades,
             episode_starts=(
-                (cfg.train_size, cfg.validation_size, cfg.test_size)
+                # Warm-up is keyed only when set, so caches without it keep
+                # their keys.
+                ((warmup_anchor,) if warmup_anchor else ())
+                + (cfg.train_size, cfg.validation_size, cfg.test_size)
                 if pipeline_anchors_to_splits(feature_pipeline, cfg.feature_config_path)
                 else None
             ),
         )
         _cache_entry = Path(cfg.feature_cache_dir) / _cache_key
         _full_cache = _cache_entry / _ALL_ROWS_FILE
-        if _full_cache.exists():
+        _state_path = _feature_cache_state_path(_cache_entry, cfg.train_size)
+        # The key leaves train_size out for session-aware normalizers, so one
+        # entry serves several train sizes, but the scaler state is fitted on
+        # the train rows: it is stored per train size, and a hit without the
+        # state for this one recomputes it instead of restoring the state of
+        # the run that built the entry (#1958).
+        _state_missing = (
+            feature_pipeline is not None
+            and dump_pipeline_state(feature_pipeline) is not None
+            and not _state_path.exists()
+        )
+        if _full_cache.exists() and _state_missing:
+            logger.info(
+                "feature cache entry has no pipeline state for train_size={}; "
+                "recomputing key={}",
+                cfg.train_size,
+                _cache_key[:8],
+            )
+        elif _full_cache.exists():
             logger.info(
                 "feature cache hit key={} path={}", _cache_key[:8], _cache_entry
             )
@@ -1317,12 +1770,11 @@ def prepare_data(
             # Restore pipeline state from the companion file so callers always
             # get a pipeline that reflects training-time scaler statistics,
             # even when the feature cache was populated in a previous run.
-            _state_path = _cache_entry / "pipeline_state.pkl"
             if feature_pipeline is not None and _state_path.exists():
                 import pickle
 
                 # Verify checksum before loading pickle for security
-                _checksum_path = _cache_entry / "pipeline_state.pkl.sha256"
+                _checksum_path = _state_path.with_name(f"{_state_path.name}.sha256")
                 _state_bytes = _state_path.read_bytes()
                 _actual_checksum = hashlib.sha256(_state_bytes).hexdigest()
                 if _checksum_path.exists():
@@ -1358,7 +1810,8 @@ def prepare_data(
                 full_df.iloc[train_end:val_end],
                 full_df.iloc[val_end:test_end],
             )
-        logger.info("feature cache miss key={}", _cache_key[:8])
+        if not _full_cache.exists():
+            logger.info("feature cache miss key={}", _cache_key[:8])
 
     # Check if data exists
     if not Path(data_path).exists():
@@ -1401,6 +1854,20 @@ def prepare_data(
         len(val_df_raw),
         len(test_df_raw),
     )
+    # Before the feature transform: a zero close otherwise fails inside a
+    # log-return feature with no mention of the split (#1862). The transform
+    # runs on every row, so rows past the test split are checked as well.
+    DataValidator().check_positive_prices(train_df_raw, val_df_raw, test_df_raw)
+    # Raw quotes are checked here because feature engineering may drop the
+    # bid/ask columns before validate_prepared_data sees them (#1888). Only the
+    # default L1 names are known at this point; validate_prepared_data checks
+    # the configured env.bid_column / env.ask_column.
+    DataValidator().check_quotes(train_df_raw, val_df_raw, test_df_raw)
+    if "close" in df.columns and (df["close"].iloc[test_end:] <= 0).any():
+        raise ValueError(
+            f"{data_path} has non-positive 'close' values after the test split "
+            "(rows the feature transform still reads). Prices must be positive."
+        )
 
     # Create feature pipeline
     from trading_rl.features import FeaturePipeline, create_default_pipeline
@@ -1431,8 +1898,13 @@ def prepare_data(
     # so a truncated frame would be served to configs asking for more.
     full_df_raw = df.copy()
     # Contiguous frames have no session gap, so tell split-anchored features
-    # (trend) where val and test begin; 0 is the frame start anyway.
-    full_df_raw.attrs["episode_starts"] = [train_size, val_end]
+    # (trend) where the post-warm-up train episode, val and test begin; 0 is
+    # the frame start anyway.
+    full_df_raw.attrs["episode_starts"] = [
+        *([warmup_anchor] if warmup_anchor else []),
+        train_size,
+        val_end,
+    ]
     logger.info("transform full dataset n_rows={}", len(full_df_raw))
     full_features = pipeline.transform(full_df_raw)
     full_df = pd.concat([full_df_raw, full_features], axis=1)
@@ -1462,8 +1934,9 @@ def prepare_data(
             import pickle
 
             _pkl_bytes = pickle.dumps(_pstate)
-            (_cache_entry / "pipeline_state.pkl").write_bytes(_pkl_bytes)
-            (_cache_entry / "pipeline_state.pkl.sha256").write_text(
+            _state_path = _feature_cache_state_path(_cache_entry, cfg.train_size)
+            _state_path.write_bytes(_pkl_bytes)
+            _state_path.with_name(f"{_state_path.name}.sha256").write_text(
                 hashlib.sha256(_pkl_bytes).hexdigest()
             )
         logger.info("save feature cache key={} path={}", _cache_key[:8], _cache_entry)

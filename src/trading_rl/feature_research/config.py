@@ -37,7 +37,7 @@ class FeatureResearchDataConfig:
     max_rows_per_file: int | None = None
     # Leading train rows skipped before scoring, as in training (the running
     # normaliser's cold start). 0 keeps standalone configs scoring every row.
-    warmup_rows: int = 0
+    warmup_rows: int | None = 0
 
     def resolve_paths(self) -> list[str]:
         """Return the effective list of data paths.
@@ -63,7 +63,11 @@ class FeatureResearchRunConfig:
     vol_window: int = 50  # rolling vol window (only used when target_type="sharpe")
     top_k: int = 10
     icir_threshold: float = 0.02
-    window_size: int = 1000
+    # Redundancy gate for candidates after the first: the pooled IC t-stat of
+    # the residual must reach this. A residual ICIR has a noise floor far above
+    # icir_threshold and let near-copies through (#1776).
+    residual_tstat_threshold: float = 2.0
+    window_size: int | None = 1000
     output_dir: str | None = None
 
 
@@ -85,6 +89,19 @@ class FeatureResearchConfig:
                 "data.validation_size must be > 0 when provided, "
                 f"got {self.data.validation_size}"
             )
+        # A negative cap would slice off the last rows of the file instead of
+        # keeping its head (#1610), as the experiment config already rejects.
+        if self.data.max_rows_per_file is not None and self.data.max_rows_per_file <= 0:
+            errors.append(
+                f"data.max_rows_per_file={self.data.max_rows_per_file!r} must be "
+                "null or greater than zero"
+            )
+        # null means no warm-up, as the experiment config and training read
+        # it (#1511); comparing None with 0 raised a TypeError (#1775).
+        if self.data.warmup_rows is None:
+            self.data.warmup_rows = 0
+        if self.data.warmup_rows < 0:
+            errors.append(f"data.warmup_rows must be >= 0, got {self.data.warmup_rows}")
         if not (self.data.feature_config or self.data.feature_groups):
             errors.append("data.feature_config or data.feature_groups must be set")
         try:
@@ -102,12 +119,22 @@ class FeatureResearchConfig:
             errors.append(
                 f"research.vol_window must be > 1, got {self.research.vol_window}"
             )
+        if self.research.window_size is not None and self.research.window_size <= 1:
+            errors.append(
+                "research.window_size must be null (full-sample IC) or > 1, "
+                f"got {self.research.window_size}"
+            )
         if self.research.top_k <= 0:
             errors.append(f"research.top_k must be > 0, got {self.research.top_k}")
         if self.research.icir_threshold < 0:
             errors.append(
                 "research.icir_threshold must be >= 0, "
                 f"got {self.research.icir_threshold}"
+            )
+        if self.research.residual_tstat_threshold < 0:
+            errors.append(
+                "research.residual_tstat_threshold must be >= 0, "
+                f"got {self.research.residual_tstat_threshold}"
             )
         if errors:
             raise ValueError(
@@ -256,7 +283,7 @@ class FeatureResearchConfig:
                 "max_rows_per_file": getattr(
                     experiment_config.data, "max_rows_per_file", None
                 ),
-                "warmup_rows": getattr(experiment_config.data, "warmup_rows", 0),
+                "warmup_rows": getattr(experiment_config.data, "warmup_rows", 0) or 0,
             },
             "research": {
                 "output_dir": default_output_dir,

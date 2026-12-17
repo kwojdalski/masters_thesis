@@ -239,6 +239,51 @@ def test_extract_tradingenv_return_series_rejects_non_positive_nlv() -> None:
     assert extract_tradingenv_return_series(env, n_steps=1) is None
 
 
+def _two_step_track_record() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            context_pre=SimpleNamespace(nlv=100.0),
+            context_post=SimpleNamespace(nlv=100.0),
+        ),
+        SimpleNamespace(
+            context_pre=SimpleNamespace(nlv=100.0),
+            context_post=SimpleNamespace(nlv=98.0),
+        ),
+    ]
+
+
+def test_extract_tradingenv_return_series_books_ruin_step_as_total_loss() -> None:
+    """The ruinous step is never recorded by tradingenv; it must still count (#1851)."""
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=True, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=10)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 98.0, 0.0])
+    np.testing.assert_allclose(series.to_simple().values, [0.0, -0.02, -1.0])
+
+
+def test_extract_tradingenv_return_series_ruin_on_last_step_respects_cap() -> None:
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=True, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=2)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 0.0])
+
+
+def test_extract_tradingenv_return_series_solvent_path_unchanged() -> None:
+    broker = SimpleNamespace(track_record=_two_step_track_record())
+    env = SimpleNamespace(bankrupt=False, _env=SimpleNamespace(broker=broker))
+
+    series = extract_tradingenv_return_series(env, n_steps=10)
+
+    assert series is not None
+    np.testing.assert_allclose(series.values, [100.0, 100.0, 98.0])
+
+
 def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
     class Rollout:
         def get(self, key, default=None):
@@ -258,3 +303,19 @@ def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
 
     assert max_err == pytest.approx(0.0)
     np.testing.assert_allclose(recomputed, broker_nlv)
+
+
+def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
+    from trading_rl.rewards import ruin_reward
+
+    ruin = ruin_reward(RewardType.LOG_RETURN, 1.0)
+    assert ruin < np.log(0.1)  # worse than surviving a 90% loss
+    rewards = RewardSeries(
+        np.array([0.0, np.log(0.5), ruin]),
+        RewardType.LOG_RETURN,
+        ruin_value=ruin,
+    )
+
+    simple = rewards.to_return_series().to_simple()
+
+    np.testing.assert_allclose(simple.values, np.array([0.0, -0.5, -1.0]))

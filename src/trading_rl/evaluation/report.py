@@ -23,56 +23,142 @@ from trading_rl.evaluation.metrics import MetricReport, build_metric_report
 from trading_rl.evaluation.returns import (
     RewardSeries,
     align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
     cross_validate_nlv,
     discrete_indices_to_positions,
     extract_tradingenv_return_series,
+    is_anytrading_backend,
     is_broker_backend,
 )
 
 logger = get_logger(__name__)
 
 
-def periods_per_year_from_timeframe(timeframe: str) -> int:
+def periods_per_year_from_timeframe(timeframe: str | None) -> int:
     """Convert a timeframe label to its annualisation factor.
 
     Delegates to ReportingFrequency; falls back to 252 (daily) for
     unrecognised labels so existing callers remain safe.
     """
+    # data.timeframe: null is a valid config; treat it like an unknown label
+    # rather than crash the post-training report and `evaluate` (#1765).
+    if not isinstance(timeframe, str) or not timeframe:
+        return ReportingFrequency.DAILY.periods_per_year
     try:
         return ReportingFrequency.from_label(timeframe).periods_per_year
     except ValueError:
         return ReportingFrequency.DAILY.periods_per_year
 
 
+def _median_session_seconds(
+    index: pd.DatetimeIndex, session_break_seconds: float, bar_seconds: float
+) -> float:
+    """Median open time of the sessions in ``index``, in seconds.
+
+    Sessions are split at gaps longer than ``session_break_seconds`` (or
+    out-of-order timestamps, e.g. pooled sessions); each lasts from its first
+    to its last row plus one bar, so ``n`` regular bars give ``n`` bars of time.
+    """
+    ns = index.as_unit("ns").asi8
+    deltas = np.diff(ns) / 1e9
+    breaks = np.flatnonzero((deltas > session_break_seconds) | (deltas < 0)) + 1
+    starts = np.concatenate(([0], breaks))
+    ends = np.concatenate((breaks, [len(ns)])) - 1
+    spans = (ns[ends] - ns[starts]) / 1e9
+    return float(np.median(spans)) + bar_seconds
+
+
+#: ``DataFrame.attrs`` key under which ``build_prepared_dataset`` stores the
+#: annualization factor inferred from the whole dataset (#1861).
+DATASET_PERIODS_PER_YEAR_ATTR = "dataset_periods_per_year"
+
+
 def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
-    """Derive annualization factor from a DataFrame's DatetimeIndex.
+    """Annualization factor for an evaluation frame.
+
+    Prefers the factor stored in ``df.attrs[DATASET_PERIODS_PER_YEAR_ATTR]``,
+    which ``build_prepared_dataset`` infers once from all splits together. The
+    session-length rule below reads a gapless window shorter than one day as a
+    single short session, so inferring from a short split alone gave 24/7
+    hourly data 1638-5040 instead of 8760 (#1861). Without the attribute the
+    factor is inferred from ``df``'s own index.
+
+    Args:
+        df: Frame with a DatetimeIndex, typically one evaluation split.
+
+    Returns:
+        Periods per year, or None when it cannot be inferred.
+    """
+    stored = df.attrs.get(DATASET_PERIODS_PER_YEAR_ATTR)
+    if isinstance(stored, (int, np.integer)) and stored > 0:
+        return int(stored)
+    return infer_periods_per_year_from_index(df.index)
+
+
+def infer_periods_per_year_from_index(index: pd.Index) -> int | None:
+    """Derive the annualization factor from a DatetimeIndex.
 
     For daily-or-lower frequency data we use the median positive delta (so
-    overnight/weekend gaps do not dilute the inferred bar frequency).
+    overnight/weekend gaps do not dilute the inferred bar frequency). Daily
+    bars count 252 trading days per year, or 365 when the index has bars on
+    weekend dates (a 24/7 market, #1926).
     For sub-daily data we average positive in-session deltas instead of using
     the median, because LOB / tick data is bursty. Gaps longer than one hour
-    (or 1.5 typical bars, for bars over 40 minutes) are treated as session breaks so overnight and weekend closures do not
-    dilute the inferred observation rate.
+    (or 1.5 typical bars, for bars over 40 minutes) are treated as session
+    breaks so overnight and weekend closures do not dilute the inferred
+    observation rate.
+
+    Sub-daily periods per year are ``trading days * open seconds per day /
+    mean in-session delta``, where the open time per day follows the data
+    (#1827):
+
+    * Regular-hours data, whose median session spans at most the 6.5 h US
+      equity session plus one bar, keeps the US regular-session convention
+      ``252 * 6.5 h`` (1638 for hourly bars, 98,280 for minute bars), so
+      results computed on regular-session data do not change.
+    * Longer sessions (e.g. 04:00-20:00 ET extended-hours bars) use the
+      observed session length, median first-to-last bar span plus one bar,
+      on 252 trading days: 16 hourly bars a day give 4032.
+    * Data without closures (24/7 crypto), where sessions run for a whole day
+      or more, uses ``365 * 24 h``: 8760 for hourly bars.
+
+    The session rule needs at least one whole session in ``index``: pass the
+    full dataset's index rather than a short window of it (#1861).
 
     Returns None when the index is not a DatetimeIndex or contains fewer than
     two usable timestamps.
+
+    Bump ``trading_rl.constants.PERIODS_PER_YEAR_RULE_VERSION`` with any change
+    to the result, so prepared caches holding the old factor are rebuilt.
     """
-    if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 2:
+    if not isinstance(index, pd.DatetimeIndex) or len(index) < 2:
         return None
     seconds_per_day = 24 * 3600
-    trading_seconds_per_year = 252 * 6.5 * 3600  # 5,896,800
+    regular_session_seconds = 6.5 * 3600
+    trading_seconds_per_year = 252 * regular_session_seconds  # 5,896,800
 
-    # Use median positive delta only to determine the coarse regime (weekly/daily).
-    deltas = df.index.to_series().diff().dropna().dt.total_seconds().to_numpy()
+    # Use median positive delta only to determine the coarse regime (daily-or-lower).
+    deltas = index.to_series().diff().dropna().dt.total_seconds().to_numpy()
     positive_deltas = deltas[deltas > 0]
     if positive_deltas.size == 0:
         return None
     median_delta = float(np.median(positive_deltas))
 
-    if median_delta >= 5 * seconds_per_day:
-        return 52
     if median_delta >= seconds_per_day:
-        return 252
+        # Scale with the actual spacing: fixed 52/252 gave monthly and quarterly
+        # bars 2-4x too many periods per year (inflating annualized vol/Sharpe).
+        calendar_days = median_delta / seconds_per_day
+        if calendar_days < 5:
+            # Business-day bars skip weekends, so count trading days. Bars on
+            # weekend dates mean a market without closures (24/7 crypto), which
+            # the sub-daily rule already annualizes on 365 days; 252 here
+            # understated daily Sharpe by about 17 percent (#1926). A share
+            # threshold rather than any() keeps a stray weekend row in equity
+            # data from switching the calendar.
+            weekend_share = float(np.mean(index.day_of_week >= 5))
+            days_per_year = 365 if weekend_share > 0.1 else 252
+            return max(1, round(days_per_year / calendar_days))
+        return max(1, round(365.25 / calendar_days))
 
     # Sub-daily: preserve quiet periods within a session while excluding market
     # closures. If every gap is a session break, retain the previous span-based
@@ -85,12 +171,21 @@ def _periods_per_year_from_index(df: pd.DataFrame) -> int | None:
     in_session_deltas = positive_deltas[positive_deltas <= session_break_seconds]
     if in_session_deltas.size:
         effective_delta = float(np.mean(in_session_deltas))
+        session_seconds = _median_session_seconds(
+            index, session_break_seconds, effective_delta
+        )
+        if session_seconds >= seconds_per_day:
+            return max(1, round(365 * seconds_per_day / effective_delta))
+        # One bar of slack over 6.5 h: bars stamped at both 09:00 and 16:00
+        # are still regular-session data.
+        if session_seconds > regular_session_seconds + 2 * effective_delta:
+            return max(1, round(252 * session_seconds / effective_delta))
     else:
-        total_seconds = (df.index[-1] - df.index[0]).total_seconds()
+        total_seconds = (index[-1] - index[0]).total_seconds()
         if total_seconds <= 0:
             effective_delta = median_delta
         else:
-            effective_delta = total_seconds / (len(df) - 1)
+            effective_delta = total_seconds / (len(index) - 1)
     return max(1, round(trading_seconds_per_year / effective_delta))
 
 
@@ -109,7 +204,8 @@ def _extract_action_array(
         actions = action_tensor.numpy().reshape(-1)
         mapped = discrete_indices_to_positions(actions, positions, backend)
         return actions if mapped is None else mapped
-    squeezed = action_tensor.squeeze().numpy()
+    # atleast_1d: a one-step rollout squeezes to 0-d (#1459).
+    squeezed = np.atleast_1d(action_tensor.squeeze().numpy())
     # A Categorical spec records one integer index per step, which also has to
     # become a position or pct_long/pct_short would count raw indices.
     if (
@@ -268,6 +364,11 @@ def build_evaluation_report_for_trainer(
     )
     if is_broker_backend(backend):
         benchmark_simple_returns = align_benchmark_to_broker_returns(
+            benchmark_simple_returns
+        )
+    elif is_anytrading_backend(backend):
+        # gym_anytrading starts flat; pair it as the benchmark table does (#1762).
+        benchmark_simple_returns = align_benchmark_to_flat_start(
             benchmark_simple_returns
         )
 

@@ -15,6 +15,14 @@ Usage:
         --input logs/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
         --experiment-name pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr
 
+    # Multi-seed sweep (cli.py train --trials N, each seed_<N>/ evaluated):
+    # point --input at the sweep directory. The snapshot keeps the reference
+    # (lowest) seed in the usual fields and adds __seed_distribution__ with
+    # per-seed values and per-metric n, mean, std, min, max and a 95% t-interval.
+    uv run python scripts/export_eval_to_thesis.py \\
+        pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
+        --input output/experiments/td3_hft_lob_state_space_pooled_streaming_selected_dsr
+
     # Include plots from a specific directory (produced by evaluate without --only)
     uv run python scripts/export_eval_to_thesis.py \\
         pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr \\
@@ -39,6 +47,13 @@ from cli.legacy import POSITIONAL, rename_options
 from logger import get_logger, setup_logging
 from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.asset_meta import load_asset_meta
+from trading_rl.evaluation.results_io import (
+    latest_sweep_seed_files,
+    load_split_entry,
+    seed_label,
+    seed_sort_key,
+    summarize_seed_metrics,
+)
 from trading_rl.trainers.checkpointing import _read_checkpoint, evaluated_steps
 
 _RENAMED = {"--scenario": POSITIONAL, "--output-dir": "--input"}
@@ -127,6 +142,9 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
     used on its own -- the two are never mixed, because a pooled figure is
     already an aggregate over the same symbols and averaging it alongside its
     own components double-counts them.
+
+    A metric is None unless every entry carries a finite value for it, so the
+    mean always covers the symbols listed in ``source_keys``.
     """
     entries: dict = {}
     source_split: str | None = None
@@ -155,12 +173,145 @@ def _aggregate_split_metrics(results: dict) -> tuple[dict, str | None, list[str]
             for entry in entries.values()
             if key in entry["metrics"]
             and isinstance(entry["metrics"][key], int | float)
-            and entry["metrics"][key] is not None
             and math.isfinite(entry["metrics"][key])
         ]
-        aggregated[key] = (sum(vals) / len(vals)) if vals else None
+        # The snapshot is read as a mean over every source key. Averaging only
+        # the finite subset published e.g. one symbol's Sortino as the mean of
+        # six (#1320), so a metric missing or non-finite anywhere is None.
+        aggregated[key] = (
+            sum(vals) / len(vals) if vals and len(vals) == len(entries) else None
+        )
 
     return aggregated, source_split, sorted(entries)
+
+
+# Key of the multi-seed block in evaluation_report.json. Like __per_symbol__,
+# consumers address it explicitly, so it is inert for every other reader.
+SEED_DISTRIBUTION_KEY = "__seed_distribution__"
+_SEED_CONFIDENCE_LEVEL = 0.95
+
+
+class SeedSweepError(Exception):
+    """A seed of a sweep cannot be exported on the reference seed's basis."""
+
+
+def _results_group(directories: tuple[Path, ...]) -> tuple[list[Path], bool]:
+    """Results files of the evaluation to export and whether they are a sweep.
+
+    ``cli.py train --trials N`` writes one ``seed_<N>`` directory per seed and
+    no results.json of its own, so a sweep directory used to fail the export
+    with "results.json not found". The candidate groups (each directory's
+    manifest sweep and its single-run results.json) are compared across all
+    directories and the most recently written one wins, the rule
+    ``results_io.seed_result_files`` applies for the report scripts, so the
+    snapshot and the reports describe the same runs (#1753). Groups holding a
+    test split are preferred, as the reports resolve the test split: a later
+    ``evaluate --split train`` must not hide the test-evaluated runs (#1379).
+
+    Returns
+    -------
+    tuple[list[Path], bool]
+        The chosen files, reference seed first for a sweep, and True when they
+        are ``seed_*`` results of a sweep. ``([], False)`` when nothing exists.
+    """
+    groups: list[tuple[list[Path], bool]] = []
+    for directory in dict.fromkeys(directories):
+        seed_files = latest_sweep_seed_files(directory)
+        if seed_files:
+            groups.append((seed_files, True))
+        single = directory / "results.json"
+        if single.exists():
+            groups.append(([single], False))
+    with_test = [
+        group
+        for group in groups
+        if any(load_split_entry(f, "test").entry for f in group[0])
+    ]
+    # Without any test-split group the export's own split-fallback check
+    # decides whether the best available split may be published.
+    groups = with_test or groups
+    if not groups:
+        return [], False
+    files, is_sweep = max(
+        groups, key=lambda group: max(f.stat().st_mtime for f in group[0])
+    )
+    if is_sweep:
+        files = sorted(files, key=lambda f: seed_sort_key(seed_label(f)))
+    return files, is_sweep
+
+
+def _seed_value(label: str) -> int | str:
+    return int(label) if label.lstrip("-").isdigit() else label
+
+
+def _seed_distribution(
+    sweep_files: list[Path],
+    source_split: str,
+    source_keys: list[str],
+    *,
+    allow_stale: bool,
+    allow_training: bool,
+) -> dict:
+    """Per-seed metric values and their per-metric summary across the sweep.
+
+    Every seed is aggregated exactly as the reference seed (the first file):
+    same split, same symbols. A seed on another basis would make the spread a
+    mix of basis and seed effects, so it is refused rather than summarized.
+
+    Args:
+        sweep_files: ``seed_*/results.json`` paths, reference seed first.
+        source_split: Split the reference seed's metrics were resolved from.
+        source_keys: results.json entries the reference metrics average.
+        allow_stale: Accept a seed whose results.json predates a checkpoint.
+        allow_training: Accept a training-written seed results.json.
+
+    Returns:
+        The ``__seed_distribution__`` block.
+
+    Raises:
+        SeedSweepError: When a seed is stale, training-written, unreadable or
+            resolved on a different split or symbol set.
+    """
+    per_seed: dict[str, dict] = {}
+    for index, path in enumerate(sweep_files):
+        label = seed_label(path)
+        # The reference seed has already passed these checks in main().
+        if index > 0:
+            newer = _newer_checkpoint(path, _evaluated_checkpoint(path.parent))
+            if newer is not None and not allow_stale:
+                raise SeedSweepError(
+                    f"seed {label}: {path} predates checkpoint {newer}; re-run "
+                    "evaluate for that seed or pass --allow-stale-results"
+                )
+            generator = (load_asset_meta(path) or {}).get("generator")
+            if generator == _TRAINING_RESULTS_GENERATOR and not allow_training:
+                raise SeedSweepError(
+                    f"seed {label}: {path} was written by training, not evaluate; "
+                    "run evaluate for that seed or pass --allow-training-results"
+                )
+        try:
+            results = _load_results_json(path)
+        except json.JSONDecodeError as exc:
+            raise SeedSweepError(f"seed {label}: cannot parse {path}: {exc}") from exc
+        metrics, split, keys = _aggregate_split_metrics(results)
+        if split != source_split or keys != source_keys:
+            raise SeedSweepError(
+                f"seed {label} resolves {split!r} from {keys}, but the reference "
+                f"seed resolves {source_split!r} from {source_keys}; evaluate "
+                "every seed with the same --split and --per-symbol settings"
+            )
+        per_seed[label] = metrics
+    labels = list(per_seed)
+    return {
+        "n_seeds": len(labels),
+        "seeds": [_seed_value(label) for label in labels],
+        "reference_seed": _seed_value(labels[0]),
+        "source_split": source_split,
+        "source_keys": source_keys,
+        "confidence_level": _SEED_CONFIDENCE_LEVEL,
+        "per_seed": per_seed,
+        "summary": summarize_seed_metrics(per_seed, _SEED_CONFIDENCE_LEVEL),
+    }
 
 
 def _per_symbol_summary(results: dict) -> dict:
@@ -217,8 +368,17 @@ def _load_statistical_tests(results: dict, source_split: str | None) -> dict | N
     }
 
 
+def _benchmark_file_symbol(path: Path, split: str) -> str:
+    """Symbol encoded in ``<split>_<SYMBOL>_benchmark_table.json``."""
+    return path.name[len(split) + 1 :].removesuffix("_benchmark_table.json")
+
+
 def _load_benchmark_table(
-    eval_dir: Path, *, include_training_tables: bool = False
+    eval_dir: Path,
+    *,
+    include_training_tables: bool = False,
+    source_split: str | None = None,
+    source_keys: list[str] | None = None,
 ) -> tuple[dict | None, str | None]:
     """Load benchmark table(s) and convert to the statistical_tests format.
 
@@ -239,7 +399,18 @@ def _load_benchmark_table(
     ``benchmark_tables/`` is written only by training's final evaluation, over
     one pooled series. It is read only when ``include_training_tables`` is set,
     i.e. when results.json came from the same training run; beside evaluate
-    output it is an older table describing different data.
+    output it is an older table describing different data. Conversely, when
+    ``include_training_tables`` is set, only ``benchmark_tables/`` is read,
+    ``source_split`` first.
+
+    ``source_split`` and ``source_keys`` name the results.json entries the
+    exported metric row was built from. When given, the table for that split is
+    built from the same entries with the same pooled-first precedence: a pooled
+    metric row reads only ``<split>_benchmark_table.json``, and a per-symbol one
+    averages only the files of its own symbols. Without this, files left by an
+    earlier evaluate (a symbol since dropped, or a pooled run beside a
+    per-symbol one) were averaged into a table published next to metrics that
+    never included them (#1436).
     """
 
     def _convert_rows(rows: list[dict]) -> list[dict]:
@@ -259,6 +430,22 @@ def _load_benchmark_table(
         except Exception:
             return None
 
+    if include_training_tables:
+        # results.json is training's own, so any evaluate-layout table beside it
+        # was written by an earlier evaluate that training's results.json has
+        # since replaced. Reading those first returned an old evaluate's val
+        # tables in place of training's test table (#1583).
+        splits = list(_SPLIT_PREFERENCE)
+        if source_split in splits:
+            splits.remove(source_split)
+            splits.insert(0, source_split)
+        for split in splits:
+            bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
+            rows = (_load_json(bench_path) or {}).get("rows", [])
+            if rows:
+                return {"benchmark_comparison_table": _convert_rows(rows)}, split
+        return None, None
+
     # --- Try the per-symbol layout first: it is what `evaluate --per-symbol`
     # produces now, and a stale aggregated benchmark_tables/ file from an
     # earlier run must not shadow a fresh per-symbol re-evaluation. Files land
@@ -271,6 +458,16 @@ def _load_benchmark_table(
         per_symbol_files = sorted(
             eval_dir.glob(f"per_symbol/*/{split_prefix}_*_benchmark_table.json")
         ) or sorted(eval_dir.glob(f"{split_prefix}_*_benchmark_table.json"))
+        if split_prefix == source_split and source_keys is not None:
+            if source_keys == [source_split]:
+                per_symbol_files = []
+            else:
+                wanted = {key[len(source_split) :].lstrip("_") for key in source_keys}
+                per_symbol_files = [
+                    path
+                    for path in per_symbol_files
+                    if _benchmark_file_symbol(path, split_prefix) in wanted
+                ]
         if not per_symbol_files:
             # A pooled `evaluate` (no --per-symbol) writes
             # <eval_dir>/<split>_benchmark_table.json, which the per-symbol
@@ -285,11 +482,13 @@ def _load_benchmark_table(
         # Collect rows keyed by strategy name, accumulating numeric values
         strategy_accum: dict[str, dict[str, list[float]]] = {}
         strategy_order: list[str] = []
+        n_files = 0
 
         for path in per_symbol_files:
             data = _load_json(path)
             if not data:
                 continue
+            n_files += 1
             for row in data.get("rows", []):
                 name = row.get("name", "?")
                 if name not in strategy_accum:
@@ -298,12 +497,13 @@ def _load_benchmark_table(
                 for k, v in row.items():
                     if k in ("name", "is_strategy"):
                         continue
-                    if (
-                        isinstance(v, int | float)
-                        and v is not None
-                        and math.isfinite(v)
-                    ):
-                        strategy_accum[name].setdefault(k, []).append(float(v))
+                    # A null (NaN/inf parse to None) still names the metric,
+                    # so it counts against the cell below; labels do not.
+                    if v is not None and not isinstance(v, int | float):
+                        continue
+                    vals = strategy_accum[name].setdefault(k, [])
+                    if v is not None and math.isfinite(v):
+                        vals.append(float(v))
 
         if not strategy_accum:
             continue
@@ -312,28 +512,52 @@ def _load_benchmark_table(
         for name in strategy_order:
             row_out: dict = {"strategy": name}
             for k, vals in strategy_accum[name].items():
-                row_out[k] = sum(vals) / len(vals) if vals else None
+                # Same rule as the metric row (_aggregate_split_metrics): a
+                # cell is the mean over every symbol file or None, never one
+                # symbol's value published as the cross-symbol mean (#1756).
+                row_out[k] = sum(vals) / len(vals) if len(vals) == n_files else None
             converted.append(row_out)
 
         return {"benchmark_comparison_table": converted}, split_prefix
 
-    if not include_training_tables:
-        return None, None
-
-    # --- Training's aggregated layout (benchmark_tables/<split>_…) ---
-    for split in _SPLIT_PREFERENCE:
-        bench_path = eval_dir / "benchmark_tables" / f"{split}_benchmark_table.json"
-        if bench_path.exists():
-            data = _load_json(bench_path)
-            if data:
-                rows = data.get("rows", [])
-                if rows:
-                    return {"benchmark_comparison_table": _convert_rows(rows)}, split
-
     return None, None
 
 
-def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
+def _strategy_row_mismatches(
+    table: dict, metrics: dict, *, rel_tol: float = 1e-6
+) -> list[str]:
+    """Metric names on which the table's Strategy row disagrees with ``metrics``.
+
+    evaluate fills the Strategy row from the same metrics dict it writes to
+    results.json, so the two agree whenever they come from one evaluation.
+    """
+    row = next(
+        (
+            r
+            for r in table.get("benchmark_comparison_table", [])
+            if r.get("strategy") == "Strategy"
+        ),
+        None,
+    )
+    if row is None:
+        return []
+    mismatched = []
+    for key, value in row.items():
+        expected = metrics.get(key)
+        if (
+            isinstance(value, int | float)
+            and isinstance(expected, int | float)
+            and math.isfinite(value)
+            and math.isfinite(expected)
+            and not math.isclose(value, expected, rel_tol=rel_tol, abs_tol=1e-9)
+        ):
+            mismatched.append(key)
+    return sorted(mismatched)
+
+
+def _find_plots(
+    search_dirs: list[Path], not_before: float | None = None
+) -> dict[str, Path]:
     """Find reward, position, and portfolio value plots in the given directories.
 
     Checks directories in order and returns as soon as both mandatory plots
@@ -341,12 +565,33 @@ def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
     ``test_<name>_plot.png``; ``test_<SYM>_<name>_plot.png`` is one symbol's and
     would stand, unlabelled, for the pooled scenario, so it is only taken from a
     directory that was pointed at a single symbol (``per_symbol/<SYM>``).
+
+    Args:
+        search_dirs: Directories to search, in order of preference.
+        not_before: When given, a plot whose mtime is earlier than this (the
+            evaluated checkpoint's mtime) is skipped. ``evaluate --only
+            metrics`` leaves an earlier evaluation's PNGs in place, and they
+            show a policy that did not produce the exported metrics (#1582).
+
+    Returns:
+        Mapping from plot kind to the path found for it.
     """
     kinds = {
         "rewards": "reward",
         "positions": "action",
         "portfolio_value": "portfolio_value",
     }
+
+    def _current(path: Path) -> bool:
+        if not_before is None or path.stat().st_mtime >= not_before:
+            return True
+        logger.warning(
+            "ignoring {}: it is older than the evaluated checkpoint, so an "
+            "earlier evaluation wrote it",
+            path,
+        )
+        return False
+
     found: dict[str, Path] = {}
     for d in search_dirs:
         if not d.exists():
@@ -357,9 +602,12 @@ def _find_plots(search_dirs: list[Path]) -> dict[str, Path]:
                 continue
             pooled = d / f"test_{name}_plot.png"
             if pooled.exists():
-                found[key] = pooled
+                if _current(pooled):
+                    found[key] = pooled
             elif single_symbol_dir:
-                candidates = sorted(d.glob(f"test_*_{name}_plot.png"))
+                candidates = [
+                    c for c in sorted(d.glob(f"test_*_{name}_plot.png")) if _current(c)
+                ]
                 if candidates:
                     found[key] = candidates[0]
         if "rewards" in found and "positions" in found:
@@ -408,6 +656,15 @@ def _evaluated_checkpoint(eval_dir: Path) -> Path | None:
     # resolving it against the cwd made checkpoint.exists() cwd-dependent.
     if not path.is_absolute() and (_repo_root() / path).exists():
         path = _repo_root() / path
+    if not path.exists():
+        # Records written before #1951 may hold a path relative to evaluate's
+        # cwd; without the file the newer-checkpoint guard cannot run.
+        logger.warning(
+            "evaluated checkpoint {} recorded in {} not found; cannot check "
+            "for a newer checkpoint",
+            checkpoint,
+            record,
+        )
     return path
 
 
@@ -629,9 +886,25 @@ def _resolve_eval_dir(
     return primary, fallback
 
 
-def _newer_checkpoint(results_file: Path) -> Path | None:
-    """Return the newest checkpoint when it is newer than ``results.json``."""
+def _newer_checkpoint(
+    results_file: Path, evaluated_checkpoint: Path | None = None
+) -> Path | None:
+    """Return the newest checkpoint when it is newer than ``results.json``.
+
+    Args:
+        results_file: The results.json being exported.
+        evaluated_checkpoint: The checkpoint evaluate recorded as scored. Its
+            directory is searched too, since ``evaluate --output`` may write
+            to a directory that holds no checkpoints, where the check could
+            never fire (#1584).
+
+    Returns:
+        The newest checkpoint if it postdates ``results_file``, else None.
+    """
     checkpoints = list(results_file.parent.rglob("*_checkpoint*.pt"))
+    if evaluated_checkpoint is not None and evaluated_checkpoint.exists():
+        # Training writes later checkpoints beside the evaluated one.
+        checkpoints += evaluated_checkpoint.parent.glob("*_checkpoint*.pt")
     if not checkpoints:
         return None
     newest = max(checkpoints, key=lambda path: path.stat().st_mtime_ns)
@@ -746,8 +1019,28 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
+def _canonical_scenario(scenario: str) -> str:
+    """Return ``scenario`` relative to ``src/configs/scenarios`` (``pooled/foo``).
+
+    The eval dir, snapshot name and hyperparams path are all derived from the
+    scenario string, so a path form (``src/configs/scenarios/pooled/foo/``, or
+    its ``train.yaml``) exported to ``src_configs_scenarios_pooled_foo`` and
+    found no hyperparams, and a trailing slash made the eval dir the whole
+    output tree (#1477). Normalizing once keeps every derivation on the form
+    the other exporters use (trading_rl.config.scenario_experiment_name).
+    """
+    parts = list(Path(scenario).parts)
+    if "scenarios" in parts:
+        parts = parts[len(parts) - parts[::-1].index("scenarios") :]
+    if parts and parts[-1].endswith((".yaml", ".yml")):
+        parts = parts[:-1]
+    return "/".join(parts) if parts else scenario.strip("/")
+
+
 def main() -> int:
     args = _parse_args()
+    if args.scenario:
+        args.scenario = _canonical_scenario(args.scenario)
 
     env_level = os.environ.get("LOG_LEVEL", "INFO").upper()
     if env_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
@@ -781,11 +1074,24 @@ def main() -> int:
     # Locate results.json
     # --------------------------------------------------------------------------
     results_file: Path | None = None
-    for candidate in (primary_dir / "results.json", fallback_dir / "results.json"):
-        if candidate.exists():
-            results_file = candidate
-            eval_dir = candidate.parent
-            break
+    group, is_sweep = _results_group((primary_dir, fallback_dir))
+    sweep_files = group if is_sweep else []
+    if sweep_files:
+        # Everything a single-run export reads (plots, benchmark tables,
+        # hyperparams, per-symbol entries) comes from one reference seed, so
+        # those fields stay mutually consistent; the other seeds contribute
+        # only their metrics to the seed-distribution block.
+        results_file = sweep_files[0]
+        eval_dir = results_file.parent
+        logger.info(
+            "seed sweep of {} seed(s) in {}; reference seed {}",
+            len(sweep_files),
+            eval_dir.parent,
+            seed_label(results_file),
+        )
+    elif group:
+        results_file = group[0]
+        eval_dir = results_file.parent
 
     if results_file is None:
         logger.error("results.json not found")
@@ -802,7 +1108,7 @@ def main() -> int:
 
     logger.info("reading results from {}", results_file)
 
-    newer_checkpoint = _newer_checkpoint(results_file)
+    newer_checkpoint = _newer_checkpoint(results_file, _evaluated_checkpoint(eval_dir))
     if newer_checkpoint is not None:
         results_time = datetime.fromtimestamp(
             results_file.stat().st_mtime, UTC
@@ -913,6 +1219,20 @@ def main() -> int:
             experiment_name,
         )
 
+    seed_distribution: dict | None = None
+    if len(sweep_files) > 1 and source_split is not None:
+        try:
+            seed_distribution = _seed_distribution(
+                sweep_files,
+                source_split,
+                source_keys,
+                allow_stale=args.allow_stale_results,
+                allow_training=args.allow_training_results,
+            )
+        except SeedSweepError as exc:
+            logger.error("{}; refusing to export the seed sweep", exc)
+            return 1
+
     # Provenance travels with the numbers so downstream readers can tell which
     # split produced them. Consumers address metrics by explicit key, so the
     # extra entries are inert for the result tables.
@@ -927,13 +1247,23 @@ def main() -> int:
         # per-instrument Hypothesis 1 results available". Carry the raw
         # per-symbol entries alongside the aggregate; they are addressed by
         # explicit key, so they are inert for every other consumer.
+        # Built from source_keys, not a prefix scan: when a pooled entry and
+        # per-symbol entries coexist the pooled one is exported, and stashing
+        # the per-symbol entries beside it made Table 4's benchmark rows and
+        # Table 5 describe different rollouts than the headline row (#1473).
         per_symbol = {
-            key: value
-            for key, value in results.items()
-            if key.startswith(f"{source_split}_") and isinstance(value, dict)
+            key: results[key]
+            for key in source_keys
+            if key != source_split and isinstance(results.get(key), dict)
         }
         if per_symbol:
             metrics["__per_symbol__"] = per_symbol
+        # Added only for a real sweep, so a single-run snapshot is unchanged.
+        # The fields above stay the reference seed's: Table 4 reads the seed
+        # mean and spread from this block, the benchmark rows and Table 5 keep
+        # reading the one rollout the plots and benchmark tables come from.
+        if seed_distribution is not None:
+            metrics[SEED_DISTRIBUTION_KEY] = seed_distribution
 
     # --------------------------------------------------------------------------
     # Find plots
@@ -947,7 +1277,15 @@ def main() -> int:
     # symbol in sort order (AAPL) would stand, unlabelled, for a scenario whose
     # metrics are the mean over every symbol.
 
-    plots = _find_plots(plot_search_dirs)
+    evaluated = _evaluated_checkpoint(eval_dir)
+    plots = _find_plots(
+        plot_search_dirs,
+        not_before=(
+            evaluated.stat().st_mtime
+            if evaluated is not None and evaluated.exists()
+            else None
+        ),
+    )
     if plots:
         logger.info("found plots: {}", list(plots))
     elif any((eval_dir / "per_symbol").glob("*/test_*_plot.png")):
@@ -964,7 +1302,10 @@ def main() -> int:
         )
 
     benchmark_table, benchmark_split = _load_benchmark_table(
-        eval_dir, include_training_tables=from_training
+        eval_dir,
+        include_training_tables=from_training,
+        source_split=source_split,
+        source_keys=source_keys,
     )
     if (
         benchmark_table is not None
@@ -1058,6 +1399,18 @@ def main() -> int:
                 benchmark_split,
                 source_split,
             )
+        # An `evaluate --only metrics` re-run leaves the previous evaluation's
+        # benchmark tables in place; their Strategy row is the old agent, so
+        # disagreement with the metric row means the table is stale.
+        stale_keys = _strategy_row_mismatches(benchmark_table, metrics)
+        if stale_keys:
+            logger.warning(
+                "benchmark table Strategy row disagrees with the exported metrics "
+                "on {} — the benchmark tables in {} are likely left from an "
+                "earlier evaluation; re-run evaluate with benchmarks.",
+                ", ".join(stale_keys),
+                eval_dir,
+            )
         benchmark_table["__source_split__"] = benchmark_split
         _write_json(snapshot_dir / "statistical_tests.json", benchmark_table)
         statistical_tests_file = "statistical_tests.json"
@@ -1120,6 +1473,13 @@ def main() -> int:
         "evaluation_plots": plot_relpaths,
         "per_symbol_results": _per_symbol_summary(results),
     }
+    if seed_distribution is not None:
+        run_json["seed_sweep"] = {
+            "n_seeds": seed_distribution["n_seeds"],
+            "seeds": seed_distribution["seeds"],
+            "reference_seed": seed_distribution["reference_seed"],
+            "results_files": [str(path) for path in sweep_files],
+        }
     _write_json(snapshot_dir / "run.json", run_json)
 
     manifest: dict = {

@@ -331,3 +331,27 @@ def test_restore_skips_redundant_value_net_state_when_network_state_present(
         pytest.fail(f"value_net state_dict must not be loaded: {exc}")
     # The delayed-actor phase continues across the resume boundary (#1344).
     assert trainer._critic_updates == 7
+
+
+def test_td3_value_net_keeps_critic_parameters_after_updates(monkeypatch) -> None:
+    """Critic diagnostics read value_net.parameters(), empty after updates (#1641)."""
+    from collections import defaultdict
+
+    torch.manual_seed(2)
+    trainer = _build_td3(monkeypatch)
+    trainer.logs = defaultdict(list)
+    trainer.successful_batches = 0
+    n_params = sum(p.numel() for p in trainer.value_net.parameters())
+    sample = _sample_for_loss(trainer.actor, 3)
+
+    for _ in range(2):
+        assert trainer._update_critics(sample.clone()) is not None
+        trainer._update_actor_and_targets(sample.clone())
+
+    params = list(trainer.value_net.parameters())
+    assert sum(p.numel() for p in params) == n_params
+    assert len(trainer.value_net.state_dict()) > 0
+    # value_net is critic 0 of the trained twin pair, not a stale copy.
+    critic0 = trainer.td3_loss.qvalue_network_params[0]
+    for key, value in trainer.value_net.state_dict().items():
+        torch.testing.assert_close(value, critic0.get(tuple(key.split("."))))

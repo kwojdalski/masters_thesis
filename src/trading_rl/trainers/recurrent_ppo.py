@@ -145,6 +145,10 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
                 self.optimizer.zero_grad()
                 self._record_skipped_batch("nan/inf in loss")
                 continue
+            # Clear before backward, not after step, so the TRACE/DEBUG
+            # network_stats read the gradients of the update just applied
+            # rather than None (#1790).
+            self.optimizer.zero_grad()
             total_loss.backward()
             if self.config.max_grad_norm > 0:
                 torch.nn.utils.clip_grad_norm_(
@@ -156,7 +160,6 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
                     self.config.max_grad_norm,
                 )
             self.optimizer.step()
-            self.optimizer.zero_grad()
             self._consecutive_skips = 0
             self.ppo_loss.actor_network_params.to_module(self.actor)
             self.ppo_loss.critic_network_params.to_module(self.value_net)
@@ -224,6 +227,7 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
             self.logs["eval_step_count"].append(max_steps)
+            self._log_periodic_eval_metrics(mean_reward, sum_reward)
 
             eval_data_len = (
                 self._eval_data_len if self._eval_data_len is not None else "?"

@@ -63,12 +63,16 @@ def _bare_xy_env(
     env._current_episode_symbol = None
     env._current_episode_start_ts = None
     env._current_episode_end_ts = None
+    env._current_episode_latency_ticks = 0
+    env._episode_latency_queue = []
+    env._warned_latency_vanished = False
     env._obs_clip = None
     env._obs_latency = None
     env._exec_latency = None
     # reset() calls self._throttle.reset(); every_n=1 leaves it disabled, which
     # matches the default and keeps these reset tests about symbol selection.
     env._throttle = ActionThrottle(1)
+    env.bankrupt = False
     return env
 
 
@@ -370,3 +374,62 @@ class TestStreamingTradingEnvXYReset:
         env.reset()
         assert len(env._episode_context_queue) == 1
         assert len(env._episode_final_nlv_queue) == 1
+
+    def test_reset_queues_zero_final_nlv_after_bankruptcy_1872(
+        self, tmp_path, monkeypatch
+    ):
+        """A ruined episode is queued at 0, not at the broker's NLV (#1872)."""
+        mp_a = _make_memmap(tmp_path, n_rows=8, n_cols=2, prefix="0")
+        env = _bare_xy_env([mp_a], episode_length=5)
+        env._inner_env = _SteppedInnerEnv()
+        env.bankrupt = True
+        monkeypatch.setattr(
+            env,
+            "_load_window",
+            lambda file_idx, start: pd.DataFrame(
+                np.ones((5, 2), dtype=np.float32),
+                columns=["col_0", "col_1"],
+                index=pd.date_range("2024-06-01", periods=5, freq="s"),
+            ),
+        )
+        monkeypatch.setattr(
+            env,
+            "_build_inner_env",
+            lambda window_df, symbol="", reward=None, **_kwargs: _FakeInnerEnv(),
+        )
+
+        env.reset()
+
+        assert env._episode_final_nlv_queue == [(0.0, 2)]
+        assert env.bankrupt is False
+
+
+def test_streaming_load_window_clips_feature_columns_1464(tmp_path):
+    df = pd.DataFrame(
+        {"close": np.full(10, 100.0), "feature_a": np.full(10, 50.0)},
+        index=pd.date_range("2024-01-01", periods=10, freq="s"),
+    )
+    mp = save_symbol_memmap(df, tmp_path, "clip")
+    env = _bare_env([mp], 10)
+    env._obs_clip = 5.0
+    window = env._load_window(0, 0)
+    assert window["feature_a"].max() == 5.0
+    assert window["close"].max() == 100.0
+
+
+def test_streaming_rejects_unknown_feature_columns_1466(tmp_path):
+    mp = _make_memmap(tmp_path, 20)
+    with pytest.raises(ValueError, match="feature_typo"):
+        StreamingTradingEnv([mp], 10, feature_columns=["feature_typo"])
+
+
+def test_streaming_rejects_runtime_position_feature_1750(tmp_path):
+    # gym_trading_env never supplies feature_position; the in-memory builder
+    # rejects it (#1730), and the streaming env must not drop it silently.
+    df = pd.DataFrame(
+        {"close": np.full(20, 100.0), "feature_a": np.full(20, 1.0)},
+        index=pd.date_range("2024-01-01", periods=20, freq="s"),
+    )
+    mp = save_symbol_memmap(df, tmp_path, "pos")
+    with pytest.raises(ValueError, match="feature_position"):
+        StreamingTradingEnv([mp], 10, feature_columns=["feature_a", "feature_position"])

@@ -15,6 +15,7 @@ for every reward type a caller can select via ``env.reward_scale``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 RewardFactory = Callable[..., object]
@@ -96,11 +97,12 @@ def _make_log_return(*, eta: float, scale: float) -> object:
     # tradingenv.LogReturn divides its raw reward by `scale`; invert here so
     # the registry's own `scale` kwarg is multiplicative like every other
     # registered reward type (final reward = raw_reward * scale).
-    if scale == 0:
+    if not (math.isfinite(scale) and scale > 0):
+        # 0 divides by zero below; inf inverts to 0, and tradingenv then divides
+        # every raw reward by 0, which turns them all into NaN (#1869).
         raise ValueError(
-            "env.reward_scale must be non-zero for reward_type='log_return' "
-            "(a value of 0 would produce a permanently zero reward via "
-            "division by zero in the un-inverted form)."
+            "env.reward_scale must be a finite number > 0 for "
+            f"reward_type='log_return', got {scale}"
         )
     # tradingenv clips at +-2 AFTER dividing by its scale, i.e. in scaled
     # units: at reward_scale=1e4 that caps the raw log return at 2 bp, which

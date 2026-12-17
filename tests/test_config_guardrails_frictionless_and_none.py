@@ -20,7 +20,10 @@ from trading_rl.config_guardrails_checks import (
     check_config_guardrails,
 )
 
-_FRICTIONLESS_PARAM = "env.trading_fees / env.execution_price / env.exec_latency_ticks"
+_FRICTIONLESS_PARAM = (
+    "env.trading_fees / env.execution_price / "
+    "env.obs_latency_ticks / env.exec_latency_ticks"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +39,8 @@ def _config_that_would_trip_the_size_checks() -> ExperimentConfig:
     config.data.memmap_dir = "memmap-dir-placeholder"  # defeats streaming early-returns
     config.data.warmup_rows = 10_000
     config.env.streaming_episode_length = 1_000_000
-    config.training.frames_per_batch = 1_000_000
+    # One step fewer than the episode's rows, so a batch fits exactly (#1902).
+    config.training.frames_per_batch = 999_999
     return config
 
 
@@ -149,6 +153,10 @@ def test_opt_in_silences_the_frictionless_warning() -> None:
         ("trading_fees", 1e-4),
         ("execution_price", "bid_ask"),
         ("exec_latency_ticks", 1),
+        # The env sums obs and exec latency into one shift (#1546).
+        ("obs_latency_ticks", 1),
+        ("obs_latency_us", 50.0),
+        ("exec_latency_us", 50.0),
     ],
 )
 def test_any_single_realistic_ingredient_clears_the_warning(
@@ -197,6 +205,8 @@ def test_init_rand_too_small_only_fires_on_its_five_percent_rule() -> None:
     config.training.algorithm = "TD3"
     config.training.buffer_size = 1000
     config.training.sample_size = 128
+    # fpb=1 so the batch-rounded warm-up (#1906) stays close to init_rand_steps.
+    config.training.frames_per_batch = 1
     config.training.init_rand_steps = 100
     assert _check_init_rand_too_small(config) is None
     config.training.init_rand_steps = 10

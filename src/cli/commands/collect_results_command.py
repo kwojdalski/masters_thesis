@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,11 +48,49 @@ class CollectResultsCommand(BaseCommand):
         super().__init__(console)
 
     def execute(self, params: CollectResultsParams) -> None:
+        # The CLI requires at least one --algorithm/--dir, but the MCP tool
+        # takes plain lists; an empty request passed every check below and
+        # then cleared the previous collection (#1980).
+        if not params.algorithms and not params.dirs:
+            self.handle_error(
+                ValueError("give at least one --algorithm/--dir pair"),
+                "result collect",
+            )
         if len(params.algorithms) != len(params.dirs):
             self.handle_error(
                 ValueError(
                     f"--algorithm and --dir must have equal length "
                     f"(got {len(params.algorithms)} vs {len(params.dirs)})"
+                ),
+                "result collect",
+            )
+        # Each source is stored under algo.lower(); a repeated name would make
+        # the later source overwrite the earlier one's files (#1633).
+        keys = [a.lower() for a in params.algorithms]
+        duplicates = sorted({k for k in keys if keys.count(k) > 1})
+        if duplicates:
+            self.handle_error(
+                ValueError(
+                    "--algorithm names must be unique (case-insensitive); "
+                    f"repeated: {duplicates}"
+                ),
+                "result collect",
+            )
+        # The label becomes a folder name under the output dir and is later
+        # passed to rmtree by --overwrite, so "..", "." or "a/b" would write
+        # outside the collection and then delete the parent folder (#1823).
+        bad = sorted(
+            {
+                a
+                for a, k in zip(params.algorithms, keys, strict=False)
+                if k in {"", ".", ".."} or "/" in k or "\\" in k or Path(k).name != k
+            }
+        )
+        if bad:
+            self.handle_error(
+                ValueError(
+                    "--algorithm names must be a single folder name without path "
+                    f"separators and not '.' or '..'; invalid: {bad}"
                 ),
                 "result collect",
             )
@@ -62,19 +101,39 @@ class CollectResultsCommand(BaseCommand):
                 f"[red]Output dir already exists: {out}. Use --overwrite to replace.[/red]"
             )
             raise typer.Exit(1)
-        # Validate every source before clearing anything: a typo in --dir used
-        # to wipe the previous collection and still exit 0 (#1352).
-        missing = [
-            f"{algo}: {Path(d) / 'results.json'}"
-            for algo, d in zip(params.algorithms, params.dirs, strict=False)
-            if not (Path(d) / "results.json").exists()
-        ]
-        if missing:
-            self.handle_error(
-                FileNotFoundError("results.json not found for " + "; ".join(missing)),
-                "result collect",
-            )
+        # Parse and validate every source before clearing anything: a typo in
+        # --dir (#1352) or a truncated results.json (#1733) used to wipe the
+        # previous collection and leave a half-written one behind.
+        sources = self._load_sources(params.algorithms, params.dirs)
+        with tempfile.TemporaryDirectory(prefix="collect_staging_") as staging:
+            self._collect(params, sources, Path(staging))
+
+    def _collect(
+        self,
+        params: CollectResultsParams,
+        sources: list[tuple[str, Path, str, dict[str, Any]]],
+        staging: Path,
+    ) -> None:
+        """Clear the previous output and write the new collection.
+
+        Args:
+            params: Command parameters.
+            sources: Validated sources from :meth:`_load_sources`.
+            staging: Scratch directory outside the output folder.
+        """
+        out = params.output_dir
+        # A source may live inside the previous collection (e.g. re-collecting
+        # out/td3 next to a new PPO run). Its results.json is already in memory;
+        # stage its plots outside `out` so _clear_previous cannot delete them
+        # before they are copied (#1739).
+        plot_dirs = [src_dir for _, src_dir, _, _ in sources]
         if out.exists():
+            out_resolved = out.resolve()
+            for i, src_dir in enumerate(plot_dirs):
+                if src_dir.resolve().is_relative_to(out_resolved):
+                    stage_dir = staging / str(i)
+                    self._copy_plots(src_dir, stage_dir)
+                    plot_dirs[i] = stage_dir
             self._clear_previous(out)
         out.mkdir(parents=True, exist_ok=True)
         (out / "comparison").mkdir(exist_ok=True)
@@ -83,19 +142,10 @@ class CollectResultsCommand(BaseCommand):
         all_benchmarks: list[dict[str, Any]] = []
         algo_results: dict[str, dict[str, Any]] = {}
 
-        for algo, src_dir_str in zip(params.algorithms, params.dirs, strict=False):
-            src_dir = Path(src_dir_str)
-            results_json = src_dir / "results.json"
-
-            if not results_json.exists():
-                self.console.print(
-                    f"[yellow]  {algo}: results.json not found in {src_dir} — skipping[/yellow]"
-                )
-                continue
-
+        for (algo, src_dir, raw, results), plot_dir in zip(
+            sources, plot_dirs, strict=True
+        ):
             self.console.print(f"[green]  Loading {algo} from {src_dir}[/green]")
-            with results_json.open() as f:
-                results = json.load(f)
 
             algo_key = algo.lower()
             algo_results[algo_key] = results
@@ -103,8 +153,8 @@ class CollectResultsCommand(BaseCommand):
             # Copy results + plots into per-algo subdir
             algo_out = out / algo_key
             algo_out.mkdir(exist_ok=True)
-            shutil.copy2(results_json, algo_out / "results.json")
-            self._copy_plots(src_dir, algo_out / "plots")
+            (algo_out / "results.json").write_text(raw)
+            self._copy_plots(plot_dir, algo_out / "plots")
 
             # Extract per-split rows for comparison table
             for split_key, split_data in results.items():
@@ -182,6 +232,55 @@ class CollectResultsCommand(BaseCommand):
         self.console.print(f"  Splits     : {len(all_rows)}")
         self.console.print(f"  Benchmarks : {len(all_benchmarks)} rows")
 
+    def _load_sources(
+        self, algorithms: list[str], dirs: list[str]
+    ) -> list[tuple[str, Path, str, dict[str, Any]]]:
+        """Read and parse every source's results.json.
+
+        Args:
+            algorithms: Algorithm labels, one per source.
+            dirs: Source directories holding results.json.
+
+        Returns:
+            One ``(algo, src_dir, raw_text, parsed)`` tuple per source.
+
+        Raises:
+            typer.Exit: If any source is missing, unreadable, or not a JSON
+                object of per-split dicts. Nothing in the output is touched.
+        """
+        loaded: list[tuple[str, Path, str, dict[str, Any]]] = []
+        problems: list[str] = []
+        for algo, d in zip(algorithms, dirs, strict=False):
+            src_dir = Path(d)
+            results_json = src_dir / "results.json"
+            if not results_json.exists():
+                problems.append(f"{algo}: {results_json} not found")
+                continue
+            try:
+                raw = results_json.read_text()
+                results = json.loads(raw)
+            except (OSError, ValueError) as exc:
+                problems.append(f"{algo}: cannot read {results_json} ({exc})")
+                continue
+            # An empty object has no splits to collect; accepting it would
+            # clear the previous output for nothing (#1980).
+            if (
+                not isinstance(results, dict)
+                or not results
+                or not all(isinstance(v, dict) for v in results.values())
+            ):
+                problems.append(
+                    f"{algo}: {results_json} is not a JSON object of split dicts"
+                )
+                continue
+            loaded.append((algo, src_dir, raw, results))
+        if problems:
+            self.handle_error(
+                ValueError("invalid results.json for " + "; ".join(problems)),
+                "result collect",
+            )
+        return loaded
+
     def _clear_previous(self, out: Path) -> None:
         """Drop what an earlier collect wrote, so old algorithm folders do not
         linger next to tables that no longer include them. Other files in a
@@ -191,9 +290,16 @@ class CollectResultsCommand(BaseCommand):
             old_algos = json.loads(manifest.read_text()).get("algorithms", [])
         except (OSError, ValueError):
             old_algos = []
+        out_resolved = out.resolve()
         for name in [*old_algos, "comparison"]:
-            shutil.rmtree(out / name, ignore_errors=True)
+            target = out / str(name)
+            # A manifest written before #1823 (or edited by hand) may name
+            # "..", "." or a nested path; only ever delete direct children.
+            if not str(name) or target.resolve().parent != out_resolved:
+                continue
+            shutil.rmtree(target, ignore_errors=True)
         manifest.unlink(missing_ok=True)
+        manifest.with_name(manifest.name + ".meta.json").unlink(missing_ok=True)
 
     def _copy_plots(self, src_dir: Path, plots_dir: Path) -> None:
         # evaluate --per-symbol writes its PNGs under per_symbol/<SYM>/ (#1298);

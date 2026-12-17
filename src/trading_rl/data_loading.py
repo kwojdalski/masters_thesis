@@ -49,14 +49,54 @@ class LazyDataFrame:
         self.cache_after_load = cache_after_load
         self._df: pd.DataFrame | None = None
         self._loaded = False
+        # Set through set_attr before the frame is loaded; applied on every load
+        # so stamping metadata does not force the split into memory (#1876).
+        self._attrs_on_load: dict[str, Any] = {}
 
     def _load_if_needed(self) -> pd.DataFrame:
         """Load DataFrame from file if not already cached."""
         if self._df is None or (not self.cache_after_load and self._loaded):
             logger.debug("lazy load path={}", self.file_path)
             self._df = pd.read_parquet(self.file_path)
+            self._df.attrs.update(self._attrs_on_load)
             self._loaded = True
         return self._df
+
+    def set_attr(self, key: str, value: Any) -> None:
+        """Set ``attrs[key]`` without loading the frame.
+
+        Assigning through ``lazy_df.attrs`` reaches ``__getattr__`` and loads
+        (and pins) the whole split. The value is kept on the wrapper and applied
+        to the frame whenever it is loaded (#1876).
+        """
+        self._attrs_on_load[key] = value
+        if self._df is not None:
+            self._df.attrs[key] = value
+
+    def stored_attrs(self) -> dict[str, Any]:
+        """Return the frame's ``attrs`` without loading the frame.
+
+        Reads the attrs pandas writes into the parquet schema metadata, merged
+        with those set through ``set_attr``.
+        """
+        if self._df is not None:
+            return dict(self._df.attrs)
+        attrs: dict[str, Any] = {}
+        try:
+            import pyarrow.parquet as pq
+
+            raw = (pq.read_schema(self.file_path).metadata or {}).get(b"PANDAS_ATTRS")
+            if raw:
+                attrs = json.loads(raw)
+        except Exception:
+            logger.debug("parquet attrs read failed path={}", self.file_path)
+        return {**attrs, **self._attrs_on_load}
+
+    def read_index(self) -> pd.Index:
+        """Return the row index without loading or caching the columns."""
+        if self._df is not None:
+            return self._df.index
+        return pd.read_parquet(self.file_path, columns=[]).index
 
     @property
     def columns(self) -> pd.Index:
@@ -123,7 +163,9 @@ class LazyDataFrame:
                     break
             if not batches:
                 return self._load_if_needed().iloc[:n]
-            return pa.Table.from_batches(batches).to_pandas().iloc[:n]
+            prefix = pa.Table.from_batches(batches).to_pandas().iloc[:n]
+            prefix.attrs.update(self._attrs_on_load)
+            return prefix
         except Exception:
             logger.debug(
                 "incremental parquet read failed, falling back to load path={}",
@@ -238,6 +280,14 @@ class MemmapPaths:
     n_rows: int
     columns: list[str]
     symbol: str = ""  # human-readable ticker, e.g. "AAPL"; empty for legacy caches
+    # Layout version (see MEMMAP_FORMAT_VERSION); 1 for files without a marker.
+    format_version: int = 1
+
+
+# Bumped when save_symbol_memmap changes what a file holds, so the prepared
+# cache check rebuilds older directories. 2: MBP-10 files carry trade_volume,
+# without which train-split VWAP was weighted by every add/cancel event (#1375).
+MEMMAP_FORMAT_VERSION = 2
 
 
 def _replace_array(path: Path, array: np.ndarray) -> None:
@@ -289,6 +339,10 @@ def save_symbol_memmap(
     - ``{prefix}_train_data.npy``: float32 array of shape (N, C).
     - ``{prefix}_train_index.npy``: int64 nanosecond timestamps of shape (N,).
     - ``{prefix}_columns.json``: ordered list of column names.
+    - ``{prefix}_format.txt``: :data:`MEMMAP_FORMAT_VERSION` of the layout.
+
+    When ``action`` and ``size`` exist, a numeric ``trade_volume`` column
+    (``size`` on trade events, else 0) is stored as well.
 
     Args:
         df: DataFrame to serialise (training split for one symbol).
@@ -300,6 +354,27 @@ def save_symbol_memmap(
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # The string 'action' column is dropped below, and the raw MBP-10 'volume'
+    # equals 'size' for every event type, so without this column the VWAP
+    # benchmark on the train split would weight add/cancel events like trades
+    # while val/test (parquet, which keep 'action') use traded volume (#1375).
+    if (
+        "action" in df.columns
+        and "size" in df.columns
+        and "trade_volume" not in df.columns
+    ):
+        df = df.assign(
+            trade_volume=df["size"]
+            .where(df["action"].astype(str) == "T", 0)
+            .astype(np.float64)
+        )
+
+    # Boolean columns hold 0/1 values; select_dtypes(np.number) excludes them,
+    # so a bool feature was dropped here but kept in val/test (#1964).
+    bool_cols = [c for c in df.columns if pd.api.types.is_bool_dtype(df[c])]
+    if bool_cols:
+        df = df.astype(dict.fromkeys(bool_cols, np.float32))
 
     # Drop non-numeric columns — they cannot be stored as float32 and are not
     # needed by the streaming environment (e.g. ticker symbol string columns).
@@ -325,6 +400,7 @@ def save_symbol_memmap(
     _replace_array(index_path, index_ns)
 
     (output_dir / f"{prefix}_columns.json").write_text(json.dumps(columns) + "\n")
+    (output_dir / f"{prefix}_format.txt").write_text(str(MEMMAP_FORMAT_VERSION))
     symbol_file = output_dir / f"{prefix}_symbol.txt"
     if symbol:
         symbol_file.write_text(symbol)
@@ -345,6 +421,7 @@ def save_symbol_memmap(
         n_rows=len(df),
         columns=columns,
         symbol=symbol,
+        format_version=MEMMAP_FORMAT_VERSION,
     )
 
 
@@ -409,6 +486,11 @@ def load_memmap_paths(
         columns = json.loads(cols_file.read_text())
         symbol_file = output_dir / f"{prefix}_symbol.txt"
         symbol = symbol_file.read_text().strip() if symbol_file.exists() else ""
+        format_file = output_dir / f"{prefix}_format.txt"
+        try:
+            format_version = int(format_file.read_text().strip())
+        except (FileNotFoundError, ValueError):
+            format_version = 1
         results.append(
             MemmapPaths(
                 data_path=data_file,
@@ -416,6 +498,7 @@ def load_memmap_paths(
                 n_rows=n_rows,
                 columns=columns,
                 symbol=symbol,
+                format_version=format_version,
             )
         )
 

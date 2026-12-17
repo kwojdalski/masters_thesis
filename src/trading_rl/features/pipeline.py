@@ -5,7 +5,12 @@ import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
-from trading_rl.features.base import Feature, FeatureConfig, RollingWindowScaler
+from trading_rl.features.base import (
+    NORMALIZATION_DEFAULT_KEYS,
+    Feature,
+    FeatureConfig,
+    RollingWindowScaler,
+)
 from trading_rl.features.registry import FeatureRegistry
 
 logger = get_logger(__name__)
@@ -41,6 +46,9 @@ class FeaturePipeline:
 
         Args:
             feature_configs: List of feature configurations
+
+        Raises:
+            ValueError: If two features share an output column name.
         """
         self.feature_configs = feature_configs
         self.features: list[Feature] = []
@@ -51,6 +59,16 @@ class FeaturePipeline:
         for config in feature_configs:
             feature = FeatureRegistry.create(config)
             self.features.append(feature)
+
+        # transform() writes one column per output name, so a repeated name
+        # would silently overwrite the earlier feature (#1593).
+        names = [feature.get_output_name() for feature in self.features]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise ValueError(
+                f"Duplicate feature output names {duplicates}: each feature needs "
+                "a unique name; set output_name to tell them apart."
+            )
 
         logger.info("build feature pipeline n_features={}", len(self.features))
 
@@ -127,7 +145,7 @@ class FeaturePipeline:
         # how a feature set pins a normalisation setting for all its features.
         defaults = {
             key: config_data[key]
-            for key in ("normalization_min_periods", "legacy_time_weights")
+            for key in NORMALIZATION_DEFAULT_KEYS
             if key in config_data
         }
         feature_list = [{**defaults, **entry} for entry in feature_list]
@@ -177,13 +195,15 @@ class FeaturePipeline:
         logger.info("fit feature pipeline complete")
         return self
 
-    def transform(self, df: pd.DataFrame) -> pd.DataFrame:
+    def transform(self, df: pd.DataFrame, keep_nan: bool = False) -> pd.DataFrame:
         """Transform data using fitted parameters.
 
         Can be called on both training and test data after fit().
 
         Args:
             df: DataFrame to transform
+            keep_nan: If True, skip the final NaN-row drop so the output stays
+                row-aligned with ``df`` (used to split by position).
 
         Returns:
             DataFrame with only feature columns
@@ -210,6 +230,9 @@ class FeaturePipeline:
             result[output_name] = feature.transform(df)
             logger.trace("transform feature name={}", output_name)
 
+        if keep_nan:
+            return result
+
         # Drop any remaining NaN rows
         rows_before = len(result)
         result = result.dropna()
@@ -225,6 +248,70 @@ class FeaturePipeline:
 
         logger.trace("transform output n_rows={} n_cols={}", *result.shape)
         return result
+
+    def transform_split(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        gap_df: pd.DataFrame | None = None,
+        return_positions: bool = False,
+    ) -> (
+        tuple[pd.DataFrame, pd.DataFrame]
+        | tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray]
+    ):
+        """Transform train and val in one pass and split by row provenance.
+
+        A single pass keeps session-aware running normalisers continuous across
+        the boundary (val is not cold-started). Rows are assigned to a split by
+        position, not timestamp, because order-book timestamps repeat and a
+        timestamp search misassigns rows at the boundary.
+
+        Args:
+            train_df: Training rows (pipeline must already be fitted).
+            val_df: Validation rows, following ``train_df`` (or ``gap_df``)
+                in time.
+            gap_df: Rows between train and val that belong to neither split,
+                such as a CV purge gap. They are transformed, so lagged and
+                windowed val features read the rows that really precede them,
+                and then dropped.
+
+            return_positions: Also return the positions, within ``train_df``
+                and ``val_df``, of the rows kept. Callers pair other per-row
+                data (a target) with the features by these positions, since
+                label alignment fails when timestamps repeat (#1773).
+
+        Returns:
+            ``(train_features, val_features)`` with NaN rows dropped, followed
+            by ``(train_positions, val_positions)`` when ``return_positions``.
+        """
+        n_gap = 0 if gap_df is None else len(gap_df)
+        frames = [train_df, val_df] if n_gap == 0 else [train_df, gap_df, val_df]
+        combined = pd.concat(frames)
+        val_offset = len(train_df) + n_gap
+        # Val is its own episode (as in prepare_data, #1107): episode-anchored
+        # features such as trend must restart at the val start, not continue
+        # from train. Offsets are relative to each frame's own start.
+        starts = {0}
+        for frame, offset in ((train_df, 0), (val_df, val_offset)):
+            starts.update(
+                offset + int(i) for i in (frame.attrs.get("episode_starts") or [])
+            )
+        starts.add(val_offset)
+        combined.attrs["episode_starts"] = sorted(s for s in starts if s > 0)
+        raw = self.transform(combined, keep_nan=True)
+        keep = raw.notna().all(axis=1).to_numpy()
+        position = np.arange(len(raw))
+        is_train = position < len(train_df)
+        is_val = position >= val_offset
+        train_mask, val_mask = keep & is_train, keep & is_val
+        if return_positions:
+            return (
+                raw[train_mask],
+                raw[val_mask],
+                np.flatnonzero(train_mask),
+                np.flatnonzero(val_mask) - val_offset,
+            )
+        return raw[train_mask], raw[val_mask]
 
     def fit_transform(self, df: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.
@@ -406,7 +493,9 @@ def create_default_pipeline() -> FeaturePipeline:
             name="log_return",
             feature_type="log_return",
             normalize=True,
-            params={},
+            # Keep the default pipeline's values (computed across session
+            # breaks) so existing runs and caches are unchanged (#1493).
+            params={"legacy_session_formula": True},
         ),
         FeatureConfig(
             name="high",

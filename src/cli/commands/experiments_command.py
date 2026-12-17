@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import typer
 
-from ..services.mlflow_uri import resolve_tracking_uri
+from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
 from .base_command import BaseCommand
 
 if TYPE_CHECKING:
@@ -41,6 +46,8 @@ class ExperimentsCommand(BaseCommand):
             )
             return
 
+        # Opening a missing sqlite store would create it and list it as empty.
+        require_existing_store(resolve_tracking_uri(params.tracking_uri))
         if not params.delete and not params.delete_all:
             self._list_experiments(params.tracking_uri)
             return
@@ -84,17 +91,17 @@ class ExperimentsCommand(BaseCommand):
             force=True,
             experiment_ids={str(exp.experiment_id) for exp in targets},
         )
-        self.console.print(
-            f"[green]Permanently deleted {len(targets)} experiment(s).[/green]"
-        )
 
     def _list_experiments(self, tracking_uri: str | None) -> None:
+        from mlflow.entities import ViewType
         from mlflow.tracking import MlflowClient
         from rich.table import Table
 
+        # ALL, not the default ACTIVE_ONLY: trashed experiments are exactly what
+        # `experiment prune` erases, so the list must show them (#1742).
         experiments_list = MlflowClient(
             tracking_uri=resolve_tracking_uri(tracking_uri)
-        ).search_experiments()
+        ).search_experiments(view_type=ViewType.ALL)
         if not experiments_list:
             self.console.print("[yellow]No experiments found.[/yellow]")
             return
@@ -111,7 +118,12 @@ class ExperimentsCommand(BaseCommand):
         # store that was trashed and never mlflow's mutable global URI.
         uri = resolve_tracking_uri(tracking_uri)
         if uri.startswith("sqlite:///"):
-            return uri[len("sqlite:///") :]
+            db_path = uri[len("sqlite:///") :]
+            # sqlite3.connect would create an empty file for a mistyped path,
+            # which later commands then take for the store (#1933).
+            if not Path(db_path).is_file():
+                raise typer.BadParameter(f"Tracking store {db_path} not found")
+            return db_path
         raise typer.BadParameter(
             f"Pruning only supports sqlite:/// tracking URIs, got: {uri}"
         )
@@ -187,14 +199,24 @@ class ExperimentsCommand(BaseCommand):
                 con.execute(f"DELETE FROM {table} WHERE {where}", args)  # noqa: S608
 
         n_purged = 0
+        # Collected before the rows go: like `mlflow gc`, a permanent delete
+        # must also drop the runs' artifacts. SQLite reuses the experiment id,
+        # so leftovers would show up under the next experiment's mlruns/<id>/
+        # and be read as live configs by the thesis export (#1737).
+        run_artifacts: list[tuple[str, str | None]] = []
+        exp_locations: list[str | None] = []
         for exp_id, _name in targets:
-            run_ids = [
-                r[0]
-                for r in con.execute(
-                    "SELECT run_uuid FROM runs WHERE experiment_id = ?", (exp_id,)
-                ).fetchall()
-            ]
-            for run_uuid in run_ids:
+            runs = con.execute(
+                "SELECT run_uuid, artifact_uri FROM runs WHERE experiment_id = ?",
+                (exp_id,),
+            ).fetchall()
+            run_artifacts.extend(runs)
+            loc = con.execute(
+                "SELECT artifact_location FROM experiments WHERE experiment_id = ?",
+                (exp_id,),
+            ).fetchone()
+            exp_locations.append(loc[0] if loc else None)
+            for run_uuid, _uri in runs:
                 for tbl in ("params", "metrics", "latest_metrics", "tags"):
                     _delete(tbl, "run_uuid = ?", (run_uuid,))
                 # inputs link a run (destination) to a dataset; they have no
@@ -221,8 +243,10 @@ class ExperimentsCommand(BaseCommand):
 
         con.commit()
         con.close()
+        n_removed = _remove_artifact_dirs(run_artifacts, exp_locations)
         self.console.print(
-            f"[green]Permanently deleted {n_purged} experiment(s).[/green]"
+            f"[green]Permanently deleted {n_purged} experiment(s) "
+            f"and {n_removed} local run artifact folder(s).[/green]"
         )
 
     def _confirm_delete(self, items: list[str], force: bool) -> bool:
@@ -232,3 +256,51 @@ class ExperimentsCommand(BaseCommand):
         for item in items:
             self.console.print(f"  {item}")
         return typer.confirm("Proceed with deletion?", default=False)
+
+
+def _local_path(uri: str | None) -> Path | None:
+    """Filesystem path of a ``file:`` or plain-path URI, else None."""
+    if not uri:
+        return None
+    parsed = urlparse(uri)
+    if parsed.scheme == "file":
+        return Path(url2pathname(parsed.path))
+    if parsed.scheme == "" or len(parsed.scheme) == 1:  # plain or Windows drive
+        return Path(uri)
+    return None
+
+
+def _remove_artifact_dirs(
+    run_artifacts: list[tuple[str, str | None]], exp_locations: list[str | None]
+) -> int:
+    """Delete the local artifact folders of purged runs.
+
+    Only ``<location>/<run_id>/artifacts`` folders are removed, so a malformed
+    URI cannot delete anything outside a run's own folder. Remote artifact
+    stores are left alone. The run folder and the experiment folder are
+    removed too once empty.
+
+    Args:
+        run_artifacts: ``(run_uuid, artifact_uri)`` of every purged run.
+        exp_locations: ``artifact_location`` of every purged experiment.
+
+    Returns:
+        Number of artifact folders removed.
+    """
+    removed = 0
+    for run_uuid, uri in run_artifacts:
+        path = _local_path(uri)
+        if path is None or path.name != "artifacts" or path.parent.name != run_uuid:
+            continue
+        if path.is_dir():
+            shutil.rmtree(path)
+            removed += 1
+        # rmdir only succeeds on an empty folder; anything else is kept.
+        with contextlib.suppress(OSError):
+            path.parent.rmdir()
+    for location in exp_locations:
+        path = _local_path(location)
+        if path is not None:
+            with contextlib.suppress(OSError):
+                path.rmdir()
+    return removed

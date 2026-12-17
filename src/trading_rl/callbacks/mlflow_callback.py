@@ -343,6 +343,12 @@ class MLflowTrainingCallback:
         )
 
         normalized = MLflowTrainingCallback._normalize_for_hash(config)
+        data = normalized.get("data") if isinstance(normalized, dict) else None
+        if isinstance(data, dict):
+            # Defaults to now minus one day, so it would rename every launch
+            # of an unchanged config (#1839). It only matters when data_path
+            # is missing and gets downloaded; data_path already names the data.
+            data.pop("download_since", None)
         payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
         digest = sha256(payload.encode("utf-8")).hexdigest()
         b0 = int(digest[0:2], 16)

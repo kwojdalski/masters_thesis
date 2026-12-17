@@ -1,6 +1,6 @@
 seed: 42
 data:
-  data_path: ./data/raw/synthetic/sine_wave_ppo_no_trend.parquet
+  data_path: ./data/raw/synthetic/sine_wave_large.parquet
   data_config: src/configs/data/sine_wave_large.yaml
   download_data: false
   exchange_names:
@@ -10,7 +10,7 @@ data:
   timeframe: 1h
   data_dir: data
   download_since: '2024-01-01T00:00:00+00:00'
-  train_size: 5000
+  train_size: 4000  # 80% of the 5000 rows sine_wave_large generates (#1688)
 env:
   backend: tradingenv
   trading_fees: 0.001

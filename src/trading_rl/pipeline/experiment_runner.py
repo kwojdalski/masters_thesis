@@ -13,9 +13,10 @@ import mlflow
 
 from logger import get_logger as _get_logger
 from trading_rl.config_guardrails import run_guardrail_check
-from trading_rl.evaluation.asset_meta import write_asset_meta
+from trading_rl.evaluation.asset_meta import meta_path, write_asset_meta
 from trading_rl.pipeline.checkpoint import setup_checkpoint_resumption
 from trading_rl.pipeline.evaluation import (
+    EvaluationInterrupted,
     build_evaluation_context_for_split,
     build_final_metrics,
     enabled_metric_names,
@@ -72,9 +73,16 @@ def _sanitise(obj: Any) -> Any:
 
 
 def save_training_results_json(
-    config: Any, final_metrics: dict[str, Any]
+    config: Any,
+    final_metrics: dict[str, Any],
+    checkpoint: Path | None = None,
 ) -> Path | None:
     """Write results.json to log_dir in the same format the evaluate command produces.
+
+    ``checkpoint`` is the final checkpoint whose policy produced the metrics.
+    It is recorded in evaluated_checkpoint.json, as ``evaluate`` does, so the
+    thesis exporter can find the exact run's config and refuse an
+    effective_config.yaml written by a later run in the same log dir (#1679).
 
     This lets export_eval_to_thesis.py work after a training run without
     needing a separate evaluate step.
@@ -84,7 +92,19 @@ def save_training_results_json(
 
         split_results: dict[str, Any] = final_metrics.get("split_results", {})
         if not split_results:
-            _logger.debug("save_training_results_json: no split_results, skipping")
+            # log_dir is per scenario, so a re-run reuses it. Leaving an older
+            # run's results next to this run's checkpoint would let the
+            # exporter report those numbers as current (#1726).
+            log_dir = Path(config.logging.log_dir)
+            for stale in ("results.json", "evaluated_checkpoint.json"):
+                stale_path = log_dir / stale
+                stale_path.unlink(missing_ok=True)
+                meta_path(stale_path).unlink(missing_ok=True)
+            _logger.info(
+                "save_training_results_json: no split_results; removed stale "
+                "results.json/evaluated_checkpoint.json in log_dir={}",
+                log_dir,
+            )
             return None
 
         payload: dict[str, Any] = {}
@@ -118,7 +138,13 @@ def save_training_results_json(
         )
         write_asset_meta(out_path, generator="pipeline/experiment_runner.py")
         record_evaluated_checkpoint(
-            out_path.parent, None, final_metrics.get("total_env_steps")
+            out_path.parent,
+            checkpoint,
+            final_metrics.get("total_env_steps"),
+            identity={
+                "experiment_name": getattr(config, "experiment_name", None),
+                "seed": getattr(config, "seed", None),
+            },
         )
         _logger.info("results.json written path={}", out_path)
         return out_path
@@ -179,6 +205,9 @@ def _resolve_runtime(
             additional_steps=additional_steps,
             logger=runtime.logger,
             setup_mlflow_experiment_fn=setup_mlflow_experiment,
+            feature_pipeline_state=getattr(
+                runtime.prepared_dataset, "feature_pipeline_state", None
+            ),
         )
     except BaseException:
         _teardown_trainer_hooks(runtime)
@@ -240,7 +269,11 @@ def _configure_periodic_hooks(
         split_contexts: list[SplitEvalContext] = []
         for split_name in configured_splits:
             df = split_map.get(split_name)
-            if df is None or len(df) < 2:
+            # len() on a LazyDataFrame loads and caches the whole split for
+            # the rest of training; the footer row count is enough here and
+            # only the head_rows prefix below is ever read (#1682).
+            n_rows = None if df is None else getattr(df, "n_rows", None)
+            if df is None or (n_rows if n_rows is not None else len(df)) < 2:
                 _logger.warning(
                     "periodic eval: split '{}' not available or too small, skipping",
                     split_name,
@@ -411,18 +444,22 @@ def execute_single_experiment(
     # exit cleanly" instead of unwinding past the CLI (which only catches
     # Exception, not KeyboardInterrupt) and killing the process mid-write.
     try:
-        # Hook-owned evaluation envs are only needed during training; close
-        # them deterministically before final evaluation (#366, #363).
-        trainer.teardown_runtime_hooks()
-
-        with profiler.stage("checkpoint_save"):
-            final_checkpoint_path = save_final_checkpoint(
-                config=config,
-                effective_experiment_name=runtime.effective_experiment_name,
-                trainer=trainer,
-                checkpoint_path=checkpoint_path,
-                feature_pipeline_state=prepared_dataset.feature_pipeline_state,
-            )
+        # Save before teardown: teardown drops the hooks whose schedule state
+        # (eval cadence, progression history) the checkpoint must carry so a
+        # resume from the final file keeps the periodic-eval phase (#1657).
+        try:
+            with profiler.stage("checkpoint_save"):
+                final_checkpoint_path = save_final_checkpoint(
+                    config=config,
+                    effective_experiment_name=runtime.effective_experiment_name,
+                    trainer=trainer,
+                    checkpoint_path=checkpoint_path,
+                    feature_pipeline_state=prepared_dataset.feature_pipeline_state,
+                )
+        finally:
+            # Hook-owned evaluation envs are only needed during training; close
+            # them deterministically before final evaluation (#366, #363).
+            trainer.teardown_runtime_hooks()
 
         if not skip_final_eval:
             with profiler.stage("eval_all_splits"):
@@ -442,14 +479,20 @@ def execute_single_experiment(
 
             if getattr(getattr(config, "evaluation", None), "per_symbol_eval", False):
                 with profiler.stage("eval_per_symbol"):
-                    per_symbol_results = evaluate_per_symbol(
-                        trainer=trainer,
-                        config=config,
-                        feature_pipeline_state=prepared_dataset.feature_pipeline_state,
-                        algorithm=runtime.training_bundle.algorithm,
-                        logs=training_result.logs,
-                        logger=logger,
-                    )
+                    try:
+                        per_symbol_results = evaluate_per_symbol(
+                            trainer=trainer,
+                            config=config,
+                            feature_pipeline_state=prepared_dataset.feature_pipeline_state,
+                            algorithm=runtime.training_bundle.algorithm,
+                            logs=training_result.logs,
+                            logger=logger,
+                        )
+                    except EvaluationInterrupted as interrupt:
+                        # Keep the main splits next to the finished symbols;
+                        # the handler below only sees the carried results.
+                        split_results.update(interrupt.split_results)
+                        raise EvaluationInterrupted(split_results) from None
                     split_results.update(per_symbol_results)
 
             with profiler.stage("explainability"):
@@ -532,7 +575,7 @@ def execute_single_experiment(
     logger.info("final reward={:.4f}", final_reward)
     logger.info("save checkpoint path={}", final_checkpoint_path)
 
-    save_training_results_json(config, final_metrics)
+    save_training_results_json(config, final_metrics, checkpoint=final_checkpoint_path)
 
     profiler.print_table()
 

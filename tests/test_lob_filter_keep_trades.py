@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
-from trading_rl.data.cache import _config_cache_signature, _feature_cache_key
+from trading_rl.data.cache import (
+    _config_cache_signature,
+    _feature_cache_key,
+    lob_filter_signature,
+)
 from trading_rl.data.lob_filters import filter_unchanged_lob
 from trading_rl.data.preparation import PrepareDataConfig, prepare_data
 from trading_rl.data.validation import DataValidator
@@ -96,13 +99,12 @@ def test_prepare_data_applies_the_option(tmp_path: Path) -> None:
 def test_cache_identity_changes_only_when_the_option_is_on(tmp_path: Path) -> None:
     path = tmp_path / "raw.parquet"
     path.write_bytes(b"x")
-    legacy = f"raw.parquet|{path.stat().st_mtime_ns}|lob5|maxrowsNone|default"
-    legacy_key = hashlib.md5(legacy.encode(), usedforsecurity=False).hexdigest()
-
     off = _feature_cache_key(str(path), None, None, 5)
     on = _feature_cache_key(str(path), None, None, 5, filter_lob_keep_trades=True)
 
-    assert off == legacy_key  # existing caches are still found
+    # Off keeps the pre-option LOB segment, so only the pipeline signature
+    # (re-keyed on purpose by #1604) moves existing caches.
+    assert lob_filter_signature(5, False) == "lob5"
     assert on != off
 
     def _signature(**data) -> dict:

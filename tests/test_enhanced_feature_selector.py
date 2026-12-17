@@ -11,10 +11,13 @@ from trading_rl.features.selector import (
     FeatureSelector,
     FeatureSelectorConfig,
     _build_multi_horizon_score_table,
+    _build_oof_folds,
     _build_proxy_target,
     _build_time_series_cv_splits,
     _compute_ic_series,
     _ensemble_select_features,
+    _fold_composite_ic,
+    _nested_composite_ic,
     _resolve_price_series,
     _select_features_conditional_ic,
 )
@@ -193,8 +196,11 @@ class TestMultiHorizonScoring:
         """Returned IC series should use train data, matching single-horizon mode."""
 
         class SignalPipeline:
-            def transform(self, df):
-                return df[["feature_signal"]]
+            def transform_split(self, train, val, gap=None, return_positions=False):
+                out = (train[["feature_signal"]], val[["feature_signal"]])
+                if return_positions:
+                    out += (np.arange(len(train)), np.arange(len(val)))
+                return out
 
         train_df = pd.DataFrame(
             {
@@ -423,40 +429,226 @@ class TestFeatureSelector:
         assert len(result.selected_configs) <= 3
         assert len(result.selected_configs) >= 0
 
-    def test_hyperparameter_search_scores_only_selected_features(self, monkeypatch):
-        """Grid search objective should ignore unselected candidate scores."""
-        weak = FeatureConfig(name="weak", feature_type="close")
-        strong = FeatureConfig(name="strong", feature_type="close")
-        score_table = pd.DataFrame(
-            {
-                "feature": ["weak", "strong"],
-                "icir": [0.1, 0.9],
-            }
+    def test_hyperparameter_search_does_not_always_pick_the_smallest_set(self):
+        """#1498: eight independent noisy views of the target beat any one view."""
+        rng = np.random.default_rng(7)
+        n_train, n_val = 4000, 1000
+        n = n_train + n_val
+        ret = rng.normal(0, 0.001, n)
+        close = 100.0 * np.exp(np.cumsum(ret))
+        future = np.roll(ret, -1)  # h=1 forward log return
+        cols = {f"x{i}": 0.3 * future + rng.normal(0, 1.0, n) for i in range(8)}
+        df = pd.DataFrame(
+            {"close": close, **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
         )
-
-        def fake_select(self, feature_configs, train_df=None, val_df=None, df=None):
-            selected = [weak] if self.config.top_k == 1 else [strong]
-            return FeatureSelectionResult(
-                selected_configs=selected,
-                scores=score_table,
-                ic_series={},
-                correlation_matrix=pd.DataFrame(),
-                selected_names=[selected[0].name],
-                top_k=self.config.top_k,
-                icir_threshold=self.config.icir_threshold,
+        feature_configs = [
+            FeatureConfig(
+                name=f"x{i}",
+                feature_type="column_value",
+                normalize=False,
+                params={"column": f"x{i}"},
             )
-
-        monkeypatch.setattr(FeatureSelector, "select", fake_select)
+            for i in range(8)
+        ]
         selector = FeatureSelector(
             FeatureSelectorConfig(
                 enable_hyperparameter_search=True,
-                hyperparameter_grid={"top_k": [1, 2]},
+                hyperparameter_grid={"top_k": [1, 2, 4, 8], "icir_threshold": [0.0]},
             )
         )
 
-        result = selector._hyperparameter_search([weak, strong])
+        result = selector.select(
+            feature_configs, train_df=df.iloc[:n_train], val_df=df.iloc[n_train:]
+        )
 
-        assert result.selected_names == ["strong"]
+        assert len(result.selected_names) > 2
+
+    def test_hyperparameter_search_six_predictive_features_not_smallest_top_k(self):
+        """#1341: six truly predictive, independently noised features.
+
+        The old objective (mean |ICIR| of the selected set) fell as top_k grew
+        and always picked top_k=2 here.
+        """
+        rng = np.random.default_rng(11)
+        n_train, n_val = 4000, 1000
+        n = n_train + n_val
+        ret = rng.normal(0, 0.001, n)
+        future = np.roll(ret, -1)  # h=1 forward log return
+        cols = {f"s{i}": future + rng.normal(0, 0.001, n) for i in range(6)}
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        feature_configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in cols
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"top_k": [2, 4, 6]},
+            )
+        )
+
+        result = selector.select(
+            feature_configs, train_df=df.iloc[:n_train], val_df=df.iloc[n_train:]
+        )
+
+        assert result.top_k != 2
+        assert len(result.selected_names) > 2
+
+    def test_hyperparameter_search_never_reads_validation_data(self):
+        """#1498: the objective is computed from the training rows only."""
+        rng = np.random.default_rng(3)
+        n = 3000
+        ret = rng.normal(0, 0.001, n)
+        df = pd.DataFrame(
+            {
+                "close": 100.0 * np.exp(np.cumsum(ret)),
+                "x0": 0.3 * np.roll(ret, -1) + rng.normal(0, 1.0, n),
+                "x1": 0.3 * np.roll(ret, -1) + rng.normal(0, 1.0, n),
+            },
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in ("x0", "x1")
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"top_k": [1, 2], "icir_threshold": [0.0]},
+            )
+        )
+        train, val = df.iloc[:2000], df.iloc[2000:]
+        garbage_val = val.copy()
+        garbage_val[["x0", "x1"]] = -garbage_val[["x0", "x1"]]
+
+        a = selector.select(configs, train_df=train, val_df=val)
+        b = selector.select(configs, train_df=train, val_df=garbage_val)
+
+        assert a.selected_names == b.selected_names
+
+    @staticmethod
+    def _planted_signal_frame(n: int) -> tuple[pd.DataFrame, list[FeatureConfig]]:
+        rng = np.random.default_rng(0)
+        ret = rng.normal(0, 0.001, n)
+        cols = {"sig": 0.3 * np.roll(ret, -1) / 0.001 + rng.normal(0, 1.0, n)}
+        cols.update({f"n{i}": rng.normal(0, 1.0, n) for i in range(3)})
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), **cols},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name=c,
+                feature_type="column_value",
+                normalize=False,
+                params={"column": c},
+            )
+            for c in cols
+        ]
+        return df, configs
+
+    def test_cv_mode_search_scores_folds_shorter_than_the_cv_floor(self):
+        """#1586: folds below the 2000-row CV floor were all skipped, so every
+        grid point scored -inf and grid point 0 (an empty set) was returned."""
+        df, configs = self._planted_signal_frame(3600)
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                use_cross_validation=True,
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"icir_threshold": [0.9, 0.02]},
+            )
+        )
+
+        result = selector.select(configs, df=df)
+
+        assert result.selected_names == ["feature_sig"]
+
+    def test_search_raises_when_no_config_can_be_scored(self, monkeypatch):
+        """#1586: an unscored grid must not return grid point 0 as the winner."""
+        import trading_rl.features.selector as selector_module
+
+        df, configs = self._planted_signal_frame(3000)
+        monkeypatch.setattr(selector_module, "_build_oof_folds", lambda *a, **k: [])
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                enable_hyperparameter_search=True,
+                hyperparameter_grid={"icir_threshold": [0.9, 0.02]},
+            )
+        )
+
+        with pytest.raises(RuntimeError, match="could not score"):
+            selector.select(configs, train_df=df.iloc[:2000], val_df=df.iloc[2000:])
+
+    def test_cv_mode_objective_selects_inside_each_fold(self):
+        """#1498: CV-mode scoring must not select on the held-out rows.
+
+        ``late`` predicts the target only in the last block, which is a held-out
+        block and never part of any fold's training rows. Selecting once on all
+        rows picks it (its full-sample IC clears the threshold) and the fold
+        that holds the last block then credits it. Nested selection never sees
+        that signal in training, so the feature earns nothing.
+        """
+        rng = np.random.default_rng(11)
+        n = 10_000
+        ret = rng.normal(0, 0.001, n)
+        future = np.roll(ret, -1)
+        late = rng.normal(0, 1.0, n)
+        last_block = slice(8000, n)
+        late[last_block] = future[last_block] / 0.001 + rng.normal(0, 0.3, 2000)
+        df = pd.DataFrame(
+            {"close": 100.0 * np.exp(np.cumsum(ret)), "late": late},
+            index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+        )
+        configs = [
+            FeatureConfig(
+                name="late",
+                feature_type="column_value",
+                normalize=False,
+                params={"column": "late"},
+            )
+        ]
+        selector = FeatureSelector(
+            FeatureSelectorConfig(
+                use_cross_validation=True,
+                # Enough splits that the last inner split reaches the final
+                # block when selecting on all rows.
+                n_cv_splits=20,
+                cv_test_size=500,
+                cv_gap=10,
+                top_k=1,
+                icir_threshold=0.05,
+            )
+        )
+        folds = _build_oof_folds(configs, df, purge=1)
+
+        # The leak this guards against: selection on all rows credits ``late``.
+        name = configs[0].get_output_name()
+        full = selector.select(configs, df=df)
+        assert full.selected_names == [name]
+        leaky = np.mean(
+            [
+                ic
+                for fold in folds
+                if (ic := _fold_composite_ic(fold, [name], {name: 1.0}, 1)) is not None
+            ]
+        )
+        assert leaky > 0.1
+
+        assert abs(_nested_composite_ic(selector, configs, folds)) < 0.05
 
     def test_combined_cv_and_multi_horizon(self, sample_ohlcv_data, sample_features):
         """Test combining CV and multi-horizon."""
@@ -525,6 +717,27 @@ class TestConfigurationValidation:
                     "invalid_param": [1, 2, 3],  # Invalid parameter name
                 },
             )
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"horizon": 0}, "horizon must be"),
+            ({"horizon": -1}, "horizon must be"),
+            ({"ic_decay_horizons": [1, 0, 5]}, "ic_decay_horizons"),
+            ({"top_k": 0}, "top_k must be"),
+            (
+                {
+                    "enable_hyperparameter_search": True,
+                    "hyperparameter_grid": {"horizon": [1, -1]},
+                },
+                "hyperparameter_grid",
+            ),
+        ],
+    )
+    def test_non_positive_horizon_or_top_k_is_rejected(self, kwargs, match):
+        """Issue #1591: horizon 0 emptied the selection, -1 used a past return."""
+        with pytest.raises(ValueError, match=match):
+            FeatureSelectorConfig(**kwargs)
 
 
 class TestWriteSelectedYaml:
@@ -742,3 +955,260 @@ def test_conditional_ic_residual_score_uses_rolling_icir_with_window():
     assert _select_features_conditional_ic(
         scores, features, target, 2, 0.5, window_size=200
     ) == ["feature_a", "feature_b"]
+
+
+def test_conditional_ic_residual_score_uses_multi_horizon_composite():
+    """Issue #1588: later picks were screened on the first horizon alone."""
+    rng = np.random.default_rng(2)
+    n = 2_000
+    fast, slow = rng.normal(size=n), rng.normal(size=n)
+    features = pd.DataFrame({"feature_fast": fast, "feature_slow": slow})
+    targets = {
+        1: pd.Series(fast + rng.normal(size=n)),
+        20: pd.Series(slow + rng.normal(size=n)),
+    }
+    # Composite ICs: each feature is ~0.7 at one horizon and ~0 at the other.
+    scores = pd.DataFrame(
+        {"feature": ["feature_fast", "feature_slow"], "icir": [0.36, 0.34]}
+    )
+
+    assert _select_features_conditional_ic(scores, features, targets[1], 2, 0.2) == [
+        "feature_fast"
+    ]
+    assert _select_features_conditional_ic(
+        scores, features, targets, 2, 0.2, horizon_weights=[0.5, 0.5]
+    ) == ["feature_fast", "feature_slow"]
+
+
+def _short_val_frame(n_train: int, n_val: int) -> tuple[pd.DataFrame, list]:
+    rng = np.random.default_rng(4)
+    n = n_train + n_val
+    ret = rng.normal(0, 0.001, n)
+    df = pd.DataFrame(
+        {
+            "close": 100.0 * np.exp(np.cumsum(ret)),
+            "sig": 0.3 * np.roll(ret, -1) / 0.001 + rng.normal(0, 1.0, n),
+            "noise": rng.normal(0, 1.0, n),
+        },
+        index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+    )
+    configs = [
+        FeatureConfig(
+            name=c, feature_type="column_value", normalize=False, params={"column": c}
+        )
+        for c in ("sig", "noise")
+    ]
+    return df, configs
+
+
+@pytest.mark.parametrize("use_multi_horizon", [False, True])
+def test_short_validation_reports_nan_val_ic(use_multi_horizon):
+    """Issue #1595: a val split with < 10 aligned rows reported val_mean_ic 0.0."""
+    df, configs = _short_val_frame(3000, 10)
+    result = FeatureSelector(
+        FeatureSelectorConfig(top_k=2, use_multi_horizon=use_multi_horizon)
+    ).select(configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:])
+
+    assert result.scores["val_mean_ic"].isna().all()
+    assert result.scores["ic_stability"].isna().all()
+    assert result.scores["mean_ic"].notna().all()
+
+
+def test_multi_horizon_train_composite_does_not_depend_on_val_length():
+    """Issue #1594: a val split shorter than a horizon dropped it from train."""
+    df, configs = _short_val_frame(3000, 200)
+    selector = FeatureSelector(FeatureSelectorConfig(top_k=2, use_multi_horizon=True))
+    cols = ["feature", "mean_ic", "icir"]
+
+    long_val = selector.select(configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:])
+    short_val = selector.select(
+        configs, train_df=df.iloc[:3000], val_df=df.iloc[3000:3012]
+    )
+
+    pd.testing.assert_frame_equal(
+        long_val.scores[cols].sort_values("feature").reset_index(drop=True),
+        short_val.scores[cols].sort_values("feature").reset_index(drop=True),
+    )
+    assert "20:" in short_val.scores["horizon_ic_scores"].iloc[0]
+
+
+def test_oof_test_blocks_are_not_cold_started():
+    """Issue #1592: OOF test blocks were transformed alone, restarting the
+    session-aware running normalizers mid-session."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    rng = np.random.default_rng(5)
+    n = 2_000
+    df = pd.DataFrame(
+        {
+            "close": 100.0 + np.cumsum(rng.normal(0, 0.1, n)),
+            "x": rng.normal(0, 1.0, n),
+        },
+        index=pd.date_range("2024-01-02 09:30", periods=n, freq="1s"),
+    )
+    configs = [
+        FeatureConfig(
+            name="x",
+            feature_type="column_value",
+            params={"column": "x"},
+            normalization_method="running",
+            normalization_min_periods=1,
+        )
+    ]
+
+    folds = _build_oof_folds(configs, df, purge=1)
+
+    assert folds
+    edges = np.linspace(0, n, len(folds) + 2).astype(int)
+    for i, fold in enumerate(folds):
+        pipeline = FeaturePipeline(configs).fit(fold.fit_raw)
+        one_pass = pipeline.transform(df.iloc[: edges[i + 2]], keep_nan=True)
+        expected = one_pass.iloc[edges[i + 1] + 1 :]
+        pd.testing.assert_frame_equal(fold.features, expected)
+        # A cold start reads 0 on the first rows of the block.
+        assert fold.features.iloc[:2].abs().to_numpy().sum() > 0
+
+
+def test_selector_val_features_are_not_cold_started():
+    """Issue #1453: val is transformed in one pass with train, not restarted."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    cfg = FeatureConfig(
+        name="x",
+        feature_type="column_value",
+        params={"column": "x"},
+        normalization_method="running",
+        normalization_min_periods=3,
+    )
+    pipeline = FeaturePipeline([cfg])
+    index = pd.date_range("2024-01-02 09:30", periods=400, freq="1s")
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"x": np.r_[np.zeros(200), rng.normal(size=200)] + 100.0}, index=index
+    )
+    pipeline.fit(df.iloc[:200])
+    seen = []
+    orig = pipeline.transform
+
+    def spy(frame, *args, **kwargs):
+        seen.append(len(frame))
+        return orig(frame, *args, **kwargs)
+
+    pipeline.transform = spy
+    train_f, val_f = pipeline.transform_split(df.iloc[:200], df.iloc[200:])
+    assert seen == [400]
+    # A cold start would give val[0:3] == 0 followed by a huge z-score.
+    assert val_f.iloc[:3].abs().to_numpy().max() > 0
+    assert val_f.abs().to_numpy().max() < 50
+    assert len(train_f) == 200 and len(val_f) == 200
+
+
+def test_compute_ic_series_window_larger_than_data_falls_back():
+    """Issue #1454: an oversized window must not yield an empty IC series."""
+    rng = np.random.default_rng(0)
+    x = pd.Series(rng.normal(size=100))
+    y = x + rng.normal(scale=0.1, size=100)
+    ic = _compute_ic_series(x, y, window_size=500)
+    assert len(ic) == 1
+    assert ic.iloc[0] > 0.5
+
+
+@pytest.mark.parametrize("multi_horizon", [False, True])
+def test_select_pairs_target_by_position_with_repeated_timestamps(multi_horizon):
+    """Issue #1773: repeated timestamps plus a NaN feature row must not crash."""
+    from trading_rl.features.selector import FeatureSelector, FeatureSelectorConfig
+
+    rng = np.random.default_rng(0)
+    n = 600
+    index = pd.date_range("2024-01-01 09:00", periods=n // 2, freq="1s")
+    index = index[np.repeat(np.arange(n // 2), 2)]
+    close = 100 + np.cumsum(rng.normal(size=n)) * 0.1
+    df = pd.DataFrame(
+        {
+            "close": close,
+            "high": close + 0.1,
+            "low": close - 0.1,
+            "volume": rng.integers(1, 100, n).astype(float),
+        },
+        index=index,
+    )
+    df.loc[df.index[5], "volume"] = np.nan
+    configs = [
+        FeatureConfig(name="lr", feature_type="log_return"),
+        FeatureConfig(name="hi", feature_type="high"),
+        FeatureConfig(name="lv", feature_type="log_volume", normalize=False),
+    ]
+    selector = FeatureSelector(
+        FeatureSelectorConfig(
+            top_k=3,
+            icir_threshold=0.0,
+            use_multi_horizon=multi_horizon,
+            ic_decay_horizons=[1, 5],
+        )
+    )
+    result = selector.select(configs, df.iloc[:400], df.iloc[400:])
+    assert len(result.selected_names) == 3
+
+
+def test_transform_split_returns_kept_positions():
+    """Issue #1773: positions index the kept rows within each split."""
+    from trading_rl.features.pipeline import FeaturePipeline
+
+    pipeline = FeaturePipeline(
+        [FeatureConfig(name="v", feature_type="log_volume", normalize=False)]
+    )
+    index = pd.DatetimeIndex(["2024-01-01"] * 6)
+    df = pd.DataFrame({"volume": [1.0, np.nan, 3.0, 4.0, np.nan, 6.0]}, index=index)
+    pipeline.fit(df.iloc[:3])
+    train, val, train_pos, val_pos = pipeline.transform_split(
+        df.iloc[:3], df.iloc[3:], return_positions=True
+    )
+    np.testing.assert_array_equal(train_pos, [0, 2])
+    np.testing.assert_array_equal(val_pos, [0, 2])
+    assert len(train) == 2 and len(val) == 2
+
+
+def test_multi_horizon_oof_objective_ignores_horizon():
+    """Issue #1771: multi-horizon candidates are scored on ic_decay_horizons."""
+    rng = np.random.default_rng(3)
+    n = 6000
+    index = pd.date_range("2024-01-01 09:00", periods=n, freq="1s")
+    slow = pd.Series(rng.normal(size=n)).rolling(20, min_periods=1).mean().to_numpy()
+    fast = rng.normal(size=n)
+    ret = 0.15 * fast + 0.05 * slow + rng.normal(size=n)
+    close = 100 * np.exp(np.cumsum(np.r_[0, ret[:-1]] * 1e-3))
+    df = pd.DataFrame({"close": close, "slow": slow, "fast": fast}, index=index)
+    configs = [
+        FeatureConfig(
+            name=k, feature_type="column_value", params={"column": k}, normalize=False
+        )
+        for k in ["slow", "fast"]
+    ]
+    folds = _build_oof_folds(configs, df, purge=20)
+    scores = [
+        _nested_composite_ic(
+            FeatureSelector(
+                FeatureSelectorConfig(
+                    top_k=2,
+                    horizon=h,
+                    use_multi_horizon=True,
+                    ic_decay_horizons=[5, 10, 20],
+                )
+            ),
+            configs,
+            folds,
+        )
+        for h in (1, 20)
+    ]
+    assert np.isfinite(scores[0])
+    assert scores[0] == pytest.approx(scores[1])
+
+
+def test_horizon_grid_is_rejected_in_multi_horizon_mode():
+    """Issue #1771: a horizon grid key would only change the scoring target."""
+    with pytest.raises(ValueError, match="use_multi_horizon"):
+        FeatureSelectorConfig(
+            use_multi_horizon=True,
+            enable_hyperparameter_search=True,
+            hyperparameter_grid={"horizon": [1, 5]},
+        )

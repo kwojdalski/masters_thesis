@@ -11,6 +11,7 @@ from trading_rl.cache_utils import (
     clear_configured_caches,
     get_cache_info,
 )
+from trading_rl.config import REPO_ROOT, absolute_tracking_uri
 from trading_rl.pipeline.checkpoint import (
     _create_resumption_callback,
     _get_episode_count_from_trainer,
@@ -104,8 +105,54 @@ def test_setup_mlflow_tracking_from_checkpoint_sets_uri(monkeypatch) -> None:
         SimpleNamespace(mlflow_tracking_uri="sqlite:///run.db")
     )
 
-    assert uri == "sqlite:///run.db"
-    assert calls == ["sqlite:///run.db"]
+    # A pre-#1947 relative URI is anchored at the repo root, not the cwd.
+    expected = f"sqlite:///{(REPO_ROOT / 'run.db').resolve()}"
+    assert uri == expected
+    assert calls == [expected]
+
+
+def test_setup_mlflow_tracking_from_checkpoint_ignores_cwd(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(
+        "trading_rl.pipeline.checkpoint.mlflow.set_tracking_uri", lambda uri: None
+    )
+    monkeypatch.chdir(tmp_path)
+
+    uri = _setup_mlflow_tracking_from_checkpoint(
+        SimpleNamespace(mlflow_tracking_uri="sqlite:///mlflow.db")
+    )
+
+    assert uri == f"sqlite:///{REPO_ROOT / 'mlflow.db'}"
+
+
+def test_collect_mlflow_meta_stores_absolute_tracking_uri(
+    monkeypatch, tmp_path
+) -> None:
+    import mlflow
+
+    from trading_rl.trainers.base import _collect_mlflow_meta
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "sqlite:///mlflow.db")
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+
+    meta = _collect_mlflow_meta()
+
+    assert meta["tracking_uri"] == f"sqlite:///{tmp_path.resolve() / 'mlflow.db'}"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "sqlite:////abs/mlflow.db",
+        "http://localhost:5000",
+        "databricks",
+        "file:///abs/mlruns",
+    ],
+)
+def test_absolute_tracking_uri_leaves_non_relative_uris(uri: str) -> None:
+    assert absolute_tracking_uri(uri) == uri
 
 
 def test_resolve_experiment_name_updates_config_and_checkpoint_prefix(
@@ -211,6 +258,22 @@ def test_clear_all_caches_removes_existing_cache_dir(tmp_path) -> None:
     assert not cache_dir.exists()
 
 
+def test_clear_all_caches_empties_a_symlinked_cache_dir(tmp_path) -> None:
+    # A cache on another disk via a symlink made rmtree raise OSError (#1728).
+    target = tmp_path / "external_cache"
+    (target / "abc123").mkdir(parents=True)
+    (target / "abc123" / "full.parquet").write_text("x")
+    (target / "stray.txt").write_text("y")
+    link = tmp_path / "feature_transformation"
+    link.symlink_to(target, target_is_directory=True)
+
+    clear_all_caches(str(link))
+
+    assert link.is_symlink()
+    assert target.is_dir()
+    assert list(target.iterdir()) == []
+
+
 def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
     """Issue #903: features cached under the old formula are not reused."""
     from trading_rl.data.cache import _formula_signature
@@ -227,7 +290,12 @@ def test_corrected_feature_formula_changes_the_cache_key_unless_pinned():
     assert version >= 2
     assert _formula_signature(fixed) == {"formula_version": version}
     assert _formula_signature(pinned) == {}
-    assert _formula_signature(plain) == {}
+    # Session-local bar features carry their own key; the pin drops it (#1493).
+    assert _formula_signature(plain) == {"session_formula": 1}
+    pinned_plain = FeatureConfig(
+        name="r", feature_type="log_return", params={"legacy_session_formula": True}
+    )
+    assert _formula_signature(pinned_plain) == {}
 
 
 def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):
@@ -245,6 +313,26 @@ def test_checkpoint_load_fills_defaults_for_missing_keys(tmp_path):
     assert ckpt.total_episodes == 0
     assert ckpt.logs == {}
     assert ckpt.episode_log_count == 0
+
+
+def test_checkpoint_round_trips_the_training_seed(tmp_path):
+    """Issue #1845: evaluate/resume need the seed the run was trained with."""
+    from trading_rl.trainers.checkpointing import TrainingCheckpoint
+
+    path = tmp_path / "seeded.pt"
+    manager = CheckpointManager(None, None, 0)
+    manager.save(
+        str(path),
+        TrainingCheckpoint(
+            algorithm="td3",
+            total_count=1,
+            total_episodes=0,
+            logs={},
+            network_state={"actor_params_state": {}, "value_params_state": {}},
+            seed=7,
+        ),
+    )
+    assert manager.load(str(path)).seed == 7
 
 
 def test_runtime_hooks_count_cadence_from_the_resumed_step():
@@ -281,13 +369,54 @@ def test_runtime_hooks_resume_from_checkpointed_fire_steps():
     hooks = TrainerRuntimeHooks(
         SimpleNamespace(config=SimpleNamespace(), total_count=0)
     )
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=400, dense_enabled=True)
+        )
+    )
     hooks._evaluation = PeriodicEvaluationHook(
-        splits=[], config=None, algorithm="td3", effective_interval=400
+        splits=[], config=cfg, algorithm="td3", effective_interval=400
     )
     hooks.resume_at(600, {"evaluation": 400, "effective_interval": 200})
     assert hooks._evaluation.last_step == 400
     assert hooks._evaluation.effective_interval == 200
-    assert hooks.schedule_state() == {"evaluation": 400, "effective_interval": 200}
+    assert hooks.schedule_state() == {
+        "evaluation": 400,
+        "effective_interval": 200,
+        "base_interval": 400,
+    }
+
+
+def test_runtime_hooks_resume_uses_configured_interval_when_it_changed():
+    """#1450: a changed base interval or disabled dense eval wins over the save."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    def resumed_interval(interval: int, dense: bool) -> int:
+        cfg = SimpleNamespace(
+            training=SimpleNamespace(
+                temp_eval=SimpleNamespace(interval=interval, dense_enabled=dense)
+            )
+        )
+        hooks = TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+        hooks._evaluation = PeriodicEvaluationHook(
+            splits=[], config=cfg, algorithm="td3", effective_interval=interval
+        )
+        hooks.resume_at(
+            600,
+            {"evaluation": 500, "effective_interval": 100, "base_interval": 1000},
+        )
+        return hooks._evaluation.effective_interval
+
+    assert resumed_interval(50, dense=True) == 50
+    assert resumed_interval(1000, dense=False) == 1000
+    assert resumed_interval(1000, dense=True) == 100
 
 
 def test_checkpoint_manager_records_its_own_fire_in_the_snapshot(tmp_path):
@@ -333,6 +462,41 @@ def test_resume_reseeds_env_private_rng_through_wrappers():
     expected = np.random.default_rng(_resume_seed(42, 500)).integers(0, 10**9)
     assert inner._symbol_rng.integers(0, 10**9) == expected != fresh
     assert inner._symbol_queue == []
+
+
+def test_resume_resets_collector_after_env_reseed():
+    """#1572: the episode the collector drew at build time must be redrawn."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume, _resume_seed
+
+    inner = SimpleNamespace(_symbol_rng=np.random.default_rng(42), _symbol_queue=[])
+    draws: list[int] = []
+    collector = SimpleNamespace(
+        reset=lambda: draws.append(int(inner._symbol_rng.integers(0, 10**9)))
+    )
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    _reseed_for_resume(
+        SimpleNamespace(seed=42), 500, log, env=inner, collector=collector
+    )
+    expected = np.random.default_rng(_resume_seed(42, 500)).integers(0, 10**9)
+    assert draws == [expected]
+
+
+def test_resume_does_not_reset_collector_without_env_reseed():
+    from types import SimpleNamespace
+
+    from trading_rl.pipeline.checkpoint import _reseed_for_resume
+
+    calls: list[int] = []
+    collector = SimpleNamespace(reset=lambda: calls.append(1))
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    _reseed_for_resume(
+        SimpleNamespace(seed=42), 500, log, env=SimpleNamespace(), collector=collector
+    )
+    assert calls == []
 
 
 def test_clear_configured_caches_targets_scenario_cache_dir(tmp_path) -> None:
@@ -420,3 +584,235 @@ def test_resumption_callback_is_seeded_with_earlier_episodes(monkeypatch) -> Non
     assert callback.training_stats["position_change_counts"] == [3, 4]
     assert callback.position_change_counts == [3, 4]
     assert callback.prior_action_count == 22
+
+
+def test_checkpoint_progress_ignores_step_in_run_name(tmp_path) -> None:
+    from trading_rl.trainers.checkpointing import checkpoint_progress
+
+    resumed = tmp_path / "resumed_step_5000_checkpoint_step_8000.pt"
+    periodic = tmp_path / "hunt_checkpoint_step_6000.pt"
+    interrupt = tmp_path / "hunt_checkpoint_interrupt_step_7000_20260101.pt"
+    for p in (resumed, periodic, interrupt):
+        p.touch()
+
+    assert checkpoint_progress(resumed)[0] == 8000
+    assert checkpoint_progress(periodic)[0] == 6000
+    assert checkpoint_progress(interrupt)[0] == 7000
+
+
+def test_dense_eval_history_survives_resume(tmp_path):
+    """#1451: the dense-eval trend continues from the checkpoint."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=100, dense_enabled=True)
+        )
+    )
+
+    def make() -> TrainerRuntimeHooks:
+        hooks = TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+        hooks._evaluation = PeriodicEvaluationHook(
+            splits=[], config=cfg, algorithm="td3", effective_interval=100
+        )
+        return hooks
+
+    first = make()
+    first._evaluation.dense_reward_history = {"val": [(100, 0.1), (200, 0.2)]}
+    path = tmp_path / "state.pt"
+    torch.save(first.schedule_state(), path)
+    saved = torch.load(path, weights_only=True)
+
+    second = make()
+    second.resume_at(200, saved)
+    assert second._evaluation.dense_reward_history == {"val": [(100, 0.1), (200, 0.2)]}
+
+
+def test_normalized_features_carry_flat_guard_cache_entry():
+    """Running/rolling normalised features key on the #1394 flat guard (#1495)."""
+    from trading_rl.data.cache import _normalization_signature
+    from trading_rl.features.base import FeatureConfig
+
+    running = FeatureConfig(
+        name="a",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="running",
+        normalization_min_periods=1,
+    )
+    plain = FeatureConfig(name="b", feature_type="log_return", normalize=False)
+    assert _normalization_signature(running)["flat_guard"] == 3
+    assert _normalization_signature(plain) == {}
+
+
+def test_progression_history_survives_resume(tmp_path):
+    """#1451: the equity-progression plot history continues after a resume."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import torch
+
+    from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
+    from trading_rl.trainers import runtime_hooks
+    from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
+
+    def make() -> TrainerRuntimeHooks:
+        return TrainerRuntimeHooks(
+            SimpleNamespace(config=SimpleNamespace(), total_count=0)
+        )
+
+    cap = runtime_hooks._MAX_PROGRESSION_CHECKPOINTS
+    first = make()
+    first._progression_history = {
+        "train": [
+            (100 * (i + 1), ReturnSeries(np.array([0.01 * i, -0.02, 0.5]), "simple"))
+            for i in range(cap + 3)
+        ],
+        "val": [
+            (
+                100,
+                ReturnSeries(
+                    np.array([1.0, 1.1, 1.05]),
+                    ReturnKind.EQUITY,
+                    name="val_eq",
+                    includes_initial=True,
+                ),
+            )
+        ],
+    }
+    path = tmp_path / "state.pt"
+    torch.save({"schedule_state": first.schedule_state()}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+
+    second = make()
+    second.resume_at(200, saved)
+    restored = second._progression_history
+    expected_train = first._progression_history["train"][-cap:]
+    assert [s for s, _ in restored["train"]] == [s for s, _ in expected_train]
+    for (_, got), (_, want) in zip(restored["train"], expected_train, strict=True):
+        assert got.kind == ReturnKind.SIMPLE
+        np.testing.assert_array_equal(got.values, want.values)
+    (step, val_rs) = restored["val"][0]
+    assert step == 100
+    assert val_rs.kind == ReturnKind.EQUITY
+    assert val_rs.name == "val_eq"
+    assert val_rs.includes_initial is True
+    np.testing.assert_array_equal(val_rs.values, [1.0, 1.1, 1.05])
+
+
+def test_progression_history_absent_in_old_checkpoint():
+    """#1451: checkpoints saved before the field existed start empty."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
+
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks.resume_at(500, {"evaluation": 400})
+    assert hooks._progression_history == {}
+
+
+def _hooks_with_split_enum_history():
+    """Hooks whose eval history is keyed by SplitName, as temp eval writes it."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from trading_rl.constants import SplitName
+    from trading_rl.evaluation.returns import ReturnSeries
+    from trading_rl.trainers.runtime_hooks import (
+        PeriodicEvaluationHook,
+        TrainerRuntimeHooks,
+    )
+
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            temp_eval=SimpleNamespace(interval=100, dense_enabled=True)
+        )
+    )
+    hooks = TrainerRuntimeHooks(
+        SimpleNamespace(config=SimpleNamespace(), total_count=0)
+    )
+    hooks._evaluation = PeriodicEvaluationHook(
+        splits=[], config=cfg, algorithm="td3", effective_interval=100
+    )
+    hooks._evaluation.dense_reward_history = {SplitName.VAL: [(100, 0.1)]}
+    hooks._progression_history = {
+        SplitName.VAL: [(100, ReturnSeries(np.array([0.01, -0.02]), "simple"))]
+    }
+    return hooks
+
+
+def test_schedule_state_with_split_enum_keys_uses_plain_str_keys(tmp_path):
+    """#1816: SplitName keys must not reach the checkpoint (weights_only=True)."""
+    import torch
+
+    hooks = _hooks_with_split_enum_history()
+    state = hooks.schedule_state()
+    for name in ("dense_history", "progression_history"):
+        assert [type(k) for k in state[name]] == [str]
+
+    path = tmp_path / "state.pt"
+    torch.save({"schedule_state": state}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+    resumed = _hooks_with_split_enum_history()
+    resumed.resume_at(100, saved)
+    assert list(resumed._progression_history) == ["val"]
+    assert resumed._evaluation.dense_reward_history == {"val": [(100, 0.1)]}
+
+
+def test_checkpoint_with_legacy_split_enum_keys_still_loads(tmp_path):
+    """#1816: checkpoints written with SplitName keys load with weights_only=True."""
+    import torch
+
+    import trading_rl  # noqa: F401  # registers SplitName as a safe global
+    from trading_rl.constants import SplitName
+
+    hooks = _hooks_with_split_enum_history()
+    state = hooks.schedule_state()
+    legacy = {
+        "dense_history": {SplitName.VAL: state["dense_history"]["val"]},
+        "progression_history": {SplitName.VAL: state["progression_history"]["val"]},
+    }
+    path = tmp_path / "legacy.pt"
+    torch.save({"schedule_state": legacy}, path)
+    saved = torch.load(path, weights_only=True)["schedule_state"]
+
+    resumed = _hooks_with_split_enum_history()
+    resumed.resume_at(100, saved)
+    assert [type(k) for k in resumed._progression_history] == [str]
+    assert resumed._evaluation.dense_reward_history == {"val": [(100, 0.1)]}
+
+
+def test_rolling_normalized_features_key_on_constant_window_guard():
+    """#1875: the #1833 constant-window fix changed rolling z-scores, so caches
+    keyed before it must miss; running features keep their key."""
+    from trading_rl.data.cache import _normalization_signature
+    from trading_rl.features.base import FeatureConfig
+
+    rolling = FeatureConfig(
+        name="a",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="rolling",
+        normalization_min_periods=10,
+    )
+    running = FeatureConfig(
+        name="b",
+        feature_type="log_return",
+        normalize=True,
+        normalization_method="running",
+        normalization_min_periods=1,
+    )
+    assert _normalization_signature(rolling)["rolling_constant_guard"] == 1
+    assert "rolling_constant_guard" not in _normalization_signature(running)

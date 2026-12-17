@@ -504,3 +504,49 @@ def test_strided_index_keeps_terminal_step():
     assert idx[-1] == 969_217 and idx[0] == 0
     assert np.array_equal(_strided_index(10, 1), np.arange(10))
     assert len(_strided_index(0, 3)) == 0
+
+
+def test_info_ratio_nan_when_tracking_error_is_roundoff():
+    # Benchmark replica up to float noise: IR must not be noise/noise (#1455).
+    rng = np.random.default_rng(2)
+    b = rng.normal(0, 0.01, 600)
+    s = b + rng.normal(0, 1e-15, 600)
+    assert np.isnan(_report(s, benchmark=b)["information_ratio"])
+
+
+def test_omega_ignores_roundoff_losses():
+    # Real gains plus +-1e-16 noise and no real loss: omega is undefined,
+    # matching profit_factor, not ~1e12 (#1456).
+    r = np.zeros(300)
+    r[::10] = 0.01
+    r[5::10] = 1e-16
+    r[7::10] = -1e-16
+    report = _report(r)
+    assert np.isnan(report["profit_factor"])
+    assert np.isnan(report["omega_ratio"])
+
+
+def test_shape_metrics_nan_on_flat_noise_series():
+    # Round-off-only returns: Sharpe is NaN, so skew/kurtosis/tail ratio must be too (#1457).
+    rng = np.random.default_rng(3)
+    report = _report(rng.normal(0, 1e-16, 400))
+    assert np.isnan(report["sharpe_ratio"])
+    for key in ("return_skewness", "return_kurtosis", "tail_ratio"):
+        assert np.isnan(report[key])
+
+
+def test_cagr_matches_between_report_and_comparison_summary():
+    # Hourly steps with a partial final bar: both CAGRs must use step-level
+    # growth over the step-level horizon (#1458).
+    from trading_rl.evaluation.statistical_benchmarks import _performance_summary
+
+    rng = np.random.default_rng(4)
+    r = rng.normal(0.0002, 0.003, 1638 * 2 + 5)
+    ppy = 1638
+    report = _report(r, ppy=ppy)
+    summary = _performance_summary(r, ppy)
+    assert report["annualized_return_cagr"] == pytest.approx(
+        summary["annualized_return_cagr"], rel=1e-9
+    )
+    expected = (1 + report["total_return"]) ** (ppy / r.size) - 1
+    assert report["annualized_return_cagr"] == pytest.approx(expected, rel=1e-9)

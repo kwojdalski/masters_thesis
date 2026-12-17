@@ -198,3 +198,10 @@ def test_execute_reports_server_side_error_not_crash(monkeypatch):
         cmd.execute(AttachParams(run_id="x", path="config.algoritm"))
     assert exc_info.value.exit_code == 1
     assert "attach failed" in console.export_text()
+
+
+@pytest.mark.parametrize("interval", [0, -1.0])
+def test_attach_params_reject_non_positive_interval(interval):
+    """#1652: time.sleep(-1) crashed the watch loop; 0 busy-polled the trainer."""
+    with pytest.raises(ValueError, match="interval"):
+        AttachParams(run_id="x", watch=True, interval=interval)

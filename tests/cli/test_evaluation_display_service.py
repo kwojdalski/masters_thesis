@@ -56,3 +56,25 @@ def test_print_benchmark_table_includes_strategy_and_relative_metrics() -> None:
     assert "Strategy" in output
     assert "buy_and_hold" in output
     assert "Alpha" in output
+
+
+def test_print_benchmark_table_shows_full_values_on_narrow_terminal() -> None:
+    # 15 metric columns were shrunk to lone ellipses at width 80 (#1928).
+    console = Console(record=True, width=80)
+    service = EvaluationDisplayService(console)
+    metrics = {"total_return": -0.1234, "max_drawdown": -0.5012, "sharpe_ratio": -1.2}
+    entry = {"benchmark_metrics": metrics, "relative_metrics": {"alpha": -0.0012}}
+    names = ["buy_and_hold", "short_and_hold", "max_profit", "twap", "vwap", "random"]
+
+    service.print_benchmark_table(
+        "test", dict.fromkeys(names, entry), strategy_metrics=metrics
+    )
+
+    output = console.export_text()
+    assert "\u2026" not in output
+    assert all(len(line) <= 80 for line in output.splitlines())
+    for name in names:
+        assert name in output
+    assert output.count("-12.34%") == len(names) + 1
+    assert output.count("-50.12%") == len(names) + 1
+    assert output.count("-0.0012") == len(names)

@@ -150,3 +150,59 @@ def test_lob_filters_support_custom_column_prefixes() -> None:
     )
 
     assert len(filtered) == 2
+
+
+@pytest.mark.parametrize("levels", [0, -1])
+def test_filter_unchanged_lob_rejects_non_positive_levels(levels: int) -> None:
+    with pytest.raises(ValueError, match="levels must be >= 1"):
+        filter_unchanged_lob(_lob_frame(), levels=levels)
+
+
+@pytest.mark.parametrize("levels", [0, -2])
+def test_config_rejects_non_positive_filter_lob_levels(levels: int) -> None:
+    from trading_rl.config import ExperimentConfig, _validate_experiment_config
+
+    cfg = ExperimentConfig()
+    cfg.data.filter_lob_levels = levels
+    with pytest.raises(ValueError, match="filter_lob_levels"):
+        _validate_experiment_config(cfg, check_run_length=False)
+    cfg.data.filter_lob_levels = None
+    _validate_experiment_config(cfg, check_run_length=False)
+
+
+def _stale_book_with_empty_level(n_rows: int = 6) -> pd.DataFrame:
+    df = pd.concat([_lob_frame().iloc[[0]]] * n_rows)
+    df.index = pd.date_range("2024-01-01", periods=n_rows, freq="s")
+    df["ask_px_01"] = float("nan")
+    df["ask_sz_01"] = 0.0
+    return df
+
+
+def test_filter_unchanged_lob_empty_level_staying_empty_is_unchanged_1662() -> None:
+    filtered = filter_unchanged_lob(_stale_book_with_empty_level(), levels=2)
+
+    assert len(filtered) == 1
+
+
+def test_filter_unchanged_lob_keeps_empty_level_filling_in_1662() -> None:
+    df = _stale_book_with_empty_level()
+    df.iloc[3, df.columns.get_loc("ask_px_01")] = 102.0
+
+    filtered = filter_unchanged_lob(df, levels=2)
+
+    # Row 3 fills the level and row 4 empties it again: both are changes.
+    assert len(filtered) == 3
+
+
+def test_get_lob_change_stats_always_empty_level_has_no_changes_1663() -> None:
+    stats = get_lob_change_stats(_stale_book_with_empty_level(), levels=2)
+    stats = stats.set_index("column")
+
+    assert stats.loc["ask_px_01", "n_changes"] == 0
+    assert stats.loc["ask_px_01", "pct_changes"] == 0.0
+
+
+def test_get_lob_change_stats_single_row_has_zero_pct_1663() -> None:
+    stats = get_lob_change_stats(_lob_frame().iloc[:1], levels=1)
+
+    assert (stats["pct_changes"] == 0.0).all()

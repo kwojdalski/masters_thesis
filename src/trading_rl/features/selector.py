@@ -84,7 +84,11 @@ class FeatureSelectorConfig:
             "rank_average": Average rankings across splits
             "weighted": Weighted by ICIR scores
         enable_hyperparameter_search: If True, perform grid search for
-            optimal hyperparameters (icir_threshold, top_k, horizon).
+            optimal hyperparameters (icir_threshold, top_k, horizon). Each
+            candidate is scored by the out-of-fold IC of an equal-weight,
+            sign-aligned composite of its selected features. The selection is
+            re-run on each time-ordered fold's training rows and scored on the
+            fold's held-out block, all inside the training data (#1498).
         hyperparameter_grid: Dictionary of hyperparameters to search.
             Keys: "icir_threshold", "top_k", "horizon"
             Values: List of values to try.
@@ -110,6 +114,18 @@ class FeatureSelectorConfig:
 
     def __post_init__(self):
         """Validate configuration."""
+        # A forward horizon of 0 makes the target identically zero and a
+        # negative one turns it into a past return, so both silently produce
+        # a wrong selection rather than an error (#1591).
+        if self.horizon < 1:
+            raise ValueError(f"horizon must be >= 1, got {self.horizon}")
+        if any(h < 1 for h in self.ic_decay_horizons):
+            raise ValueError(
+                f"ic_decay_horizons must all be >= 1, got {self.ic_decay_horizons}"
+            )
+        if self.top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {self.top_k}")
+
         if self.use_multi_horizon:
             if not self.ic_decay_horizons:
                 raise ValueError(
@@ -150,6 +166,20 @@ class FeatureSelectorConfig:
                     raise ValueError(
                         f"Invalid hyperparameter key '{key}'. Valid keys: {valid_keys}"
                     )
+            # Multi-horizon selection reads ic_decay_horizons, never horizon, so
+            # a horizon grid would leave the selection unchanged and only move
+            # the scoring target (#1771).
+            if self.use_multi_horizon and "horizon" in self.hyperparameter_grid:
+                raise ValueError(
+                    "hyperparameter_grid['horizon'] has no effect when "
+                    "use_multi_horizon=True; tune ic_decay_horizons instead"
+                )
+            for key in ("horizon", "top_k"):
+                bad = [v for v in self.hyperparameter_grid.get(key, []) if v < 1]
+                if bad:
+                    raise ValueError(
+                        f"hyperparameter_grid['{key}'] values must be >= 1, got {bad}"
+                    )
 
 
 def _resolve_price_series(df: pd.DataFrame) -> pd.Series:
@@ -169,6 +199,32 @@ def _build_proxy_target(df: pd.DataFrame, horizon: int) -> pd.Series:
     price = _resolve_price_series(df)
     target = np.log(price.shift(-horizon) / price)
     return target.rename(f"target_log_return_h{horizon}")
+
+
+def _attach_target(
+    features: pd.DataFrame,
+    positions: np.ndarray,
+    frame: pd.DataFrame,
+    horizon: int,
+) -> pd.DataFrame:
+    """Append the proxy target to features, paired by row position.
+
+    ``features`` holds the rows of ``frame`` at ``positions`` (as returned by
+    ``FeaturePipeline.transform_split``). A label join (``pd.concat(axis=1)``)
+    raises or mis-pairs when timestamps repeat, as they do in order-book data
+    (#1773). NaN rows are kept; callers drop them.
+
+    Args:
+        features: Feature rows taken from ``frame``.
+        positions: Position in ``frame`` of each row of ``features``.
+        frame: Raw rows the target is built on.
+        horizon: Forward-return horizon of the proxy target.
+
+    Returns:
+        ``features`` with the target as its last column.
+    """
+    target = _build_proxy_target(frame, horizon)
+    return features.assign(**{str(target.name): target.to_numpy()[positions]})
 
 
 def _ic_tstat(ic_series: pd.Series, window_size: int | None) -> float:
@@ -203,11 +259,24 @@ def _compute_ic_series(
 
     Returns:
         Series of IC values. If window_size is None, returns a single-element
-        series. If window_size is set, returns a rolling series.
+        series. If window_size is set, returns a rolling series. Fewer than 10
+        aligned rows give an empty series: there is no IC to report, and a
+        made-up 0.0 would read as a measurement (#1595). Windows where the
+        feature is constant count as IC 0.0 (#1778).
     """
     aligned = pd.concat([feature, target], axis=1).dropna()
     if len(aligned) < 10:
-        return pd.Series([0.0], index=aligned.index[:1] if len(aligned) > 0 else [0])
+        return pd.Series(dtype=float)
+
+    if window_size is not None and window_size > len(aligned):
+        # No full rolling window fits: every IC would be NaN and the feature
+        # would silently score 0 (#1454). Use a single full-sample IC instead.
+        logger.warning(
+            "window_size={} exceeds {} usable rows; falling back to full-sample IC",
+            window_size,
+            len(aligned),
+        )
+        window_size = None
 
     if window_size is None or window_size <= 1:
         ic = aligned.iloc[:, 0].corr(aligned.iloc[:, 1], method="spearman")
@@ -220,8 +289,36 @@ def _compute_ic_series(
     rolling_ic = feat.rolling(window_size).apply(
         lambda w: w.rank().corr(tgt.loc[w.index].rank()), raw=False
     )
+    # A window where the feature is constant has no rank information: score it
+    # as IC 0 rather than dropping it. Dropping kept only the few overlapping
+    # windows that straddle a value change, so a piecewise-constant feature
+    # (hour_sin on event-level data) got an ICIR from a tiny, autocorrelated
+    # subsample, about 3x that of pure noise (#1778). max == min is exact,
+    # where a rolling std can leave round-off on a constant window.
+    constant = feat.rolling(window_size).max() == feat.rolling(window_size).min()
+    rolling_ic = rolling_ic.mask(constant.to_numpy(), 0.0)
     rolling_ic.index = aligned.index
     return rolling_ic.dropna()
+
+
+def _nan_mean(values: list[float]) -> float:
+    """Mean ignoring NaN; NaN (without a warning) when every value is NaN."""
+    arr = np.asarray(values, dtype=float)
+    finite = arr[~np.isnan(arr)]
+    return float(finite.mean()) if finite.size else float("nan")
+
+
+def _warn_if_val_ic_missing(val_mean_ics: list[float], label: str) -> None:
+    """Warn once per score table when validation ICs could not be computed."""
+    n_missing = int(np.isnan(np.asarray(val_mean_ics, dtype=float)).sum())
+    if n_missing:
+        logger.warning(
+            "Validation split too short to compute an IC for {} of {} features "
+            "({}); val_mean_ic and ic_stability set to NaN",
+            n_missing,
+            len(val_mean_ics),
+            label,
+        )
 
 
 def _build_icir_score_table(
@@ -289,7 +386,7 @@ def _build_icir_score_table(
         # Compute validation IC for out-of-sample stability reporting only
         val_target = val_frame[target_col]
         val_ic = _compute_ic_series(val_frame[feat], val_target, window_size)
-        val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else 0.0
+        val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else float("nan")
 
         rows.append(
             {
@@ -304,6 +401,7 @@ def _build_icir_score_table(
             }
         )
 
+    _warn_if_val_ic_missing([row["val_mean_ic"] for row in rows], "single horizon")
     scores = (
         pd.DataFrame(rows)
         .sort_values("icir", ascending=False, key=abs)
@@ -313,13 +411,29 @@ def _build_icir_score_table(
     return scores, ic_series_dict
 
 
+def _residual_icir(
+    residual: pd.Series, target: pd.Series, window_size: int | None
+) -> float:
+    """ICIR of one residualized candidate against one target."""
+    ic_series = _compute_ic_series(residual, target, window_size=window_size)
+    if len(ic_series) == 0:
+        return 0.0
+    mean_ic = float(ic_series.mean())
+    ic_std = float(ic_series.std())
+    # With window_size=None there is only one IC observation so std is NaN;
+    # fall back to |mean_ic| as the criterion to stay consistent with icir_threshold.
+    score = mean_ic / ic_std if (ic_std > 1e-10 and len(ic_series) > 1) else mean_ic
+    return score if np.isfinite(score) else 0.0
+
+
 def _select_features_conditional_ic(
     scores: pd.DataFrame,
     feature_data: pd.DataFrame,
-    target: pd.Series,
+    target: pd.Series | dict[int, pd.Series],
     top_k: int,
     icir_threshold: float = 0.02,
     window_size: int | None = None,
+    horizon_weights: list[float] | None = None,
 ) -> list[str]:
     """Greedy selection using conditional IC for redundancy filtering.
 
@@ -331,12 +445,17 @@ def _select_features_conditional_ic(
     Args:
         scores: DataFrame sorted by ICIR descending.
         feature_data: Validation feature DataFrame (aligned with target).
-        target: Forward return target series.
+        target: Forward return target series, or a mapping of horizon to
+            target (each indexed like ``feature_data``) when ``scores`` holds
+            multi-horizon composite ICIRs. The residual ICIR is then the same
+            weighted composite over those horizons (#1588).
         top_k: Maximum number of features to select.
         icir_threshold: Minimum absolute ICIR to be considered.
         window_size: Rolling window for the residual ICIR, the same one that
             produced ``scores`` so both sides of the threshold share a scale
             (#1342). None keeps the single full-sample IC.
+        horizon_weights: Weights of the horizons in ``target`` when it is a
+            mapping, in its iteration order. None means equal weights.
 
     Returns:
         List of selected feature names, in selection order.
@@ -347,6 +466,12 @@ def _select_features_conditional_ic(
     remaining_features = list(scores["feature"])
     residual_data = feature_data.copy()
     original_scores = scores.set_index("feature")["icir"].to_dict()
+    targets = target if isinstance(target, dict) else None
+    weights = (
+        list(horizon_weights)
+        if targets is not None and horizon_weights is not None
+        else [1.0] * len(targets or ())
+    )
 
     def _candidate_score(candidate: str) -> float:
         if not selected:
@@ -354,17 +479,18 @@ def _select_features_conditional_ic(
         # Nothing but round-off left once the selected features are removed.
         if residual_data[candidate].std() <= 1e-8 * feature_data[candidate].std():
             return 0.0
-        ic_series = _compute_ic_series(
-            residual_data[candidate], target, window_size=window_size
-        )
-        if len(ic_series) == 0:
-            return 0.0
-        mean_ic = float(ic_series.mean())
-        ic_std = float(ic_series.std())
-        # With window_size=None there is only one IC observation so std is NaN;
-        # fall back to |mean_ic| as the criterion to stay consistent with icir_threshold.
-        score = mean_ic / ic_std if (ic_std > 1e-10 and len(ic_series) > 1) else mean_ic
-        return score if np.isfinite(score) else 0.0
+        residual = residual_data[candidate]
+        if targets is None:
+            return _residual_icir(residual, target, window_size)
+        # Same weighted composite as _build_multi_horizon_score_table, which
+        # also leaves out a horizon with no usable target rows.
+        total = weighted = 0.0
+        for h_target, weight in zip(targets.values(), weights, strict=False):
+            if h_target.notna().sum() == 0:
+                continue
+            weighted += _residual_icir(residual, h_target, window_size) * weight
+            total += weight
+        return weighted / total if total > 0 else 0.0
 
     while len(selected) < top_k and remaining_features:
         scored_candidates: list[tuple[str, float]] = []
@@ -399,12 +525,205 @@ def _select_features_conditional_ic(
     return selected
 
 
+_OOF_FOLDS = 4
+# Minimum training rows of the first expanding-window CV split.
+_CV_MIN_TRAIN_SIZE = 2000
+_OOF_MIN_FOLD_ROWS = 30
+# Share of a fold's training part held back as the inner validation split in
+# train/val mode. Selection itself only reads the inner train rows; the inner
+# val rows feed the reporting columns that ``_single_split_select`` requires.
+_OOF_INNER_VAL_FRACTION = 0.2
+
+
+@dataclass
+class _OofFold:
+    """One time-ordered fold: its training rows and its held-out test block."""
+
+    fit_raw: pd.DataFrame
+    raw: pd.DataFrame
+    features: pd.DataFrame
+
+
+def _build_oof_folds(
+    feature_configs: list[FeatureConfig],
+    train_frame: pd.DataFrame,
+    purge: int,
+    n_folds: int = _OOF_FOLDS,
+) -> list[_OofFold]:
+    """Expanding-window folds over the TRAIN data only.
+
+    The frame is cut into ``n_folds + 1`` contiguous blocks. Fold ``i`` trains on
+    blocks ``0..i`` and keeps block ``i + 1`` (minus its first ``purge`` rows,
+    whose targets overlap the training block) as the test block, so nothing in a
+    test block informs its own features or the selection scored on it.
+
+    Args:
+        feature_configs: Candidate features to compute.
+        train_frame: Raw training rows; validation data must not be passed.
+        purge: Rows dropped at the start of each test block (the label horizon).
+        n_folds: Number of test blocks.
+
+    Returns:
+        One ``_OofFold`` per usable test block (possibly empty).
+    """
+    n = len(train_frame)
+    n_folds = max(1, min(n_folds, n // _OOF_MIN_FOLD_ROWS - 1))
+    edges = np.linspace(0, n, n_folds + 2).astype(int)
+    folds: list[_OofFold] = []
+    for i in range(n_folds):
+        fit_raw = train_frame.iloc[: edges[i + 1]]
+        test_raw = train_frame.iloc[edges[i + 1] + purge : edges[i + 2]]
+        if len(fit_raw) < _OOF_MIN_FOLD_ROWS or len(test_raw) < _OOF_MIN_FOLD_ROWS:
+            continue
+        block_start = int(edges[i + 1]) + purge
+        try:
+            pipeline = FeaturePipeline(feature_configs).fit(fit_raw)
+            # Transform every row up to the block end in one causal pass, as
+            # training does, then keep the block by position. Transforming the
+            # block alone cold-started the session-aware normalizers mid-session
+            # (#1592). The fit uses fit_raw only and no row after the block is
+            # read, so nothing of a later fold reaches the block.
+            upto = train_frame.iloc[: edges[i + 2]]
+            features = pipeline.transform(upto, keep_nan=True).iloc[block_start:]
+        except Exception as exc:  # a fold too short for a feature's warm-up
+            logger.warning("OOF fold {} skipped: {}", i, exc)
+            continue
+        folds.append(_OofFold(fit_raw=fit_raw, raw=test_raw, features=features))
+    return folds
+
+
+def _fold_composite_ic(
+    fold: _OofFold,
+    selected_names: list[str],
+    signs: dict[str, float],
+    horizon: int,
+) -> float | None:
+    """Test-block IC of an equal-weight, sign-aligned composite.
+
+    Each selected feature is rank-transformed within the block, multiplied by
+    the sign of its training mean IC and averaged. Unlike the mean |ICIR| of
+    the selected features (which can only rise as weaker features are dropped),
+    the composite gains from diversification when extra features carry
+    independent signal and loses when they add noise, so neither the smallest
+    nor the largest set wins by construction.
+
+    Args:
+        fold: Fold whose test block is scored.
+        selected_names: Output names of the features selected on the fold's
+            training rows.
+        signs: Per-feature sign (+1/-1) taken from the fold's training IC.
+        horizon: Forward-return horizon of the proxy target.
+
+    Returns:
+        Spearman IC on the test block, or None when it cannot be computed.
+    """
+    cols = [c for c in selected_names if c in fold.features.columns]
+    if not cols:
+        return None
+    ranked = fold.features[cols].rank(pct=True) - 0.5
+    composite = sum(ranked[c] * signs.get(c, 1.0) for c in cols) / len(cols)
+    target = _build_proxy_target(fold.raw, horizon)
+    frame = pd.DataFrame({"x": composite.to_numpy(), "y": target.to_numpy()}).dropna()
+    if len(frame) < 10:
+        return None
+    ic = frame["x"].corr(frame["y"], method="spearman")
+    return float(ic) if pd.notna(ic) else None
+
+
+def _nested_composite_ic(
+    selector: FeatureSelector,
+    feature_configs: list[FeatureConfig],
+    folds: list[_OofFold],
+) -> float:
+    """Mean test-block composite IC with selection nested inside each fold.
+
+    The candidate's selection (single-split or cross-validated, as configured)
+    runs on each fold's training rows only and is scored on that fold's held-out
+    block. Selecting once on all rows and scoring on folds of those same rows
+    credits features for signal they show only in the held-out blocks (#1498).
+
+    Args:
+        selector: Selector configured with the candidate hyperparameters.
+        feature_configs: Candidate features.
+        folds: Output of ``_build_oof_folds``.
+
+    Returns:
+        Mean IC over the folds that could be scored, or -inf when none could.
+    """
+    cfg = selector.config
+    fold_ics: list[float] = []
+    cv_span = cfg.cv_gap + cfg.cv_test_size
+    for i, fold in enumerate(folds):
+        n_fit = len(fold.fit_raw)
+        # Fold training parts hold n/5..4n/5 rows, so the fixed 2000-row CV
+        # floor would silently drop the short folds (#1586). Shrink the first
+        # inner train split to fit the fold (but keep at least half the fold,
+        # so no inner split ranks features on a handful of rows), and when even
+        # that leaves no room for a CV split, use the single-split inner
+        # selection instead. Both depend only on the fold, so every grid point
+        # sees the same folds.
+        min_train = min(
+            _CV_MIN_TRAIN_SIZE,
+            max(n_fit // 2, n_fit - cfg.n_cv_splits * cv_span, _OOF_MIN_FOLD_ROWS),
+        )
+        use_cv = cfg.use_cross_validation and min_train + cv_span <= n_fit
+        try:
+            if use_cv:
+                fold_result = selector._cross_validate_select(
+                    feature_configs, fold.fit_raw, min_train_size=min_train
+                )
+            else:
+                n_val = max(
+                    _OOF_MIN_FOLD_ROWS,
+                    int(len(fold.fit_raw) * _OOF_INNER_VAL_FRACTION),
+                )
+                cut = len(fold.fit_raw) - n_val
+                fold_result = selector._single_split_select(
+                    feature_configs,
+                    fold.fit_raw.iloc[:cut],
+                    fold.fit_raw.iloc[cut:],
+                )
+        except Exception as exc:  # too few rows for an inner split or CV
+            logger.debug("Nested selection skipped fold {}: {}", i, exc)
+            continue
+        if not fold_result.selected_names:
+            # An empty composite predicts nothing: zero IC, not a skipped fold,
+            # so a strict threshold cannot be scored on its few lucky folds.
+            fold_ics.append(0.0)
+            continue
+        scores = fold_result.scores
+        signs = (
+            {
+                row["feature"]: -1.0 if row["mean_ic"] < 0 else 1.0
+                for _, row in scores.iterrows()
+            }
+            if "mean_ic" in scores.columns
+            else {}
+        )
+        # Score on the target the selection optimized: in multi-horizon mode
+        # the weighted composite over ic_decay_horizons, not horizon (#1771).
+        if cfg.use_multi_horizon:
+            horizons = list(cfg.ic_decay_horizons)
+            weights = list(cfg.horizon_weights or [1.0] * len(horizons))
+        else:
+            horizons, weights = [cfg.horizon], [1.0]
+        weighted_ic = total_weight = 0.0
+        for h, weight in zip(horizons, weights, strict=True):
+            ic = _fold_composite_ic(fold, list(fold_result.selected_names), signs, h)
+            if ic is not None:
+                weighted_ic += weight * ic
+                total_weight += weight
+        if total_weight > 0:
+            fold_ics.append(weighted_ic / total_weight)
+    return float(np.mean(fold_ics)) if fold_ics else float("-inf")
+
+
 def _build_time_series_cv_splits(
     df: pd.DataFrame,
     n_splits: int = 5,
     test_size: int = 1000,
     gap: int = 100,
-    min_train_size: int = 2000,
+    min_train_size: int = _CV_MIN_TRAIN_SIZE,
 ) -> list[tuple[int, int, int, int]]:
     """Generate train/validation split indices for time-series cross-validation.
 
@@ -475,6 +794,7 @@ def _build_multi_horizon_score_table(
     window_size: int | None = None,
     horizons: list[int] | None = None,
     horizon_weights: list[float] | None = None,
+    gap_frame: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, pd.Series]]:
     """Build per-feature IC/ICIR scoring table with multi-horizon composite scores.
 
@@ -489,6 +809,8 @@ def _build_multi_horizon_score_table(
         window_size: Rolling window size for IC computation.
         horizons: List of forward return horizons to evaluate.
         horizon_weights: Weights for each horizon in composite score.
+        gap_frame: Rows between train and val (a CV gap), transformed with
+            them but not scored; see ``FeaturePipeline.transform_split``.
 
     Returns:
         Tuple of (scores DataFrame sorted by composite ICIR descending,
@@ -499,26 +821,34 @@ def _build_multi_horizon_score_table(
         if feature_pipeline is None and feature_configs is not None:
             feature_pipeline = FeaturePipeline(feature_configs)
             feature_pipeline.fit(train_frame)
-            train_features = feature_pipeline.transform(train_frame)
-            val_features = feature_pipeline.transform(val_frame)
+            train_features, val_features, train_pos, val_pos = (
+                feature_pipeline.transform_split(
+                    train_frame, val_frame, gap_frame, return_positions=True
+                )
+            )
             primary_horizon = 1
-            train_target = _build_proxy_target(train_frame, primary_horizon)
-            val_target = _build_proxy_target(val_frame, primary_horizon)
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            train_aligned = _attach_target(
+                train_features, train_pos, train_frame, primary_horizon
+            ).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_frame, primary_horizon
+            ).dropna()
             return _build_icir_score_table(train_aligned, val_aligned, window_size)
         else:
             # If pipeline is provided, use it to transform
             if feature_pipeline is not None:
-                train_features = feature_pipeline.transform(train_frame)
-                val_features = feature_pipeline.transform(val_frame)
+                train_features, val_features, train_pos, val_pos = (
+                    feature_pipeline.transform_split(
+                        train_frame, val_frame, gap_frame, return_positions=True
+                    )
+                )
                 primary_horizon = 1
-                train_target = _build_proxy_target(train_frame, primary_horizon)
-                val_target = _build_proxy_target(val_frame, primary_horizon)
-                train_aligned = pd.concat(
-                    [train_features, train_target], axis=1
+                train_aligned = _attach_target(
+                    train_features, train_pos, train_frame, primary_horizon
                 ).dropna()
-                val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+                val_aligned = _attach_target(
+                    val_features, val_pos, val_frame, primary_horizon
+                ).dropna()
                 return _build_icir_score_table(train_aligned, val_aligned, window_size)
             else:
                 # Assume already transformed data (with targets)
@@ -541,11 +871,9 @@ def _build_multi_horizon_score_table(
             )
         feature_pipeline = FeaturePipeline(feature_configs)
         feature_pipeline.fit(train_frame)
-        train_features = feature_pipeline.transform(train_frame)
-        val_features = feature_pipeline.transform(val_frame)
-    else:
-        train_features = feature_pipeline.transform(train_frame)
-        val_features = feature_pipeline.transform(val_frame)
+    train_features, val_features, train_pos, val_pos = feature_pipeline.transform_split(
+        train_frame, val_frame, gap_frame, return_positions=True
+    )
 
     # Get feature columns
     feature_cols = val_features.columns.tolist()
@@ -555,16 +883,19 @@ def _build_multi_horizon_score_table(
 
     for h, _weight in zip(horizons, horizon_weights, strict=False):
         # Build target for this horizon
-        train_target = _build_proxy_target(train_frame, h)
-        val_target = _build_proxy_target(val_frame, h)
+        # Align features and target by position (timestamps may repeat)
+        train_aligned = _attach_target(train_features, train_pos, train_frame, h)
+        train_aligned = train_aligned.dropna()
+        val_aligned = _attach_target(val_features, val_pos, val_frame, h).dropna()
 
-        # Align features and target - use transformed features
-        train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-        val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
-
-        if train_aligned.empty or val_aligned.empty:
+        # Selection reads train only; val is for reporting. An empty val frame
+        # leaves this horizon's val columns NaN instead of dropping the horizon
+        # from the train composite, which made the train ICIR depend on the
+        # val length (#1594).
+        if train_aligned.empty:
             logger.warning(
-                "Horizon {} produced empty frames after alignment, skipping", h
+                "Horizon {} produced an empty train frame after alignment, skipping",
+                h,
             )
             continue
 
@@ -604,7 +935,7 @@ def _build_multi_horizon_score_table(
             val_ic = _compute_ic_series(
                 val_aligned[feat], val_target_series, window_size
             )
-            val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else 0.0
+            val_mean_ic = float(val_ic.mean()) if len(val_ic) > 0 else float("nan")
 
             horizon_results[h][feat] = {
                 "mean_ic": mean_ic,
@@ -615,6 +946,11 @@ def _build_multi_horizon_score_table(
                 "val_mean_ic": val_mean_ic,
                 "ic_stability": abs(mean_ic - val_mean_ic),
             }
+
+    for h, results in horizon_results.items():
+        _warn_if_val_ic_missing(
+            [r["val_mean_ic"] for r in results.values()], f"horizon {h}"
+        )
 
     # Build composite scores using weighted averaging
     rows: list[dict] = []
@@ -639,6 +975,9 @@ def _build_multi_horizon_score_table(
         composite_val_mean_ic = 0.0
         composite_ic_stability = 0.0
         total_weight = 0.0
+        # Val IC can be NaN at a horizon the val split is too short for; weight
+        # the val columns over the horizons that have one.
+        val_weight = 0.0
 
         for h, weight in zip(horizons, horizon_weights, strict=False):
             if h not in feature_horizon_scores:
@@ -650,8 +989,10 @@ def _build_multi_horizon_score_table(
             composite_icir += scores["icir"] * weight
             composite_ic_tstat += scores["ic_tstat"] * weight
             composite_ic_positive_ratio += scores["ic_positive_ratio"] * weight
-            composite_val_mean_ic += scores["val_mean_ic"] * weight
-            composite_ic_stability += scores["ic_stability"] * weight
+            if not np.isnan(scores["val_mean_ic"]):
+                composite_val_mean_ic += scores["val_mean_ic"] * weight
+                composite_ic_stability += scores["ic_stability"] * weight
+                val_weight += weight
             total_weight += weight
 
         if total_weight > 0:
@@ -660,8 +1001,11 @@ def _build_multi_horizon_score_table(
             composite_icir /= total_weight
             composite_ic_tstat /= total_weight
             composite_ic_positive_ratio /= total_weight
-            composite_val_mean_ic /= total_weight
-            composite_ic_stability /= total_weight
+        if val_weight > 0:
+            composite_val_mean_ic /= val_weight
+            composite_ic_stability /= val_weight
+        else:
+            composite_val_mean_ic = composite_ic_stability = float("nan")
 
         # Compute horizon-specific IC for reporting
         horizon_ic_dict = {
@@ -694,8 +1038,9 @@ def _build_multi_horizon_score_table(
     # Get IC series for primary horizon (first in list)
     primary_horizon = horizons[0]
     ic_series_dict = {}
-    train_target = _build_proxy_target(train_frame, primary_horizon)
-    train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
+    train_aligned = _attach_target(
+        train_features, train_pos, train_frame, primary_horizon
+    ).dropna()
 
     target_col = train_aligned.columns[-1]
     for feat in feature_cols:
@@ -948,8 +1293,21 @@ class FeatureSelector:
         feature_configs: list[FeatureConfig],
         train_df: pd.DataFrame,
         val_df: pd.DataFrame,
+        gap_df: pd.DataFrame | None = None,
     ) -> FeatureSelectionResult:
-        """Run single-split IC/ICIR feature selection."""
+        """Run single-split IC/ICIR feature selection.
+
+        Args:
+            feature_configs: Candidate features.
+            train_df: Rows that selection is computed on.
+            val_df: Rows for out-of-sample reporting.
+            gap_df: Rows between ``train_df`` and ``val_df`` that belong to
+                neither (a CV gap). They are transformed so the first val
+                features read their true predecessors, then discarded.
+
+        Returns:
+            Selection result.
+        """
         cfg = self.config
         logger.info(
             "Starting IC/ICIR feature selection: {} candidates, top_k={}, "
@@ -965,8 +1323,9 @@ class FeatureSelector:
         pipeline = FeaturePipeline(feature_configs)
         pipeline.fit(train_df)
 
-        train_features = pipeline.transform(train_df)
-        val_features = pipeline.transform(val_df)
+        train_features, val_features, train_pos, val_pos = pipeline.transform_split(
+            train_df, val_df, gap_df, return_positions=True
+        )
 
         # Score features using appropriate method
         if cfg.use_multi_horizon:
@@ -978,15 +1337,17 @@ class FeatureSelector:
                 window_size=cfg.window_size,
                 horizons=cfg.ic_decay_horizons,
                 horizon_weights=cfg.horizon_weights,
+                gap_frame=gap_df,
             )
         else:
             # Build proxy target for single horizon
-            train_target = _build_proxy_target(train_df, cfg.horizon)
-            val_target = _build_proxy_target(val_df, cfg.horizon)
-
-            # Align features and target, dropping NaN rows
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            # Align features and target by position, dropping NaN rows
+            train_aligned = _attach_target(
+                train_features, train_pos, train_df, cfg.horizon
+            ).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, cfg.horizon
+            ).dropna()
 
             if train_aligned.empty or val_aligned.empty:
                 raise ValueError(
@@ -1013,13 +1374,18 @@ class FeatureSelector:
         # Compute inter-feature correlation on validation data for reporting only
         if cfg.use_multi_horizon:
             primary_horizon = cfg.ic_decay_horizons[0]
-            train_target = _build_proxy_target(train_df, primary_horizon)
-            train_aligned = pd.concat([train_features, train_target], axis=1).dropna()
-            val_target = _build_proxy_target(val_df, primary_horizon)
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            train_with_target = _attach_target(
+                train_features, train_pos, train_df, primary_horizon
+            )
+            train_keep = train_with_target.notna().all(axis=1).to_numpy()
+            train_aligned = train_with_target[train_keep]
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, primary_horizon
+            ).dropna()
         else:
-            val_target = _build_proxy_target(val_df, cfg.horizon)
-            val_aligned = pd.concat([val_features, val_target], axis=1).dropna()
+            val_aligned = _attach_target(
+                val_features, val_pos, val_df, cfg.horizon
+            ).dropna()
 
         feature_cols_from_val = [
             col for col in val_aligned.columns if not col.startswith("target_")
@@ -1034,13 +1400,26 @@ class FeatureSelector:
         train_target_col = next(
             col for col in train_aligned.columns if col.startswith("target_")
         )
+        selection_target: pd.Series | dict[int, pd.Series]
+        if cfg.use_multi_horizon:
+            # Score later picks on the same composite as the first (#1588).
+            # Pair each horizon's target with train_aligned by position, as
+            # timestamps may repeat (#1773).
+            selection_target = {}
+            for h in cfg.ic_decay_horizons:
+                h_target = _build_proxy_target(train_df, h).to_numpy()
+                h_target = h_target[train_pos][train_keep]
+                selection_target[h] = pd.Series(h_target, index=train_aligned.index)
+        else:
+            selection_target = train_aligned[train_target_col]
         selected_names = _select_features_conditional_ic(
             scores,
             train_aligned[feature_cols_from_train],
-            train_aligned[train_target_col],
+            selection_target,
             top_k=cfg.top_k,
             icir_threshold=cfg.icir_threshold,
             window_size=cfg.window_size,
+            horizon_weights=cfg.horizon_weights if cfg.use_multi_horizon else None,
         )
 
         # Map selected names back to FeatureConfig instances
@@ -1069,8 +1448,18 @@ class FeatureSelector:
         self,
         feature_configs: list[FeatureConfig],
         df: pd.DataFrame,
+        min_train_size: int = _CV_MIN_TRAIN_SIZE,
     ) -> FeatureSelectionResult:
-        """Run cross-validated feature selection using ensemble of CV splits."""
+        """Run cross-validated feature selection using ensemble of CV splits.
+
+        Args:
+            feature_configs: Candidate features.
+            df: Rows to split into expanding-window train/validation splits.
+            min_train_size: Training rows of the first split.
+
+        Returns:
+            Ensemble selection over the CV splits.
+        """
         cfg = self.config
 
         logger.info(
@@ -1088,6 +1477,7 @@ class FeatureSelector:
             n_splits=cfg.n_cv_splits,
             test_size=cfg.cv_test_size,
             gap=cfg.cv_gap,
+            min_train_size=min_train_size,
         )
 
         if not splits:
@@ -1111,9 +1501,14 @@ class FeatureSelector:
 
             train_df = df.iloc[train_start:train_end].copy()
             val_df = df.iloc[val_start:val_end].copy()
+            # The cv_gap rows are passed along so val features are not computed
+            # as if val followed train directly (#1589).
+            gap_df = df.iloc[train_end:val_start].copy()
 
             try:
-                result = self._single_split_select(feature_configs, train_df, val_df)
+                result = self._single_split_select(
+                    feature_configs, train_df, val_df, gap_df
+                )
                 split_selections.append(result.selected_names)
                 split_scores.append(result.scores)
 
@@ -1161,7 +1556,7 @@ class FeatureSelector:
                 feature_scores[feat]["mean_ic_values"].append(row["mean_ic"])
                 feature_scores[feat]["ic_tstat_values"].append(row.get("ic_tstat", 0))
                 feature_scores[feat]["val_mean_ic_values"].append(
-                    row.get("val_mean_ic", 0.0)
+                    row.get("val_mean_ic", float("nan"))
                 )
 
         # Build composite score DataFrame
@@ -1192,10 +1587,10 @@ class FeatureSelector:
                         "ic_positive_ratio": np.mean(ic_pos_ratios)
                         if ic_pos_ratios
                         else 0.0,
-                        "val_mean_ic": np.mean(scores["val_mean_ic_values"]),
+                        "val_mean_ic": _nan_mean(scores["val_mean_ic_values"]),
                         "ic_stability": abs(
                             np.mean(scores["mean_ic_values"])
-                            - np.mean(scores["val_mean_ic_values"])
+                            - _nan_mean(scores["val_mean_ic_values"])
                         ),
                     }
                 )
@@ -1238,10 +1633,10 @@ class FeatureSelector:
                             "ic_positive_ratio": np.mean(ic_pos_ratios)
                             if ic_pos_ratios
                             else 0.0,
-                            "val_mean_ic": np.mean(scores["val_mean_ic_values"]),
+                            "val_mean_ic": _nan_mean(scores["val_mean_ic_values"]),
                             "ic_stability": abs(
                                 np.mean(scores["mean_ic_values"])
-                                - np.mean(scores["val_mean_ic_values"])
+                                - _nan_mean(scores["val_mean_ic_values"])
                             ),
                         }
                     )
@@ -1330,9 +1725,28 @@ class FeatureSelector:
 
         all_combinations = list(itertools.product(*param_values))
 
+        # Score candidates on out-of-fold data inside the selection rows only
+        # (never val_df): ``train_df`` in train/val mode, ``df`` in
+        # cross-validated mode, matching what ``select`` reads.
+        oof_source = df if cfg.use_cross_validation else train_df
+        # Purge past the longest horizon any candidate is scored on.
+        max_horizon = max(
+            [
+                cfg.horizon,
+                *[int(h) for h in cfg.hyperparameter_grid.get("horizon", [])],
+                *(cfg.ic_decay_horizons if cfg.use_multi_horizon else []),
+            ]
+        )
+        oof_folds = (
+            _build_oof_folds(feature_configs, oof_source, purge=max_horizon)
+            if oof_source is not None
+            else []
+        )
+
         best_result = None
         best_score = float("-inf")
         fallback_result = None  # best result when all selected-feature scores are -inf
+        n_unscored = 0  # configs that selected features but no fold could score
 
         for combination in all_combinations:
             param_dict = dict(zip(param_names, combination, strict=False))
@@ -1360,21 +1774,22 @@ class FeatureSelector:
                 # Run selection with this config
                 result = search_selector.select(feature_configs, train_df, val_df, df)
 
-                # Score this configuration
-                # Use mean ICIR of *selected* features as the objective so
-                # icir_threshold and top_k actually influence the score.
+                # Score this configuration by the out-of-fold IC of an
+                # equal-weight, sign-aligned composite, re-running its
+                # selection inside each fold (#1498). Mean |ICIR| of the
+                # selected set always favored the smallest top_k / highest
+                # threshold.
                 if len(result.scores) > 0 and "icir" in result.scores.columns:
                     fallback_result = fallback_result or result
-                    selected_mask = result.scores["feature"].isin(result.selected_names)
-                    selected_scores = result.scores[selected_mask]
-                    # Selection treats ICIR -0.8 as strongly as +0.8, so the
-                    # objective must too; the signed mean penalised configs
-                    # that picked strong negative predictors.
                     config_score = (
-                        selected_scores["icir"].abs().mean()
-                        if not selected_scores.empty
+                        _nested_composite_ic(
+                            search_selector, feature_configs, oof_folds
+                        )
+                        if result.selected_names
                         else float("-inf")
                     )
+                    if result.selected_names and config_score == float("-inf"):
+                        n_unscored += 1
 
                     logger.info(
                         "Config {}: score={:.4f}, n_selected={}",
@@ -1398,6 +1813,16 @@ class FeatureSelector:
             except Exception as e:
                 logger.warning("Config {} failed: {}. Skipping.", param_dict, str(e))
                 continue
+
+        # Returning grid point 0 here would pass off an uncompared config as
+        # the search winner (#1586): the folds are too short to score anything.
+        if best_result is None and n_unscored > 0:
+            raise RuntimeError(
+                f"Hyperparameter search could not score any of the {n_unscored} "
+                "configuration(s) that selected features: no out-of-fold block "
+                "was long enough for the nested selection. Provide more training "
+                "rows or disable enable_hyperparameter_search."
+            )
 
         # Fall back to the first valid result when no config selected any features
         # (e.g., all ICs near zero on low-signal data).

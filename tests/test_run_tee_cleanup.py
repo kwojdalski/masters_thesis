@@ -107,3 +107,32 @@ def test_run_tee_kills_child_when_terminate_times_out(
     assert fake.terminated is True
     assert fake.killed is True
     assert fake.stdout.closed is True
+
+
+def test_parallel_jobs_cancel_queued_work_on_ctrl_c(monkeypatch, tmp_path) -> None:
+    """Issue #1868: Ctrl-C must not start the jobs still waiting in the queue."""
+    import threading
+    import time
+
+    started: list[str] = []
+    first_running = threading.Event()
+
+    def fake_capture(cmd: list[str], log_file) -> None:
+        started.append(cmd[0])
+        first_running.set()
+        time.sleep(0.2)
+
+    def interrupted_as_completed(futures):
+        # Ctrl-C lands in the main thread while the first job is running.
+        first_running.wait(timeout=5)
+        raise KeyboardInterrupt
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(experiments, "_run_capture", fake_capture)
+    monkeypatch.setattr(
+        experiments.concurrent.futures, "as_completed", interrupted_as_completed
+    )
+    jobs = [([f"job{i}"], tmp_path / f"job{i}_train.log") for i in range(3)]
+    with pytest.raises(KeyboardInterrupt):
+        experiments._run_parallel_jobs("training", jobs, max_workers=1)
+    assert started == ["job0"]

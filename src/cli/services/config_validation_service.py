@@ -5,14 +5,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 from logger import get_logger
 from trading_rl import ExperimentConfig
-from trading_rl.constants import EnvMode, Severity
+from trading_rl.constants import RUN_MODES, EnvBackend, EnvMode, Severity
 from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.validation import MIN_SPLIT_ROWS, price_columns
 from trading_rl.data_utils import load_trading_data
 from trading_rl.features import FeaturePipeline, create_default_pipeline
 
 logger = get_logger(__name__)
+
+# Mirrors trading_rl.envs.tradingenvxy_wrapper.RUNTIME_POSITION_FEATURE; that
+# module pulls in tradingenv/torchrl, too heavy for a config check. Only the
+# tradingenv builders exempt it, because only that env appends it; the other
+# backends reject it at build time (#1730, #1750).
+_RUNTIME_FEATURES = frozenset({"feature_position"})
 
 
 @dataclass
@@ -75,23 +85,36 @@ def _validate_base_config(config: ExperimentConfig, report: ValidationReport) ->
 def _validate_paths(config: ExperimentConfig, report: ValidationReport) -> None:
     data_paths = getattr(config.data, "data_paths", None)
     if data_paths:
-        for p in data_paths:
-            if not Path(p).exists():
-                report.add(
-                    code="DATA_PATH_MISSING",
-                    severity=Severity.WARNING,
-                    check="paths",
-                    message=f"Dataset file does not exist: {p}",
-                )
-        return
-    data_path = Path(config.data.data_path)
-    if not data_path.exists():
-        report.add(
-            code="DATA_PATH_MISSING",
-            severity=Severity.WARNING,
-            check="paths",
-            message=f"Dataset file does not exist: {data_path}",
-        )
+        # Nothing downloads data_paths/val_data_paths files, and per-day builds
+        # open the val file only after feature-engineering the training days,
+        # so a missing file is fatal and must fail before training (#1634).
+        for key, code, paths in (
+            ("data_paths", "DATA_PATH_MISSING", data_paths),
+            (
+                "val_data_paths",
+                "VAL_DATA_PATH_MISSING",
+                getattr(config.data, "val_data_paths", None) or [],
+            ),
+        ):
+            for p in paths:
+                if not Path(p).exists():
+                    report.add(
+                        code=code,
+                        severity=Severity.ERROR,
+                        check="paths",
+                        message=f"data.{key} file does not exist: {p}",
+                    )
+    else:
+        # A single data_path can still be created by download_data, so a
+        # missing file is only a warning here.
+        data_path = Path(config.data.data_path)
+        if not data_path.exists():
+            report.add(
+                code="DATA_PATH_MISSING",
+                severity=Severity.WARNING,
+                check="paths",
+                message=f"Dataset file does not exist: {data_path}",
+            )
 
     feature_cfg = getattr(config.data, "feature_config", None)
     if feature_cfg:
@@ -118,9 +141,44 @@ def _build_feature_pipeline(config: ExperimentConfig, report: ValidationReport):
         return None
 
 
-def _validate_split_feasibility(
-    config: ExperimentConfig, dataset_len: int, report: ValidationReport
+def _validate_warmup_rows(
+    config: ExperimentConfig,
+    train_rows: int,
+    report: ValidationReport,
+    where: str = "",
 ) -> None:
+    """Report a warm-up that would leave the training split too short to step.
+
+    Preparation drops ``warmup_rows`` from the start of each training split and
+    raises when fewer than ``MIN_SPLIT_ROWS`` rows would remain
+    (``_apply_warmup_skip``), so the same condition must fail validation
+    (#1639, #1857).
+    """
+    # null means "no warm-up", matching _apply_warmup_skip.
+    warmup = int(getattr(config.data, "warmup_rows", 0) or 0)
+    if warmup > 0 and warmup > train_rows - MIN_SPLIT_ROWS:
+        report.add(
+            code="WARMUP_ROWS_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}warmup_rows ({warmup}) must leave at least "
+                f"{MIN_SPLIT_ROWS} rows of the training split ({train_rows} rows)"
+            ),
+        )
+
+
+def _validate_split_feasibility(
+    config: ExperimentConfig,
+    dataset_len: int,
+    report: ValidationReport,
+    label: str | None = None,
+) -> None:
+    """Report split sizes that preparation would reject for *dataset_len* rows.
+
+    *label* names the file in each message when several files are checked.
+    """
+    where = f"{label}: " if label else ""
     train_size = int(config.data.train_size)
     if train_size >= dataset_len:
         report.add(
@@ -128,11 +186,12 @@ def _validate_split_feasibility(
             severity=Severity.ERROR,
             check="split",
             message=(
-                f"train_size ({train_size}) must be smaller than dataset length "
+                f"{where}train_size ({train_size}) must be smaller than dataset length "
                 f"({dataset_len})"
             ),
         )
         return
+    _validate_warmup_rows(config, train_size, report, where)
 
     remaining = dataset_len - train_size
     test_size = config.data.test_size
@@ -149,7 +208,21 @@ def _validate_split_feasibility(
             code="VALIDATION_SPLIT_NEGATIVE",
             severity=Severity.ERROR,
             check="split",
-            message=f"validation_size must be >= 0, got {validation_size}",
+            message=f"{where}validation_size must be >= 0, got {validation_size}",
+        )
+        return
+    if validation_size == 0:
+        # A resolved size of 0 (remaining == 1, or test_size taking every
+        # remaining row) leaves an empty split that preparation rejects in
+        # check_empty_splits, after the data load (#1693).
+        report.add(
+            code="VALIDATION_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}validation split would be empty: validation_size resolves "
+                f"to 0 with {remaining} row(s) left after the train split"
+            ),
         )
         return
     if validation_size >= remaining:
@@ -158,8 +231,41 @@ def _validate_split_feasibility(
             severity=Severity.ERROR,
             check="split",
             message=(
-                f"validation_size ({validation_size}) must be smaller than "
+                f"{where}validation_size ({validation_size}) must be smaller than "
                 f"remaining samples after train split ({remaining})"
+            ),
+        )
+        return
+    if validation_size < MIN_SPLIT_ROWS:
+        # One row passes the empty check but cannot be stepped: the first
+        # periodic eval then fails after the training budget is spent (#1857).
+        report.add(
+            code="VALIDATION_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}validation split has {validation_size} row(s); an "
+                f"episode needs at least {MIN_SPLIT_ROWS}"
+            ),
+        )
+        return
+    if test_size is not None and test_size <= 0:
+        report.add(
+            code="TEST_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=f"{where}test split would be empty: test_size is {test_size}",
+        )
+        return
+    resolved_test = remaining - validation_size if test_size is None else test_size
+    if resolved_test < MIN_SPLIT_ROWS:
+        report.add(
+            code="TEST_SPLIT_INVALID",
+            severity=Severity.ERROR,
+            check="split",
+            message=(
+                f"{where}test split has {resolved_test} row(s); an episode "
+                f"needs at least {MIN_SPLIT_ROWS}"
             ),
         )
         return
@@ -171,7 +277,7 @@ def _validate_split_feasibility(
                 severity=Severity.ERROR,
                 check="split",
                 message=(
-                    f"train_size + validation_size + test_size ({test_end}) "
+                    f"{where}train_size + validation_size + test_size ({test_end}) "
                     f"exceeds dataset length ({dataset_len})"
                 ),
             )
@@ -190,24 +296,28 @@ def _validate_env_columns(
             and str(price_column) == "close"
             and {"ask_px_00", "bid_px_00"}.issubset(available_columns)
         )
-        if can_derive_hft_close:
-            # Align validation with training behavior where close is derived
-            # from top-of-book midpoint for HFT datasets.
-            return
-
-        report.add(
-            code="PRICE_COLUMN_MISSING",
-            severity=Severity.ERROR,
-            check="env_columns",
-            message=(
-                "env.price_column contains unknown column: "
-                f"{price_column}. Available: {sorted(available_columns)}"
-            ),
-        )
+        # Training derives close from the top-of-book midpoint for HFT data,
+        # so only the price report is skipped; the feature_columns checks
+        # below must still run (#1637).
+        if not can_derive_hft_close:
+            report.add(
+                code="PRICE_COLUMN_MISSING",
+                severity=Severity.ERROR,
+                check="env_columns",
+                message=(
+                    "env.price_column contains unknown column: "
+                    f"{price_column}. Available: {sorted(available_columns)}"
+                ),
+            )
 
     feature_columns = getattr(config.env, "feature_columns", None)
     if feature_columns:
-        missing_feat = sorted(set(feature_columns) - available_columns)
+        runtime = (
+            _RUNTIME_FEATURES
+            if str(getattr(config.env, "backend", "")) == EnvBackend.TRADINGENV
+            else frozenset()
+        )
+        missing_feat = sorted(set(feature_columns) - available_columns - runtime)
         if missing_feat:
             report.add(
                 code="FEATURE_COLUMNS_MISSING",
@@ -252,12 +362,14 @@ def _validate_feature_domains(
     report: ValidationReport,
 ) -> None:
     mode = str(getattr(config.env, "mode", "mft")).lower().strip()
-    if mode not in set(EnvMode):
+    # 'shared' is a feature domain, not a run mode: with it neither the MFT
+    # nor the HFT rules below would run (#1636).
+    if mode not in RUN_MODES:
         report.add(
             code="ENV_MODE_INVALID",
             severity=Severity.ERROR,
             check="feature_mode",
-            message=(f"env.mode must be one of {sorted(EnvMode)}, got '{mode}'."),
+            message=(f"env.mode must be one of {sorted(RUN_MODES)}, got '{mode}'."),
         )
         return
 
@@ -344,6 +456,119 @@ def _validate_feature_input_columns(
         )
 
 
+def _load_validation_frame(
+    config: ExperimentConfig, path: Path, report: ValidationReport
+) -> pd.DataFrame | None:
+    """Load *path* and apply the row steps preparation runs before splitting.
+
+    Returns
+    -------
+    pd.DataFrame or None
+        The frame after ``max_rows_per_file``, ``dropna`` and the optional LOB
+        filter, or None when it cannot be loaded or ends up empty (an error is
+        added to *report* in that case).
+    """
+    try:
+        df = load_trading_data(str(path))
+    except Exception as exc:
+        report.add(
+            code="DATA_LOAD_FAILED",
+            severity=Severity.ERROR,
+            check="dataset_load",
+            message=f"Failed to load dataset {path}: {exc}",
+        )
+        return None
+
+    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
+    if max_rows_per_file is not None:
+        df = df.iloc[:max_rows_per_file]
+    df = df.dropna()
+    filter_lob_levels = getattr(config.data, "filter_lob_levels", None)
+    if filter_lob_levels is not None:
+        # Training splits after this filter, so feasibility must be judged on
+        # the filtered length (#1432).
+        from trading_rl.data.lob_filters import filter_unchanged_lob
+
+        try:
+            df = filter_unchanged_lob(
+                df,
+                levels=filter_lob_levels,
+                keep_trades=getattr(config.data, "filter_lob_keep_trades", False),
+            )
+        except ValueError as exc:
+            report.add(
+                code="LOB_FILTER_FAILED",
+                severity=Severity.ERROR,
+                check="dataset_load",
+                message=f"filter_lob_levels cannot be applied to {path}: {exc}",
+            )
+            return None
+    if len(df) == 0:
+        report.add(
+            code="DATASET_EMPTY",
+            severity=Severity.ERROR,
+            check="dataset_load",
+            message=f"Dataset {path} is empty after dropping NaN rows.",
+        )
+        return None
+    _validate_index_order(df, path, report)
+    _validate_positive_prices(config, df, path, report)
+    return df
+
+
+def _validate_positive_prices(
+    config: ExperimentConfig, df: pd.DataFrame, path: Path, report: ValidationReport
+) -> None:
+    """Report zero or negative values in the price columns (#1862).
+
+    Same rule as ``DataValidator.check_positive_prices``: a local file skips
+    the download-path OHLCV validation, so training failed only after data
+    preparation. Checks the whole file, not only the rows a split uses.
+    """
+    for col in price_columns(config):
+        if col not in df.columns:
+            continue
+        values = pd.to_numeric(df[col], errors="coerce")
+        bad = (values <= 0).to_numpy()
+        if not bad.any():
+            continue
+        pos = int(np.flatnonzero(bad)[0])
+        report.add(
+            code="DATA_PRICE_NON_POSITIVE",
+            severity=Severity.ERROR,
+            check="dataset_load",
+            message=(
+                f"Dataset {path} has {int(bad.sum())} non-positive value(s) in "
+                f"price column {col!r}; the first is {values.iloc[pos]} at row "
+                f"{pos} ({df.index[pos]}). Prices must be positive."
+            ),
+        )
+
+
+def _validate_index_order(
+    df: pd.DataFrame, path: Path, report: ValidationReport
+) -> None:
+    """Report a DatetimeIndex that goes back in time.
+
+    Preparation splits by position, so out-of-order rows end up inside a split;
+    tradingenv then fails after data preparation and gym_anytrading trains on
+    them silently (#1858).
+    """
+    index = df.index
+    if not isinstance(index, pd.DatetimeIndex) or index.is_monotonic_increasing:
+        return
+    pos = int(np.flatnonzero(np.diff(index.as_unit("ns").asi8) < 0)[0]) + 1
+    report.add(
+        code="DATA_INDEX_UNSORTED",
+        severity=Severity.ERROR,
+        check="dataset_load",
+        message=(
+            f"Dataset {path} is not in time order: row {pos} ({index[pos]}) "
+            f"comes before row {pos - 1} ({index[pos - 1]}). Sort it by timestamp."
+        ),
+    )
+
+
 def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
     """Validate experiment config with filesystem and data-aware checks."""
     report = ValidationReport()
@@ -360,45 +585,48 @@ def validate_experiment_config(config: ExperimentConfig) -> ValidationReport:
         )
 
     pipeline = _build_feature_pipeline(config, report)
+    # Needs only the config and the pipeline, so run it before the early
+    # returns below: a missing file is supported (download_data) and must not
+    # hide a feature-domain/mode mismatch (#1695).
+    if pipeline is not None:
+        _validate_feature_domains(config, pipeline, report)
 
-    # For multi-symbol configs use the first path for schema/split validation
+    # Schema/column checks use the first file; pooled split feasibility below
+    # covers every file.
     data_paths = getattr(config.data, "data_paths", None)
-    data_path = Path(data_paths[0]) if data_paths else Path(config.data.data_path)
-    if not data_path.exists():
+    paths = (
+        [Path(p) for p in data_paths] if data_paths else [Path(config.data.data_path)]
+    )
+    if not paths[0].exists():
         return report
 
-    try:
-        df = load_trading_data(str(data_path))
-    except Exception as exc:
-        report.add(
-            code="DATA_LOAD_FAILED",
-            severity=Severity.ERROR,
-            check="dataset_load",
-            message=f"Failed to load dataset: {exc}",
-        )
-        return report
-
-    max_rows_per_file = getattr(config.data, "max_rows_per_file", None)
-    if max_rows_per_file is not None:
-        df = df.iloc[:max_rows_per_file]
-    dataset_len = len(df.dropna())
-    if dataset_len == 0:
-        report.add(
-            code="DATASET_EMPTY",
-            severity=Severity.ERROR,
-            check="dataset_load",
-            message="Dataset is empty after dropping NaN rows.",
-        )
+    df = _load_validation_frame(config, paths[0], report)
+    if df is None:
         return report
 
     # Per-day configs use every row in data_paths for training and split the
     # separate validation files instead, so train_size is intentionally unset.
-    if not getattr(config.data, "val_data_paths", None):
-        _validate_split_feasibility(config, dataset_len, report)
+    if getattr(config.data, "val_data_paths", None):
+        # Each day file is a whole training split there; only the first is
+        # loaded here, so other days are left to preparation.
+        _validate_warmup_rows(config, len(df), report, f"{paths[0].name}: ")
+    else:
+        multi = len(paths) > 1
+        _validate_split_feasibility(
+            config, len(df), report, label=paths[0].name if multi else None
+        )
+        # Pooled training splits every file with the same train_size, so a
+        # short later file aborts the build after earlier symbols ran (#1630).
+        for path in paths[1:]:
+            if not path.exists():
+                continue
+            other = _load_validation_frame(config, path, report)
+            if other is not None:
+                _validate_split_feasibility(config, len(other), report, label=path.name)
+            del other
 
     raw_columns = set(df.columns)
     if pipeline is not None:
-        _validate_feature_domains(config, pipeline, report)
         _validate_feature_input_columns(pipeline, raw_columns, report)
         available_columns = raw_columns.union(set(pipeline.get_feature_names()))
     else:

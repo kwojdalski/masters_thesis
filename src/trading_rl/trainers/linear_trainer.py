@@ -40,6 +40,7 @@ from torch import nn
 from logger import get_logger
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.trainers.base import BaseTrainer, _collect_mlflow_meta
+from trading_rl.trainers.checkpointing import atomic_torch_save
 
 logger = get_logger(__name__)
 
@@ -308,6 +309,7 @@ class LinearTrainer(BaseTrainer):
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Collect the rollout, fit the ridge model and load it into the actor."""
+        t0 = time.time()
         cfg = self.config.linear
         logger.info(
             "linear baseline rollout max_steps={} horizon={} ridge_alpha={}",
@@ -317,6 +319,7 @@ class LinearTrainer(BaseTrainer):
         )
         if self._fitted and self.total_count >= int(self.config.max_steps):
             # Resumed run that already finished: nothing left to train (#1081).
+            # The restored logs keep the original run's duration.
             logger.info("linear baseline already at max_steps; nothing to train")
             return dict(self.logs)
         # A ridge refit cannot continue from coefficients; counters describe
@@ -355,6 +358,9 @@ class LinearTrainer(BaseTrainer):
             "pct_short": float(np.mean(score < 0)),
         }
         logger.info("linear baseline fit {}", self.fit_summary)
+        # This trainer bypasses TrainingLoop.run, which records the duration for
+        # the RL trainers; without it results.json reports null (#1642).
+        self.logs.setdefault("training_duration_s", []).append(time.time() - t0)
         return dict(self.logs)
 
     def _apply_fit(self, fit: RidgeFit, cfg: Any) -> None:
@@ -382,7 +388,7 @@ class LinearTrainer(BaseTrainer):
         if mlflow_meta is None:
             mlflow_meta = _collect_mlflow_meta()
         policy = self._policy
-        torch.save(
+        atomic_torch_save(
             {
                 "algorithm": "LINEAR",
                 "n_obs": self.n_obs,
@@ -398,6 +404,9 @@ class LinearTrainer(BaseTrainer):
                 "total_count": int(self.total_count),
                 "total_episodes": int(self.total_episodes),
                 "feature_pipeline_state": feature_pipeline_state,
+                "seed": getattr(self, "seed", None),
+                "feature_columns": getattr(self, "feature_columns", None),
+                "feature_definitions": getattr(self, "feature_definitions", None),
                 "mlflow_run_id": mlflow_meta.get("run_id"),
                 "mlflow_run_name": mlflow_meta.get("run_name"),
                 "mlflow_tracking_uri": mlflow_meta.get("tracking_uri"),

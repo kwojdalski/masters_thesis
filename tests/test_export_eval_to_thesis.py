@@ -490,6 +490,24 @@ def test_stale_top_level_benchmark_table_is_not_averaged_in(tmp_path: Path) -> N
     assert table["benchmark_comparison_table"] == [{"strategy": "Agent", "sharpe": 1.0}]
 
 
+def test_benchmark_cell_missing_in_one_symbol_is_none(tmp_path: Path) -> None:
+    """#1756: one symbol's Sortino was published as the cross-symbol mean."""
+    rows = {
+        "AAPL": [{"name": "Strategy", "sortino_ratio": None, "sharpe_ratio": 1.0}],
+        "META": [{"name": "Strategy", "sortino_ratio": 0.774, "sharpe_ratio": 3.0}],
+    }
+    for sym, sym_rows in rows.items():
+        path = tmp_path / "per_symbol" / sym / f"test_{sym}_benchmark_table.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"rows": sym_rows}))
+
+    table, _ = export_eval_to_thesis._load_benchmark_table(tmp_path)
+
+    assert table["benchmark_comparison_table"] == [
+        {"strategy": "Strategy", "sortino_ratio": None, "sharpe_ratio": 2.0}
+    ]
+
+
 def test_pooled_evaluate_benchmark_table_is_loaded(tmp_path: Path) -> None:
     """#1323: a pooled evaluate writes <out>/test_benchmark_table.json."""
     (tmp_path / "test_benchmark_table.json").write_text(
@@ -674,3 +692,319 @@ def test_reexport_rewrites_params_and_latest_metrics(
     assert export_eval_to_thesis.main() == 0
     assert json.loads((snapshot / "params.json").read_text()) == {}
     assert json.loads((snapshot / "latest_metrics.json").read_text()) == {}
+
+
+def _write_symbol_tables(eval_dir: Path, values: dict[str, float]) -> None:
+    for symbol, value in values.items():
+        path = eval_dir / "per_symbol" / symbol / f"test_{symbol}_benchmark_table.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "rows": [
+                        {"name": "Strategy", "is_strategy": True, "total_return": value}
+                    ]
+                }
+            )
+        )
+
+
+def test_benchmark_table_averages_only_the_metric_source_symbols(
+    tmp_path: Path,
+) -> None:
+    """#1436: a symbol the current evaluate dropped must not enter the mean."""
+    _write_symbol_tables(tmp_path, {"AAPL": 0.1, "MSFT": 0.2, "NVDA": 9.0})
+
+    table, split = export_eval_to_thesis._load_benchmark_table(
+        tmp_path, source_split="test", source_keys=["test_AAPL", "test_MSFT"]
+    )
+
+    assert split == "test"
+    row = table["benchmark_comparison_table"][0]
+    assert abs(row["total_return"] - 0.15) < 1e-12
+
+
+def test_pooled_metrics_use_the_pooled_benchmark_table(tmp_path: Path) -> None:
+    """#1436: pooled metrics pair with the pooled table, as #1413 does for tests."""
+    _write_symbol_tables(tmp_path, {"AAPL": 5.0})
+    (tmp_path / "test_benchmark_table.json").write_text(
+        json.dumps({"rows": [{"name": "Strategy", "total_return": 0.3}]})
+    )
+
+    table, _ = export_eval_to_thesis._load_benchmark_table(
+        tmp_path, source_split="test", source_keys=["test"]
+    )
+
+    assert table["benchmark_comparison_table"][0]["total_return"] == 0.3
+
+
+def test_strategy_row_mismatch_flags_stale_tables() -> None:
+    """#1436: a Strategy row from an earlier evaluation disagrees with metrics."""
+    table = {
+        "benchmark_comparison_table": [{"strategy": "Strategy", "total_return": 6.0}]
+    }
+
+    assert export_eval_to_thesis._strategy_row_mismatches(
+        table, {"total_return": 0.15}
+    ) == ["total_return"]
+    assert (
+        export_eval_to_thesis._strategy_row_mismatches(table, {"total_return": 6.0})
+        == []
+    )
+
+
+def test_per_symbol_stash_holds_only_the_exported_entries(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1473: a pooled export must not stash per-symbol entries beside it."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps(
+            {
+                "test": {"metrics": {"total_return": 0.5}},
+                "test_AAPL": {"metrics": {"total_return": 0.2}},
+                "test_MSFT": {"metrics": {"total_return": 0.9}},
+            }
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    report = json.loads(
+        (
+            results_root
+            / "test_experiment"
+            / "latest_finished"
+            / "evaluation_report.json"
+        ).read_text()
+    )
+    assert report["__source_keys__"] == ["test"]
+    assert "__per_symbol__" not in report
+
+
+def test_per_symbol_stash_holds_the_aggregated_symbols(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1473: per-symbol exports still carry their entries for Table 5."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "results.json").write_text(
+        json.dumps(
+            {
+                "test_AAPL": {"metrics": {"total_return": 0.2}},
+                "test_MSFT": {"metrics": {"total_return": 0.9}},
+                "test_NVDA": {"plots": {}},
+            }
+        )
+    )
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    report = json.loads(
+        (
+            results_root
+            / "test_experiment"
+            / "latest_finished"
+            / "evaluation_report.json"
+        ).read_text()
+    )
+    assert sorted(report["__per_symbol__"]) == ["test_AAPL", "test_MSFT"]
+
+
+def test_scenario_path_forms_normalize_to_the_scenario_name() -> None:
+    """#1477: a path-form scenario must map to the same snapshot and eval dir."""
+    from trading_rl.config import scenario_experiment_name
+
+    name = "pooled/td3_x_dsr"
+    for form in (
+        name,
+        f"{name}/",
+        f"src/configs/scenarios/{name}",
+        f"src/configs/scenarios/{name}/",
+        f"./src/configs/scenarios/{name}/train.yaml",
+    ):
+        canonical = export_eval_to_thesis._canonical_scenario(form)
+        assert canonical == name, form
+        assert canonical.replace("/", "_") == scenario_experiment_name(form)
+
+
+def test_plots_older_than_the_evaluated_checkpoint_are_not_exported(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1582: evaluate --only metrics leaves the previous plots in place."""
+    eval_dir = tmp_path / "logs" / "experiment"
+    results_file = _write_results(
+        eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None
+    )
+    for name in ("reward", "action", "portfolio_value"):
+        _touch(eval_dir / f"test_{name}_plot.png", 1_000_000_000_000_000_000)
+    checkpoint = eval_dir / "x_checkpoint_step_500000.pt"
+    _touch(checkpoint, 1_100_000_000_000_000_000)
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(checkpoint), "trained_steps": 500_000})
+    )
+    _touch(results_file, 1_200_000_000_000_000_000)
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 0
+    snapshot = results_root / "test_experiment" / "latest_finished"
+    run = json.loads((snapshot / "run.json").read_text())
+    assert run["evaluation_plots"] == {}
+
+
+def test_find_plots_keeps_plots_written_after_the_checkpoint(tmp_path: Path) -> None:
+    for name in ("test_reward_plot.png", "test_action_plot.png"):
+        _touch(tmp_path / name, 2_000_000_000)
+
+    found = export_eval_to_thesis._find_plots([tmp_path], not_before=1.0)
+    assert set(found) == {"rewards", "positions"}
+    assert export_eval_to_thesis._find_plots([tmp_path], not_before=3.0) == {}
+
+
+def test_training_results_read_training_benchmark_table(tmp_path: Path) -> None:
+    """Issue #1583: an earlier evaluate's val tables shadowed training's test one."""
+
+    def table(path: Path, strategy: float, bench: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "rows": [
+                        {"name": "Strategy", "total_return": strategy},
+                        {"name": "buy_and_hold", "total_return": bench},
+                    ]
+                }
+            )
+        )
+
+    eval_dir = tmp_path / "eval"
+    for sym in ("AAPL", "MSFT"):
+        for split in ("val", "test"):
+            table(
+                eval_dir / "per_symbol" / sym / f"{split}_{sym}_benchmark_table.json",
+                9.0,
+                8.0,
+            )
+    table(eval_dir / "benchmark_tables" / "test_benchmark_table.json", 0.05, 0.02)
+
+    got, split = export_eval_to_thesis._load_benchmark_table(
+        eval_dir,
+        include_training_tables=True,
+        source_split="test",
+        source_keys=["test"],
+    )
+    assert split == "test"
+    assert got["benchmark_comparison_table"][0] == {
+        "strategy": "Strategy",
+        "total_return": 0.05,
+    }
+
+
+def test_main_refuses_stale_results_in_a_separate_eval_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #1584: evaluate --output elsewhere hid the newer checkpoint."""
+    train_dir = tmp_path / "train_logdir"
+    evaluated = train_dir / "x_checkpoint_step_100000.pt"
+    _touch(evaluated, 1_000_000_000)
+    eval_dir = tmp_path / "eval_results"
+    results_file = _write_results(
+        eval_dir, {"test": {"metrics": {"total_return": 0.1}}}, None
+    )
+    (eval_dir / "evaluated_checkpoint.json").write_text(
+        json.dumps({"checkpoint": str(evaluated), "trained_steps": 100_000})
+    )
+    _touch(results_file, 2_000_000_000)
+    _touch(train_dir / "x_checkpoint_step_3000000.pt", 3_000_000_000)
+    results_root = tmp_path / "thesis-results"
+    monkeypatch.setattr(
+        export_eval_to_thesis,
+        "_parse_args",
+        lambda: _args(eval_dir, results_root, allow_stale=False),
+    )
+
+    assert export_eval_to_thesis.main() == 1
+    assert not results_root.exists()
+
+
+def test_partially_finite_metric_is_not_averaged_over_a_subset(tmp_path: Path) -> None:
+    """#1320: a per-symbol mean must cover every symbol it is labelled with.
+
+    Sortino is NaN (or null) on symbols with no losing bar; averaging the
+    finite remainder published one symbol's value as the mean of three.
+    """
+    from trading_rl.evaluation.results_io import load_split_entry
+
+    results = {
+        "test_AAPL": {
+            "metrics": {"total_return": 0.1, "sortino_ratio": None},
+            "benchmarks": {"buy_and_hold": {"total_return": 0.2}},
+        },
+        "test_META": {
+            "metrics": {"total_return": 0.2, "sortino_ratio": 0.774},
+            "benchmarks": {"buy_and_hold": {"total_return": 0.4}},
+        },
+        "test_MSFT": {
+            "metrics": {"total_return": 0.3, "sortino_ratio": float("nan")},
+            "benchmarks": {},
+        },
+    }
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+
+    metrics, split, keys = export_eval_to_thesis._aggregate_split_metrics(results)
+
+    assert (split, len(keys)) == ("test", 3)
+    assert abs(metrics["total_return"] - 0.2) < 1e-12
+    assert metrics["sortino_ratio"] is None
+
+    resolved = load_split_entry(path, "test")
+    assert resolved.symbols == ["AAPL", "META", "MSFT"]
+    assert abs(resolved.entry["metrics"]["total_return"] - 0.2) < 1e-12
+    assert "sortino_ratio" not in resolved.entry["metrics"]
+    # A nested leaf missing on one symbol is just as partial.
+    assert "total_return" not in resolved.entry["benchmarks"].get("buy_and_hold", {})
+
+
+def test_relative_evaluate_checkpoint_is_found_from_another_cwd(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1951: a cwd-relative --checkpoint disabled the newer-checkpoint guard."""
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    train = tmp_path / "train"
+    work = tmp_path / "work"
+    eval_dir = tmp_path / "eval"
+    for d in (train, work, eval_dir):
+        d.mkdir()
+    old = train / "x_checkpoint_step_100000.pt"
+    old.write_bytes(b"old")
+    monkeypatch.chdir(work)
+    record_evaluated_checkpoint(eval_dir, Path("../train") / old.name, 100000)
+    results_file = eval_dir / "results.json"
+    results_file.write_text("{}")
+    newer = train / "x_checkpoint_step_3000000.pt"
+    newer.write_bytes(b"new")
+    os.utime(results_file, (1, 1))
+
+    monkeypatch.chdir(tmp_path)
+    evaluated = export_eval_to_thesis._evaluated_checkpoint(eval_dir)
+
+    assert evaluated == old.resolve()
+    assert export_eval_to_thesis._newer_checkpoint(results_file, evaluated) == newer

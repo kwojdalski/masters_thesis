@@ -86,11 +86,12 @@ log_processing_step(
     logger,
     "Feature Engineering",
     "Creating normalized features from OHLC data",
-    extra_data={"features": ["return", "pct_change", "high_ratio", "low_ratio"]},
+    extra_data={"features": ["log_return", "pct_change", "high_ratio", "low_ratio"]},
 )
 
 # Features must have features in their name, crazy ikr
-df["feature"] = (df["close"] / df["close"].shift(1) - 1).fillna(0)
+# Log return: close/close.shift(1) - 1 duplicated feature_pct_chng exactly (#1704).
+df["feature"] = np.log(df["close"] / df["close"].shift(1)).fillna(0)
 df["feature"] = (df["feature"] - df["feature"].mean()) / df["feature"].std()
 
 df["feature_pct_chng"] = df["close"].pct_change().fillna(0)
@@ -129,21 +130,33 @@ log_processing_step(
 )
 
 size = 1000
-base_env = gym.make(
-    "TradingEnv",
-    name="BTCUSD",
-    df=df[:size],  # Your dataset with your custom features
-    positions=[-1, 0, 1],  # -1 (=SHORT), 0(=OUT), +1 (=LONG)
-    trading_fees=0 / 100,  # 0.01 / 100,  # 0.01% per stock buy / sell (Binance fees)
-    borrow_interest_rate=0,  # 0.0003 / 100,  # 0.0003% per timestep (one timestep = 1h here)
-    reward_function=reward_function,
-)
+
+
+def make_env() -> TransformedEnv:
+    """Build a fresh TorchRL-wrapped trading env.
+
+    Collection and evaluation each need their own instance: a rollout on the
+    collector's env moves the underlying gym env, so the next collected batch
+    would start with a spliced transition and skip rows (#1702).
+    """
+    base_env = gym.make(
+        "TradingEnv",
+        name="BTCUSD",
+        df=df[:size],  # Your dataset with your custom features
+        positions=[-1, 0, 1],  # -1 (=SHORT), 0(=OUT), +1 (=LONG)
+        # 0.01 / 100 would be 0.01% per stock buy / sell (Binance fees)
+        trading_fees=0 / 100,
+        borrow_interest_rate=0,  # 0.0003 / 100,  # 0.0003% per timestep (one timestep = 1h here)
+        reward_function=reward_function,
+    )
+    # GymWrapper is a wrapper that allows the environment to be used with torchrl
+    return TransformedEnv(GymWrapper(base_env), StepCounter())
+
 
 # %%
-# GymWrapper is a wrapper that allows the environment to be used with torchrl
 logger.info("Wrapping environment with TorchRL GymWrapper")
-env = GymWrapper(base_env)
-env = TransformedEnv(env, StepCounter())
+env = make_env()
+eval_env = make_env()
 
 n_obs = env.observation_spec["observation"].shape[-1]
 n_act = env.action_spec.shape[-1]
@@ -255,6 +268,9 @@ _ = action_plot  # Display plot in notebook
 loss_vals = ddpg_loss(rollout)
 loss_vals["loss_value"].backward()
 loss_vals["loss_actor"].backward()
+# The demo gradients must not leak into the first optimizer step, which
+# should use only the first replay sample (#1703).
+ddpg_loss.zero_grad(set_to_none=True)
 
 
 # Adam optimizer with learning rate 1e-4 for gradient-based optimization
@@ -295,7 +311,7 @@ sample_size = 50
 
 
 collector = Collector(
-    create_env_fn=lambda: env,
+    create_env_fn=make_env,
     policy=actor,
     frames_per_batch=frames_per_batch,
     total_frames=max_steps,  # Set maximum total frames
@@ -334,8 +350,8 @@ with LogContext(logger, "Training Loop"):
             for j, _ in enumerate(range(optim_steps)):
                 if j % 10000 == 0:
                     logger.info(f"Optim step {j}")
-                    for i in ddpg_loss.named_parameters():
-                        logger.debug(f"{i}")
+                    for named_param in ddpg_loss.named_parameters():
+                        logger.debug(f"{named_param}")
 
                 sample = rb.sample(sample_size)
                 loss_vals = ddpg_loss(sample)
@@ -379,34 +395,36 @@ with LogContext(logger, "Training Loop"):
 
                     ddpg_loss.prev_loss_value = curr_loss_value
                     ddpg_loss.prev_loss_actor = curr_loss_actor
-                    # We evaluate the policy once every 10 batches of data.
-                    # Evaluation is rather simple: execute the policy without exploration
-                    # (take the expected value of the action distribution) for a given
-                    # number of steps (1000, which is our ``env`` horizon).
-                    # The ``rollout`` method of the ``env`` can take a policy as argument:
-                    # it will then execute this policy at each step.
 
-                    with (
-                        set_exploration_type(InteractionType.DETERMINISTIC),
-                        torch.no_grad(),
-                    ):
-                        # execute a rollout with the trained policy
-                        eval_rollout = env.rollout(500, actor)
-                        logs["eval reward"].append(
-                            eval_rollout["next", "reward"].mean().item()
-                        )
-                        logs["eval reward (sum)"].append(
-                            eval_rollout["next", "reward"].sum().item()
-                        )
-                        logs["eval step_count"].append(
-                            eval_rollout["step_count"].max().item()
-                        )
-                        eval_str = (
-                            f"eval cumulative reward: {logs['eval reward (sum)'][-1]: 4.4f} "
-                            f"(init: {logs['eval reward (sum)'][0]: 4.4f}), "
-                            f"eval step-count: {logs['eval step_count'][-1]}"
-                        )
-                        del eval_rollout
+            # We evaluate the policy once every 10 batches of data, on its own
+            # env so the collector's trajectory stays continuous (#1702).
+            # Evaluation is rather simple: execute the policy without exploration
+            # (take the expected value of the action distribution) for a given
+            # number of steps.
+            # The ``rollout`` method of the ``env`` can take a policy as argument:
+            # it will then execute this policy at each step.
+            if i % 10 == 0:
+                with (
+                    set_exploration_type(InteractionType.DETERMINISTIC),
+                    torch.no_grad(),
+                ):
+                    # execute a rollout with the trained policy
+                    eval_rollout = eval_env.rollout(500, actor)
+                    logs["eval reward"].append(
+                        eval_rollout["next", "reward"].mean().item()
+                    )
+                    logs["eval reward (sum)"].append(
+                        eval_rollout["next", "reward"].sum().item()
+                    )
+                    logs["eval step_count"].append(
+                        eval_rollout["step_count"].max().item()
+                    )
+                    eval_str = (
+                        f"eval cumulative reward: {logs['eval reward (sum)'][-1]: 4.4f} "
+                        f"(init: {logs['eval reward (sum)'][0]: 4.4f}), "
+                        f"eval step-count: {logs['eval step_count'][-1]}"
+                    )
+                    del eval_rollout
 
         # Counted once per collected batch: inside the optim loop each batch
         # was added optim_steps times, stopping training at 1/optim_steps of
@@ -490,15 +508,14 @@ logger.info(f"Evaluation reward (RANDOM): {eval_reward_random:.4f}")
 # %%
 # Call the function with the rollouts
 # %%
+# Step k earns the move from close_k to close_{k+1}, so x=k is the cumulative
+# return after k+1 steps, matching the rollout rewards (#1705).
+next_return = (df["close"].shift(-1) / df["close"]).fillna(1.0)
 benchmark_df = pd.DataFrame(
     {
         "x": range(max_steps),
-        "buy_and_hold": np.log(df["close"] / df["close"].shift(1))
-        .fillna(0)
-        .cumsum()[:max_steps],
-        "max_profit": np.log(abs(df["close"] / df["close"].shift(1) - 1) + 1)
-        .fillna(0)
-        .cumsum()[:max_steps],
+        "buy_and_hold": np.log(next_return).cumsum().to_numpy()[:max_steps],
+        "max_profit": np.log(abs(next_return - 1) + 1).cumsum().to_numpy()[:max_steps],
     }
 )
 # benchmark_df
@@ -509,7 +526,7 @@ reward_plot, action_plot = compare_rollouts(
 (
     reward_plot
     + geom_line(data=benchmark_df, mapping=aes(x="x", y="buy_and_hold"), color="violet")
-    + geom_line(data=benchmark_df, mapping=aes(x="x", y="buy_and_hold"), color="violet")
+    + geom_line(data=benchmark_df, mapping=aes(x="x", y="max_profit"), color="orange")
 )
 # %%
 _ = action_plot  # Display plot in notebook

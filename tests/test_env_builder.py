@@ -129,6 +129,83 @@ def test_gym_trading_env_honours_feature_columns_1407(backend: str) -> None:
     assert obs.shape[-1] == 3
 
 
+@pytest.mark.parametrize(
+    "backend", ["gym_trading_env.discrete", "gym_trading_env.continuous"]
+)
+def test_gym_trading_env_honours_obs_clip_1464(backend: str) -> None:
+    n = 20
+    close = 100.0 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": np.full(n, 50.0),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    env = AlgorithmicEnvironmentBuilder().create(
+        df, _params("PPO", backend), use_memmap=False
+    )
+    obs = env.reset()["observation"]
+    # feature_a is clipped to obs_clip=5.0; the dynamic position features are <= 1
+    assert float(obs.abs().max()) == 5.0
+
+
+def test_gym_trading_env_rejects_unknown_feature_columns_1466() -> None:
+    n = 20
+    close = 100.0 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": np.zeros(n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    params = _params("PPO", "gym_trading_env.discrete")
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a", "feature_typo"]
+        ),
+    )
+    with pytest.raises(ValueError, match="feature_typo"):
+        AlgorithmicEnvironmentBuilder().create(df, params, use_memmap=False)
+
+
+def test_gym_trading_env_rejects_runtime_feature_position_1730() -> None:
+    # gym_trading_env has no runtime position column; accepting the name
+    # dropped it silently and broke explainability's name count.
+    n = 20
+    close = 100.0 + np.arange(n, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": np.full(n, 1_000.0),
+            "feature_a": np.zeros(n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="1min"),
+    )
+    params = _params("PPO", "gym_trading_env.discrete")
+    params = dataclasses.replace(
+        params,
+        trading_env=dataclasses.replace(
+            params.trading_env, feature_columns=["feature_a", "feature_position"]
+        ),
+    )
+    with pytest.raises(ValueError, match="feature_position"):
+        AlgorithmicEnvironmentBuilder().create(df, params, use_memmap=False)
+
+
 class TestResolveBackend:
     def test_ppo_defaults_to_discrete(self):
         backend = AlgorithmicEnvironmentBuilder()._resolve_backend(_params("PPO"))
@@ -302,6 +379,7 @@ class TestCreateStreamingEnv:
                 "memmap_paths": ["memmap"],
                 "episode_length": 12,
                 "seed": 123,
+                "obs_clip": 5.0,
                 "name": "test-env",
                 "positions": [-1, 0, 1],
                 "initial_position": 0,
@@ -665,3 +743,47 @@ def test_tradingenv_rejects_nonzero_borrow_interest_1068(streaming):
             )
         else:
             builder._create_tradingenv(_df(), params, EnvBackend.TRADINGENV)
+
+
+def _empty_feature_selection_setup(tmp_path, include_position: bool):
+    from trading_rl.config import ExperimentConfig
+    from trading_rl.data_loading import save_symbol_memmap
+
+    n = 50
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {
+            "close": 100 + np.arange(n) * 0.1,
+            "feature_a": rng.normal(size=n),
+            "feature_b": rng.normal(size=n),
+        },
+        index=pd.date_range("2024-01-01", periods=n, freq="s"),
+    )
+    save_symbol_memmap(df, str(tmp_path), "0", symbol="AAA")
+    cfg = ExperimentConfig()
+    cfg.training.algorithm = "TD3"
+    cfg.env.backend = "tradingenv"
+    cfg.env.feature_columns = []
+    cfg.env.include_position_feature = include_position
+    cfg.env.streaming_episode_length = n
+    cfg.data.memmap_dir = str(tmp_path)
+    return df, EnvBuildParams.from_config(cfg)
+
+
+def test_empty_feature_columns_agree_between_train_and_eval_1502(tmp_path) -> None:
+    df, params = _empty_feature_selection_setup(tmp_path, include_position=True)
+    builder = AlgorithmicEnvironmentBuilder()
+    train = builder.create(df, params, use_memmap=True)
+    evaluation = builder.create(df, params, use_memmap=False)
+    # [] means "no static features": only the position feature is observed.
+    assert train.observation_spec["observation"].shape[-1] == 1
+    assert evaluation.observation_spec["observation"].shape[-1] == 1
+
+
+def test_empty_feature_columns_without_runtime_feature_rejected_1502(tmp_path) -> None:
+    df, params = _empty_feature_selection_setup(tmp_path, include_position=False)
+    builder = AlgorithmicEnvironmentBuilder()
+    with pytest.raises(ValueError, match="No observation feature columns"):
+        builder.create(df, params, use_memmap=True)
+    with pytest.raises(ValueError, match="No observation feature columns"):
+        builder.create(df, params, use_memmap=False)

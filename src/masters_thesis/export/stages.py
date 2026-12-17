@@ -36,6 +36,8 @@ macro stage exists to remove, and already superseded by the wired
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from masters_thesis.export.registry import Requirement, Stage, ThesisExportRegistry
 
 _UV = ("uv", "run", "python")
@@ -43,6 +45,15 @@ _UV = ("uv", "run", "python")
 
 # The scenario whose data and results the thesis reports as its main experiment.
 _H1_SCENARIO = "pooled/td3_hft_lob_state_space_pooled_streaming_selected_dsr"
+
+
+# What the feature stages read (data.memmap_dir of the H1 scenario) and the
+# raw files export_tick_breakeven_to_thesis.py opens (its _SYMBOLS/_EVAL_DATE).
+_H1_MEMMAP = "data/memmap/pooled_daily_6sym_selected"
+_TICK_BREAKEVEN_FILES = tuple(
+    f"data/raw/stocks/daily/{sym}/{sym}_2026-03-02_raw_mbp-10_us_hours.parquet"
+    for sym in ("AAPL", "AMZN", "AVGO", "META", "MSFT", "TSLA")
+)
 
 
 def _script(name: str, *args: str) -> tuple[str, ...]:
@@ -86,6 +97,8 @@ ThesisExportRegistry.register(
         ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
+        # `data preview --export` names its directory after the scenario leaf.
+        peek_dir=Path(_H1_SCENARIO).name,
     )
 )
 
@@ -105,6 +118,7 @@ ThesisExportRegistry.register(
         ),
         requires=frozenset({Requirement.PEEK_SCRATCH}),
         order=15,
+        peek_dir=Path(_H1_SCENARIO.removesuffix("_dsr")).name,
     )
 )
 
@@ -114,6 +128,7 @@ ThesisExportRegistry.register(
         description="Per-feature distribution statistics",
         command=_script("export_streaming_feature_stats_to_thesis.py"),
         requires=frozenset({Requirement.MEMMAP_DATA}),
+        input_paths=(_H1_MEMMAP,),
         order=20,
     )
 )
@@ -124,6 +139,7 @@ ThesisExportRegistry.register(
         description="Feature-return correlations",
         command=_script("export_streaming_feature_correlations_to_thesis.py"),
         requires=frozenset({Requirement.MEMMAP_DATA}),
+        input_paths=(_H1_MEMMAP,),
         order=20,
     )
 )
@@ -134,6 +150,7 @@ ThesisExportRegistry.register(
         description="Tick-size break-even fee per instrument",
         command=_script("export_tick_breakeven_to_thesis.py"),
         requires=frozenset({Requirement.RAW_DATA}),
+        input_paths=_TICK_BREAKEVEN_FILES,
         order=20,
     )
 )
@@ -142,8 +159,12 @@ ThesisExportRegistry.register(
     Stage(
         name="algo-comparison-plots",
         description="Multi-algorithm rollout figures for the results chapter",
-        command=_script("export_algo_comparison_plots.py"),
+        # The results tables report the evaluate --per-symbol AAPL rollouts;
+        # without --symbol the script read training's own test/ rollout, a
+        # different Random draw from the one the tables describe (#1474).
+        command=_script("export_algo_comparison_plots.py", "--symbol", "AAPL"),
         requires=frozenset({Requirement.MLFLOW}),
+        mlflow_experiment=_H1_SCENARIO.replace("/", "_"),
         order=30,
     )
 )
@@ -162,6 +183,7 @@ ThesisExportRegistry.register(
             "export_rollout_plots_to_thesis.py", "--experiment-name", _H1_EXPERIMENT
         ),
         requires=frozenset({Requirement.MLFLOW}),
+        mlflow_experiment=_H1_EXPERIMENT,
         order=30,
     )
 )

@@ -121,3 +121,48 @@ def test_default_uri_ignores_global_set_by_other_job(store, tmp_path):
     assert "foo_new" in out
     assert "only_in_other" not in out
     assert mlflow.get_tracking_uri() == other  # not modified by the command
+
+
+def test_list_shows_trashed_experiments(store):
+    """#1742: list hid the trashed experiments that prune erases."""
+    cmd = ExperimentsCommand(Console(record=True, width=120))
+    cmd._list_experiments(store)
+    out = cmd.console.export_text()
+    assert "foo_new" in out
+    assert any("foo_old" in line and "deleted" in line for line in out.splitlines())
+
+
+def test_remove_deletes_run_artifacts(tmp_path, monkeypatch):
+    """#1737: purge dropped DB rows but kept every run's artifact folder."""
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.setattr(mlflow_uri, "_STARTUP_ENV_URI", uri)
+    client = mlflow.MlflowClient(uri)
+    exp = client.create_experiment(
+        "h2_run", artifact_location=(tmp_path / "mlruns" / "x").as_uri()
+    )
+    run = client.create_run(exp)
+    cfg = tmp_path / "effective_config_x.yaml"
+    cfg.write_text("experiment_name: h2_run\n")
+    client.log_artifact(run.info.run_id, str(cfg), "config")
+    run_dir = tmp_path / "mlruns" / "x" / run.info.run_id
+    assert (run_dir / "artifacts" / "config" / cfg.name).exists()
+
+    ExperimentsCommand(Console()).execute(
+        ExperimentsParams(tracking_uri=uri, delete="h2_run", force=True)
+    )
+
+    assert not run_dir.exists()
+    assert not (tmp_path / "mlruns" / "x").exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_prune_missing_store_errors_without_creating_it(tmp_path, dry_run):
+    """#1933: a mistyped sqlite path left a 0-byte database behind."""
+    db = tmp_path / "typo.db"
+    with pytest.raises(typer.BadParameter, match="not found"):
+        ExperimentsCommand(Console()).execute(
+            ExperimentsParams(
+                tracking_uri=f"sqlite:///{db}", purge=True, dry_run=dry_run
+            )
+        )
+    assert not db.exists()

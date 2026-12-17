@@ -42,6 +42,7 @@ _SRC = _REPO_ROOT / "thesis" / "qmd" / "src"
 sys.path.insert(0, str(_SRC))
 
 from thesis_mlflow_results import load_scenario_metrics  # noqa: E402
+from thesis_tables import metric_value  # noqa: E402
 
 _OUT = _SRC / "_generated_values.tex"
 
@@ -141,7 +142,12 @@ def build_definitions() -> tuple[list[str], list[str]]:
         metrics = load_scenario_metrics(scenario)
         for key, suffix, spec in _METRICS:
             name = f"val{infix}{suffix}"
-            body = _render(metrics.get(key), spec)
+            # The seed mean for a multi-seed snapshot, whose top-level fields
+            # hold only the reference seed: the prose must quote the figure
+            # Table 4 reports for the same agent (#1754). A mean over only some
+            # seeds is reported missing: the macro cannot carry Table 4's
+            # [n=k] mark (#1877).
+            body = _render(metric_value(metrics, key, require_all=True), spec)
             if body is None:
                 missing.append(f"{scenario}:{key}")
                 continue

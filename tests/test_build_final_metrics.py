@@ -121,3 +121,41 @@ def test_train_split_in_streaming_mode_lists_only_the_eval_symbol() -> None:
     config.data.memmap_dir = "data/memmap"
     out = _final_metrics(config, {"train": {"eval_steps": 2}})
     assert len(out["split_results"]["train"]["symbols"]) == 1
+
+
+def test_streaming_without_val_paths_labels_every_split_with_one_symbol() -> None:
+    # #1627: _build_pooled_splits reads train/val/test from one representative
+    # file when val_data_paths is empty; the label listed every pooled symbol.
+    config = ExperimentConfig()
+    config.data.data_paths = [f"d/{s}/{s}_x.parquet" for s in ("AAA", "BBB", "CCC")]
+    config.data.val_data_paths = None
+    config.data.memmap_dir = "data/memmap"
+    out = _final_metrics(
+        config, {split: {"eval_steps": 2} for split in ("train", "val", "test")}
+    )
+    labels = [out["split_results"][s]["symbols"] for s in ("train", "val", "test")]
+    assert labels == [["AAA"], ["AAA"], ["AAA"]]
+    assert out["unique_symbols"] == ["AAA", "BBB", "CCC"]
+
+
+def test_symbols_come_from_filename_prefix_in_a_flat_folder() -> None:
+    # #1895: with day files of every symbol in one folder, the folder name
+    # ("daily") was reported as the only symbol.
+    config = ExperimentConfig()
+    config.data.data_paths = [
+        f"data/daily/{s}_2026-02-2{d}_raw.parquet"
+        for s in ("AAPL", "MSFT")
+        for d in (5, 6)
+    ]
+    config.data.val_data_paths = [
+        f"data/daily/{s}_2026-03-02_raw.parquet" for s in ("AAPL", "MSFT")
+    ]
+    config.data.memmap_dir = "data/memmap"
+    config.data.eval_symbol_selection = "rotated"
+    config.seed = 1
+    out = _final_metrics(
+        config, {split: {"eval_steps": 2} for split in ("train", "val", "test")}
+    )
+    assert out["unique_symbols"] == ["AAPL", "MSFT"]
+    labels = {out["split_results"][s]["symbols"][0] for s in ("train", "val", "test")}
+    assert len(labels) == 1 and labels <= {"AAPL", "MSFT"}

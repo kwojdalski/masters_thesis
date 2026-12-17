@@ -118,10 +118,11 @@ def aggregate_to_reporting_frequency(
 
 _NAN = float("nan")
 
-# Minimum |Δposition| between consecutive steps that counts as a discrete trade.
-# Continuous-action policies (TD3/DDPG/PPO) emit a slightly different value every
-# step, so an exact `diff != 0` test counts ~every step as a trade (897k "trades"
-# in 969k steps). 1e-2 = 1% of the [-1, 1] action range.
+# Minimum position change, since the last counted trade, that counts as a trade;
+# also the band around 0 that counts as flat exposure. Continuous-action
+# policies (TD3/DDPG/PPO) emit a slightly different value every step, so an
+# exact `diff != 0` test counts ~every step as a trade (897k "trades" in 969k
+# steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
 
 # Returns and drawdowns no larger than this are float round-off, not P&L. The
@@ -132,6 +133,8 @@ _TRADE_EPS = 1e-2
 # the price moved on 12.35% of steps for both (#855). Recorded rollouts have
 # nothing between 1e-15 and 1e-11, so the cutoff separates the two cleanly.
 _RETURN_EPS = 1e-12
+# Annualised vol below this is a numerically flat curve; ratios from it are noise.
+_MIN_ANNUAL_VOL = 1e-3
 
 
 @dataclass
@@ -404,10 +407,38 @@ def _step_position_delta(actions: np.ndarray) -> np.ndarray:
 
 
 def _trade_mask(actions: np.ndarray) -> np.ndarray:
-    """Step boundaries where the position moved by more than _TRADE_EPS."""
+    """Step boundaries where the position moved by more than _TRADE_EPS.
+
+    The move is measured from the position at the last counted trade, not from
+    the previous step: a per-step test reported a ramp in steps below 1% (TWAP
+    over more than 100 steps, a slowly scaling agent) as zero trades however far
+    it moved (#1644), while jitter that stays within _TRADE_EPS still is no
+    trade. 2-D positions use the L1 distance across columns.
+
+    Returns:
+        Boolean array of length ``len(actions) - 1``; entry ``i`` marks a trade
+        on the move into step ``i + 1``.
+    """
     if actions.size <= 1:
         return np.zeros(0, dtype=bool)
-    return _step_position_delta(actions) > _TRADE_EPS
+    # Inherently sequential (each trade resets the reference), so loop over
+    # plain floats, which is far faster than per-element numpy indexing.
+    path = np.asarray(actions, dtype=float).reshape(len(actions), -1)
+    mask = np.zeros(len(path) - 1, dtype=bool)
+    if path.shape[1] == 1:
+        values = path[:, 0].tolist()
+        anchor = values[0]
+        for i, value in enumerate(values[1:]):
+            if abs(value - anchor) > _TRADE_EPS:
+                mask[i] = True
+                anchor = value
+        return mask
+    anchor_row = path[0]
+    for i in range(1, len(path)):
+        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS:
+            mask[i - 1] = True
+            anchor_row = path[i]
+    return mask
 
 
 def _turnover(actions: np.ndarray) -> float:
@@ -469,7 +500,8 @@ def build_metric_report(
 
     rf_per_period = risk_free_rate_annual / max(periods_per_year, 1)
     mu = float(np.mean(r))
-    sigma = float(np.std(r, ddof=1)) if r.size > 1 else 0.0
+    # One return has no sample std: 0.0 read as a riskless strategy (#1860).
+    sigma = float(np.std(r, ddof=1)) if r.size > 1 else np.nan
 
     # Sample length in trading years, used to decide whether annualising is
     # defensible at all (see _MIN_ANNUALIZATION_YEARS).
@@ -490,7 +522,6 @@ def build_metric_report(
         # When annualised vol is negligibly small the equity curve is essentially flat
         # (e.g. an untrained agent with near-constant actions). mu/sigma is then
         # dominated by numerical noise, not signal, producing absurd ratios like 4000+.
-        _MIN_ANNUAL_VOL = 1e-3
         if annual_vol >= _MIN_ANNUAL_VOL:
             # Per-bar ratios stay: they are honest descriptions of the sample at
             # its reporting frequency. Only the √ppy-scaled variants are gated.
@@ -529,7 +560,8 @@ def build_metric_report(
     # Same gate as the annualised Sharpe/Sortino: compounding a few bars out to a
     # year gave 3000%+ CAGR and Calmar on a 5-day window (#1073).
     if _should_compute_annualized_growth(periods_per_year) and not _too_short:
-        years = max(r.size / periods_per_year, 1e-12)
+        # Step-level equity needs the step-level horizon (#1458).
+        years = max(_r_finite.size / max(_orig_ppy, 1), 1e-12)
         cagr = _annualized_return_from_equity(float(equity[-1]), years)
     else:
         cagr = np.nan
@@ -542,13 +574,16 @@ def build_metric_report(
     var_99, cvar_99 = _tail_risk(r, alpha=0.01)
     p95 = float(np.quantile(r, 0.95)) if r.size else np.nan
     p05 = float(np.quantile(r, 0.05)) if r.size else np.nan
-    tail_ratio = _safe_div(p95, abs(p05))
+    # A numerically flat series (round-off noise) has no meaningful shape, same
+    # gate as Sharpe/Sortino (#1457).
+    _flat = not (_can_annualize and annual_vol >= _MIN_ANNUAL_VOL)
+    tail_ratio = np.nan if _flat else _safe_div(p95, abs(p05))
     # Moment estimators standardise by the population std (as scipy.stats does);
     # the ddof=1 sigma above shrank skew by ((n-1)/n)^1.5 and kurtosis by
     # ((n-1)/n)^2 before the -3.
     sigma_pop = float(np.std(r)) if r.size > 1 else 0.0
-    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 else np.nan
-    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 else np.nan
+    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 and not _flat else np.nan
+    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 and not _flat else np.nan
 
     # Trade statistics on the raw per-step series (_r_finite), not the compounded
     # reporting bars: at bar resolution a mildly-drifting session makes every bar
@@ -586,8 +621,12 @@ def build_metric_report(
     # long on tick data (#895).
     if _r_finite.size:
         rf_per_step = risk_free_rate_annual / max(_orig_ppy, 1)
-        _gains = float(np.mean(np.maximum(_r_finite - rf_per_step, 0.0)))
-        _losses_omega = float(np.mean(np.maximum(rf_per_step - _r_finite, 0.0)))
+        # Drop round-off like profit_factor does, else flat steps count as
+        # losses and the ratio explodes (#1456).
+        _excess = _r_finite - rf_per_step
+        _excess[np.abs(_excess) < _RETURN_EPS] = 0.0
+        _gains = float(np.mean(np.maximum(_excess, 0.0)))
+        _losses_omega = float(np.mean(np.maximum(-_excess, 0.0)))
         omega_ratio = _safe_div(_gains, _losses_omega)
     else:
         omega_ratio = np.nan
@@ -604,19 +643,34 @@ def build_metric_report(
         )
     else:
         actions_arr = np.array([])
-    turnover = _turnover(actions_arr)
+    # The broker charges a fee for the opening trade from flat, so report-level
+    # turnover and trade count measure the position path from a flat start (#1460).
+    # The low-level helpers stay pure diffs of the sequence they are given, and
+    # the holding period keeps segmenting the raw positions.
+    entry_path = (
+        np.concatenate([np.zeros_like(actions_arr[:1]), actions_arr], axis=0)
+        if actions_arr.size > 0
+        else actions_arr
+    )
+    turnover = _turnover(entry_path)
     avg_holding = _holding_period(actions_arr)
-    pct_long = float(np.mean(actions_arr > 0)) if actions_arr.size > 0 else np.nan
-    pct_short = float(np.mean(actions_arr < 0)) if actions_arr.size > 0 else np.nan
-    pct_neutral = float(np.mean(actions_arr == 0.0)) if actions_arr.size > 0 else np.nan
+    # Exposure within _TRADE_EPS of flat is neutral: a continuous policy never
+    # emits exactly 0, so a sign test called float noise long or short and made
+    # pct_neutral structurally 0 (#1645). Discrete positions are 0 or |p| >= 0.5.
+    if actions_arr.size > 0:
+        pct_long = float(np.mean(actions_arr > _TRADE_EPS))
+        pct_short = float(np.mean(actions_arr < -_TRADE_EPS))
+        pct_neutral = float(np.mean(np.abs(actions_arr) <= _TRADE_EPS))
+    else:
+        pct_long = pct_short = pct_neutral = np.nan
     # A trade is a step where the position moved by more than _TRADE_EPS, not any
     # nonzero change: a continuous policy nudges the position every step and would
     # otherwise report ~T trades (experiment-audit 2026-08-31 #14).
     # No known positions (e.g. random_actions benchmark) is unknown, not zero trades.
-    if actions_arr.size > 1:
-        n_trades = float(np.sum(_trade_mask(actions_arr)))
+    if actions_arr.size > 0:
+        n_trades = float(np.sum(_trade_mask(entry_path)))
     else:
-        n_trades = 0.0 if actions_arr.size == 1 else _NAN
+        n_trades = _NAN
 
     # Ex-post Sharpe: sharpe_raw × √n_bars — has t-statistic interpretation for H0: μ=0
     # Use the same _MIN_ANNUAL_VOL guard as sharpe_ratio for consistency
@@ -686,9 +740,14 @@ def build_metric_report(
                 active = rs - bs
                 active_std = float(np.std(active, ddof=1))
                 tracking_error = active_std * np.sqrt(ppy_paired)
-                info_ratio = _safe_div(
-                    float(np.mean(active)) * np.sqrt(ppy_paired), active_std
-                )
+                # Numerically zero tracking error (a benchmark replica) has no
+                # active skill; the ratio would be round-off over round-off (#1455).
+                if tracking_error < _MIN_ANNUAL_VOL:
+                    info_ratio = np.nan
+                else:
+                    info_ratio = _safe_div(
+                        float(np.mean(active)) * np.sqrt(ppy_paired), active_std
+                    )
 
     return MetricReport(
         n_periods=float(_r_orig.size),

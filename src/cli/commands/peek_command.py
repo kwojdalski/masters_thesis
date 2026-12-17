@@ -27,7 +27,32 @@ logger = get_logger(__name__)
 def resolve_effective_skip(skip_rows: int | None, detected_warmup: int) -> int:
     """An explicit ``--skip 0`` keeps every row; only an omitted flag falls back
     to the detected warm-up."""
+    if skip_rows is not None and skip_rows < 0:
+        # A negative value would slice from the tail via iloc[-N:].
+        raise ValueError(f"--skip must be >= 0, got {skip_rows}")
     return detected_warmup if skip_rows is None else skip_rows
+
+
+def remaining_warmup(detected_warmup: int, warmup_rows: int | None) -> int:
+    """Indicator warm-up rows still present in the prepared train split.
+
+    Preparation already drops the first ``data.warmup_rows`` training rows
+    (``_apply_warmup_skip``), so skipping the full detected window again would
+    exclude rows the agent trains on from every statistic (#1649).
+
+    Parameters
+    ----------
+    detected_warmup : int
+        Longest indicator window of the feature set.
+    warmup_rows : int or None
+        ``config.data.warmup_rows``, the rows preparation dropped.
+
+    Returns
+    -------
+    int
+        Rows of the train split that are still inside the warm-up.
+    """
+    return max(0, detected_warmup - int(warmup_rows or 0))
 
 
 @dataclass
@@ -39,6 +64,15 @@ class PeekParams:
     skip_rows: int | None = None
     show_correlations: bool = False
     export: bool = False
+
+    def __post_init__(self) -> None:
+        # A negative count slices the feature list from the end and mislabels
+        # the table. Checked here so the MCP tool, which bypasses the CLI's
+        # min=0, rejects it too (#1735).
+        if self.n_features < 0:
+            raise ValueError(f"n_features must be >= 0, got {self.n_features}")
+        if self.skip_rows is not None and self.skip_rows < 0:
+            raise ValueError(f"skip_rows must be >= 0, got {self.skip_rows}")
 
 
 def _scenario_export_name(config_path: Path) -> str:
@@ -66,23 +100,108 @@ def _train_label(config) -> str:
     return "train"
 
 
-def _latest_training_run(runs: list) -> Any:
-    """First run that is not an evaluation run.
+def _latest_training_run(
+    runs: list, checkpoint_activity: tuple[str, float] | None = None
+) -> Any:
+    """Most recently active run that is not an evaluation run.
 
     ``evaluate`` logs into the same experiment, so the newest run is often an
     evaluation with no training metrics. Filtered client-side because a SQL
     ``!=`` on tags would also drop runs that carry no run_type tag.
+
+    A resumed run keeps the ``start_time`` of its first session, so the newest
+    start is not the run that trained last (#1653). Runs are ranked by their
+    latest known activity instead: ``end_time``/``start_time`` and, for the run
+    that wrote the newest checkpoint, that checkpoint's mtime. A crashed run
+    left RUNNING does not win on its status alone. Ties keep the input order.
+
+    Parameters
+    ----------
+    runs : list
+        MLflow runs, newest start first.
+    checkpoint_activity : tuple of (str, float), optional
+        ``(mlflow_run_id, mtime in seconds)`` of the newest checkpoint.
+
+    Returns
+    -------
+    Any
+        The selected run, or None when every run is an evaluation run.
     """
-    return next((r for r in runs if r.data.tags.get("run_type") != "evaluation"), None)
+    training = [r for r in runs if r.data.tags.get("run_type") != "evaluation"]
+    if not training:
+        return None
+
+    def activity_ms(run: Any) -> float:
+        info = getattr(run, "info", None)
+        latest = max(
+            getattr(info, "start_time", None) or 0,
+            getattr(info, "end_time", None) or 0,
+        )
+        run_id = getattr(info, "run_id", None)
+        if checkpoint_activity and run_id == checkpoint_activity[0]:
+            latest = max(latest, checkpoint_activity[1] * 1000)
+        return latest
+
+    return max(training, key=activity_ms)
+
+
+# Run-tag filters that together cover every run except evaluate's. A plain
+# ``!=`` also drops runs without the tag, which is what training runs are.
+_NON_EVALUATION_FILTERS = (
+    "tags.run_type IS NULL",
+    "tags.run_type != 'evaluation'",
+)
+
+
+def _recent_non_evaluation_runs(
+    client: Any, experiment_id: str, max_results: int = 50
+) -> list:
+    """Newest runs of an experiment, leaving out ``evaluate`` runs server-side.
+
+    Each ``evaluate`` call logs a run into the scenario's experiment. Fetching
+    the newest runs and filtering afterwards lost the training run once
+    ``max_results`` evaluation runs were newer than it (#1843).
+
+    Parameters
+    ----------
+    client : MlflowClient
+        Client of the scenario's tracking store.
+    experiment_id : str
+        Experiment to search.
+    max_results : int
+        Runs fetched per filter.
+
+    Returns
+    -------
+    list
+        Runs without duplicates, newest start first.
+    """
+    runs: dict[Any, Any] = {}
+    for filter_string in _NON_EVALUATION_FILTERS:
+        for run in client.search_runs(
+            experiment_id,
+            filter_string=filter_string,
+            order_by=["start_time DESC"],
+            max_results=max_results,
+        ):
+            info = getattr(run, "info", None)
+            runs.setdefault(getattr(info, "run_id", None) or id(run), run)
+    return sorted(
+        runs.values(),
+        key=lambda r: getattr(getattr(r, "info", None), "start_time", None) or 0,
+        reverse=True,
+    )
 
 
 def _latest_checkpoint(
-    log_dir: Path, experiment_name: str
+    log_dir: Path, experiment_name: str, algorithm: str | None = None
 ) -> tuple[Path, int, float] | None:
     """(path, step, mtime) of the most-trained checkpoint of the last-active run.
 
     Final and interrupt checkpoints have no ``_checkpoint_step_`` in their name,
     so ranking by file name alone put a finished run behind its periodic ones.
+    Runs made with another ``training.algorithm`` share the experiment name and
+    log_dir, so *algorithm* filters them out as ``evaluate`` does (#1936).
     """
     if not log_dir.exists():
         return None
@@ -92,7 +211,7 @@ def _latest_checkpoint(
         latest_run_checkpoint,
     )
 
-    matches = experiment_checkpoints(log_dir, experiment_name)
+    matches = experiment_checkpoints(log_dir, experiment_name, algorithm=algorithm)
     if not matches:
         return None
     best = latest_run_checkpoint(matches)
@@ -154,7 +273,8 @@ class PeekCommand(BaseCommand):
         config = ExperimentConfig.load(config_path, overrides=params.config_override)
         dataset = build_prepared_dataset(config, _log)
 
-        detected_warmup = self._detect_warmup(config)
+        warmup_rows = int(getattr(config.data, "warmup_rows", 0) or 0)
+        detected_warmup = remaining_warmup(self._detect_warmup(config), warmup_rows)
         effective_skip = resolve_effective_skip(params.skip_rows, detected_warmup)
         n_train = len(dataset.train_df)
         if effective_skip >= n_train:
@@ -186,6 +306,7 @@ class PeekCommand(BaseCommand):
             params.n_features,
             effective_skip,
             detected_warmup,
+            warmup_rows,
             params.skip_rows,
         )
         ret_df = self._print_log_return_stats(dataset, config, effective_skip)
@@ -234,7 +355,43 @@ class PeekCommand(BaseCommand):
         if not experiment_name:
             return
 
-        # ── 1. MLflow run ──────────────────────────────────────────────
+        # ── 1. Checkpoints ─────────────────────────────────────────────
+        checkpoint_info: dict | None = None
+        logging_cfg = getattr(config, "logging", None)
+        log_dir = Path(
+            getattr(logging_cfg, "log_dir", None)
+            or EXPERIMENT_OUTPUT_DIR / experiment_name
+        )
+        algorithm = getattr(getattr(config, "training", None), "algorithm", None)
+        best = _latest_checkpoint(log_dir, experiment_name, algorithm)
+        # Which run wrote the newest checkpoint, so the run rows and the
+        # checkpoint row describe the same run (#1653).
+        checkpoint_activity: tuple[str, float] | None = None
+        if best is not None:
+            best_path, best_step, best_mtime = best
+            try:
+                from trading_rl.trainers.checkpointing import _read_checkpoint
+
+                ckpt_run_id = _read_checkpoint(best_path).get("mlflow_run_id")
+            except Exception as exc:
+                logger.debug("failed to read checkpoint run id: {}", exc)
+                ckpt_run_id = None
+            if ckpt_run_id:
+                checkpoint_activity = (ckpt_run_id, best_mtime)
+            age_s = datetime.now(UTC).timestamp() - best_mtime
+            if age_s < 3600:
+                age_str = f"{age_s / 60:.0f} min ago"
+            elif age_s < 86400:
+                age_str = f"{age_s / 3600:.1f} h ago"
+            else:
+                age_str = f"{age_s / 86400:.1f} d ago"
+            checkpoint_info = {
+                "step": best_step,
+                "path": str(best_path),
+                "age": age_str,
+            }
+
+        # ── 2. MLflow run ──────────────────────────────────────────────
         run = None
         try:
             from mlflow.tracking import MlflowClient
@@ -258,37 +415,10 @@ class PeekCommand(BaseCommand):
             client = MlflowClient(tracking_uri=tracking_uri)
             exp = client.get_experiment_by_name(experiment_name)
             if exp:
-                runs = client.search_runs(
-                    exp.experiment_id,
-                    order_by=["start_time DESC"],
-                    max_results=50,
-                )
-                run = _latest_training_run(runs)
+                runs = _recent_non_evaluation_runs(client, exp.experiment_id)
+                run = _latest_training_run(runs, checkpoint_activity)
         except Exception as exc:
             logger.debug("failed to fetch latest mlflow run: {}", exc)
-
-        # ── 2. Checkpoints ─────────────────────────────────────────────
-        checkpoint_info: dict | None = None
-        logging_cfg = getattr(config, "logging", None)
-        log_dir = Path(
-            getattr(logging_cfg, "log_dir", None)
-            or EXPERIMENT_OUTPUT_DIR / experiment_name
-        )
-        best = _latest_checkpoint(log_dir, experiment_name)
-        if best is not None:
-            best_path, best_step, best_mtime = best
-            age_s = datetime.now(UTC).timestamp() - best_mtime
-            if age_s < 3600:
-                age_str = f"{age_s / 60:.0f} min ago"
-            elif age_s < 86400:
-                age_str = f"{age_s / 3600:.1f} h ago"
-            else:
-                age_str = f"{age_s / 86400:.1f} d ago"
-            checkpoint_info = {
-                "step": best_step,
-                "path": str(best_path),
-                "age": age_str,
-            }
 
         if run is None and checkpoint_info is None:
             return  # nothing to show — scenario has never been run
@@ -334,9 +464,19 @@ class PeekCommand(BaseCommand):
                 )
 
             metrics = run.data.metrics
-            steps = metrics.get("total_steps_trained")
-            if steps is not None:
-                tbl.add_row("steps trained", f"{int(steps):,}")
+            env_steps = metrics.get("total_env_steps")
+            # optimizer_steps is the gradient-update count the training summary
+            # prints; total_steps_trained is only the global step-axis index
+            # (0-based, advances over warm-up batches, offset on resume), so it
+            # is shown separately and labelled as such (#1530).
+            opt_steps = metrics.get("optimizer_steps")
+            step_index = metrics.get("total_steps_trained")
+            if env_steps is not None:
+                tbl.add_row("env steps", f"{int(env_steps):,}")
+            if opt_steps is not None:
+                tbl.add_row("optimizer steps", f"{int(opt_steps):,}")
+            elif step_index is not None:
+                tbl.add_row("step index", f"{int(step_index):,}")
             actor_loss = metrics.get("actor_loss")
             if actor_loss is not None:
                 tbl.add_row("actor loss", f"{actor_loss:.5f}")
@@ -352,16 +492,20 @@ class PeekCommand(BaseCommand):
                 ("profit_factor", "profit factor", ".3f"),
             ]
             for split in ("val", "test", "train"):
-                rows_for_split = []
-                for key, label, fmt in EVAL_METRICS:
-                    v = metrics.get(f"eval_{split}_{key}")
-                    if v is not None:
-                        try:
-                            rows_for_split.append(f"{label}: {v:{fmt}}")
-                        except (ValueError, TypeError):
-                            rows_for_split.append(f"{label}: {v}")
-                if rows_for_split:
-                    tbl.add_row(f"eval \\[{split}]", "  ".join(rows_for_split))
+                for prefix, tag in (("", ""), ("eval_", " periodic")):
+                    # Final post-training metrics are logged as "{split}_{key}";
+                    # "eval_{split}_{key}" is only a periodic window snapshot.
+                    rows_for_split = []
+                    for key, label, fmt in EVAL_METRICS:
+                        v = metrics.get(f"{prefix}{split}_{key}")
+                        if v is not None:
+                            try:
+                                rows_for_split.append(f"{label}: {v:{fmt}}")
+                            except (ValueError, TypeError):
+                                rows_for_split.append(f"{label}: {v}")
+                    if rows_for_split:
+                        tbl.add_row(f"eval \\[{split}]{tag}", "  ".join(rows_for_split))
+                        break
 
         # ── checkpoint ─────────────────────────────────────────────────
         if checkpoint_info is not None:
@@ -425,6 +569,31 @@ class PeekCommand(BaseCommand):
         return str(first), str(last)
 
     @staticmethod
+    def _memmap_span(indices_ns: list[np.ndarray]) -> tuple[str, str] | None:
+        """Earliest and latest timestamp of the streamed memmap rows.
+
+        Parameters
+        ----------
+        indices_ns : list of numpy.ndarray
+            Per-file int64 nanosecond index arrays, cut to the streamed rows.
+
+        Returns
+        -------
+        tuple of (str, str) or None
+            None when no file has rows or an index holds row positions
+            (``save_symbol_memmap`` writes ``arange`` for a non-datetime index)
+            instead of timestamps.
+        """
+        nonempty = [idx for idx in indices_ns if len(idx)]
+        if not nonempty:
+            return None
+        first = min(int(idx.min()) for idx in nonempty)
+        last = max(int(idx.max()) for idx in nonempty)
+        if first == 0:
+            return None
+        return str(pd.Timestamp(first, unit="ns")), str(pd.Timestamp(last, unit="ns"))
+
+    @staticmethod
     def _gap_stats(
         indices_ns: list[np.ndarray],
     ) -> tuple[float | None, float | None]:
@@ -477,13 +646,19 @@ class PeekCommand(BaseCommand):
             return {}
         if paths:
             counts["train"] = sum(int(p.n_rows) for p in paths)
-            counts["train_gaps"] = self._gap_stats(
-                [np.load(p.index_path, mmap_mode="r") for p in paths]
-            )
+            # Only the rows the env streams: a shared file may hold more.
+            indices = [
+                np.load(p.index_path, mmap_mode="r")[: int(p.n_rows)] for p in paths
+            ]
+            counts["train_gaps"] = self._gap_stats(indices)
             # The staging frame holds one day's opening minutes, so its index
-            # would report a seven-minute training range. Take the span from the
-            # configured raw files instead: the memmaps are built from them.
-            span = self._raw_span(getattr(data_cfg, "data_paths", None))
+            # would report a seven-minute training range. The raw files would
+            # include the dropped warmup_rows and the rows past
+            # data.max_rows_per_file (#1651), so take the span from the
+            # streamed memmap index itself.
+            span = self._memmap_span(indices)
+            if span is None:
+                span = self._raw_span(getattr(data_cfg, "data_paths", None))
             if span:
                 counts["train_first"], counts["train_last"] = span
 
@@ -600,6 +775,7 @@ class PeekCommand(BaseCommand):
         n_features: int,
         effective_skip: int,
         detected_warmup: int,
+        warmup_rows: int,
         skip_rows: int | None,
     ) -> pd.DataFrame:
         feat_cols = dataset.feature_columns
@@ -607,6 +783,8 @@ class PeekCommand(BaseCommand):
         train = dataset.train_df[feat_cols].iloc[effective_skip:]
 
         warmup_note = f"detected warm-up={detected_warmup}"
+        if warmup_rows:
+            warmup_note += f" beyond warmup_rows={warmup_rows:,} already dropped"
         if skip_rows is not None:
             warmup_note += f", overridden to {skip_rows}"
         skip_note = (
@@ -636,26 +814,14 @@ class PeekCommand(BaseCommand):
         skewness = train.skew()
         kurtosis = train.kurt()
         export_rows = []
-        for col in feat_cols[:n_features]:
+        # Every feature is exported; n_features (--limit) only shortens the
+        # printed table. Building both in one loop over the first n_features
+        # cut feature_stats.csv to the display limit (#1987).
+        for idx, col in enumerate(feat_cols):
             row = desc.loc[col]
             null_count = int(train[col].isnull().sum())
             skew_val = float(skewness[col])
             kurt_val = float(kurtosis[col])
-            tick = "[green]yes[/green]" if col in selected_set else ""
-            tbl.add_row(
-                col,
-                tick,
-                f"{row['mean']:.4f}",
-                f"{row['std']:.4f}",
-                f"{skew_val:.3f}",
-                f"{kurt_val:.3f}",
-                f"{row['25%']:.4f}",
-                f"{row['50%']:.4f}",
-                f"{row['75%']:.4f}",
-                f"{row['min']:.4f}",
-                f"{row['max']:.4f}",
-                str(null_count) if null_count else "[green]0[/green]",
-            )
             export_rows.append(
                 {
                     "feature": col,
@@ -671,6 +837,23 @@ class PeekCommand(BaseCommand):
                     "max": float(row["max"]),
                     "nulls": null_count,
                 }
+            )
+            if idx >= n_features:
+                continue
+            tick = "[green]yes[/green]" if col in selected_set else ""
+            tbl.add_row(
+                col,
+                tick,
+                f"{row['mean']:.4f}",
+                f"{row['std']:.4f}",
+                f"{skew_val:.3f}",
+                f"{kurt_val:.3f}",
+                f"{row['25%']:.4f}",
+                f"{row['50%']:.4f}",
+                f"{row['75%']:.4f}",
+                f"{row['min']:.4f}",
+                f"{row['max']:.4f}",
+                str(null_count) if null_count else "[green]0[/green]",
             )
         self.console.print(tbl)
 
@@ -855,8 +1038,14 @@ class PeekCommand(BaseCommand):
         def _symbol_of(p: str) -> str:
             return Path(p).name.split("_")[0]
 
+        # Preparation reads only the first max_rows_per_file rows of every raw
+        # file; counting the whole file overstated train events and stretched
+        # the test part to the end of the file (#1651).
+        max_rows = getattr(config.data, "max_rows_per_file", None)
+
         def _read_file(p: str) -> pd.DataFrame:
-            return pd.read_parquet(p, columns=["action"])
+            df = pd.read_parquet(p, columns=["action"])
+            return df.iloc[:max_rows] if max_rows is not None else df
 
         def _delta_stats(deltas_s: np.ndarray) -> tuple[float | None, float | None]:
             pos = deltas_s[deltas_s > 0]

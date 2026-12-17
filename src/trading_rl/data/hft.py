@@ -9,6 +9,7 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, EnvMode, SplitName
+from trading_rl.data.validation import check_quotes_not_crossed
 
 logger = get_logger(__name__)
 
@@ -42,7 +43,12 @@ def _derive_close_hft_single(
     split_name: str,
     logger: Any,
 ) -> pd.DataFrame:
-    """Derive 'close' mid-price column for one HFT split if not already present."""
+    """Derive 'close' mid-price column for one HFT split if not already present.
+
+    Raises ValueError on a crossed L1 quote, so neither the mid nor
+    the bid/ask fills are built from an inverted book (#1888).
+    """
+    check_quotes_not_crossed(df, str(split_name))
     if "close" in df.columns:
         return df
     required = {"ask_px_00", "bid_px_00"}
@@ -73,7 +79,11 @@ def _deduplicate_hft_index_single(
     split_name: str,
     logger: Any,
 ) -> pd.DataFrame:
-    """Enforce unique, monotonic nanosecond timestamps for one HFT split."""
+    """Enforce unique, monotonic nanosecond timestamps for one HFT split.
+
+    Equal timestamps are spread apart; an index that goes back in time raises
+    a ValueError instead of being sorted (#1960).
+    """
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError(
             "HFT TradingEnv requires DatetimeIndex to enforce unique event ordering, "
@@ -99,10 +109,17 @@ def _deduplicate_hft_index_single(
     if not requires_adjustment:
         return df
     if not index.is_monotonic_increasing:
-        df = df.sort_index(kind="stable")
-    else:
-        df = df.copy(deep=False)
-    index = df.index
+        # Callers run this after the feature transform, so sorting here would
+        # move lag/return features computed in file order next to rows they
+        # were not computed from (#1960). Reject, as check_temporal_ordering
+        # does for the other backends.
+        pos = int(np.flatnonzero(np.diff(index_ns_raw) < 0)[0]) + 1
+        raise ValueError(
+            f"Temporal ordering violated inside the {split_name} split: "
+            f"row {pos} ({index[pos]}) comes before row {pos - 1} "
+            f"({index[pos - 1]}). Sort the data by timestamp."
+        )
+    df = df.copy(deep=False)
     index_ns = index.view("i8").copy()
     positions = np.arange(len(index_ns), dtype=np.int64) * min_gap_ns
     adjusted_ns = np.maximum.accumulate(index_ns - positions) + positions

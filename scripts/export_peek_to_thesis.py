@@ -59,6 +59,21 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _peek_export_name(scenario: str, repo_root: Path) -> str:
+    """Directory name `data preview --export` uses for ``scenario``.
+
+    Resolves the argument the way `data preview` does, so a scenario given as
+    a name, a directory or a ``train.yaml`` path finds the directory that
+    command wrote rather than e.g. ``reports/peek/train.yaml`` (#1437).
+    """
+    from cli.commands.peek_command import _scenario_export_name
+
+    scenarios = repo_root / "src" / "configs" / "scenarios"
+    search = [Path(scenario), scenarios / scenario, scenarios / f"{scenario}.yaml"]
+    config_path = next((p for p in search if p.exists()), Path(scenario))
+    return _scenario_export_name(config_path)
+
+
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Copy peek dataset --export output into a committed thesis snapshot.",
@@ -96,7 +111,7 @@ def main() -> int:
     args = _parse_args()
     repo_root = _repo_root()
 
-    scenario_name = Path(args.scenario).name
+    scenario_name = _peek_export_name(args.scenario, repo_root)
     from trading_rl.config import scenario_experiment_name
 
     # A scenario path must land in the same dir as its name (#1387).

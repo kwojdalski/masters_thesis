@@ -15,12 +15,21 @@ from cli.services.evaluation_display_service import (
     PERF_ROWS,
     EvaluationDisplayService,
 )
+from cli.services.training_config_service import (
+    adopt_trial_dir_seed,
+    overrides_seed,
+)
 from trading_rl.callbacks.artifacts import (
     ArtifactPaths,
     save_observation_sample_artifact,
 )
 from trading_rl.data.cache import prepared_splits_match_config
-from trading_rl.data.preparation import resolve_feature_pipeline
+from trading_rl.data.preparation import (
+    _apply_warmup_skip,
+    _stamp_dataset_periods_per_year,
+    resolve_feature_pipeline,
+    symbol_from_path,
+)
 from trading_rl.envs.latency import latency_price_frame
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.benchmark_table import (
@@ -32,7 +41,17 @@ from trading_rl.evaluation.returns import is_anytrading_backend, is_broker_backe
 from trading_rl.evaluation.statistical_benchmarks import (
     resolve_random_benchmark_seed,
 )
-from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+from trading_rl.trainers.checkpointing import (
+    action_mapping,
+    check_action_mapping_match,
+    check_feature_columns_match,
+    check_frame_feature_order,
+    checkpoint_algorithm_matches,
+    checkpoint_fingerprint,
+    observed_feature_columns,
+    observes_in_frame_order,
+    record_evaluated_checkpoint,
+)
 
 from .base_command import BaseCommand
 
@@ -61,6 +80,10 @@ class EvaluateParams:
     save_rollout: bool = False
     save_trades: bool = False
     per_symbol: bool = False
+    # Experiment whose checkpoints are auto-selected, as given to train --name.
+    # A named run shares the scenario's log_dir, so without it the scenario's
+    # default experiment was evaluated instead (#1983).
+    experiment_name: str | None = None
 
 
 class EvaluateCommand(BaseCommand):
@@ -104,7 +127,7 @@ class EvaluateCommand(BaseCommand):
                 or "sqlite:///mlflow.db",
             )
 
-        algorithm = getattr(config.training, "algorithm", "").upper()
+        algorithm = getattr(getattr(config, "training", None), "algorithm", "").upper()
         is_random = algorithm == "RANDOM"
 
         if is_random:
@@ -121,11 +144,40 @@ class EvaluateCommand(BaseCommand):
                 obs_ndim=2 if is_anytrading_backend(config.env.backend) else 1,
             )
             meta = PolicyLoader.inspect(str(checkpoint_path))
+            # Results are written under the scenario's experiment, so scoring a
+            # checkpoint of another algorithm would be recorded as this
+            # scenario's result (#1841).
+            if not checkpoint_algorithm_matches(
+                meta.get("algorithm"), algorithm or None
+            ):
+                raise ValueError(
+                    f"Checkpoint {checkpoint_path} was trained with algorithm "
+                    f"{meta.get('algorithm')!r}, but scenario "
+                    f"'{config.experiment_name}' is configured for {algorithm!r}. "
+                    "Pass a checkpoint of the configured algorithm, or override "
+                    "training.algorithm to match the checkpoint."
+                )
+            # On gym_trading_env the order is the frame's and is checked once
+            # the data is prepared; only the selection is known here (#1967).
+            check_feature_columns_match(
+                meta.get("feature_columns"),
+                observed_feature_columns(config.env),
+                checkpoint_path,
+                ordered=not observes_in_frame_order(config.env),
+            )
+            check_action_mapping_match(
+                meta.get("action_mapping"),
+                action_mapping(config.env),
+                checkpoint_path,
+            )
             self.console.print(
                 f"[dim]Algorithm: {meta.get('algorithm')}  "
                 f"n_obs={meta.get('n_obs')}  n_act={meta.get('n_act')}[/dim]"
             )
 
+        # Taken before evaluation runs, so only the loaded scenario and its
+        # overrides (and the adopted trial seed/log_dir) go into it.
+        config_hash = _evaluation_config_hash(config)
         self.console.print("[dim]Loading data...[/dim]")
 
         params.output_dir.mkdir(parents=True, exist_ok=True)
@@ -139,6 +191,11 @@ class EvaluateCommand(BaseCommand):
         splits_to_eval, split_dfs, train_symbols, val_symbols = self._resolve_splits(
             config, params, checkpoint_path
         )
+        if checkpoint_path is not None and observes_in_frame_order(config.env):
+            for split in splits_to_eval:
+                check_frame_feature_order(
+                    meta, config.env, split_dfs[split].columns, checkpoint_path
+                )
 
         all_results: dict[str, Any] = {}
 
@@ -176,10 +233,14 @@ class EvaluateCommand(BaseCommand):
             out_json = params.output_dir / "results.json"
             # Checkpoint and steps are both None for RANDOM, so they alone let
             # any two RANDOM scenarios/seeds merge (#1293).
+            # Settings edited in the scenario YAML do not show in the override
+            # list; without the hash, splits evaluated under different fees
+            # were merged into one results.json (#1849).
             policy_identity = {
                 "experiment_name": config.experiment_name,
                 "seed": config.seed,
                 "config_overrides": sorted(params.config_overrides or []),
+                "config_hash": config_hash,
             }
             all_results = _merge_earlier_splits(
                 out_json,
@@ -227,8 +288,9 @@ class EvaluateCommand(BaseCommand):
         from trading_rl.data_utils import build_prepared_dataset
 
         if getattr(config.data, "data_paths", None):
+            # Filename prefix, as data preparation groups files (#1895).
             train_symbols = sorted(
-                {Path(p).parent.name for p in config.data.data_paths}
+                {symbol_from_path(p) for p in config.data.data_paths}
             )
         else:
             # Same label rule as the training pipeline: DataConfig.symbols
@@ -238,27 +300,51 @@ class EvaluateCommand(BaseCommand):
             train_symbols = _single_file_symbols(config.data)
         if getattr(config.data, "val_data_paths", None):
             val_symbols = sorted(
-                {Path(p).parent.name for p in config.data.val_data_paths}
+                {symbol_from_path(p) for p in config.data.val_data_paths}
             )
         else:
             val_symbols = train_symbols
-        if getattr(config.data, "val_data_paths", None) and getattr(
-            config.data, "memmap_dir", None
-        ):
+        has_val_paths = bool(getattr(config.data, "val_data_paths", None))
+        eval_paths = list(
+            getattr(config.data, "val_data_paths", None)
+            or getattr(config.data, "data_paths", None)
+            or []
+        )
+        if eval_paths and getattr(config.data, "memmap_dir", None):
             # In memmap mode the train frame is one day file of the single eval
-            # symbol, not the pooled training symbols (#1329).
+            # symbol, not the pooled training symbols (#1329). Without
+            # val_data_paths, val and test come from that same representative
+            # training file too (#1627).
             from trading_rl.constants import EvalSymbolSelection
             from trading_rl.data.preparation import _resolve_symbol_index
 
-            val_paths = config.data.val_data_paths
             idx = _resolve_symbol_index(
                 getattr(
                     config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
                 ),
-                len(val_paths),
+                len(eval_paths),
                 seed=getattr(config, "seed", None),
             )
-            train_symbols = [Path(val_paths[min(idx, len(val_paths) - 1)]).parent.name]
+            train_symbols = [
+                symbol_from_path(eval_paths[min(idx, len(eval_paths) - 1)])
+            ]
+            if not has_val_paths:
+                val_symbols = train_symbols
+
+        val_data_paths = getattr(config.data, "val_data_paths", None)
+        wants_val_or_test = params.split == "all" or params.split in {
+            SplitName.VAL,
+            SplitName.TEST,
+        }
+        if params.data_path is not None or (
+            val_data_paths and wants_val_or_test and params.per_symbol
+        ):
+            # These paths restore the stored scaler state by feature name
+            # instead of refitting it, so the refit comparison of the standard
+            # path does not apply; compare the definitions instead (#1974).
+            _check_feature_definitions_match_checkpoint(
+                config, checkpoint_path, self.logger
+            )
 
         if params.data_path is not None:
             if not params.data_path.exists():
@@ -269,6 +355,15 @@ class EvaluateCommand(BaseCommand):
             arbitrary_df = self._prepare_arbitrary_df(
                 params.data_path, config, checkpoint_path
             )
+            # Training and --per-symbol drop the cold-start rows of each day
+            # file; scoring them here would include exploded running z-scores
+            # the agent never saw (#1529).
+            arbitrary_df = _apply_warmup_skip(
+                arbitrary_df,
+                int(getattr(getattr(config, "data", None), "warmup_rows", 0) or 0),
+                self.logger,
+                label=f"--input {params.data_path.name}",
+            )
             # Downstream parsers (result collect, the per-symbol router) read
             # '<split>_<SYMBOL>'; the raw stem 'AAPL_2026-03-10_...' made them
             # take the date as the symbol (#1404). LOB files start with the
@@ -276,11 +371,6 @@ class EvaluateCommand(BaseCommand):
             split_name = f"input_{_input_symbol(params.data_path)}"
             return [split_name], {split_name: arbitrary_df}, train_symbols, val_symbols
 
-        val_data_paths = getattr(config.data, "val_data_paths", None)
-        wants_val_or_test = params.split == "all" or params.split in {
-            SplitName.VAL,
-            SplitName.TEST,
-        }
         if val_data_paths and wants_val_or_test and params.per_symbol:
             # Per-symbol eval: each symbol evaluated independently to avoid
             # cross-symbol price artefacts; results go to per_symbol/{SYMBOL}/.
@@ -303,6 +393,9 @@ class EvaluateCommand(BaseCommand):
             )
         else:
             dataset = build_prepared_dataset(config, self.logger)
+            _check_feature_state_matches_checkpoint(
+                dataset.feature_pipeline_state, checkpoint_path, config
+            )
             splits_to_eval = (
                 list(SplitName) if params.split == "all" else [SplitName(params.split)]
             )
@@ -340,7 +433,7 @@ class EvaluateCommand(BaseCommand):
         """Run rollout, metrics, benchmarks, and stats for one split.
 
         Returns the split's result dict, or None if the split was skipped
-        for having fewer than 2 rows.
+        for having fewer than 2 rows or no evaluable steps after trimming.
         """
         from trading_rl.evaluation import (
             StrategyEvaluator,
@@ -354,6 +447,7 @@ class EvaluateCommand(BaseCommand):
         from trading_rl.evaluation.evaluator import (
             EvaluatorEnvConfig,
             latency_fields_from_env,
+            policy_plot_identity,
         )
         from trading_rl.evaluation.report import _periods_per_year_from_index
         from trading_rl.pipeline.evaluation import build_evaluation_context_for_split
@@ -377,15 +471,30 @@ class EvaluateCommand(BaseCommand):
             split_out_dir = params.output_dir
         split_out_dir.mkdir(parents=True, exist_ok=True)
 
-        periods_py = _periods_per_year_from_index(split_df) or timeframe_ppy
-
         split_ctx = build_evaluation_context_for_split(
             split=split,
             df=split_df,
             config=config,
         )
+        # first_traded_row trims the frame (e.g. by the anytrading window), so
+        # the untrimmed length check above misses a split left with no steps.
+        # Same rule as the training pipeline (#1345); without it the benchmark
+        # build raises and the other splits' results are never written.
+        if split_ctx.max_steps < 1:
+            self.console.print(
+                f"[yellow]Skipping {split} split: no evaluable steps after "
+                f"trimming ({len(split_df):,} rows in, {len(split_ctx.df):,} "
+                "left)[/yellow]"
+            )
+            close = getattr(split_ctx.env, "close", None)
+            if callable(close):
+                close()
+            return None
         # Without the rows the environment only uses as its first observation.
         split_df = split_ctx.df
+        # From the trimmed frame, as the evaluator annualizes the strategy row;
+        # the untrimmed one put benchmark rows and tests on another factor (#1855).
+        periods_py = _periods_per_year_from_index(split_df) or timeframe_ppy
         sample_path = save_observation_sample_artifact(
             split=split,
             df=split_ctx.df,
@@ -401,8 +510,12 @@ class EvaluateCommand(BaseCommand):
             max_steps=split_ctx.max_steps,
             price_column=price_column,
             enable_plots="plots" in components,
-            enable_metrics="metrics" in components,
+            # The benchmark table compares against the agent's row, which is
+            # built from these metrics; without them --only benchmarks wrote a
+            # table with no Strategy row over the complete one (#1625).
+            enable_metrics=bool({"metrics", "benchmarks"} & components),
             periods_per_year=periods_py,
+            **_plot_settings(config),
             eval_plots=tuple(
                 getattr(
                     config.evaluation,
@@ -435,6 +548,7 @@ class EvaluateCommand(BaseCommand):
                 action_every_n_steps=config.env.action_every_n_steps,
                 **latency_fields_from_env(config.env),
             ),
+            **policy_plot_identity("RANDOM" if is_random else None),
         )
 
         if is_random:
@@ -476,12 +590,13 @@ class EvaluateCommand(BaseCommand):
             enabled_metrics = enabled_metric_names(config)
             filtered_metrics = filter_metric_report(result.metrics, enabled_metrics)
             split_output["metrics"] = filtered_metrics
-            if per_symbol_sym is not None:
-                split_symbols = [per_symbol_sym]
-            elif str(split).startswith("train"):
-                split_symbols = train_symbols
-            else:
-                split_symbols = val_symbols
+            split_symbols = _split_symbols(
+                split,
+                per_symbol_sym=per_symbol_sym,
+                data_path=params.data_path,
+                train_symbols=train_symbols,
+                val_symbols=val_symbols,
+            )
             # Metrics cover only the bars the rollout stepped through
             # (evaluation.eval_steps may cap it), so report that window (#1365).
             n_scored = len(result.simple_returns)
@@ -500,7 +615,7 @@ class EvaluateCommand(BaseCommand):
             # latency-shifted price path.
             bench_df = latency_price_frame(split_df, config.env)
             benchmarks, _ = BenchmarkEngine.build(
-                bench_df, config.benchmarks, price_column
+                bench_df, config.benchmarks, price_column, backend=config.env.backend
             )
 
             random_trials: list[Any] | None = None
@@ -508,16 +623,23 @@ class EvaluateCommand(BaseCommand):
                 try:
                     from trading_rl.evaluation.statistical_benchmarks import (
                         compute_random_returns_from_prices,
+                        random_policy_positions,
                     )
 
                     self.console.print("[dim]  Computing random baseline...[/dim]")
                     _price_col = getattr(config.env, "price_column", None) or "close"
+                    _pos, _probs = random_policy_positions(config.env)
                     random_trials = compute_random_returns_from_prices(
                         bench_df[_price_col],
                         split_ctx.max_steps,
                         n_trials=getattr(config.benchmarks, "n_random_trials", 10),
                         seed=resolve_random_benchmark_seed(config),
                         trading_fees=getattr(config.env, "trading_fees", 0.0),
+                        positions=_pos,
+                        position_probs=_probs,
+                        every_n=getattr(config.env, "action_every_n_steps", 1),
+                        broker_returns=is_broker_backend(config.env.backend),
+                        flat_start=is_anytrading_backend(config.env.backend),
                     )
                 except Exception as _rand_err:
                     self.console.print(
@@ -535,6 +657,7 @@ class EvaluateCommand(BaseCommand):
                     periods_py,
                     random_trials=random_trials,
                     broker_returns=is_broker_backend(config.env.backend),
+                    flat_start=is_anytrading_backend(config.env.backend),
                 )
                 _enabled = getattr(
                     getattr(config, "metrics", None), "enabled_set", None
@@ -559,8 +682,11 @@ class EvaluateCommand(BaseCommand):
                 json_p, png_p = save_benchmark_table_artifact(
                     split,
                     # Only the rows the rollout scored (#1389), as the
-                    # training-time writer does.
-                    split_df.iloc[: split_ctx.max_steps + 1],
+                    # training-time writer does; an early-ended rollout
+                    # scores fewer than max_steps (#1859).
+                    split_df.iloc[
+                        : min(len(result.simple_returns), split_ctx.max_steps) + 1
+                    ],
                     bench_out,
                     strategy_dict,
                     split_out_dir,
@@ -580,6 +706,7 @@ class EvaluateCommand(BaseCommand):
                     periods_per_year=periods_py,
                     status_fn=lambda msg: self.console.print(f"[dim]  {msg}[/dim]"),
                     broker_returns=is_broker_backend(config.env.backend),
+                    flat_start=is_anytrading_backend(config.env.backend),
                 )
                 split_output["statistical_tests"] = stat_results
                 if mlflow_run_id:
@@ -637,6 +764,7 @@ class EvaluateCommand(BaseCommand):
         config: Any,
         checkpoint_path: Path | None = None,
         allow_fit: bool = True,
+        anchor_test_half: bool = False,
     ) -> pd.DataFrame:
         """Load a raw parquet file, apply the scenario's feature pipeline, and return a prepared DataFrame.
 
@@ -651,6 +779,9 @@ class EvaluateCommand(BaseCommand):
             allow_fit: Fit a fresh pipeline on this data when the checkpoint has no
                 pipeline state. Only meant for explicit ``--input`` sanity checks;
                 val/test splits must not leak their own statistics.
+            anchor_test_half: The caller cuts the frame at its midpoint into
+                val and test halves. Split-anchored features (trend) then restart
+                at the midpoint, as training-time per-day preparation does (#1763).
         """
         import hashlib
 
@@ -674,6 +805,7 @@ class EvaluateCommand(BaseCommand):
         mode = str(getattr(config.env, "mode", "mft")).lower().strip()
         backend = str(getattr(config.env, "backend", "")).lower().strip()
         stem = data_path.stem
+        warmup_rows = int(getattr(config.data, "warmup_rows", 0) or 0)
 
         # --- Cache check ---
         cache_path: Path | None = None
@@ -695,17 +827,29 @@ class EvaluateCommand(BaseCommand):
                 trades_sig += f":rows{max_rows_per_file}"
             # A corrected feature formula must not hit entries built with the old
             # one; appended only when non-empty so existing keys hold (#1385).
-            from trading_rl.data.cache import pipeline_formula_signature
+            from trading_rl.data.cache import (
+                pipeline_formula_signature,
+                pipeline_normalization_signature,
+            )
 
             _key_pipeline = resolve_feature_pipeline(config, self.logger)
-            formulas = (
-                pipeline_formula_signature(
-                    getattr(_key_pipeline, "feature_configs", [])
-                )
-                if _key_pipeline is not None
-                else {}
-            )
+            _key_configs = getattr(_key_pipeline, "feature_configs", [])
+            formulas = pipeline_formula_signature(_key_configs)
             formula_sig = f"|{sorted(formulas.items())}" if formulas else ""
+            # Normalizer changes (#1394) must not hit old entries either (#1597).
+            norms = pipeline_normalization_signature(_key_configs)
+            formula_sig += f"|norm{sorted(norms.items())}" if norms else ""
+            # Entries built before the midpoint anchor (#1763) must not be served
+            # to the per-symbol path; other keys stay unchanged.
+            from trading_rl.data.cache import pipeline_anchors_to_splits
+
+            if anchor_test_half and pipeline_anchors_to_splits(
+                _key_pipeline, feature_config
+            ):
+                formula_sig += "|anchor_mid"
+                # The val half's episode starts after the warm-up (#1879).
+                if warmup_rows > 0:
+                    formula_sig += f"|warmup_anchor{warmup_rows}"
             sig = hashlib.md5(
                 f"{data_path}:{data_path.stat().st_mtime_ns}:{filter_lob_levels}:{feature_hash}:{mode}:{backend}:{ckpt_id}{trades_sig}{formula_sig}".encode(),
                 usedforsecurity=False,
@@ -739,41 +883,54 @@ class EvaluateCommand(BaseCommand):
                 f"[dim]  LOB filter: {before:,} → {len(df):,} rows[/dim]"
             )
 
-        if feature_config:
-            from trading_rl.data.loading import build_feature_pipeline_with_state
+        # Without a feature file, training used the default pipeline, so the
+        # policy expects its columns; skipping features here left the frame
+        # with no observation columns at all (#1626).
+        from trading_rl.data.loading import build_feature_pipeline_with_state
+        from trading_rl.features import create_default_pipeline
 
-            restore_result = build_feature_pipeline_with_state(
-                resolve_feature_pipeline(config, self.logger),
-                checkpoint_path=checkpoint_path,
-                symbol=stem.split("_")[0],
-            )
-            pipeline = restore_result.pipeline
+        restore_result = build_feature_pipeline_with_state(
+            resolve_feature_pipeline(config, self.logger) or create_default_pipeline(),
+            checkpoint_path=checkpoint_path,
+            symbol=stem.split("_")[0],
+        )
+        pipeline = restore_result.pipeline
 
-            if restore_result.restored:
-                self.console.print(
-                    "[dim]  Restored training pipeline state from "
-                    f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
-                )
-            elif not allow_fit:
-                raise RuntimeError(
-                    "pipeline state unavailable in the checkpoint - refusing to "
-                    "fit a fresh pipeline on evaluation data (would leak "
-                    "eval-set statistics). Use --input for sanity checks."
-                )
-            else:
-                self.logger.warning(
-                    "Pipeline state not available in checkpoint — normalizing eval data with eval statistics. "
-                    "Metrics may not reflect true out-of-sample performance. Use --input mode only for "
-                    "sanity checks; production eval should use prepared splits from training time."
-                )
-                pipeline.fit(df)
-                eval_fit = True
-
-            features = pipeline.transform(df)
-            df = pd.concat([df, features], axis=1)
+        if restore_result.restored:
             self.console.print(
-                f"[dim]  Features computed: {len(features.columns)} columns[/dim]"
+                "[dim]  Restored training pipeline state from "
+                f"{restore_result.source} ({restore_result.state_size} features)[/dim]"
             )
+        elif not allow_fit:
+            raise RuntimeError(
+                "pipeline state unavailable in the checkpoint - refusing to "
+                "fit a fresh pipeline on evaluation data (would leak "
+                "eval-set statistics). Use --input for sanity checks."
+            )
+        else:
+            self.logger.warning(
+                "Pipeline state not available in checkpoint — normalizing eval data with eval statistics. "
+                "Metrics may not reflect true out-of-sample performance. Use --input mode only for "
+                "sanity checks; production eval should use prepared splits from training time."
+            )
+            pipeline.fit(df)
+            eval_fit = True
+
+        if anchor_test_half:
+            # After the LOB filter, on the rows the caller cuts; the HFT steps
+            # below keep the row count, so the midpoint stays the test start.
+            # The caller drops the val half's warm-up rows, so its episode
+            # starts at warmup_rows, as in per-day preparation (#1879).
+            mid = len(df) // 2
+            df.attrs["episode_starts"] = [
+                *([warmup_rows] if 0 < warmup_rows < mid else []),
+                mid,
+            ]
+        features = pipeline.transform(df)
+        df = pd.concat([df, features], axis=1)
+        self.console.print(
+            f"[dim]  Features computed: {len(features.columns)} columns[/dim]"
+        )
 
         if mode == EnvMode.HFT:
             df = _derive_close_hft_single(df, stem, self.logger)
@@ -884,12 +1041,33 @@ class EvaluateCommand(BaseCommand):
                     f"[dim]  {symbol}: computing features ({Path(val_path).name})[/dim]"
                 )
                 df = self._prepare_arbitrary_df(
-                    Path(val_path), config, checkpoint_path, allow_fit=False
+                    Path(val_path),
+                    config,
+                    checkpoint_path,
+                    # RANDOM has no checkpoint and ignores observations, so
+                    # fitting on eval data cannot leak anything (#1428).
+                    allow_fit=str(
+                        getattr(getattr(config, "training", None), "algorithm", "")
+                    ).upper()
+                    == "RANDOM",
+                    anchor_test_half=True,
                 )
+                # Annualize both halves with the factor of the whole file, as
+                # the prepared per-symbol files are; a half-day of 24/7 data
+                # alone infers too small a factor (#1874).
+                _stamp_dataset_periods_per_year(df)
                 mid = len(df) // 2
+                # Training strips the cold-start rows from each val file before
+                # evaluating; mirror that so metrics match (#1426).
+                val_half = _apply_warmup_skip(
+                    df.iloc[:mid],
+                    int(getattr(getattr(config, "data", None), "warmup_rows", 0) or 0),
+                    self.logger,
+                    label=f"val file {Path(val_path).name}",
+                )
                 if SplitName.VAL in requested:
                     key = f"val_{symbol}"
-                    split_dfs[key] = df.iloc[:mid].iloc[:validation_size].copy()
+                    split_dfs[key] = val_half.iloc[:validation_size].copy()
                     splits_to_eval.append(key)
                 if SplitName.TEST in requested:
                     key = f"test_{symbol}"
@@ -994,6 +1172,8 @@ class EvaluateCommand(BaseCommand):
         config = self._load_experiment_config(
             params.config_file, command="evaluate", overrides=params.config_overrides
         )
+        if params.experiment_name:
+            config.experiment_name = params.experiment_name
         self.console.print(f"[dim]Config: {params.config_file}[/dim]")
         return config
 
@@ -1001,6 +1181,11 @@ class EvaluateCommand(BaseCommand):
         if params.checkpoint is not None:
             if not params.checkpoint.exists():
                 raise FileNotFoundError(f"Checkpoint not found: {params.checkpoint}")
+            adopt_trial_dir_seed(
+                config,
+                params.checkpoint,
+                seed_overridden=overrides_seed(params.config_overrides),
+            )
             return params.checkpoint
 
         log_dir = Path(config.logging.log_dir)
@@ -1012,18 +1197,61 @@ class EvaluateCommand(BaseCommand):
 
         # Step counts only compare within one run; the directory may hold older
         # runs, other seeds of a sweep, or other experiments.
-        matches = experiment_checkpoints(log_dir, config.experiment_name)
+        algorithm = getattr(getattr(config, "training", None), "algorithm", None)
+        matches = experiment_checkpoints(
+            log_dir, config.experiment_name, algorithm=algorithm
+        )
         if not matches:
             raise FileNotFoundError(
-                f"No checkpoints found for '{config.experiment_name}' in {log_dir}. "
+                f"No {algorithm or ''} checkpoints found for "
+                f"'{config.experiment_name}' in {log_dir}. "
                 "Provide --checkpoint explicitly."
             )
         chosen = latest_run_checkpoint(matches)
         step, _ = checkpoint_progress(chosen)
+        # The trial's seed picks the rotated eval symbol and benchmark seeds (#1427).
+        adopt_trial_dir_seed(
+            config, chosen, seed_overridden=overrides_seed(params.config_overrides)
+        )
         self.console.print(
             f"[dim]Auto-selected checkpoint: {chosen} (step {step:,})[/dim]"
         )
+        self._warn_newer_other_experiment(log_dir, chosen, matches, config)
         return chosen
+
+    def _warn_newer_other_experiment(
+        self, log_dir: Path, chosen: Path, matches: list[Path], config: Any
+    ) -> None:
+        """Warn when *log_dir* holds a newer checkpoint of another experiment.
+
+        A run trained with ``--name`` writes into the scenario's log_dir under
+        its own experiment name, so the auto-selection above skips it and
+        silently evaluates an older run (#1983).
+
+        Args:
+            log_dir: Directory searched for checkpoints.
+            chosen: The auto-selected checkpoint.
+            matches: Checkpoints of the configured experiment.
+            config: Loaded experiment config.
+        """
+        from trading_rl.trainers.checkpointing import _read_checkpoint
+
+        chosen_mtime = chosen.stat().st_mtime
+        own = {p.resolve() for p in matches}
+        others: set[str] = set()
+        for path in log_dir.rglob("*_checkpoint*.pt"):
+            if path.resolve() in own or path.stat().st_mtime <= chosen_mtime:
+                continue
+            name = _read_checkpoint(path).get("mlflow_experiment_name")
+            if name and name != config.experiment_name:
+                others.add(str(name))
+        if others:
+            self.console.print(
+                f"[yellow]Warning: {log_dir} holds newer checkpoints of other "
+                f"experiment(s) {sorted(others)}; evaluating "
+                f"'{config.experiment_name}'. Pass --name (MCP: experiment_name) "
+                "or --checkpoint to evaluate one of those.[/yellow]"
+            )
 
     # ------------------------------------------------------------------
     # Display helpers
@@ -1180,9 +1408,211 @@ def _noop_context() -> _NoopContext:
 # ------------------------------------------------------------------
 
 
+def _check_feature_state_matches_checkpoint(
+    refit_state: dict[str, Any] | None,
+    checkpoint_path: Path | None,
+    config: Any = None,
+) -> None:
+    """Refuse to score a policy on features normalized unlike in training.
+
+    The standard split path refits the feature pipeline from the current
+    feature file. Feature files are shared and edited over time, so the refit
+    can differ from what the policy was trained on, and the policy would be
+    scored on observations it never saw (#1844). The ``--input`` and
+    ``--per-symbol`` paths restore the stored state instead.
+
+    Args:
+        refit_state: Scaler state of the pipeline fitted for this evaluation.
+        checkpoint_path: Evaluated checkpoint; None (RANDOM) skips the check.
+        config: Experiment config. With it, only the features the policy
+            observes are compared (#1973); without, all of them.
+
+    Raises:
+        ValueError: If the checkpoint's ``feature_pipeline_state`` disagrees
+            with the refitted one.
+    """
+    from trading_rl.data.loading import feature_pipeline_state_mismatches
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        policy_observed_columns,
+    )
+
+    if checkpoint_path is None:
+        return
+    meta = _read_checkpoint(Path(checkpoint_path))
+    stored = meta.get("feature_pipeline_state")
+    if not stored:
+        # Older checkpoints carry no state, so there is nothing to compare.
+        return
+    observed = (
+        policy_observed_columns(meta, getattr(config, "env", None))
+        if config is not None
+        else None
+    )
+    problems = feature_pipeline_state_mismatches(stored, refit_state, observed=observed)
+    if problems:
+        raise ValueError(
+            f"Feature normalization of this evaluation differs from the state "
+            f"stored in {checkpoint_path}; the policy would be scored on "
+            "observations it was not trained on. Has the feature file changed "
+            "since training? Differences:\n  - " + "\n  - ".join(problems)
+        )
+
+
+def _check_feature_definitions_match_checkpoint(
+    config: Any, checkpoint_path: Path | None, logger: Any
+) -> None:
+    """Refuse to restore scaler state into features defined unlike in training.
+
+    ``--input`` and ``--per-symbol`` copy the stored statistics into whatever
+    the current feature file computes under the same name, so an edited
+    formula or a dropped normalization was scored without warning (#1974).
+
+    Args:
+        config: Experiment config.
+        checkpoint_path: Evaluated checkpoint; None (RANDOM) skips the check.
+        logger: Logger instance.
+
+    Raises:
+        ValueError: If the current feature definitions differ from the ones the
+            checkpoint was trained on.
+    """
+    if checkpoint_path is None:
+        return
+    from trading_rl.data.loading import feature_definition_mismatches
+    from trading_rl.features import create_default_pipeline
+    from trading_rl.trainers.checkpointing import (
+        _read_checkpoint,
+        policy_observed_columns,
+    )
+
+    meta = _read_checkpoint(Path(checkpoint_path))
+    stored_definitions = meta.get("feature_definitions")
+    if not stored_definitions:
+        logger.warning(
+            "checkpoint records no feature definitions, only the normalized "
+            "feature set is checked path={}",
+            checkpoint_path,
+        )
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    problems = feature_definition_mismatches(
+        stored_definitions,
+        meta.get("feature_pipeline_state"),
+        pipeline,
+        observed=policy_observed_columns(meta, getattr(config, "env", None)),
+    )
+    if problems:
+        raise ValueError(
+            f"Features of this evaluation are not the ones {checkpoint_path} was "
+            "trained on; the stored normalization would be applied to other "
+            "inputs. Has the feature file changed since training? "
+            "Differences:\n  - " + "\n  - ".join(problems)
+        )
+
+
+# Where results go, not what is evaluated; the seed is its own identity key.
+_CONFIG_HASH_EXCLUDED = frozenset({"logging", "tracking", "seed"})
+
+
+def _evaluation_config_hash(config: Any) -> str:
+    """Hash of the resolved config that decides what an evaluation measures.
+
+    Covers every setting that can change the numbers (fees, reward, features,
+    data paths, benchmarks), whether it came from the scenario files or from
+    ``--config-override``. Logging and tracking paths are left out so the same
+    evaluation written from another log_dir still matches.
+
+    Args:
+        config: Loaded experiment config (a dataclass or a plain namespace).
+
+    Returns:
+        Hex SHA-256 digest of the canonical JSON of the config.
+    """
+    import dataclasses
+    import hashlib
+
+    if dataclasses.is_dataclass(config) and not isinstance(config, type):
+        payload = dataclasses.asdict(config)
+    else:
+        payload = dict(vars(config))
+    payload = {k: v for k, v in payload.items() if k not in _CONFIG_HASH_EXCLUDED}
+    data = payload.get("data")
+    if isinstance(data, dict):
+        # Defaults to now minus one day, so it would differ on every launch
+        # (as in #1839); data_path already names the evaluated data.
+        payload["data"] = {k: v for k, v in data.items() if k != "download_since"}
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _input_symbol(data_path: Path) -> str:
     """Symbol of an ``--input`` file: its stem up to the first underscore."""
     return data_path.stem.split("_", 1)[0] or data_path.stem
+
+
+def _plot_settings(config: Any) -> dict[str, Any]:
+    """Plot thinning and allocation-MA settings from ``config.training``.
+
+    Training-time evaluation reads these from the config; without them the
+    evaluate command fell back to the evaluator defaults (no thinning, a
+    500-step MA), so one split of one checkpoint was drawn differently
+    depending on the command that produced it (#1927).
+    """
+    from trading_rl.evaluation import StrategyEvaluatorConfig
+
+    training = getattr(config, "training", None)
+    defaults = StrategyEvaluatorConfig()
+    return {
+        "max_plot_points": getattr(
+            training, "max_plot_points", defaults.max_plot_points
+        ),
+        "show_allocation_ma": getattr(
+            training, "show_allocation_ma", defaults.show_allocation_ma
+        ),
+        "allocation_ma_window": getattr(
+            training, "allocation_ma_window", defaults.allocation_ma_window
+        ),
+    }
+
+
+def _split_symbols(
+    split: str,
+    *,
+    per_symbol_sym: str | None,
+    data_path: Path | None,
+    train_symbols: list[str],
+    val_symbols: list[str],
+) -> list[str]:
+    """Symbols shown in a split's metrics table.
+
+    An ``--input`` split is evaluated on the file, not on the config's
+    validation data, so falling through to ``val_symbols`` attributed its
+    metrics to another instrument (#1929).
+    """
+    if per_symbol_sym is not None:
+        return [per_symbol_sym]
+    if data_path is not None:
+        return [_input_symbol(Path(data_path))]
+    if str(split).startswith("train"):
+        return train_symbols
+    return val_symbols
+
+
+def _same_checkpoint(recorded: str | None, checkpoint_path: Path | None) -> bool:
+    """Whether a recorded checkpoint path names the file being evaluated.
+
+    Auto-selection yields paths relative to the default log_dir, while an
+    explicit ``--checkpoint`` is often absolute; comparing the strings as
+    written refused to merge two spellings of one file (#1842).
+    """
+    if recorded is None or checkpoint_path is None:
+        return recorded is None and checkpoint_path is None
+    if recorded == str(checkpoint_path):
+        return True
+    try:
+        return Path(recorded).resolve() == Path(checkpoint_path).resolve()
+    except OSError:
+        return False
 
 
 def _merge_earlier_splits(
@@ -1194,8 +1624,12 @@ def _merge_earlier_splits(
 ) -> dict[str, Any]:
     """Add splits from an earlier results.json of the same checkpoint.
 
-    ``identity`` (experiment name, seed, overrides) must match the recorded
+    ``identity`` (experiment name, seed, overrides, config hash) must match the recorded
     one too; a record written without it never matches a non-empty identity.
+    The checkpoint's content hash must match as well: a later training run in
+    the same log dir overwrites ``<exp>_checkpoint_step_N.pt`` with another
+    policy at the same path and step count (#1880). A record without a hash
+    never matches an existing checkpoint file.
     """
     record = out_json.parent / "evaluated_checkpoint.json"
     if not (out_json.exists() and record.exists()):
@@ -1203,9 +1637,10 @@ def _merge_earlier_splits(
     try:
         earlier_ckpt = json.loads(record.read_text())
         same = (
-            earlier_ckpt.get("checkpoint")
-            == (str(checkpoint_path) if checkpoint_path else None)
+            _same_checkpoint(earlier_ckpt.get("checkpoint"), checkpoint_path)
             and earlier_ckpt.get("trained_steps") == trained_steps
+            and earlier_ckpt.get("checkpoint_sha256")
+            == checkpoint_fingerprint(checkpoint_path)
             and all(earlier_ckpt.get(k) == v for k, v in (identity or {}).items())
         )
         if not same:
@@ -1220,7 +1655,17 @@ def _merge_earlier_splits(
     merged = dict(earlier)
     for key, value in new_results.items():
         old = earlier.get(key)
-        if isinstance(old, dict) and isinstance(value, dict):
+        # Entries from different --input files share one key (input_<SYMBOL>);
+        # merging them would mix one day's metrics with another's benchmarks
+        # (#1528), so the newer file replaces the entry.
+        different_file = (
+            isinstance(old, dict)
+            and isinstance(value, dict)
+            and old.get("source_file") is not None
+            and value.get("source_file") is not None
+            and old["source_file"] != value["source_file"]
+        )
+        if isinstance(old, dict) and isinstance(value, dict) and not different_file:
             merged[key] = {**old, **value}
         else:
             merged[key] = value

@@ -24,3 +24,25 @@ def test_allocation_axis_spans_both_action_bounds():
     assert scales, "allocation plot must fix its y scale"
     assert tuple(scales[0].limits) == (-1, 1)
     assert list(scales[0].breaks) == [-1, -0.5, 0, 0.5, 1]
+
+
+def test_allocation_plot_data_carries_the_drawn_moving_average():
+    # Only the MA line is drawn, so the exported fig.data must hold it (#1930).
+    actions = pd.DataFrame(
+        {
+            "Steps": [0, 2, 0, 2],
+            "Actions": [1.0, -1.0, 0.5, 0.5],
+            "Run": pd.Categorical(["TD3", "TD3", "Random", "Random"]),
+        }
+    )
+    ma = pd.DataFrame(
+        {
+            "Steps": [0, 2, 0, 2],
+            "MA": [1.0, 0.0, 0.5, 0.25],
+            "Run": pd.Categorical(["TD3", "TD3", "Random", "Random"]),
+        }
+    )
+    p = plot_actions(actions, df_ma=ma, is_portfolio=True)
+    assert p.data["MA"].tolist() == [1.0, 0.0, 0.5, 0.25]
+    assert p.data["Actions"].tolist() == [1.0, -1.0, 0.5, 0.5]
+    p.draw()

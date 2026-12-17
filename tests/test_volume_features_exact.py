@@ -116,6 +116,18 @@ class TestVolumeChangeFeature:
 
 
 class TestVolumeMAFeature:
+    def test_zero_volume_at_zero_average_is_neutral(self):
+        """Issue #1767: 0 volume against a 0 average is not the -1 extreme."""
+        df = _vol_df([0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 0.0, 0.0])
+        result = VolumeMAFeature(_cfg("volume_ma_ratio")).compute(df)
+        np.testing.assert_allclose(result.iloc[:4].values, 0.0)
+        np.testing.assert_allclose(result.iloc[4:6].values, [4.0, 2.0])
+        np.testing.assert_allclose(result.iloc[6:].values, -1.0)
+        legacy = VolumeMAFeature(_cfg("volume_ma_ratio", legacy_formula=True)).compute(
+            df
+        )
+        np.testing.assert_allclose(legacy.iloc[:4].values, -1.0)
+
     def test_uniform_volume_gives_zero_everywhere(self):
         # vol == MA → vol/MA - 1 = 0
         df = _vol_df([100.0] * 10)
@@ -193,10 +205,12 @@ class TestAmihudIlliquidityFeature:
             _cfg("amihud_illiquidity", window=2)
         ).compute(df)
         # window=2 is a rolling mean so its values differ from instantaneous at row 1+
-        assert result_w2.iloc[1] != pytest.approx(result_w1.iloc[1])
-        # row 1 with window=2: mean of [row0_illiq, row1_illiq]
-        expected_w2_row1 = (result_w1.iloc[0] + result_w1.iloc[1]) / 2
-        assert result_w2.iloc[1] == pytest.approx(expected_w2_row1, rel=1e-8)
+        assert result_w2.iloc[2] != pytest.approx(result_w1.iloc[2])
+        # Row 0 has no defined return (#1494), so the mean skips it and row 1
+        # is the instantaneous value; row 2 averages rows 1 and 2.
+        assert result_w2.iloc[1] == pytest.approx(result_w1.iloc[1], rel=1e-8)
+        expected_w2_row2 = (result_w1.iloc[1] + result_w1.iloc[2]) / 2
+        assert result_w2.iloc[2] == pytest.approx(expected_w2_row2, rel=1e-8)
 
     def test_no_nan_in_output(self):
         rng = np.random.default_rng(5)
@@ -213,6 +227,12 @@ class TestAmihudIlliquidityFeature:
 
 
 class TestRelativeVolumeFeature:
+    def test_zero_volume_at_zero_average_is_neutral(self):
+        """Issue #1767: 0 volume against a 0 average reads 1, not 0."""
+        df = _vol_df([0.0, 0.0, 5.0, 0.0])
+        result = RelativeVolumeFeature(_cfg("relative_volume")).compute(df)
+        np.testing.assert_allclose(result.values, [1.0, 1.0, 3.0, 0.0])
+
     def test_uniform_volume_gives_one_everywhere(self):
         # vol == rolling_avg → RVOL = 1
         df = _vol_df([100.0] * 10)

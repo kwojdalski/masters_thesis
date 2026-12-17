@@ -10,7 +10,10 @@ from logger import get_logger
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.benchmarks import BenchmarkEngine, BenchmarkSpec
 from trading_rl.evaluation.metrics import _RETURN_EPS
-from trading_rl.evaluation.returns import align_benchmark_to_broker_returns
+from trading_rl.evaluation.returns import (
+    align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
+)
 from trading_rl.evaluation.statistical_benchmarks import (
     build_benchmark_comparison_table,
     compute_buy_and_hold_returns,
@@ -43,6 +46,9 @@ from trading_rl.evaluation.statistical_test_registry import (
 
 logger = get_logger(__name__)
 
+# Relative tie tolerance for paired tests: a few float32 ulps of the return.
+_FLOAT32_TIE_RTOL = 4.0 * float(np.finfo(np.float32).eps)
+
 
 def run_all_statistical_tests(
     strategy_returns: np.ndarray,
@@ -54,6 +60,7 @@ def run_all_statistical_tests(
     periods_per_year: int = 252,
     status_fn: Any | None = None,
     broker_returns: bool = False,
+    flat_start: bool = False,
 ) -> dict[str, Any]:
     """Run all configured statistical significance tests against pre-built benchmarks.
 
@@ -64,12 +71,16 @@ def run_all_statistical_tests(
         max_steps: Number of steps used when computing benchmark returns.
         config: ``StatisticalTestingConfig`` instance.
         random_baseline_trials: Pre-computed random-action return trials (one array
-            per trial).  Pass ``None`` to skip the random baseline.
+            per trial), already in the strategy's timing (they are not shifted
+            here).  Pass ``None`` to skip the random baseline.
         periods_per_year: Annualisation factor for the benchmark comparison table.
         broker_returns: Strategy returns come from broker values (tradingenv),
             which record each price move one step later; the benchmarks are then
             shifted to the same step before the paired tests. See
             ``align_benchmark_to_broker_returns``.
+        flat_start: Strategy returns come from a gym_anytrading rollout, which
+            starts flat; the benchmarks' first return is zeroed for the paired
+            tests and the table row. See ``align_benchmark_to_flat_start``.
 
     Returns:
         Dict with all test results organised by baseline.
@@ -98,15 +109,16 @@ def run_all_statistical_tests(
     for i, spec in enumerate(benchmarks, 1):
         try:
             _status(f"  [{i}/{n_baselines}] {spec.name} ...")
-            own_returns = spec.compute_returns(max_steps)
-            # The comparison table reports the benchmark's own performance, so it
-            # keeps the unshifted series (as build_bench_out does).
-            benchmark_returns_map[spec.name] = own_returns
-            baseline_returns = own_returns
+            baseline_returns = spec.compute_returns(max_steps)
             if broker_returns:
                 # Paired tests are only meaningful when both series hold the same
                 # price move at the same index.
-                baseline_returns = align_benchmark_to_broker_returns(own_returns)
+                baseline_returns = align_benchmark_to_broker_returns(baseline_returns)
+            elif flat_start:
+                baseline_returns = align_benchmark_to_flat_start(baseline_returns)
+            # The table row uses the aligned series too (as build_bench_out does):
+            # the unshifted one holds one more price move than the agent (#1646).
+            benchmark_returns_map[spec.name] = baseline_returns
 
             # Align and clean before testing: scipy tests propagate NaN p-values
             # (never raising), so a single NaN strategy return would silently
@@ -133,7 +145,12 @@ def run_all_statistical_tests(
                 )
             # Broker returns carry ~1e-16 round-off; differences below
             # _RETURN_EPS are ties, not real return differences (#855, #1264).
-            s_pair = np.where(np.abs(s_pair - b_pair) < _RETURN_EPS, b_pair, s_pair)
+            # gym_trading_env log-return rewards pass through a float32 reward
+            # spec, which adds up to ~half a float32 ulp of the return itself
+            # (~3e-12 at |r| ~ 1e-4), so the tolerance also scales with the
+            # return (#1834).
+            tie_tol = _RETURN_EPS + _FLOAT32_TIE_RTOL * np.abs(b_pair)
+            s_pair = np.where(np.abs(s_pair - b_pair) <= tie_tol, b_pair, s_pair)
             # Same time steps as the strategy, so the tests are paired.
             baseline_results = run_statistical_tests(
                 s_pair[pair_mask], b_pair[pair_mask], spec.name, config, paired=True
@@ -174,11 +191,15 @@ def run_all_statistical_tests(
             # genuine per-trial variance -- none of t_test/mann_whitney/
             # permutation_test/sharpe_bootstrap/sortino_bootstrap require
             # equal-length strategy/baseline samples.
-            random_returns_flat = np.concatenate(
-                [np.asarray(t[:min_len], dtype=float) for t in random_baseline_trials]
-            )
+            # Cut to the agent's horizon too: an early-terminated rollout must
+            # not be tested against random moves it never traded (#1483).
+            horizon = min(min_len, len(strategy_returns))
+            random_trials_cut = [
+                np.asarray(t[:horizon], dtype=float) for t in random_baseline_trials
+            ]
+            random_returns_flat = np.concatenate(random_trials_cut)
             random_strategy_returns = np.asarray(strategy_returns, dtype=float)[
-                :min_len
+                :horizon
             ]
             strategy_finite_mask = np.isfinite(random_strategy_returns)
             baseline_finite_mask = np.isfinite(random_returns_flat)
@@ -208,7 +229,7 @@ def run_all_statistical_tests(
                 )
                 random_results.update(
                     summarize_random_baseline_trials(
-                        random_baseline_trials, periods_per_year=periods_per_year
+                        random_trials_cut, periods_per_year=periods_per_year
                     )
                 )
                 all_results["baselines"].append(random_results)

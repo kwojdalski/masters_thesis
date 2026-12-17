@@ -37,12 +37,51 @@ def _restrict_to_feature_columns(
     'feature' and has no notion of a selection, so an explicit subset was
     silently ignored while explainability still labelled inputs with it (#1407).
     Without a selection the frame is returned unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a configured column is absent from *df*; a typo used to drop every
+        feature and train on position features alone (#1466). This includes
+        ``feature_position``: it is a runtime feature of the tradingenv backends
+        only, and gym_trading_env observes its position through its own
+        dynamic features (#1730).
     """
     if not feature_columns:
         return df
+    if "feature_position" in feature_columns and "feature_position" not in df.columns:
+        raise ValueError(
+            "env.feature_columns lists 'feature_position', the runtime position "
+            "feature of the tradingenv backends. gym_trading_env does not supply "
+            "it (its dynamic features already carry the position); remove it "
+            "from env.feature_columns."
+        )
+    missing = sorted(c for c in set(feature_columns) if c not in df.columns)
+    if missing:
+        raise ValueError(
+            f"env.feature_columns missing from dataframe: {missing}. "
+            f"Available: {[c for c in df.columns if 'feature' in str(c)]}"
+        )
     keep = set(feature_columns)
     drop = [c for c in df.columns if "feature" in str(c) and c not in keep]
     return df.drop(columns=drop) if drop else df
+
+
+def _clip_feature_columns(df: pd.DataFrame, obs_clip: float | None) -> pd.DataFrame:
+    """Clip 'feature*' columns to [-obs_clip, obs_clip].
+
+    gym_trading_env has no clipping hook, so env.obs_clip was silently ignored
+    on its backends while tradingenv and anytrading honoured it (#1464).
+    Without a clip value the frame is returned unchanged.
+    """
+    if obs_clip is None:
+        return df
+    cols = [c for c in df.columns if "feature" in str(c)]
+    if not cols:
+        return df
+    df = df.copy()
+    df[cols] = df[cols].clip(-obs_clip, obs_clip)
+    return df
 
 
 def _neutral_position(positions: list[float]) -> float:
@@ -58,6 +97,15 @@ def _neutral_position(positions: list[float]) -> float:
     # No int() cast: truncating -0.5 to 0 returned a value that is not a member
     # of positions, which gym_trading_env rejects (#1065).
     return next((p for p in positions if p == 0), positions[0])
+
+
+def _needs_flat_start(positions: list[float], legacy: bool = False) -> bool:
+    """Whether the env must be forced flat because ``positions`` has no 0 (#1534).
+
+    ``legacy`` keeps the old behavior of opening already holding
+    ``positions[0]`` for free.
+    """
+    return not legacy and 0 not in positions
 
 
 @dataclass(frozen=True)
@@ -100,6 +148,7 @@ class TradingEnvParams:
     action_penalty_lambda: float = 0.0
     action_penalty_type: str = "quadratic"
     legacy_bankruptcy_reward: bool = False
+    legacy_initial_position: bool = False
     execution_price: str = "mid"
     bid_column: str = "bid_px_00"
     ask_column: str = "ask_px_00"
@@ -181,6 +230,9 @@ class EnvBuildParams:
             legacy_bankruptcy_reward=bool(
                 getattr(env, "legacy_bankruptcy_reward", False)
             ),
+            legacy_initial_position=bool(
+                getattr(env, "legacy_initial_position", False)
+            ),
             execution_price=getattr(env, "execution_price", "mid"),
             bid_column=getattr(env, "bid_column", "bid_px_00"),
             ask_column=getattr(env, "ask_column", "ask_px_00"),
@@ -198,11 +250,14 @@ class EnvBuildParams:
             memmap_files=memmap_files,
             memmap_rows=memmap_rows,
             streaming_episode_length=getattr(env, "streaming_episode_length", 10_000),
-            obs_latency_ticks=getattr(env, "obs_latency_ticks", 0),
-            exec_latency_ticks=getattr(env, "exec_latency_ticks", 0),
-            obs_latency_us=getattr(env, "obs_latency_us", 0.0),
-            exec_latency_us=getattr(env, "exec_latency_us", 0.0),
-            action_every_n_steps=getattr(env, "action_every_n_steps", 1),
+            # Coerced as the in-memory path does (resolve_total_latency_ticks,
+            # TradingEnvXYFactory.make), so both builders see the same numbers
+            # for configs that bypass validation (#1623).
+            obs_latency_ticks=int(getattr(env, "obs_latency_ticks", 0) or 0),
+            exec_latency_ticks=int(getattr(env, "exec_latency_ticks", 0) or 0),
+            obs_latency_us=float(getattr(env, "obs_latency_us", 0.0) or 0.0),
+            exec_latency_us=float(getattr(env, "exec_latency_us", 0.0) or 0.0),
+            action_every_n_steps=int(getattr(env, "action_every_n_steps", 1) or 1),
         )
         algorithm = str(getattr(config.training, "algorithm", Algorithm.PPO))
         state_shape = (
@@ -233,15 +288,20 @@ class BackendResolutionPolicy:
             Algorithm.DDPG: EnvBackend.GYM_TRADING_CONTINUOUS,
             Algorithm.SAC: EnvBackend.GYM_TRADING_CONTINUOUS,
             Algorithm.RECURRENT_PPO: EnvBackend.GYM_TRADING_CONTINUOUS,
+            Algorithm.LINEAR: EnvBackend.TRADINGENV,
         }
     )
     allowed_backends: Mapping[str, frozenset[str]] = field(
         # These policies output a continuous action. A discrete backend would
         # truncate it to index 0 and execute the first position at every step.
-        default_factory=lambda: dict.fromkeys(
-            (Algorithm.TD3, Algorithm.DDPG, Algorithm.SAC, Algorithm.RECURRENT_PPO),
-            frozenset({EnvBackend.GYM_TRADING_CONTINUOUS, EnvBackend.TRADINGENV}),
-        )
+        default_factory=lambda: {
+            **dict.fromkeys(
+                (Algorithm.TD3, Algorithm.DDPG, Algorithm.SAC, Algorithm.RECURRENT_PPO),
+                frozenset({EnvBackend.GYM_TRADING_CONTINUOUS, EnvBackend.TRADINGENV}),
+            ),
+            # The ridge baseline reads its target from the tradingenv broker.
+            Algorithm.LINEAR: frozenset({EnvBackend.TRADINGENV}),
+        }
     )
 
     def resolve(self, params: EnvBuildParams) -> str:
@@ -468,7 +528,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             # the evaluation path is DataFrame-backed and must apply the
             # same information-to-fill shift, or every latency scenario is
             # silently scored at zero delay.
-            latency_ticks=resolve_total_latency_ticks(params.streaming, df.index),
+            latency_ticks=resolve_total_latency_ticks(
+                params.streaming, df.index, warn_context="in-memory"
+            ),
             action_every_n_steps=params.streaming.action_every_n_steps,
         )
 
@@ -485,6 +547,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
 
         continuous = backend == EnvBackend.GYM_TRADING_CONTINUOUS
         df = _restrict_to_feature_columns(df, params.trading_env.feature_columns)
+        df = _clip_feature_columns(df, params.trading_env.obs_clip)
         base_env = gym.make(
             "TradingEnv",
             name=params.common.env_name,
@@ -497,7 +560,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
+        env = GymWrapper(
+            BankruptcyPenaltyWrapper(
+                base_env,
+                flat_start=_needs_flat_start(
+                    params.common.positions,
+                    params.trading_env.legacy_initial_position,
+                ),
+            )
+        )
 
         if continuous:
             env = TransformedEnv(
@@ -521,6 +592,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
     ) -> TransformedEnv:
         """Create a gym-anytrading (forex-v0 / stocks-v0) environment from params."""
         _reject_unsupported_execution_params(params, "gym_anytrading")
+        from trading_rl.envs.tradingenvxy_wrapper import reject_borrow_interest
+
+        reject_borrow_interest(params.common.borrow_interest_rate, "gym_anytrading")
         from trading_rl.envs.trading_envs import (
             DiscreteActionWrapper,
             anytrading_frame,
@@ -566,6 +640,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             eta=params.common.reward_eta,
             scale=params.common.reward_scale,
             trading_fees=params.common.trading_fees,
+            initial_value=params.trading_env.initial_portfolio_value,
         )
 
         base_env = DiscreteActionWrapper(base_env)
@@ -612,6 +687,7 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             episode_length=episode_length,
             seed=params.common.seed,
             **_feature_kwargs(params.trading_env.feature_columns),
+            obs_clip=params.trading_env.obs_clip,
             name=params.common.env_name,
             positions=params.common.positions,
             # gym_trading_env defaults to 'random', drawn from *global* np.random
@@ -622,7 +698,15 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             borrow_interest_rate=params.common.borrow_interest_rate,
             reward_function=self._resolve_history_reward_function(params),
         )
-        env = GymWrapper(BankruptcyPenaltyWrapper(base_env))
+        env = GymWrapper(
+            BankruptcyPenaltyWrapper(
+                base_env,
+                flat_start=_needs_flat_start(
+                    params.common.positions,
+                    params.trading_env.legacy_initial_position,
+                ),
+            )
+        )
 
         if continuous:
             env = TransformedEnv(
@@ -656,7 +740,9 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
         reject_borrow_interest(params.common.borrow_interest_rate)
 
         feature_columns = params.trading_env.feature_columns
-        if not feature_columns:
+        # Only None means "observe every feature": the evaluation factory treats
+        # [] as an explicit empty selection, and the two must agree (#1502).
+        if feature_columns is None:
             feature_columns = [
                 c for c in memmap_paths[0].columns if c.startswith("feature_")
             ]
@@ -672,6 +758,12 @@ class AlgorithmicEnvironmentBuilder(BaseEnvironmentBuilder):
             runtime_cols.append(RUNTIME_POSITION_FEATURE)
         # feature_position lives in the env at runtime, not in the memmap data
         static_feature_columns = [c for c in feature_columns if c not in runtime_cols]
+        if not static_feature_columns and not runtime_cols:
+            raise ValueError(
+                "No observation feature columns provided/found. "
+                "Configure env.feature_columns with feature_* columns or include "
+                "feature pipeline outputs in the dataframe."
+            )
 
         _obs_latency, _exec_latency = make_combined_latency_models(
             params.streaming.obs_latency_ticks,
@@ -736,6 +828,10 @@ def _reject_unsupported_execution_params(params: EnvBuildParams, backend: str) -
         set_params["execution_price"] = te.execution_price
     if te.include_position_feature:
         set_params["include_position_feature"] = te.include_position_feature
+    # These backends fill on a hard-coded close/Close column while benchmarks
+    # read env.price_column, so a different column splits the two silently.
+    if te.price_column != "close":
+        set_params["price_column"] = te.price_column
     if set_params:
         raise ValueError(
             f"{set_params} not supported for {backend} backends. "

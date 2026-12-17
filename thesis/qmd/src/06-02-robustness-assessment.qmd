@@ -61,7 +61,13 @@ mechanical effect of fees when a trained policy becomes degenerate.
 
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
-from thesis_tables import RESULTS_TABLE_COLS, fmt_val, display_df, table_note
+from thesis_tables import (
+    RESULTS_TABLE_COLS,
+    display_df,
+    fmt_metric,
+    seed_count_label,
+    table_note,
+)
 
 # Same column spec as the H1 comparison (06-00) and the H3/H4 tables below, so
 # the four hypothesis tables read row-for-row.
@@ -81,9 +87,11 @@ _fees_scenarios = [
 rows = []
 for exp, label in _fees_scenarios:
     m = load_scenario_metrics(exp)
-    row = {"Fees": label}
+    # Seed mean (std) for a multi-seed snapshot, as in the H1 and H3 tables:
+    # the top-level fields hold only the reference seed (#1755).
+    row = {"Fees": seed_count_label(label, m)}
     for key, col, fmt in _SENS_COLS:
-        row[col] = fmt_val(m.get(key), fmt)
+        row[col] = fmt_metric(m, key, fmt)
     rows.append(row)
 df = pd.DataFrame(rows)
 
@@ -308,9 +316,11 @@ _reward_scenarios = [
 rows = []
 for exp, label in _reward_scenarios:
     m = load_scenario_metrics(exp)
-    row = {"Reward Function": label}
+    # Seed mean (std) for a multi-seed snapshot, as in the H1 and H3 tables:
+    # the top-level fields hold only the reference seed (#1755).
+    row = {"Reward Function": seed_count_label(label, m)}
     for key, col, fmt in _SENS_COLS:
-        row[col] = fmt_val(m.get(key), fmt)
+        row[col] = fmt_metric(m, key, fmt)
     rows.append(row)
 df = pd.DataFrame(rows)
 

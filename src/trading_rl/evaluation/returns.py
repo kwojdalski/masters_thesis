@@ -137,6 +137,10 @@ class RewardSeries:
     values: np.ndarray
     reward_type: str
     name: str = "strategy"
+    # Reward the env paid on a ruined step. Defaults to the gym_trading_env
+    # penalty; pass trading_rl.rewards.ruin_reward(...) for envs whose ruin
+    # reward is configured (the non-legacy value is scale-dependent, #1469).
+    ruin_value: float = _INVALID_VALUATION_PENALTY
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -150,7 +154,7 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
-        ruin = self.values == _INVALID_VALUATION_PENALTY
+        ruin = np.isclose(self.values, self.ruin_value, rtol=1e-12, atol=0.0)
         if ruin.any():
             # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
             # stream of a gym_trading_env step whose portfolio fell to zero or
@@ -227,6 +231,19 @@ def extract_anytrading_return_series(env: Any, n_steps: int) -> ReturnSeries | N
     )
 
 
+def holds_static_shares(backend: Any) -> bool:
+    """Whether a held position on this backend is a fixed share count.
+
+    gym_trading_env trades only when the chosen position changes, so a held
+    short keeps its opening share count and its exposure drifts with price.
+    tradingenv and gym_anytrading keep a held position at constant exposure.
+    """
+    return str(backend).lower() in {
+        EnvBackend.GYM_TRADING_DISCRETE,
+        EnvBackend.GYM_TRADING_CONTINUOUS,
+    }
+
+
 def is_broker_backend(backend: Any) -> bool:
     """Whether strategy returns of this backend come from broker values."""
     return str(backend).lower() == EnvBackend.TRADINGENV
@@ -245,6 +262,22 @@ def align_benchmark_to_broker_returns(benchmark_returns: np.ndarray) -> np.ndarr
         np.r_[0.0, benchmark_returns[:-1]]
         if benchmark_returns.size
         else (benchmark_returns)
+    )
+
+
+def align_benchmark_to_flat_start(benchmark_returns: np.ndarray) -> np.ndarray:
+    """Zero the first benchmark return for an agent that starts flat.
+
+    AnyTradingLogReturnWrapper starts each episode flat, so strategy return 0
+    earns no price move and return ``t`` holds move ``t`` only from ``t = 1``.
+    A benchmark that keeps move 0 covers one more price move than the agent,
+    and an always-long agent would trail buy-and-hold by that bar (#1646).
+    """
+    benchmark_returns = np.asarray(benchmark_returns, dtype=float)
+    return (
+        np.r_[0.0, benchmark_returns[1:]]
+        if benchmark_returns.size
+        else benchmark_returns
     )
 
 
@@ -308,12 +341,26 @@ def extract_tradingenv_return_series(env: Any, n_steps: int) -> ReturnSeries | N
             logger.warning("track record missing context_post.nlv")
             return None
 
+    # tradingenv raises EndOfEpisodeError on the step that wipes out the
+    # account before recording it, so the track record ends at the last
+    # solvent mark. Book that step as a -100% move (equity 0), or a ruined
+    # agent is scored with the small loss it had before ruin (#1851). Capped
+    # at n_steps + 1 values like a normal path: a ruin on the final requested
+    # step replaces that step's mark.
+    bankrupt = bool(_find_env_attr(env, "bankrupt"))
+    if bankrupt and nlv_values:
+        nlv_values = [*nlv_values[:n_steps], 0.0]
+
     if len(nlv_values) < 2:
         logger.debug("insufficient nlv values count={}", len(nlv_values))
         return None
 
     nlv_array = np.asarray(nlv_values, dtype=float)
-    if np.any(nlv_array <= 0):
+    if bankrupt:
+        if np.any(nlv_array[:-1] <= 0):
+            logger.warning("nlv path contains non-positive values; dropping series")
+            return None
+    elif np.any(nlv_array <= 0):
         logger.warning("nlv path contains non-positive values; dropping series")
         return None
     if not np.all(np.isfinite(nlv_array)):

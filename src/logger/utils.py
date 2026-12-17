@@ -252,12 +252,18 @@ def print_df_head(
     paginate: bool = False,
     columns_per_page: int = 10,
     transpose: bool = False,
+    console: Console | None = None,
 ) -> None:
-    """Print the first n_rows of a DataFrame as a Rich table."""
+    """Print the first n_rows of a DataFrame as a Rich table.
+
+    Args:
+        console: Console to print to. Callers that capture output (e.g. the
+            MCP server) must pass theirs; the default writes to stdout.
+    """
     if df.empty:
         return
 
-    console = Console()
+    console = console or Console()
     head_df = df.head(n_rows)
     all_columns = list(head_df.columns)
     index_labels = [str(i) for i in head_df.index]
@@ -304,8 +310,14 @@ def print_df_head(
             t.add_column("index", style="cyan")
             for col in col_chunk:
                 t.add_column(str(col), justify="right")
-            for idx, row in head_df.iterrows():
-                t.add_row(str(idx), *[_fmt_cell(row[col]) for col in col_chunk])
+            # By position, not iterrows: iterrows upcasts an all-numeric row to
+            # float64, which printed int64 columns as floats and lost digits
+            # above 2**53 (#1445).
+            col_positions = [all_columns.index(col) for col in col_chunk]
+            for r, label in enumerate(index_labels):
+                t.add_row(
+                    label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_positions]
+                )
             return t
 
         if paginate:

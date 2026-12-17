@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,18 @@ from ._trending import generate_trending_pattern
 from ._types import DEFAULT_SYNTHETIC_START_DATE, _log_level_name
 
 
+def _is_bare_date(text: str, parsed: pd.Timestamp) -> bool:
+    """Whether ``text`` names a whole day rather than an instant.
+
+    Judged by content, not length: "20240105" and "2024-1-5" are bare dates
+    too, and a length test treated them as midnight instants, dropping the
+    rest of the end day (#1708). A time component shows as a colon, a
+    digit-T-digit ISO separator, or a non-midnight parsed value.
+    """
+    has_time = ":" in text or re.search(r"\d[Tt]\d", text) is not None
+    return not has_time and parsed == parsed.normalize()
+
+
 class PriceDataGenerator:
     """Generator for creating synthetic price data from existing parquet files.
 
@@ -30,15 +43,24 @@ class PriceDataGenerator:
         source_dir: str = "data/raw/binance",
         output_dir: str = "data/raw/synthetic",
         log_level: int | str | None = None,
+        create_output_dir: bool = True,
     ) -> None:
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         requested_level = log_level or os.getenv("DATA_GENERATOR_LOG_LEVEL")
-        if requested_level is not None:
+        # An embedding host (the MCP server) owns the sinks: setup_logging would
+        # drop its log file and add a stdout sink that corrupts the stdio
+        # protocol (#1707), as the training pipeline already avoids (#1300).
+        if requested_level is not None and not os.environ.get(
+            "TRADING_RL_LOGGING_OWNED"
+        ):
             setup_logging(level=_log_level_name(requested_level))
 
         self.source_dir = Path(source_dir)
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        # A read-only use such as `data list` must not leave a stray output
+        # directory in whatever cwd it ran from (#1950).
+        if create_output_dir:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
 
         self.logger.debug(
             "Initialized generator with source_dir={}, output_dir={}",
@@ -80,14 +102,23 @@ class PriceDataGenerator:
         end_date: str | None = None,
         sample_size: int | None = None,
     ) -> pd.DataFrame:
-        """Generate synthetic data by sampling from an existing parquet file."""
+        """Generate synthetic data by sampling from an existing parquet file.
+
+        Raises
+        ------
+        ValueError
+            If ``sample_size`` is below 1; 0 used to write an empty file with a
+            warning that blamed the date filter (#1921).
+        """
+        if sample_size is not None and sample_size < 1:
+            raise ValueError(f"sample_size must be at least 1, got {sample_size}")
         df = self.load_data(source_file)
 
         if start_date is not None:
             df = df[df.index >= start_date]
         if end_date is not None:
             end = pd.Timestamp(end_date, tz=getattr(df.index, "tz", None))
-            if len(end_date) == len("YYYY-MM-DD"):
+            if _is_bare_date(end_date, end):
                 # A bare date means the whole day, as it does for downloads.
                 df = df[df.index < end + pd.Timedelta(days=1)]
             else:
@@ -105,8 +136,18 @@ class PriceDataGenerator:
             self.logger.trace("sampled rows={}", len(df))
 
         if output_file is None:
-            output_file = source_file.replace(".parquet", "_synthetic.parquet")
+            # str.replace(".parquet", ...) left names like "prices.pq" unchanged,
+            # so the default output was the input itself (#1822). Only the file
+            # name is kept: a source_file given as a path would otherwise carry
+            # its directory into the output name and bypass output_dir (#1979).
+            src = Path(source_file)
+            output_file = f"{src.stem}_synthetic{src.suffix or '.parquet'}"
         output_path = self.output_dir / output_file
+        if output_path.resolve() == (self.source_dir / source_file).resolve():
+            raise ValueError(
+                f"Refusing to overwrite the input file {output_path}; "
+                "choose a different output name or directory"
+            )
 
         if df.empty:
             self.logger.warning(
@@ -174,6 +215,7 @@ class PriceDataGenerator:
         volatility: float = 0.0005,
         pullback_floor: float = 0.995,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
         legacy_smoothing: bool = False,
@@ -188,6 +230,7 @@ class PriceDataGenerator:
             volatility=volatility,
             pullback_floor=pullback_floor,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
             legacy_smoothing=legacy_smoothing,
@@ -200,6 +243,7 @@ class PriceDataGenerator:
         base_price: float = 50000.0,
         volatility: float = 0.001,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
     ) -> pd.DataFrame:
         return generate_random_walk_pattern(
@@ -210,6 +254,7 @@ class PriceDataGenerator:
             base_price=base_price,
             volatility=volatility,
             start_date=start_date,
+            freq=freq,
             seed=seed,
         )
 
@@ -223,6 +268,7 @@ class PriceDataGenerator:
         shock_probability: float = 0.02,
         shock_magnitude: float = 0.15,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
@@ -237,6 +283,7 @@ class PriceDataGenerator:
             shock_probability=shock_probability,
             shock_magnitude=shock_magnitude,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
         )
@@ -253,6 +300,7 @@ class PriceDataGenerator:
         volatility: float = 0.03,
         consolidation_prob: float = 0.2,
         start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+        freq: str = "h",
         seed: int | None = None,
         legacy_ohlc: bool = False,
     ) -> pd.DataFrame:
@@ -269,6 +317,7 @@ class PriceDataGenerator:
             volatility=volatility,
             consolidation_prob=consolidation_prob,
             start_date=start_date,
+            freq=freq,
             seed=seed,
             legacy_ohlc=legacy_ohlc,
         )

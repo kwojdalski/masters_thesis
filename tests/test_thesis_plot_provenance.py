@@ -47,3 +47,30 @@ def test_checkpoint_mismatch_detected(tmp_path, monkeypatch):
     _, prov = _build(tmp_path, monkeypatch, 3_000_000, 200_000, "val")
     assert prov["same_checkpoint_as_tables"] is False
     assert prov["split"] == "val"
+
+
+def test_split_is_the_directory_actually_read(tmp_path, monkeypatch):
+    """#1685: a val export must not be captioned as the test split.
+
+    export_rollout_plots_to_thesis.py --splits val,train records no single
+    split; the reader then picks val/ itself, and the provenance must say so.
+    """
+    sys.path.insert(0, str(SRC))
+    try:
+        import thesis_mlflow_results as tmr
+    finally:
+        sys.path.remove(str(SRC))
+    root = tmp_path / "scen" / "evaluation_plots"
+    for split in ("val", "train"):
+        (root / split).mkdir(parents=True)
+        pd.DataFrame({"a": [1]}).to_parquet(root / split / "t_rewards_data.parquet")
+    (root / "provenance.json").write_text(
+        json.dumps({"run_id": "r", "splits": ["val", "train"]})
+    )
+    monkeypatch.setattr(
+        tmr, "_experiment_snapshot_dir", lambda name, **k: tmp_path / name
+    )
+    monkeypatch.setattr(tmr, "load_experiment_hyperparams", lambda name: {})
+    data, prov = tmr.find_exported_plot_data("scen")
+    assert data.get("rewards") is not None
+    assert prov["split"] == "val"

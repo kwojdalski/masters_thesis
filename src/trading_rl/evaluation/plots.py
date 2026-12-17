@@ -12,6 +12,7 @@ from plotnine import (
     aes,
     element_text,
     geom_line,
+    geom_point,
     ggplot,
     guide_legend,
     guides,
@@ -34,6 +35,7 @@ from trading_rl.evaluation.returns import (
     ReturnKind,
     ReturnSeries,
     align_benchmark_to_broker_returns,
+    align_benchmark_to_flat_start,
     discrete_indices_to_positions,
     extract_tradingenv_return_series,
 )
@@ -181,6 +183,26 @@ def _indices_to_positions(indices, positions: list[int] | None, backend=None):
     return torch.as_tensor(mapped, dtype=torch.float32).reshape(indices.shape)
 
 
+def _time_major_actions(rollout) -> torch.Tensor:
+    """Return the rollout's actions as (steps,) or (steps, components).
+
+    A bare ``squeeze()`` also removed the time axis of a one-step rollout, so a
+    one-hot or weight row was read as a sequence of action indices (#1459,
+    #1616). Reshaping by the step count keeps that axis.
+    """
+    action = rollout["action"]
+    batch_size = getattr(rollout, "batch_size", None)
+    if batch_size is not None and len(batch_size) > 0:
+        # A batched env rollout has batch [1, T]; its steps are all elements.
+        n_steps = batch_size.numel()
+    elif action.ndim > 0:
+        n_steps = action.shape[0]
+    else:
+        n_steps = 1
+    action = action.reshape(n_steps, -1)
+    return action[:, 0] if action.shape[-1] == 1 else action
+
+
 def build_rollout_plot_data(
     rollouts,
     n_obs: int,
@@ -199,8 +221,12 @@ def build_rollout_plot_data(
     positions: list[int] | None = None,
     backend: str | None = None,
     continuous_action_thresholds: list[float] | None = None,
+    policy_name: str = "Deterministic",
 ) -> dict:
     """Build DataFrames for rollout comparison plots.
+
+    ``policy_name`` is the Run label of the first (evaluated) policy; a random
+    baseline passes "Random" so it is not captioned as a greedy policy.
 
     Separates data preparation from rendering so QMD can call plot_rewards /
     plot_actions with custom figure dimensions without re-running the rollout.
@@ -214,7 +240,7 @@ def build_rollout_plot_data(
     """
     all_actions = []
     for rollout in rollouts:
-        action = rollout["action"].squeeze()
+        action = _time_major_actions(rollout)
         if action.ndim > 1 and action.shape[-1] > 1 and is_portfolio:
             # Weight rows, not one-hot choices: argmax would plot the index of
             # the largest weight. Plot the net exposure instead.
@@ -280,7 +306,7 @@ def build_rollout_plot_data(
                 {
                     "Steps": int(step),
                     "Cumulative_Reward": float(val),
-                    "Run": "Deterministic" if i == 0 else "Random",
+                    "Run": policy_name if i == 0 else "Random",
                 }
                 for step, val in zip(idx, cumsum[idx], strict=False)
             ]
@@ -304,13 +330,17 @@ def build_rollout_plot_data(
             n_bad = int(np.sum(~np.isfinite(log_returns)))
             if n_bad == 0:
                 idx = _strided_index(len(log_returns), stride)
+                # A position of weight w earns log(1 + w * simple_return), not
+                # w * log(1 + simple_return): the two differ for shorts and
+                # fractional TWAP weights (#1461).
+                simple_returns = np.expm1(log_returns)
                 # The agent's reward carries env.reward_scale; without it the
                 # benchmarks would sit 1/reward_scale below the agent (#1075).
                 for bench_name, sign in [
                     ("Buy-and-Hold", 1.0),
                     ("Short-and-Hold", -1.0),
                 ]:
-                    cumsum = (sign * log_returns * reward_scale).cumsum()
+                    cumsum = (np.log1p(sign * simple_returns) * reward_scale).cumsum()
                     rewards_data.extend(
                         {
                             "Steps": int(s),
@@ -323,7 +353,9 @@ def build_rollout_plot_data(
                 twap_positions = np.arange(0, len(log_returns), dtype=float) / len(
                     log_returns
                 )
-                twap_cumsum = (twap_positions * log_returns * reward_scale).cumsum()
+                twap_cumsum = (
+                    np.log1p(twap_positions * simple_returns) * reward_scale
+                ).cumsum()
                 rewards_data.extend(
                     {
                         "Steps": int(s),
@@ -410,7 +442,7 @@ def build_rollout_plot_data(
                 {
                     "Steps": int(step),
                     "Actions": float(val),
-                    "Run": "Deterministic" if i == 0 else "Random",
+                    "Run": policy_name if i == 0 else "Random",
                 }
                 for step, val in zip(idx, actions_np[idx], strict=False)
             ]
@@ -438,7 +470,7 @@ def build_rollout_plot_data(
                     {
                         "Steps": ma.index.to_numpy(),
                         "MA": ma.to_numpy(),
-                        "Run": "Deterministic" if i == 0 else "Random",
+                        "Run": policy_name if i == 0 else "Random",
                     }
                 )
             )
@@ -563,6 +595,18 @@ def plot_actions(
     # the saturation the raw series would have shown is already reported as
     # turnover and % long / % short in the results tables.
     _draw_raw = not (is_portfolio and df_ma is not None)
+    if not _draw_raw:
+        # The figure's data frame is what callers export as the plot data, so
+        # carry the drawn moving average in it; the raw weights alone could
+        # not reproduce the published curve (#1930). Keyed on strings since
+        # the two frames' Run categoricals may list different categories.
+        ma_by_key = df_ma.assign(Run=df_ma["Run"].astype(str)).set_index(
+            ["Steps", "Run"]
+        )["MA"]
+        keys = pd.MultiIndex.from_arrays(
+            [df_actions["Steps"], df_actions["Run"].astype(str)]
+        )
+        df_actions = df_actions.assign(MA=ma_by_key.reindex(keys).to_numpy())
     action_plot = ggplot(df_actions, aes(x="Steps", y="Actions", color="Run"))
     if _draw_raw:
         action_plot = action_plot + geom_line(size=0.32)
@@ -705,6 +749,9 @@ def build_equity_plot_data(
     reward_type: str | None = None,
     value_source: str | None = None,
     broker_returns: bool = False,
+    policy_name: str = "Deterministic",
+    flat_start: bool = False,
+    static_short: bool = False,
 ) -> dict:
     """Build DataFrame for the equity curve plot.
 
@@ -723,8 +770,24 @@ def build_equity_plot_data(
     ``broker_returns`` marks the agent series as broker NLV, which books each
     price move one step later; benchmark curves are then shifted the same way
     (``align_benchmark_to_broker_returns``), as the metrics already do.
+
+    ``flat_start`` marks the agent series as a gym_anytrading rollout, which
+    starts flat and earns no price move at step 0; benchmark curves then have
+    their first return zeroed (``align_benchmark_to_flat_start``) so they cover
+    the same moves as the agent and as the agent's relative metrics (#1762).
+
+    ``static_short`` draws Short-and-Hold as a fixed share count opened at
+    step 0, as gym_trading_env holds a short, instead of a constant -1
+    exposure (#1850).
     """
     from trading_rl.constants import BenchmarkName
+
+    def _align(returns: np.ndarray) -> np.ndarray:
+        if broker_returns:
+            return align_benchmark_to_broker_returns(returns)
+        if flat_start:
+            return align_benchmark_to_flat_start(returns)
+        return returns
 
     if benchmarks is None:
         benchmarks = frozenset({BenchmarkName.BUY_AND_HOLD})
@@ -760,7 +823,7 @@ def build_equity_plot_data(
 
     if rollouts is None and actual_returns_list:
         for i, actual_returns in enumerate(actual_returns_list):
-            run_name = "Deterministic" if i == 0 else f"Run_{i}"
+            run_name = policy_name if i == 0 else f"Run_{i}"
             if actual_returns is not None:
                 logger.trace(
                     "{}: Using actual portfolio returns from provided list", run_name
@@ -770,10 +833,17 @@ def build_equity_plot_data(
                     initial_portfolio_value,
                     n_obs,
                 )
+                if len(portfolio_values) == 0:
+                    # Otherwise the figure shows only benchmarks, captioned as
+                    # broker NLV, with the agent silently absent (#1618).
+                    logger.warning(
+                        "{}: empty return series; skipping strategy line", run_name
+                    )
+                    continue
                 _extend_with_stride(run_name, portfolio_values)
     else:
         for i, rollout in enumerate(rollouts):
-            run_name = "Deterministic" if i == 0 else "Random"
+            run_name = policy_name if i == 0 else "Random"
             if actual_returns_list and i < len(actual_returns_list):
                 actual_returns = actual_returns_list[i]
             else:
@@ -817,6 +887,9 @@ def build_equity_plot_data(
         time.monotonic() - t0,
     )
 
+    # Symbols and date range describe the frame itself, so keep them even
+    # when the benchmark lines are skipped below (#1617).
+    meta_df = df_prices
     price_series = None
     if df_prices is not None:
         benchmark_col = benchmark_price_column
@@ -839,9 +912,9 @@ def build_equity_plot_data(
 
     if df_prices is not None:
         price_window = price_series.iloc[: n_obs + 1]
-        benchmark_returns = price_window.pct_change().iloc[1:].to_numpy(dtype=float)
-        if broker_returns:
-            benchmark_returns = align_benchmark_to_broker_returns(benchmark_returns)
+        benchmark_returns = _align(
+            price_window.pct_change().iloc[1:].to_numpy(dtype=float)
+        )
         n_bad = int(np.sum(~np.isfinite(benchmark_returns)))
         if n_bad > 0:
             logger.warning(
@@ -858,8 +931,20 @@ def build_equity_plot_data(
                 )
             short_and_hold_values = None
             if show_short_and_hold:
+                if static_short:
+                    from trading_rl.evaluation.statistical_benchmarks import (
+                        compute_short_and_hold_returns,
+                    )
+
+                    short_returns = _align(
+                        compute_short_and_hold_returns(
+                            price_series, n_obs, static_shares=True
+                        )
+                    )
+                else:
+                    short_returns = -benchmark_returns
                 short_and_hold_values = initial_portfolio_value * np.cumprod(
-                    1.0 - benchmark_returns
+                    1.0 + short_returns
                 )
             if show_max_profit:
                 max_profit_values = initial_portfolio_value * np.exp(
@@ -875,9 +960,7 @@ def build_equity_plot_data(
                 )
 
                 if show_twap:
-                    twap_simple = compute_twap_returns(price_series, n_obs)
-                    if broker_returns:
-                        twap_simple = align_benchmark_to_broker_returns(twap_simple)
+                    twap_simple = _align(compute_twap_returns(price_series, n_obs))
                     twap_values = initial_portfolio_value * np.cumprod(
                         1.0 + twap_simple
                     )
@@ -889,9 +972,9 @@ def build_equity_plot_data(
                         )
                         show_vwap = False
                     else:
-                        vwap_simple = compute_vwap_returns(price_series, volumes, n_obs)
-                        if broker_returns:
-                            vwap_simple = align_benchmark_to_broker_returns(vwap_simple)
+                        vwap_simple = _align(
+                            compute_vwap_returns(price_series, volumes, n_obs)
+                        )
                         vwap_values = initial_portfolio_value * np.cumprod(
                             1.0 + vwap_simple
                         )
@@ -918,10 +1001,10 @@ def build_equity_plot_data(
     logger.trace("DataFrame built elapsed_s={:.2f}", time.monotonic() - t0)
 
     symbols: list[str] = []
-    if df_prices is not None and "symbol" in df_prices.columns:
-        symbols = sorted(df_prices["symbol"].dropna().unique().tolist())
+    if meta_df is not None and "symbol" in meta_df.columns:
+        symbols = sorted(meta_df["symbol"].dropna().unique().tolist())
 
-    date_range_str = _date_range_str(df_prices, n_obs)
+    date_range_str = _date_range_str(meta_df, n_obs)
 
     return {
         "returns": df_returns,
@@ -977,6 +1060,7 @@ def plot_equity_curve(
     _policy_label = {
         "deterministic": "deterministic (no exploration noise)",
         "stochastic": "stochastic (exploration noise active)",
+        "random": "random (uniformly sampled actions)",
     }.get(policy_mode, policy_mode)
     caption_prefix = (
         f"Portfolio value in \\$ reconstructed from {value_source} at each step."
@@ -1030,10 +1114,13 @@ def create_equity_curve_plot(
     reward_type: str | None = None,
     value_source: str | None = None,
     broker_returns: bool = False,
+    flat_start: bool = False,
+    static_short: bool = False,
 ):
     """Create a plot showing actual portfolio returns, not training rewards.
 
-    ``broker_returns`` is forwarded to ``build_equity_plot_data``; see there.
+    ``broker_returns``, ``flat_start`` and ``static_short`` are forwarded to
+    ``build_equity_plot_data``; see there.
     """
     data = build_equity_plot_data(
         rollouts,
@@ -1053,6 +1140,8 @@ def create_equity_curve_plot(
         reward_type=reward_type,
         value_source=value_source,
         broker_returns=broker_returns,
+        flat_start=flat_start,
+        static_short=static_short,
     )
     return plot_equity_curve(
         data["returns"],
@@ -1067,6 +1156,15 @@ def create_equity_curve_plot(
         n_total_symbols=data["n_total_symbols"],
         value_source=data["value_source"],
     )
+
+
+def _format_training_steps(vals) -> list[str]:
+    """Label training-step breaks compactly without merging adjacent ones.
+
+    Truncating to whole thousands printed 1,500 as "1k" and every step below
+    1,000 as "0k" (#1615).
+    """
+    return [f"{v / 1_000:g}k" if abs(v) >= 1_000 else f"{v:g}" for v in vals]
 
 
 def create_equity_progression_plot(
@@ -1133,7 +1231,7 @@ def create_equity_progression_plot(
             low="#f5cccc",
             high="#CC0000",
             name="Training Step",
-            labels=lambda vals: [f"{int(v / 1_000)}k" for v in vals],
+            labels=_format_training_steps,
         )
         + labs(
             title="Equity Curve Progression",
@@ -1164,12 +1262,14 @@ def create_train_val_progression_plot(
         metric: "total_return" or "final_portfolio_value".
 
     Returns:
-        A plotnine ggplot, or None if fewer than two checkpoints total.
+        A plotnine ggplot, or None until some split has two checkpoints.
     """
     train_history = train_history or []
     val_history = val_history or []
 
-    if len(train_history) + len(val_history) < 2:
+    # One train and one val checkpoint passed a combined count, yet a line
+    # needs two points per split, so the first figure came out blank (#1621).
+    if max(len(train_history), len(val_history)) < 2:
         return None
 
     rows = []
@@ -1221,6 +1321,8 @@ def create_train_val_progression_plot(
     return (
         ggplot(df, aes(x="Training_Step", y="Value", color="Split", linetype="Split"))
         + geom_line(size=0.7)
+        # Markers keep a split with a single checkpoint visible.
+        + geom_point(size=1.2)
         + labs(
             title=title,
             x="Training Step",
@@ -1241,24 +1343,32 @@ def create_price_plot(
 ) -> ggplot | None:
     """Line plot of the underlying close price for an evaluation split.
 
-    Downsampled to at most *max_points* rows so the PNG stays small.
-    Returns None when *price_column* is not present in *df*.
+    Downsampled to at most *max_points* rows (plus the final row, which is
+    always kept) so the PNG stays small. Returns None when *price_column* is
+    not present in *df*.
     """
     if price_column not in df.columns:
         return None
 
     prices = df[price_column]
     n = len(prices)
+    positions = np.arange(n)
     if n > max_points:
-        step = max(1, n // max_points)
-        prices = prices.iloc[::step]
+        # Ceiling stride and a kept last row, as for the rollout and equity
+        # plots (#934, #1363): floor overshot the cap up to 2x (#1620).
+        step = -(-n // max_points)
+        positions = _strided_index(n, step)
+        prices = prices.iloc[positions]
 
     use_datetime = isinstance(df.index, pd.DatetimeIndex)
     if use_datetime:
         plot_df = pd.DataFrame({"x": prices.index, "price": prices.values})
         x_label = "Time"
     else:
-        plot_df = pd.DataFrame({"x": range(len(prices)), "price": prices.values})
+        # Original step positions, not positions in the thinned series: the
+        # latter divided every step by the stride, so the axis disagreed with
+        # the reward and action plots (#1925).
+        plot_df = pd.DataFrame({"x": positions, "price": prices.values})
         x_label = "Step"
 
     plot = (
@@ -1269,7 +1379,12 @@ def create_price_plot(
         + theme(axis_text_x=element_text(angle=90, hjust=1))
     )
     if use_datetime:
-        plot = plot + scale_x_datetime(date_labels="%H:%M:%S")
+        # Clock time alone labels every tick of a multi-day split identically
+        # (e.g. all "00:00:00"), so include the date once the span exceeds a day
+        # (#1614).
+        span = df.index[-1] - df.index[0] if n else pd.Timedelta(0)
+        date_fmt = "%H:%M:%S" if span < pd.Timedelta(days=1) else "%Y-%m-%d %H:%M"
+        plot = plot + scale_x_datetime(date_labels=date_fmt)
     return plot
 
 

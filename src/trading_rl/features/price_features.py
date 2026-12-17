@@ -5,6 +5,7 @@ import pandas as pd
 
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
+from trading_rl.features.utils import session_local
 
 
 @register_feature("log_return")
@@ -14,9 +15,12 @@ class LogReturnFeature(Feature):
     Captures price momentum and direction.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute log returns."""
         ret = np.log(df["close"] / df["close"].shift(1))
@@ -126,9 +130,12 @@ class SimpleReturnFeature(Feature):
     Alternative to log_return for those who prefer percentage changes.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute simple returns."""
         return df["close"].pct_change().fillna(0)
@@ -139,15 +146,23 @@ class RSIFeature(Feature):
     """Relative Strength Index (RSI).
 
     Momentum oscillator that measures speed and magnitude of price changes.
-    With no price change at all (both averages zero) RSI is neutral, 50, not 0
-    (extreme oversold). ``params.legacy_formula: true`` restores the 0.
+    Computed as ``100 * avg_gain / (avg_gain + avg_loss)``, which does not
+    depend on the price scale. With no price change at all (both averages zero)
+    RSI is neutral, 50, not 0 (extreme oversold); with gains but no losses it is
+    100. ``params.legacy_formula: true`` restores the original
+    ``avg_gain / (avg_loss + 1e-8)`` form, including the 0 for no change.
     """
 
-    FORMULA_VERSION = 2
+    # 2: neutral 50 when both averages are zero (#930)
+    # 3: no absolute epsilon, so decayed averages keep their ratio (#1770)
+    FORMULA_VERSION = 3
+
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
 
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute RSI with configurable period using Wilder's exponential smoothing."""
         period = self.config.params.get("period", 14)
@@ -163,11 +178,15 @@ class RSIFeature(Feature):
         avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
         avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
 
-        # Calculate RS and RSI
-        rs = avg_gain / (avg_loss + 1e-8)
-        rsi = 100 - (100 / (1 + rs))
-        if not self.config.params.get("legacy_formula", False):
-            rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
+        if self.config.params.get("legacy_formula", False):
+            rs = avg_gain / (avg_loss + 1e-8)
+            rsi = 100 - (100 / (1 + rs))
+        else:
+            # An absolute epsilon outweighs Wilder averages that decay during a
+            # flat stretch (or are small for a low-priced series) and drags RSI
+            # to 0; the ratio form is scale-free and leaves only 0/0 undefined.
+            total = avg_gain + avg_loss
+            rsi = (100.0 * avg_gain / total.where(total > 0)).fillna(50.0)
 
         # Normalize to [-1, 1] range for consistency
         return (rsi - 50) / 50
@@ -181,13 +200,37 @@ class ReturnLagFeature(Feature):
     Useful for building autoregressive signals without leaking future data.
     """
 
+    # 2: a zero previous value reads as 0.0 instead of +inf (#1912)
+    FORMULA_VERSION = 2
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1493)
+
+    def __init__(self, config) -> None:
+        """Reject lags that would place a future return on the current row.
+
+        Raises:
+            ValueError: If ``params.lag`` is below 1 (#1612).
+        """
+        super().__init__(config)
+        lag = int(config.params.get("lag", 1))
+        # shift(-1) puts the t -> t+1 return on row t, the quantity the reward
+        # pays at that step; look-ahead features must be opted into explicitly.
+        if lag < 1:
+            raise ValueError(f"return_lag requires lag >= 1, got {lag}")
+
     def required_columns(self) -> list[str]:
         column = self.config.params.get("column", "close")
         return [column]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute lagged simple return."""
         column = self.config.params.get("column", "close")
         lag = int(self.config.params.get("lag", 1))
-        returns = df[column].pct_change().fillna(0)
-        return returns.shift(lag).fillna(0)
+        values = df[column].astype(float)
+        prev = values.shift(1)
+        # A zero previous value (volume, book sizes) has no defined return;
+        # pct_change gave +inf there, which reached unnormalized observations,
+        # crashed the global scaler and read as 0 under running/rolling. Treat
+        # it as undefined like volume_change does.
+        returns = (values / prev.where(prev != 0) - 1.0).fillna(0.0)
+        return returns.shift(lag).fillna(0.0)

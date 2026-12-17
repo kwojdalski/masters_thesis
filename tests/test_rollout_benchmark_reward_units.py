@@ -71,3 +71,25 @@ def test_benchmark_dsr_terms_are_clipped_like_the_training_reward() -> None:
     assert np.abs(np.diff(raw, prepend=0.0)).max() > 10.0
     twap, _ = calculate_twap_dsr(df, clip_reward=1e-3)
     assert np.abs(np.diff(twap, prepend=0.0)).max() <= 1e-3 + 1e-12
+
+
+def test_log_return_short_and_twap_use_log1p_of_weighted_simple_return() -> None:
+    # Short log return is log(1 - r), TWAP is log(1 + w r) (#1461).
+    df, n = _df(), 20
+    data = build_rollout_plot_data(
+        [_rollout(torch.zeros(n), n)],
+        n,
+        df=df,
+        reward_type="log_return",
+        show_benchmarks=True,
+    )
+    price = df["close"].iloc[: n + 1]
+    simple = price.pct_change().iloc[1:].to_numpy()
+    w = np.arange(len(simple)) / len(simple)
+    np.testing.assert_allclose(
+        _bench(data, "Short-and-Hold"),
+        np.log1p(-simple).cumsum()[: len(_bench(data, "Short-and-Hold"))],
+    )
+    np.testing.assert_allclose(
+        _bench(data, "TWAP"), np.log1p(w * simple).cumsum()[: len(_bench(data, "TWAP"))]
+    )

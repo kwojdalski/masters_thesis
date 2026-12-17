@@ -31,6 +31,7 @@ from trading_rl.models import (
     create_ppo_value_network,
 )
 from trading_rl.trainers.base import BaseTrainer, EvaluationOutput, _log_network_stats
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -63,6 +64,34 @@ def reject_throttled_env(config: Any) -> None:
             "held actions keep the log-prob of the proposed action. Use 1, or an "
             "off-policy algorithm (TD3, DDPG, SAC)."
         )
+
+
+_ACTION_COLORS = {"Short": "#F8766D", "Hold": "#C0C0C0", "Long": "#00BFC4"}
+_FALLBACK_COLORS = ("#F8766D", "#B79F00", "#00BA38", "#00BFC4", "#C77CFF")
+
+
+def _action_labels(env: Any, config: Any, n_actions: int) -> list[str]:
+    """Name each discrete action by the position it selects.
+
+    Fixed Short/Hold/Long names are wrong for long-only or fractional position
+    sets (e.g. [0, 1] has no short), so labels come from the env positions.
+    gym_anytrading ignores the positions list (Short=0, Long=1) and keeps the
+    index-based names.
+    """
+    backend = str(getattr(getattr(config, "env", None), "backend", "") or "")
+    positions = None
+    if "anytrading" not in backend:
+        positions = getattr(getattr(config, "env", None), "positions", None)
+        if positions is None:
+            positions = getattr(env, "positions", None)
+    if positions is not None and len(positions) == n_actions:
+        labels = [f"pos={float(p):g}" for p in positions]
+        if len(set(labels)) == n_actions:
+            return labels
+    # Two actions are short/long (gym_anytrading), three are short/hold/long.
+    return {2: ["Short", "Long"], 3: ["Short", "Hold", "Long"]}.get(
+        n_actions, [f"Action {i}" for i in range(n_actions)]
+    )
 
 
 class PPOTrainer(BaseTrainer):
@@ -232,6 +261,10 @@ class PPOTrainer(BaseTrainer):
                     self.optimizer.zero_grad()
                     self._record_skipped_batch("nan/inf in loss")
                     continue
+                # Clear before backward, not after step, so the TRACE/DEBUG
+                # network_stats read the gradients of the update just applied
+                # rather than None (#1790).
+                self.optimizer.zero_grad()
                 total_loss.backward()
                 if self.config.max_grad_norm > 0:
                     torch.nn.utils.clip_grad_norm_(
@@ -243,7 +276,6 @@ class PPOTrainer(BaseTrainer):
                         self.config.max_grad_norm,
                     )
                 self.optimizer.step()
-                self.optimizer.zero_grad()
                 self._consecutive_skips = 0
                 self.ppo_loss.actor_network_params.to_module(self.actor)
                 self.ppo_loss.critic_network_params.to_module(self.value_net)
@@ -323,6 +355,7 @@ class PPOTrainer(BaseTrainer):
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
             self.logs["eval_step_count"].append(max_steps)
+            self._log_periodic_eval_metrics(mean_reward, sum_reward)
 
             eval_data_len = (
                 self._eval_data_len if self._eval_data_len is not None else "?"
@@ -360,7 +393,7 @@ class PPOTrainer(BaseTrainer):
         )
         self.ppo_loss.actor_network_params.to_module(self.actor)
         self.ppo_loss.critic_network_params.to_module(self.value_net)
-        self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        load_optimizer_state(self.optimizer, checkpoint["optimizer_state_dict"], "ppo")
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Run training loop for PPO agent."""
@@ -451,10 +484,7 @@ class PPOTrainer(BaseTrainer):
         )
         probs = probs.reshape(-1, probs.shape[-1]).cpu().numpy()
         n_steps, n_actions = probs.shape
-        # Two actions are short/long (gym_anytrading), three are short/hold/long.
-        names = {2: ["Short", "Long"], 3: ["Short", "Hold", "Long"]}.get(
-            n_actions, [f"Action {i}" for i in range(n_actions)]
-        )
+        names = _action_labels(env, config, n_actions)
         df_probs = pd.DataFrame(
             {
                 "Step": np.repeat(np.arange(n_steps), n_actions),
@@ -477,9 +507,8 @@ class PPOTrainer(BaseTrainer):
             + scale_fill_manual(
                 name="Action",
                 values={
-                    "Short": "#F8766D",
-                    "Hold": "#C0C0C0",
-                    "Long": "#00BFC4",
+                    name: _ACTION_COLORS.get(name, _FALLBACK_COLORS[i % 5])
+                    for i, name in enumerate(names)
                 },
             )
             + scale_x_continuous(expand=(0, 0))

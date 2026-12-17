@@ -13,11 +13,12 @@ emit anything unless every algorithm contributes a rollout over the same split,
 the same symbol and the same number of observations, from the same checkpoint
 step. Random is exempt from the checkpoint check, having no trained weights.
 
-Series are relabelled from the per-run "Deterministic" to the algorithm name
-before concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP) are taken
-from the reference algorithm alone, since every run scores the identical
-market data and repeating them once per algorithm would draw four identical
-lines on top of each other.
+Series are relabelled from the per-run policy label ("Deterministic" for the
+trained agents, "Random" for the random arm) to the algorithm name before
+concatenation. Passive benchmarks (Buy-and-Hold, TWAP, VWAP and any
+other enabled benchmark series) are taken from the reference algorithm alone,
+since every run scores the identical market data and repeating them once per
+algorithm would draw four identical lines on top of each other.
 
 Downsampling follows export_rollout_plots_to_thesis.py: stride each series,
 always keeping its first and last row, because the final point of an equity
@@ -42,10 +43,16 @@ sys.path.insert(0, str(REPO_ROOT / "thesis" / "qmd" / "src"))
 
 FRAMES = ("rewards", "actions", "actions_ma", "equity")
 DEFAULT_STRIDE = 25
-# Series a run emits for the market itself rather than for its own policy.
-PASSIVE = ("Buy-and-Hold", "TWAP", "VWAP")
 # The per-run label for the evaluated policy, replaced by the algorithm name.
 POLICY_LABEL = "Deterministic"
+# Labels each arm's policy may carry, in order of preference. evaluate labels
+# the RANDOM policy "Random" since #1522; rollouts written before that still
+# label it "Deterministic", so both are accepted for that arm (#1579).
+POLICY_LABELS: dict[str, tuple[str, ...]] = {"Random": ("Random", POLICY_LABEL)}
+# Runs that are not passive benchmarks. Every other Run is one, so enabling
+# e.g. Short-and-Hold or Max Profit carries it through instead of it being
+# dropped by an allow-list (#1438). Random is its own comparison arm.
+NON_PASSIVE = (POLICY_LABEL, "Random")
 
 ALGORITHMS = ("TD3", "DDPG", "PPO", "Random")
 REFERENCE = "TD3"
@@ -63,6 +70,33 @@ def _clear_previous_export(dest: Path) -> None:
     for pattern in ("*_data.parquet", "*_plot_meta.json"):
         for stale in dest.glob(pattern):
             stale.unlink()
+
+
+def _clear_snapshot(dest_root: Path) -> None:
+    """Remove every split's frames and the provenance left under ``dest_root``.
+
+    The reader loads ``test/`` before ``val/`` while ``provenance.json`` only
+    describes the latest export, so frames left in another split would be
+    drawn under this export's provenance.
+    """
+    if not dest_root.is_dir():
+        return
+    for split_dir in (p for p in dest_root.iterdir() if p.is_dir()):
+        _clear_previous_export(split_dir)
+    (dest_root / "provenance.json").unlink(missing_ok=True)
+
+
+def _positive_int(value: str) -> int:
+    """Argparse type for ``--stride``: a downsampling step must be at least 1.
+
+    ``_downsample`` returns the frame unchanged for a stride below 2, so 0 or a
+    negative value exported every row and recorded the bogus stride in
+    ``provenance.json`` (#1782).
+    """
+    stride = int(value)
+    if stride < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {stride}")
+    return stride
 
 
 def _downsample(df: pd.DataFrame, stride: int) -> pd.DataFrame:
@@ -84,15 +118,19 @@ def _find_rollout(
 ):
     """Return (plot_dir, meta) for the algorithm's matching rollout, or None.
 
-    ``evaluate --per-symbol`` writes ``<split>_<SYM>/`` instead of ``<split>/``,
-    so when ``symbol`` is given those directories are searched too, and among
-    equally long rollouts the newest run wins. Without this a figure silently
-    falls back to training's own final rollout, which for Random is a different
-    draw from the one the results tables report.
+    ``evaluate --per-symbol`` writes ``<split>_<SYM>/`` instead of ``<split>/``.
+    When ``symbol`` is given only those directories are searched, and among
+    equally long rollouts the newest run wins. ``<split>/`` is written only by
+    training's own final evaluation, which for Random is a different draw from
+    the one the results tables report, so falling back to it would put a line
+    in the figure that no table describes (#1474); returning None instead makes
+    the export fail.
     """
     import mlflow
+    from thesis_mlflow_results import mlflow_db_path
 
-    mlflow.set_tracking_uri(f"sqlite:///{REPO_ROOT / 'mlflow.db'}")
+    # Same store as train/evaluate, which honor MLFLOW_TRACKING_URI (#1949).
+    mlflow.set_tracking_uri(f"sqlite:///{mlflow_db_path()}")
     client = mlflow.tracking.MlflowClient()
     name = f"pooled_{algo.lower()}_hft_lob_state_space_pooled_streaming_selected_dsr"
     experiment = client.get_experiment_by_name(name)
@@ -103,12 +141,11 @@ def _find_rollout(
     candidates: list[tuple[int, str, Path]] = []
     for run in client.search_runs([experiment.experiment_id], max_results=200):
         plots_root = Path(run.info.artifact_uri) / "evaluation_plots"
-        names = [split] + ([f"{split}_{symbol}"] if symbol else [])
-        for dname in names:
-            if (plots_root / dname).is_dir():
-                candidates.append(
-                    (run.info.start_time, run.info.run_id, plots_root / dname)
-                )
+        dname = f"{split}_{symbol}" if symbol else split
+        if (plots_root / dname).is_dir():
+            candidates.append(
+                (run.info.start_time, run.info.run_id, plots_root / dname)
+            )
     # Oldest first, so that on a tie in n_obs the newest run replaces it.
     for _, run_id, split_dir in sorted(candidates, key=lambda c: c[0]):
         for meta_path in sorted(split_dir.glob("*_plot_meta.json")):
@@ -131,15 +168,38 @@ def _find_rollout(
     return best
 
 
+def _policy_labels(algo: str) -> tuple[str, ...]:
+    """Return the Run labels ``algo``'s policy series may carry, preferred first."""
+    return POLICY_LABELS.get(algo, (POLICY_LABEL,))
+
+
+def _select_policy(df: pd.DataFrame, algo: str) -> pd.DataFrame:
+    """Return ``algo``'s policy rows from a rollout frame, relabelled to ``algo``.
+
+    The first accepted label present in the frame wins. An empty frame is
+    returned when none is present, which the caller treats as an error.
+    """
+    for label in _policy_labels(algo):
+        policy = df[df["Run"] == label]
+        if not policy.empty:
+            policy = policy.copy()
+            policy["Run"] = algo
+            return policy
+    return df.iloc[0:0].copy()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--checkpoint-step", type=int, default=3_000_000)
-    ap.add_argument("--stride", type=int, default=DEFAULT_STRIDE)
+    ap.add_argument("--stride", type=_positive_int, default=DEFAULT_STRIDE)
     ap.add_argument("--split", default="test")
     ap.add_argument(
         "--symbol",
         default=None,
-        help="Also accept evaluation_plots/<split>_<SYMBOL>/ (evaluate --per-symbol).",
+        help=(
+            "Read evaluation_plots/<split>_<SYMBOL>/ (evaluate --per-symbol) "
+            "instead of training's <split>/ rollout."
+        ),
     )
     args = ap.parse_args()
 
@@ -181,34 +241,54 @@ def main() -> int:
         / "evaluation_plots_comparison"
         / args.split
     )
-    dest.mkdir(parents=True, exist_ok=True)
-    _clear_previous_export(dest)
-
-    written = 0
+    # Build every frame before touching the snapshot, so a frame missing an
+    # arm aborts the export without deleting the committed figures.
+    frames: dict[str, tuple[str, pd.DataFrame]] = {}
     for frame in FRAMES:
         parts: list[pd.DataFrame] = []
-        stem = None
+        ref_dir, _, _, ref_prefix = found[REFERENCE]
+        stem = f"{ref_prefix}_{frame}_data.parquet"
+        if not (ref_dir / stem).exists():
+            # Without the reference arm there is no frame to compare against;
+            # it is left out for every arm alike.
+            continue
         for algo in ALGORITHMS:
             split_dir, _, _, prefix = found[algo]
             frame_path = split_dir / f"{prefix}_{frame}_data.parquet"
-            if not frame_path.exists():
-                continue
-            if algo == REFERENCE:
-                stem = frame_path.name
-            df = pd.read_parquet(frame_path)
-            if "Run" not in df.columns:
-                continue
-            policy = df[df["Run"] == POLICY_LABEL].copy()
-            policy["Run"] = algo
+            df = pd.read_parquet(frame_path) if frame_path.exists() else None
+            if df is None or "Run" not in df.columns:
+                # Skipping this arm would publish a figure without it while
+                # the caption and provenance still name it (#1781).
+                reason = "missing" if df is None else "has no Run column"
+                print(
+                    f"\n  {algo}: {frame} frame {reason} ({frame_path})",
+                    file=sys.stderr,
+                )
+                return 1
+            policy = _select_policy(df, algo)
+            if policy.empty:
+                # Dropping an arm silently would publish a figure whose
+                # caption and provenance still name it.
+                print(
+                    f"\n  {algo}: no policy series in {frame_path.name} "
+                    f"(looked for Run in {_policy_labels(algo)}, "
+                    f"found {sorted(df['Run'].unique())})",
+                    file=sys.stderr,
+                )
+                return 1
             parts.append(policy)
             # Passive benchmarks are identical across algorithms; take one copy.
             if algo == REFERENCE:
-                passive = df[df["Run"].isin(PASSIVE)]
+                passive = df[~df["Run"].isin(NON_PASSIVE)]
                 if not passive.empty:
                     parts.append(passive)
-        if not parts or stem is None:
-            continue
         merged = _downsample(pd.concat(parts, ignore_index=True), args.stride)
+        frames[frame] = (stem, merged)
+
+    _clear_snapshot(dest.parent)
+    dest.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for frame, (stem, merged) in frames.items():
         out = dest / stem
         merged.to_parquet(out, index=False)
         written += 1

@@ -141,3 +141,83 @@ def test_anytrading_legacy_flag_keeps_price_window_981():
     obs = _anytrading_obs(False)
     assert obs.shape == (24, 2)
     assert obs[:, 0].min() > 90  # raw Close levels
+
+
+def test_create_environment_gym_trading_env_honours_obs_clip_1464():
+    df = _df()
+    df["feature_a"] = 50.0
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_TRADING_DISCRETE
+    cfg.env.obs_clip = 5.0
+    obs = create_environment(df, cfg).reset()["observation"]
+    assert float(obs.abs().max()) == 5.0
+
+
+@pytest.mark.parametrize(
+    "backend", [EnvBackend.GYM_ANYTRADING_FOREX, EnvBackend.GYM_ANYTRADING_STOCKS]
+)
+def test_create_environment_anytrading_rejects_unsupported_execution_1462(backend):
+    cfg = ExperimentConfig()
+    cfg.env.backend = backend
+    cfg.env.positions = [0, 1]
+    cfg.env.exec_latency_ticks = 5
+    cfg.env.action_every_n_steps = 4
+    with pytest.raises(ValueError, match="not supported for gym_anytrading"):
+        create_environment(_df(), cfg)
+
+
+@pytest.mark.parametrize(
+    "backend", [EnvBackend.GYM_ANYTRADING_FOREX, EnvBackend.GYM_ANYTRADING_STOCKS]
+)
+def test_anytrading_rejects_borrow_interest_rate_1472(backend):
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder, EnvBuildParams
+
+    cfg = ExperimentConfig()
+    cfg.env.backend = backend
+    cfg.env.positions = [0, 1]
+    cfg.env.borrow_interest_rate = 0.05
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        create_environment(_df(), cfg)
+    with pytest.raises(ValueError, match="borrow_interest_rate"):
+        AlgorithmicEnvironmentBuilder()._create_anytrading_env(
+            _df(), EnvBuildParams.from_config(cfg), backend
+        )
+
+
+def test_create_environment_gym_trading_env_honours_feature_columns_1463():
+    df = _df()
+    df["feature_c"] = 0.0
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_TRADING_DISCRETE
+    cfg.env.feature_columns = ["feature_a"]
+    obs = create_environment(df, cfg).reset()["observation"]
+    # one configured feature + the two env-dynamic position features
+    assert obs.shape[-1] == 3
+
+
+@pytest.mark.parametrize("columns", [["feature_typo"], ["feature_a", "feature_typo"]])
+def test_anytrading_rejects_unknown_feature_columns_1467(columns):
+    cfg = ExperimentConfig()
+    cfg.env.backend = EnvBackend.GYM_ANYTRADING_FOREX
+    cfg.env.positions = [0, 1]
+    cfg.env.feature_columns = columns
+    with pytest.raises(ValueError, match="feature_typo"):
+        create_environment(_df(), cfg)
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        EnvBackend.GYM_TRADING_DISCRETE,
+        EnvBackend.GYM_ANYTRADING_FOREX,
+        EnvBackend.GYM_ANYTRADING_STOCKS,
+    ],
+)
+def test_non_close_price_column_rejected_on_close_only_backends_1501(backend):
+    df = _df().assign(mid=lambda d: d["close"] * 1.01)
+    cfg = ExperimentConfig()
+    cfg.env.backend = backend
+    cfg.env.positions = [0, 1]
+    cfg.env.price_column = "mid"
+    with pytest.raises(ValueError, match="price_column"):
+        create_environment(df, cfg)

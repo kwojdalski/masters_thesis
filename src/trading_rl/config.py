@@ -2,7 +2,9 @@
 
 import dataclasses
 import datetime
+import math
 import os
+import typing
 from dataclasses import dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ except ImportError:  # pragma: no cover - optional dependency
     OmegaConf = None
 
 from trading_rl.constants import (
+    RUN_MODES,
     ActionPenaltyType,
     Algorithm,
     BenchmarkName,
@@ -50,6 +53,78 @@ EXPERIMENT_OUTPUT_DIR = Path(
 # the env var later in the process.
 DEFAULT_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI") or "sqlite:///mlflow.db"
 
+# Repository checkout root (src/trading_rl/config.py -> repo). Anchors paths
+# that must not depend on the working directory a command is started from.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_SQLITE_PREFIX = "sqlite:///"
+
+
+def absolute_tracking_uri(uri: str, base: Path | None = None) -> str:
+    """Return ``uri`` with a relative local store path made absolute.
+
+    MLflow resolves ``sqlite:///mlflow.db`` and bare paths against the current
+    working directory, so a URI saved verbatim points at a different store
+    when it is reused from another directory.
+
+    Parameters
+    ----------
+    uri : str
+        MLflow tracking URI.
+    base : Path or None
+        Directory a relative path is resolved against; defaults to the cwd.
+
+    Returns
+    -------
+    str
+        The URI with an absolute path for relative ``sqlite:///`` and bare
+        path stores; every other URI (http, databricks, absolute paths, ...)
+        unchanged.
+    """
+    anchor = Path.cwd() if base is None else Path(base)
+    if uri.startswith(_SQLITE_PREFIX):
+        db_path = uri[len(_SQLITE_PREFIX) :]
+        if not db_path or db_path.startswith("/") or db_path.startswith(":memory:"):
+            return uri
+        return f"{_SQLITE_PREFIX}{(anchor / db_path).resolve()}"
+    # A bare path is a local file store; "databricks" is a scheme-less URI.
+    is_bare_path = (
+        uri
+        and ":" not in uri
+        and not uri.startswith("databricks")
+        and not Path(uri).is_absolute()
+    )
+    if is_bare_path:
+        return str((anchor / uri).resolve())
+    return uri
+
+
+def sqlite_store_path(uri: str | None = None, base: Path | None = None) -> Path | None:
+    """Return the database file of a ``sqlite:///`` tracking URI.
+
+    Thesis readers and export stages use this so they open the same store as
+    train/evaluate, which honor ``MLFLOW_TRACKING_URI`` (#1949).
+
+    Parameters
+    ----------
+    uri : str or None
+        Tracking URI; defaults to ``DEFAULT_TRACKING_URI`` (``MLFLOW_TRACKING_URI``
+        or ``sqlite:///mlflow.db``).
+    base : Path or None
+        Directory a relative database path is anchored at; defaults to the
+        repo root, so the result does not depend on the cwd.
+
+    Returns
+    -------
+    Path or None
+        The absolute database path, or None when the URI is not a sqlite store.
+    """
+    uri = DEFAULT_TRACKING_URI if uri is None else uri
+    if not uri.startswith(_SQLITE_PREFIX):
+        return None
+    anchor = REPO_ROOT if base is None else base
+    return Path(absolute_tracking_uri(uri, anchor)[len(_SQLITE_PREFIX) :])
+
 
 def _derive_experiment_name(path: Path) -> str:
     """Derive a unique experiment name from a config file or scenario path.
@@ -57,30 +132,59 @@ def _derive_experiment_name(path: Path) -> str:
     Walks up to the 'scenarios/' segment so that, e.g.
     ``src/configs/scenarios/btc/td3_tradingenv/train.yaml`` becomes
     ``btc_td3_tradingenv``.
+
+    The path is made absolute first, so a relative form (``.``, ``train.yaml``
+    or ``../foo`` from inside a scenario directory) gets the same name as the
+    path from the repo root (#1668).
+
+    Raises:
+        ValueError: If no name can be derived (e.g. the filesystem root).
     """
-    parts = path.parts
-    try:
-        scenarios_idx = list(parts).index("scenarios")
-        rel_parts = list(parts[scenarios_idx + 1 :])
-        if rel_parts and Path(rel_parts[-1]).stem in _COMMAND_STEMS:
+    # abspath, not resolve(): normalize "." and ".." without following
+    # symlinks, which could move a scenario out of its "scenarios" tree.
+    path = Path(os.path.abspath(path))
+    name = _derive_experiment_name_from_parts(path)
+    if not name:
+        raise ValueError(f"Cannot derive an experiment name from path {str(path)!r}")
+    return name
+
+
+def _derive_experiment_name_from_parts(path: Path) -> str:
+    """Name for an absolute ``path``; see :func:`_derive_experiment_name`."""
+    parts = list(path.parts)
+    is_yaml = path.suffix in (".yaml", ".yml")
+    if "scenarios" not in parts:
+        # Outside the repo tree: name the scenario directory, never the command
+        # file, so train and evaluate of one scenario share a log_dir.
+        if is_yaml:
+            return path.parent.name if path.stem in _COMMAND_STEMS else path.stem
+        return path.name
+    # Last occurrence: a checkout may itself live under a "scenarios" directory.
+    scenarios_idx = len(parts) - 1 - parts[::-1].index("scenarios")
+    rel_parts = parts[scenarios_idx + 1 :]
+    if rel_parts and is_yaml:
+        if Path(rel_parts[-1]).stem in _COMMAND_STEMS:
             rel_parts = rel_parts[:-1]
-        return (
-            "_".join(Path(*rel_parts).with_suffix("").parts) if rel_parts else path.stem
-        )
-    except ValueError:
-        return path.stem
+        else:
+            rel_parts[-1] = Path(rel_parts[-1]).stem
+    # No with_suffix(): a directory such as "td3_fee_0.5bp" must keep its dot.
+    return "_".join(rel_parts) if rel_parts else path.stem
 
 
 def scenario_experiment_name(scenario: str) -> str:
     """Experiment name for a scenario given as a name or as a path.
 
-    ``pooled/foo`` and ``src/configs/scenarios/pooled/foo/`` (or its
-    ``train.yaml``) both map to ``pooled_foo``, the directory the thesis reads.
+    ``pooled/foo``, ``pooled/foo/train.yaml`` and
+    ``src/configs/scenarios/pooled/foo/`` (or its ``train.yaml``) all map to
+    ``pooled_foo``, the directory the thesis reads. An existing path outside
+    the scenarios tree gets the name training gives it (its directory name).
     """
     path = Path(scenario)
-    if "scenarios" in path.parts:
+    if "scenarios" in path.parts or path.is_absolute() or path.exists():
         return _derive_experiment_name(path)
-    return scenario.strip("/").replace("/", "_")
+    # Shorthand relative to the scenarios root: route it through the same
+    # derivation so a trailing command file is dropped like at load (#1671).
+    return _derive_experiment_name(Path("scenarios") / path)
 
 
 def _apply_derived_defaults(config_dict: dict, derived_name: str) -> None:
@@ -129,6 +233,13 @@ _HFT_DEFAULT_METRICS: list[MetricName] = [
     MetricName.ALPHA,
     MetricName.INFORMATION_RATIO,
     MetricName.TRACKING_ERROR,
+    # Trade counts and the sample-length flags are what readers need to
+    # interpret the ratios above (e.g. why an annualized Sharpe is missing).
+    MetricName.N_BARS,
+    MetricName.SAMPLE_TOO_SHORT_TO_ANNUALIZE,
+    MetricName.DOWNSIDE_BARS,
+    MetricName.N_TRADES,
+    MetricName.PCT_NEUTRAL,
 ]
 
 
@@ -276,12 +387,21 @@ class EnvConfig:
     # leftover reward_scale value does.
     reward_scale: float = 1.0
 
-    # Terminal reward on bankruptcy. Corrected default is -reward_scale (same
-    # units as the scaled reward and action penalty). True restores the old
+    # Terminal reward on bankruptcy. Corrected default is the floor of the
+    # reward's own range times reward_scale (log(1e-12) for log_return, the DSR
+    # clip for differential_sharpe), so ruin is never milder than a surviving
+    # loss (#1469). True restores the old
     # fixed -1.0, which a single losing bp already matched once reward_scale
     # is ~1e4; shipped configs with reward_scale != 1 pin it to keep their
     # training dynamics.
     legacy_bankruptcy_reward: bool = False
+
+    # gym_trading_env with a HOLD-less positions list (no 0): the corrected
+    # default starts every episode flat, so the first entry pays the fee on
+    # either side and the position features read 0 (#1534). True restores the
+    # old start already holding positions[0] for free; shipped configs
+    # with such a list pin it to keep their observations.
+    legacy_initial_position: bool = False
 
     # Action penalty: subtracted from the reward at each step to discourage bang-bang (±1) behavior.
     # Off by default (lambda=0). Penalty types:
@@ -364,7 +484,7 @@ class SACConfig:
 
     alpha_lr: float = 3e-4
     initial_alpha: float = 0.2
-    target_entropy: float | None = None
+    target_entropy: float | str | None = None  # null, 'auto' or a number
 
 
 @dataclass
@@ -519,7 +639,6 @@ class LoggingConfig:
     log_dir: str = field(default_factory=lambda: str(EXPERIMENT_OUTPUT_DIR))
     log_file: str = "trading_env_debug.log"
     log_level: str = "INFO"
-    tensorboard_dir: str = "runs"
     log_to_file: bool = False  # Write logs to log_dir/log_file (disabled by default)
     save_plots: bool = False  # Save training plots to disk in addition to MLflow
     log_oracle_alignment_plot: bool = (
@@ -603,7 +722,7 @@ class MetricsConfig:
     The default set omits annualised-return metrics (CAGR, Calmar) because
     this project evaluates HFT strategies on intra-session tick data where
     annualisation produces misleading values.  Set ``enabled`` to
-    ``list(MetricName)`` if you need all 29 metrics.
+    ``list(MetricName)`` if you need every MetricReport field.
     """
 
     enabled: list[MetricName] = field(
@@ -644,6 +763,71 @@ class StatisticalTestingConfig:
     random_seed: int | None = 42
 
 
+# Largest seed np.random.seed accepts.
+MAX_SEED = 2**32 - 1
+
+# Level names setup_logging accepts (case-insensitive); TRACE and SUCCESS are
+# loguru levels.
+_LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
+
+
+def _is_int(value: Any) -> bool:
+    """Return True for an int that is not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    """Return True for an int or float that is not a bool."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_latency_fits_windows(cfg: "ExperimentConfig", errors: list[str]) -> None:
+    """Reject tick latencies that leave fewer than two rows in an env window.
+
+    ``split_for_latency`` raises once the combined offset ``k`` reaches
+    ``n - 1`` for an ``n``-row window, but only when the env is reset, i.e.
+    after the dataset has been prepared (#1887). Only ``*_latency_ticks`` can
+    be checked here: microsecond latencies resolve to rows per window.
+
+    Parameters
+    ----------
+    cfg : ExperimentConfig
+        Config to check.
+    errors : list of str
+        Validation errors; new messages are appended in place.
+    """
+    ticks = [getattr(cfg.env, f"{part}_latency_ticks", 0) for part in ("obs", "exec")]
+    # Invalid values (null, negative, non-int) are reported by the caller.
+    if not all(_is_int(t) and t >= 0 for t in ticks):
+        return
+    k = sum(ticks)
+    if k == 0:
+        return
+    windows: list[tuple[str, Any]] = []
+    if cfg.data.memmap_dir:
+        windows.append(
+            ("env.streaming_episode_length", cfg.env.streaming_episode_length)
+        )
+    temp_eval = cfg.training.temp_eval
+    if temp_eval.interval:
+        # The periodic eval env is built on max_steps + 1 rows.
+        windows.append(("training.temp_eval.max_steps + 1", temp_eval.max_steps + 1))
+    if _is_int(cfg.training.eval_interval) and cfg.training.eval_interval > 0:
+        # Same +1 slice in pipeline/training.py for the trainer's eval env.
+        windows.append(
+            (
+                "evaluation.periodic_eval_steps + 1",
+                cfg.evaluation.periodic_eval_steps + 1,
+            )
+        )
+    for name, n in windows:
+        if _is_int(n) and k > n - 2:
+            errors.append(
+                f"env.obs_latency_ticks + env.exec_latency_ticks = {k} leaves fewer "
+                f"than two rows of the {n}-row window ({name}); it must be <= {n - 2}"
+            )
+
+
 # Top-level scenario sections read by other tools, not by ExperimentConfig.
 _NON_CONFIG_SECTIONS = frozenset({"data_generator"})
 
@@ -667,6 +851,11 @@ def _validate_experiment_config(
             "always run on CPU"
         )
 
+    # set_seed hands the seed to np.random.seed, which rejects anything
+    # outside [0, 2**32 - 1]; catch it here rather than at run start (#1699).
+    if cfg.seed is not None and not 0 <= cfg.seed <= MAX_SEED:
+        errors.append(f"seed must be between 0 and 2**32 - 1, got {cfg.seed}")
+
     # An unknown value would silently fall back to symbol 0 for every seed.
     if str(cfg.data.eval_symbol_selection) not in {
         m.value for m in EvalSymbolSelection
@@ -677,12 +866,15 @@ def _validate_experiment_config(
         )
 
     # Unknown names in list-of-enum fields were dropped silently at run time.
+    # MERGED is the label of the combined plot made when both methods run,
+    # not a method the analysis loop computes; accepting it logged nothing
+    # (#1729).
     for path, values, allowed in (
         ("training.temp_eval.splits", cfg.training.temp_eval.splits, SplitName),
         (
             "explainability.methods",
             cfg.explainability.methods,
-            ExplainabilityMethod,
+            [m for m in ExplainabilityMethod if m != ExplainabilityMethod.MERGED],
         ),
         (
             "statistical_testing.tests",
@@ -694,6 +886,77 @@ def _validate_experiment_config(
         bad = [str(v) for v in values if str(v) not in valid]
         if bad:
             errors.append(f"{path} has unknown value(s) {bad}; allowed {sorted(valid)}")
+    # A repeated split builds two eval contexts for it: every periodic eval runs
+    # twice and the dense vote compares a step's eval with its own copy (#1922).
+    eval_splits = [str(v) for v in cfg.training.temp_eval.splits]
+    dup_splits = sorted({v for v in eval_splits if eval_splits.count(v) > 1})
+    if dup_splits:
+        errors.append(
+            f"training.temp_eval.splits has duplicate value(s) {dup_splits}; "
+            "list each split once"
+        )
+    # 0 would leave no LOB columns to compare and drop every row but the first
+    # (#1512); null is the way to turn the filter off.
+    if cfg.data.filter_lob_levels is not None and cfg.data.filter_lob_levels < 1:
+        errors.append(
+            f"data.filter_lob_levels={cfg.data.filter_lob_levels!r} must be null "
+            "(filter off) or >= 1"
+        )
+    # A negative cap would slice off the last rows of every per-day file (#1513).
+    if cfg.data.max_rows_per_file is not None and cfg.data.max_rows_per_file <= 0:
+        errors.append(
+            f"data.max_rows_per_file={cfg.data.max_rows_per_file!r} must be null "
+            "or greater than zero"
+        )
+    # Consumers disagree on a negative skip: training treats it as 0, per-symbol
+    # evaluation keeps only the last |w| rows, and the cache expects
+    # train_size + |w| rows (#1666).
+    if cfg.data.warmup_rows is not None and cfg.data.warmup_rows < 0:
+        errors.append(f"data.warmup_rows={cfg.data.warmup_rows!r} must be null or >= 0")
+    # An out-of-range confidence_level (e.g. 95 for 0.95) makes every verdict
+    # "not significant" and the bootstrap percentiles invalid (#1488).
+    stat_cfg = cfg.statistical_testing
+    if not 0 < stat_cfg.confidence_level < 1:
+        errors.append(
+            "statistical_testing.confidence_level="
+            f"{stat_cfg.confidence_level!r} must be in (0, 1)"
+        )
+    # The bootstrap and permutation tests pass this to np.random.default_rng,
+    # which rejects negative seeds; each test then failed on its own and the
+    # run finished without them (#1811).
+    if stat_cfg.random_seed is not None and not 0 <= stat_cfg.random_seed <= MAX_SEED:
+        errors.append(
+            f"statistical_testing.random_seed={stat_cfg.random_seed!r} must be "
+            "null or in [0, 2**32 - 1]"
+        )
+    for name in ("n_bootstrap_samples", "n_permutations"):
+        if int(getattr(stat_cfg, name)) < 1:
+            errors.append(
+                f"statistical_testing.{name}={getattr(stat_cfg, name)!r} must be >= 1"
+            )
+    # A 0-step rollout gives the attribution methods nothing to stack (#1674),
+    # and permutation importance needs at least two rows to shuffle a feature
+    # across; one row makes Captum report zero importance everywhere (#1687).
+    # n_steps is only read when explainability is enabled.
+    n_explain = cfg.explainability.n_steps
+    if cfg.explainability.enabled and (
+        isinstance(n_explain, bool) or not isinstance(n_explain, int) or n_explain < 2
+    ):
+        errors.append(f"explainability.n_steps={n_explain!r} must be an integer >= 2")
+    # With no trials the enabled random_actions baseline dropped out of every
+    # table and its significance test failed on an empty sample (#1670).
+    if cfg.benchmarks.is_random and int(cfg.benchmarks.n_random_trials) < 1:
+        errors.append(
+            f"benchmarks.n_random_trials={cfg.benchmarks.n_random_trials!r} must "
+            "be >= 1 when random_actions is enabled"
+        )
+    # np.random.default_rng rejects negative seeds, so a negative value would
+    # only fail later inside the random baseline and drop its rows (#1676).
+    if cfg.benchmarks.random_seed is not None and cfg.benchmarks.random_seed < 0:
+        errors.append(
+            f"benchmarks.random_seed={cfg.benchmarks.random_seed!r} must be null "
+            "or >= 0"
+        )
     allowed_plots = {"rewards", "positions", "portfolio_value"}
     bad_plots = [str(v) for v in cfg.evaluation.eval_plots if v not in allowed_plots]
     if bad_plots:
@@ -703,6 +966,34 @@ def _validate_experiment_config(
         )
 
     temp_eval = cfg.training.temp_eval
+    # A 0 window leaves the "earlier" slice empty, so no vote is ever cast and
+    # dense mode never engages; a dense_interval below 1 runs a full evaluation
+    # on every hook call once it does (#1667).
+    if temp_eval.dense_enabled and temp_eval.dense_window < 1:
+        errors.append(
+            f"training.temp_eval.dense_window={temp_eval.dense_window!r} must be >= 1"
+        )
+    if (
+        temp_eval.dense_enabled
+        and temp_eval.dense_interval is not None
+        and temp_eval.dense_interval < 1
+    ):
+        errors.append(
+            f"training.temp_eval.dense_interval={temp_eval.dense_interval!r} must "
+            "be >= 1 or null (half of interval)"
+        )
+    # The vote is relative_change > threshold: null raises TypeError mid-run,
+    # NaN/inf never vote dense, and a negative value votes dense on a falling
+    # signal (#1923).
+    threshold = temp_eval.dense_improvement_threshold
+    if temp_eval.dense_enabled and not (
+        _is_number(threshold) and math.isfinite(threshold) and threshold >= 0
+    ):
+        errors.append(
+            "training.temp_eval.dense_improvement_threshold="
+            f"{threshold!r} must be a finite number >= 0 (a fraction, e.g. 0.05 "
+            "for 5%)"
+        )
     if (
         temp_eval.dense_enabled
         and temp_eval.dense_min_evals < temp_eval.dense_window + 1
@@ -719,7 +1010,67 @@ def _validate_experiment_config(
             f"{sorted(m.value for m in ExecutionPrice)}"
         )
 
+    # TorchRL's distance_loss rejects an unknown name only at the first
+    # optimization step, after the whole warm-up has been collected (#1673).
+    if str(cfg.training.loss_function) not in {m.value for m in LossFunction}:
+        errors.append(
+            f"training.loss_function={cfg.training.loss_function!r} is not one of "
+            f"{sorted(m.value for m in LossFunction)} (use smooth_l1 for Huber)"
+        )
+
     # Training hyperparameters
+    # The health monitor does arithmetic on these, so a YAML null passed
+    # loading and the guardrails and then crashed training (#1746).
+    for name, hint in (
+        ("es_stale_policy_min_ratio", "use 0 to disable"),
+        ("es_stale_policy_window", "omit it for the default of 20"),
+        ("es_saturation_max_rate", "use 0 to disable"),
+        ("es_saturation_window", "omit it for the default of 20"),
+    ):
+        if getattr(cfg.training, name, 0) is None:
+            errors.append(f"training.{name} must not be null; {hint}")
+    # The action wrapper silently swapped a null list for [-0.33, 0.33] and the
+    # MLflow callback and evaluator call list()/tuple() on it, so a null only
+    # failed after data preparation, quoting values the user never set (#1788).
+    if cfg.env.continuous_action_thresholds is None:
+        errors.append(
+            "env.continuous_action_thresholds must not be null; give "
+            "len(env.positions) - 1 increasing thresholds in (-1, 1)"
+        )
+    # These are compared or taken modulo at run time, so null or a typo passed
+    # loading and only crashed after data preparation and warm-up (#1808).
+    # Every trainer reads max_grad_norm <= 0 as "no clipping"; only 0 says so.
+    grad_norm = cfg.training.max_grad_norm
+    if not _is_number(grad_norm) or grad_norm < 0:
+        errors.append(
+            f"training.max_grad_norm={grad_norm!r} must be a number >= 0 "
+            "(0 disables clipping)"
+        )
+    eval_interval = cfg.training.eval_interval
+    if not _is_int(eval_interval) or eval_interval < 0:
+        errors.append(
+            f"training.eval_interval={eval_interval!r} must be an integer >= 0 "
+            "(0 disables periodic evaluation)"
+        )
+    log_interval = cfg.training.log_interval
+    if not _is_int(log_interval) or log_interval < 1:
+        errors.append(f"training.log_interval={log_interval!r} must be an integer >= 1")
+    # The allocation plot is drawn in the post-training evaluation, so a bad
+    # window discarded a finished run's results (#1812).
+    ma_window = cfg.training.allocation_ma_window
+    if cfg.training.show_allocation_ma and (not _is_int(ma_window) or ma_window < 1):
+        errors.append(
+            f"training.allocation_ma_window={ma_window!r} must be an integer >= 1 "
+            "(set training.show_allocation_ma: false to hide the line)"
+        )
+    profiling_level = cfg.profiling.level
+    if not _is_int(profiling_level) or not 0 <= profiling_level <= 2:
+        errors.append(f"profiling.level={profiling_level!r} must be 0 (off), 1 or 2")
+    log_level = cfg.logging.log_level
+    if not isinstance(log_level, str) or log_level.upper() not in _LOG_LEVELS:
+        errors.append(
+            f"logging.log_level={log_level!r} must be one of {list(_LOG_LEVELS)}"
+        )
     if cfg.training.actor_lr <= 0:
         errors.append(f"training.actor_lr must be > 0, got {cfg.training.actor_lr}")
     if cfg.training.value_lr <= 0:
@@ -772,6 +1123,14 @@ def _validate_experiment_config(
         errors.append(
             f"training.checkpoint_interval must be >= 0, got {cfg.training.checkpoint_interval}"
         )
+    # null is "unlimited"; 0 or less stopped training after the first batch with
+    # no optimizer step, while the experiment runner reads 0 as "no cap" (#1672).
+    for name, value in (
+        ("training.max_train_seconds", cfg.training.max_train_seconds),
+        ("max_total_seconds", cfg.max_total_seconds),
+    ):
+        if value is not None and value <= 0:
+            errors.append(f"{name}={value!r} must be > 0 or null (unlimited)")
     if (
         cfg.max_total_seconds is not None
         and cfg.training.max_train_seconds is not None
@@ -798,11 +1157,92 @@ def _validate_experiment_config(
             errors.append(
                 f"training.ppo.epochs must be > 0, got {cfg.training.ppo.epochs}"
             )
+        if cfg.training.ppo.vf_coef <= 0:
+            # TorchRL builds no critic term at 0, so the trainers' loss_critic
+            # lookup raised KeyError; a negative value would maximize value error.
+            errors.append(
+                f"training.ppo.vf_coef must be > 0, got {cfg.training.ppo.vf_coef}"
+            )
+    if cfg.training.algorithm.upper() == Algorithm.RECURRENT_PPO:
+        # nn.GRU rejects it only after data preparation and env construction.
+        if cfg.network.gru_num_layers < 1:
+            errors.append(
+                "network.gru_num_layers must be >= 1 for RECURRENT_PPO, got "
+                f"{cfg.network.gru_num_layers}"
+            )
+    if not 0.0 <= cfg.training.gamma <= 1.0:
+        errors.append(f"training.gamma must be in [0, 1], got {cfg.training.gamma}")
+    if cfg.training.sample_size < 1:
+        # 0 crashed PPO with ZeroDivisionError and made TD3 sample empty batches
+        # whose losses were all NaN.
+        errors.append(
+            f"training.sample_size must be >= 1, got {cfg.training.sample_size}"
+        )
     if cfg.training.algorithm.upper() in {Algorithm.DDPG, Algorithm.TD3, Algorithm.SAC}:
         if not (0 < cfg.training.tau <= 1):
             errors.append(f"training.tau must be in (0, 1], got {cfg.training.tau}")
+        if cfg.training.optim_steps_per_batch < 1:
+            # The off-policy loop iterates range(optim_steps_per_batch), so a
+            # non-positive value silently trains nothing and the random actor
+            # is evaluated as if trained.
+            errors.append(
+                "training.optim_steps_per_batch must be >= 1, got "
+                f"{cfg.training.optim_steps_per_batch}"
+            )
+
+    if cfg.training.algorithm.upper() == Algorithm.TD3:
+        # A negative clip makes clamp(min=c, max=-c) return the constant -c, so
+        # target smoothing becomes a fixed offset instead of zero-mean noise.
+        if cfg.training.td3.noise_clip < 0:
+            errors.append(
+                f"training.td3.noise_clip must be >= 0, got {cfg.training.td3.noise_clip}"
+            )
+        if cfg.training.td3.policy_noise < 0:
+            errors.append(
+                f"training.td3.policy_noise must be >= 0, got {cfg.training.td3.policy_noise}"
+            )
+
+    if cfg.training.algorithm.upper() in {Algorithm.TD3, Algorithm.DDPG}:
+        # DDPG has no noise block of its own and reads the TD3 one, so a null
+        # or negative value crashed it in AdditiveGaussianModule only after
+        # data preparation (#1944).
+        noise_std = cfg.training.td3.exploration_noise_std
+        if not _is_number(noise_std) or noise_std < 0:
+            errors.append(
+                f"training.td3.exploration_noise_std={noise_std!r} must be a "
+                "number >= 0"
+            )
+
+    if cfg.training.algorithm.upper() == Algorithm.SAC:
+        if cfg.training.sac.initial_alpha <= 0:
+            # SACLoss parameterizes alpha as log(alpha), so it must be positive.
+            errors.append(
+                f"training.sac.initial_alpha must be > 0, got {cfg.training.sac.initial_alpha}"
+            )
+        # SACLoss special-cases only the exact string "auto" and calls
+        # torch.tensor on anything else at the first critic update, so a
+        # string such as 'None' from an untyped override crashed after the
+        # whole random warm-up (#1945).
+        target_entropy = cfg.training.sac.target_entropy
+        if not (
+            target_entropy is None
+            or target_entropy == "auto"
+            or (_is_number(target_entropy) and math.isfinite(target_entropy))
+        ):
+            errors.append(
+                f"training.sac.target_entropy={target_entropy!r} must be null, "
+                "'auto' or a finite number"
+            )
 
     if cfg.training.algorithm.upper() == Algorithm.LINEAR:
+        # The baseline reads the instrument return from the tradingenv broker;
+        # any other backend got through setup and data preparation and only
+        # failed at the first call inside train() (#1748).
+        if str(cfg.env.backend) != EnvBackend.TRADINGENV:
+            errors.append(
+                f"training.algorithm=LINEAR requires env.backend="
+                f"{EnvBackend.TRADINGENV}, got {cfg.env.backend!r}"
+            )
         if cfg.training.linear.ridge_alpha < 0:
             errors.append(
                 "training.linear.ridge_alpha must be >= 0, got "
@@ -817,9 +1257,29 @@ def _validate_experiment_config(
     # None means "use the whole file" in per-day scenarios.
     if cfg.data.train_size is not None and cfg.data.train_size <= 0:
         errors.append(f"data.train_size must be > 0, got {cfg.data.train_size}")
-    if cfg.data.validation_size is not None and cfg.data.validation_size < 0:
+    if cfg.data.train_size is None and not cfg.data.val_data_paths:
+        # Only the per-day builder reads a null train_size; the single-file and
+        # pooled splits crashed with a TypeError deep in preparation (#1759).
         errors.append(
-            f"data.validation_size must be >= 0 when provided, got {cfg.data.validation_size}"
+            "data.train_size is required unless data.val_data_paths "
+            "(per-day mode) is set"
+        )
+    # A non-positive size always yields an empty split, yet a prepared-cache
+    # hit sliced iloc[:-N] without the empty-split check (#1598).
+    if cfg.data.validation_size is not None and cfg.data.validation_size <= 0:
+        errors.append(
+            f"data.validation_size must be > 0 when provided, got {cfg.data.validation_size}"
+        )
+    if cfg.data.test_size is not None and cfg.data.test_size <= 0:
+        errors.append(
+            f"data.test_size must be > 0 when provided, got {cfg.data.test_size}"
+        )
+    if cfg.data.val_data_paths and not cfg.data.data_paths:
+        # Per-day mode is entered through data_paths only; with a single
+        # data_path the val files were silently ignored (#1599).
+        errors.append(
+            "data.val_data_paths requires data.data_paths (per-day mode); "
+            "list the training day files in data.data_paths"
         )
     if (
         check_run_length
@@ -844,8 +1304,35 @@ def _validate_experiment_config(
         )
     if not cfg.env.positions:
         errors.append("env.positions must not be empty")
-    if str(cfg.env.mode).lower() not in set(EnvMode):
-        errors.append(f"env.mode must be one of {list(EnvMode)}, got '{cfg.env.mode}'")
+    # The builder is the only consumer that rejects or resolves the value; a typo
+    # failed only after data preparation and null trained a full run before
+    # evaluation crashed on it (#1669).
+    if str(cfg.env.backend) not in {m.value for m in EnvBackend}:
+        errors.append(
+            f"env.backend={cfg.env.backend!r} is not one of "
+            f"{sorted(m.value for m in EnvBackend)}"
+        )
+    # 'shared' is a feature domain ("eligible in both modes"), not a run mode;
+    # accepting it skipped every domain check and ran as MFT (#1636).
+    if str(cfg.env.mode).lower() not in RUN_MODES:
+        errors.append(
+            f"env.mode must be one of {sorted(RUN_MODES)}, got '{cfg.env.mode}'"
+        )
+    else:
+        # Data handling compares against EnvMode case-sensitively, so 'HFT'
+        # would pass validation yet skip the HFT paths (#1429).
+        cfg.env.mode = EnvMode(str(cfg.env.mode).lower())
+    if cfg.training.td3.policy_delay < 1:
+        # The trainer takes ``step % policy_delay`` (#1431).
+        errors.append(
+            f"training.td3.policy_delay must be >= 1, got {cfg.training.td3.policy_delay}"
+        )
+    if cfg.env.obs_clip is not None and cfg.env.obs_clip <= 0:
+        # 0 zeroes every feature and a negative value turns them into a
+        # constant; None is the way to disable clipping (#1430).
+        errors.append(
+            f"env.obs_clip must be > 0 or null to disable, got {cfg.env.obs_clip}"
+        )
     if cfg.env.price_column is not None and (
         not isinstance(cfg.env.price_column, str) or not cfg.env.price_column.strip()
     ):
@@ -856,10 +1343,55 @@ def _validate_experiment_config(
         )
     if (
         cfg.env.reward_type == RewardType.DIFFERENTIAL_SHARPE
-        and cfg.env.reward_eta <= 0
+        and not 0 < cfg.env.reward_eta < 1
+    ):
+        # eta > 1 gives the EMA a negative weight, so the variance goes negative;
+        # eta == 1 leaves no memory, so the variance is always 0 and the reward
+        # collapses to minus the sign of the previous return (#1537).
+        errors.append(
+            f"env.reward_eta must be in (0, 1) when using differential_sharpe, got {cfg.env.reward_eta}"
+        )
+    if cfg.env.streaming_episode_length < 2:
+        # A gym_trading_env episode needs a reset row plus at least one step row;
+        # smaller values die with an IndexError inside the first collected step (#1536).
+        errors.append(
+            "env.streaming_episode_length must be >= 2, "
+            f"got {cfg.env.streaming_episode_length}"
+        )
+    if not (math.isfinite(cfg.env.reward_scale) and cfg.env.reward_scale > 0):
+        # 0 zeroes the reward and a negative value makes the agent maximize loss.
+        # inf/NaN pass a plain ``<= 0`` check, yet tradingenv divides by
+        # 1/inf == 0 and every reward becomes NaN (#1869).
+        errors.append(
+            f"env.reward_scale must be a finite number > 0, got {cfg.env.reward_scale}"
+        )
+    # The env builder rejects these backend/reward pairs, but only after the
+    # dataset has been prepared; fail here so `config check` catches them (#1871).
+    backend = str(cfg.env.backend)
+    reward_type = str(cfg.env.reward_type)
+    if backend.startswith("gym_trading_env."):
+        # An unknown reward_type is already reported above.
+        if reward_type != RewardType.LOG_RETURN and reward_type in set(RewardType):
+            errors.append(
+                f"env.reward_type={reward_type!r} is not supported for gym_trading_env "
+                f"backends (only {RewardType.LOG_RETURN.value!r} is). Use the "
+                "tradingenv backend for differential_sharpe support."
+            )
+        elif cfg.env.reward_scale != 1.0:
+            errors.append(
+                "env.reward_scale is not supported for gym_trading_env backends "
+                f"(got {cfg.env.reward_scale}; must be 1.0). Use the tradingenv "
+                "backend to scale rewards."
+            )
+    elif (
+        backend.startswith("gym_anytrading.")
+        and reward_type == RewardType.LOG_RETURN
+        and cfg.env.reward_scale != 1.0
     ):
         errors.append(
-            f"env.reward_eta must be > 0 when using differential_sharpe, got {cfg.env.reward_eta}"
+            "env.reward_scale is not supported with reward_type='log_return' on "
+            f"gym_anytrading backends (got {cfg.env.reward_scale}; must be 1.0). "
+            "Use the tradingenv backend to scale rewards."
         )
     if cfg.env.action_penalty_lambda < 0:
         errors.append(
@@ -881,6 +1413,96 @@ def _validate_experiment_config(
     if any(dim <= 0 for dim in cfg.network.value_hidden_dims):
         errors.append("network.value_hidden_dims must contain only positive integers")
 
+    # A negative latency was read as "no latency", and a tick value silently
+    # overrode a microsecond value set on the same component (#1503).
+    for part in ("obs", "exec"):
+        ticks = getattr(cfg.env, f"{part}_latency_ticks", 0)
+        micros = getattr(cfg.env, f"{part}_latency_us", 0.0)
+        # null worked in memory (read as 0) but crashed the streaming env with
+        # a TypeError, so the same config behaved differently per path (#1623).
+        if ticks is None:
+            errors.append(f"env.{part}_latency_ticks must be an integer >= 0, not null")
+            ticks = 0
+        if micros is None:
+            errors.append(f"env.{part}_latency_us must be a number >= 0, not null")
+            micros = 0.0
+        if ticks < 0:
+            errors.append(f"env.{part}_latency_ticks={ticks!r} must be >= 0")
+        # NaN fails every comparison, so ``micros < 0`` let it through and the
+        # run silently had zero latency; inf crashed later in _us_to_ticks (#1889).
+        if not (_is_number(micros) and math.isfinite(micros) and micros >= 0):
+            errors.append(
+                f"env.{part}_latency_us={micros!r} must be a finite number >= 0"
+            )
+            micros = 0.0
+        if ticks > 0 and micros > 0:
+            errors.append(
+                f"env.{part}_latency_ticks and env.{part}_latency_us are both "
+                "set; use one of them"
+            )
+    _check_latency_fits_windows(cfg, errors)
+
+    # A repeated column crashed the tradingenv backend with an observation-space
+    # error that did not name it, and fed it twice on gym_trading_env (#1955).
+    feature_cols = getattr(cfg.env, "feature_columns", None) or []
+    dups = sorted({c for c in feature_cols if feature_cols.count(c) > 1})
+    if dups:
+        errors.append(f"env.feature_columns contains duplicates: {dups}")
+
+    # 0 or null ran unthrottled in memory but crashed the streaming env (#1623);
+    # rejecting it also keeps a typo from silently meaning "every tick".
+    every_n = getattr(cfg.env, "action_every_n_steps", 1)
+    if isinstance(every_n, bool) or not isinstance(every_n, int) or every_n < 1:
+        errors.append(f"env.action_every_n_steps={every_n!r} must be an integer >= 1")
+
+    # Settings the trainers or periodic hooks reject (or silently misuse) only
+    # after data preparation; caught here so a bad config costs nothing.
+    # A non-positive cap runs empty eval rollouts (0) or slices the split from
+    # the end and aborts training after three failed evals (< 0) (#1815).
+    if temp_eval.interval and temp_eval.max_steps < 1:
+        errors.append(
+            f"training.temp_eval.max_steps={temp_eval.max_steps!r} must be >= 1 "
+            "when training.temp_eval.interval is set"
+        )
+    # Adam rejects a negative top-level weight_decay only once the off-policy
+    # trainer is built, and PPO's per-group value is never checked, so there it
+    # inflates the weights instead of shrinking them (#1813).
+    for name in ("actor_weight_decay", "value_weight_decay"):
+        decay = getattr(cfg.training, name)
+        if decay < 0:
+            errors.append(f"training.{name} must be >= 0, got {decay}")
+    # SAC always tunes alpha: a negative lr crashes Adam after data prep, and 0
+    # freezes alpha while the run is reported as auto-tuned (#1814).
+    if (
+        cfg.training.algorithm.upper() == Algorithm.SAC
+        and cfg.training.sac.alpha_lr <= 0
+    ):
+        errors.append(
+            f"training.sac.alpha_lr must be > 0, got {cfg.training.sac.alpha_lr}"
+        )
+    # TD3Trainer refuses to build without a target network; checking here keeps
+    # the error ahead of data preparation (#1818). The trainer check stays.
+    if cfg.training.algorithm.upper() == Algorithm.TD3 and not (
+        cfg.training.td3.delay_actor or cfg.training.td3.delay_qvalue
+    ):
+        errors.append(
+            "training.td3.delay_actor and training.td3.delay_qvalue cannot both "
+            "be false: TD3 needs at least one target network"
+        )
+    # Same rule as reject_throttled_env in the PPO trainers, which only runs
+    # after data preparation (#1819); that check stays as a backstop.
+    if (
+        cfg.training.algorithm.upper() in {Algorithm.PPO, Algorithm.RECURRENT_PPO}
+        and isinstance(every_n, int)
+        and not isinstance(every_n, bool)
+        and every_n > 1
+    ):
+        errors.append(
+            f"env.action_every_n_steps={every_n} is not supported by PPO trainers: "
+            "held actions keep the log-prob of the proposed action. Use 1, or an "
+            "off-policy algorithm (TD3, DDPG, SAC)."
+        )
+
     # Algorithm enum
     if cfg.training.algorithm.upper() not in set(Algorithm):
         errors.append(
@@ -900,8 +1522,12 @@ def _validate_experiment_config(
 # every scenario referencing them. Do not add new entries here without
 # opening a matching issue -- this list should shrink, not grow.
 _LEGACY_UNKNOWN_KEYS: dict[str, frozenset[str]] = {
-    # data.data_config: a data-config file path, never read by anything.
+    # data.data_config: the generator config path; read only by `data generate`
+    # (#1915), never by training.
     "data": frozenset({"data_config"}),
+    # logging.tensorboard_dir: removed (#1952); nothing ever wrote TensorBoard
+    # logs. Effective configs saved before then carry the default "runs".
+    "logging": frozenset({"tensorboard_dir"}),
 }
 
 
@@ -938,6 +1564,80 @@ def _apply_dict_to_dataclass(
         else:
             setattr(target, key, value)
     return unknown
+
+
+def _int_annotation_kind(annotation: Any) -> str | None:
+    """Classify an annotation as an integer scalar, an integer list, or neither.
+
+    Returns ``"int"`` for ``int`` and ``int | None``, ``"list"`` for
+    ``list[int]`` (optionally ``| None``), and ``None`` otherwise.
+    """
+    args = typing.get_args(annotation)
+    if annotation is int:
+        return "int"
+    if typing.get_origin(annotation) is list:
+        return "list" if args == (int,) else None
+    if args and type(None) in args:
+        non_none = [a for a in args if a is not type(None)]
+        if len(non_none) == 1:
+            return _int_annotation_kind(non_none[0])
+    return None
+
+
+def _coerce_int_fields(target: Any, path: str = "") -> list[str]:
+    """Convert integral floats in int-typed dataclass fields to int, in place.
+
+    YAML reads scientific notation such as ``2e2`` as a float, and range checks
+    pass floats, so a float only failed where it reached an indexer or a
+    tensor shape, sometimes after the whole training run (#1809). Integral
+    floats are converted; non-integral ones are reported.
+
+    Args:
+        target: Dataclass instance to walk; nested dataclasses are visited too.
+        path: Dotted prefix used in error messages.
+
+    Returns:
+        One message per field holding a non-integral float.
+    """
+    errors: list[str] = []
+    hints = typing.get_type_hints(type(target))
+
+    def _convert(value: Any, dotted: str) -> Any:
+        if isinstance(value, float):
+            if value.is_integer():
+                return int(value)
+            errors.append(f"{dotted} must be an integer, got {value!r}")
+        return value
+
+    for f in dataclasses.fields(target):
+        dotted = f"{path}.{f.name}" if path else f.name
+        value = getattr(target, f.name)
+        if is_dataclass(value):
+            errors.extend(_coerce_int_fields(value, dotted))
+            continue
+        kind = _int_annotation_kind(hints.get(f.name))
+        if kind == "int":
+            setattr(target, f.name, _convert(value, dotted))
+        elif kind == "list" and isinstance(value, list):
+            setattr(target, f.name, [_convert(v, dotted) for v in value])
+    return errors
+
+
+def _require_selection_file(selection_path: Path) -> None:
+    """Raise when automated selection is on but its selection file is missing.
+
+    Falling back to the unselected columns trained on observation.yaml while
+    the run config still claimed automated selection (#1810).
+
+    Raises:
+        FileNotFoundError: If ``selection_path`` does not exist.
+    """
+    if not selection_path.exists():
+        raise FileNotFoundError(
+            f"data.automated_selection is set but {selection_path} does not "
+            "exist; save the selected env.feature_columns there or set "
+            "data.automated_selection to false"
+        )
 
 
 @dataclass
@@ -1020,9 +1720,22 @@ class ExperimentConfig:
         # Build a unique name that includes the group subfolder when present.
         # e.g. src/configs/scenarios/sine_wave/ppo_no_trend.yaml -> sine_wave_ppo_no_trend
         # e.g. src/configs/scenarios/btc/td3_tradingenv/train.yaml -> btc_td3_tradingenv
+        # The selection file lives in a scenario directory, which a single
+        # file has none of; the flag would be logged but never applied (#1810).
+        if (config_dict.get("data") or {}).get("automated_selection"):
+            raise ValueError(
+                f"data.automated_selection is set in {yaml_path}, but it only "
+                "applies to scenario directories (feature_selection.yaml); load "
+                "the scenario directory or set it to false"
+            )
+
         derived_name = _derive_experiment_name(yaml_path)
         _apply_derived_defaults(config_dict, derived_name)
-        return cls.from_dict(config_dict)
+        config = cls.from_dict(config_dict)
+        # A plain attribute, not a field: it is provenance, not configuration,
+        # and must not enter to_dict(). MLflow logs this exact file (#1953).
+        config.source_path = yaml_path.resolve()
+        return config
 
     @classmethod
     def from_scenario(
@@ -1080,7 +1793,8 @@ class ExperimentConfig:
             automated = bool(
                 OmegaConf.select(flag_cfg, "data.automated_selection", default=False)
             )
-            if automated and selection_path.exists():
+            if automated:
+                _require_selection_file(selection_path)
                 cfg = OmegaConf.merge(cfg, OmegaConf.load(str(selection_path)))
 
             if overrides:
@@ -1109,19 +1823,19 @@ class ExperimentConfig:
                     with open(path) as f:
                         config_dict = _merge(config_dict, yaml.safe_load(f) or {})
 
-            if (
-                config_dict.get("data", {}).get("automated_selection")
-                and selection_path.exists()
-            ):
+            if config_dict.get("data", {}).get("automated_selection"):
+                _require_selection_file(selection_path)
                 with open(selection_path) as f:
                     config_dict = _merge(config_dict, yaml.safe_load(f) or {})
 
         config_dict = config_dict or {}
 
         # Derive experiment name from scenario directory (same logic as from_yaml)
-        derived_name = _derive_experiment_name(command_path)
+        derived_name = _derive_experiment_name(scenario_dir)
         _apply_derived_defaults(config_dict, derived_name)
-        return cls.from_dict(config_dict)
+        config = cls.from_dict(config_dict)
+        config.source_path = train_path.resolve()  # see from_yaml (#1953)
+        return config
 
     @classmethod
     def load(
@@ -1194,7 +1908,12 @@ class ExperimentConfig:
         if "device" in config_dict:
             config.device = config_dict["device"]
         if "disabled_guardrails" in config_dict:
-            config.disabled_guardrails = list(config_dict["disabled_guardrails"] or [])
+            disabled = config_dict["disabled_guardrails"]
+            # A dotlist override such as disabled_guardrails=check_x arrives as a
+            # plain string; list() would split it into single characters.
+            config.disabled_guardrails = (
+                [disabled] if isinstance(disabled, str) else list(disabled or [])
+            )
         if "max_total_seconds" in config_dict:
             config.max_total_seconds = config_dict["max_total_seconds"]
 
@@ -1239,6 +1958,10 @@ class ExperimentConfig:
                         ignore_keys=ignore,
                     )
                 )
+
+        # A non-default value expects TensorBoard logs that are never written.
+        if (config_dict.get("logging") or {}).get("tensorboard_dir", "runs") != "runs":
+            unknown_keys.append("logging.tensorboard_dir")
 
         # Legacy env key migration: price_columns (list) → price_column (str)
         if "env" in config_dict:
@@ -1306,6 +2029,12 @@ class ExperimentConfig:
                 + ", ".join(sorted(unknown_keys))
             )
 
+        int_errors = _coerce_int_fields(config)
+        if int_errors:
+            raise ValueError(
+                "Configuration validation failed:\n  - " + "\n  - ".join(int_errors)
+            )
+
         # __post_init__ only saw the defaults; check the values just applied.
         _validate_experiment_config(config, check_run_length=False)
         return config
@@ -1369,7 +2098,6 @@ class LoggingParams:
     log_dir: str
     log_file: str
     log_to_file: bool
-    tensorboard_dir: str
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "LoggingParams":
@@ -1378,7 +2106,6 @@ class LoggingParams:
             log_dir=config.logging.log_dir,
             log_file=config.logging.log_file,
             log_to_file=config.logging.log_to_file,
-            tensorboard_dir=config.logging.tensorboard_dir,
         )
 
 
@@ -1408,7 +2135,12 @@ class MLflowCallbackParams:
             if config.data.memmap_dir
             else config.data.train_size
         )
-        estimated_episodes = max(1, config.training.max_steps // episode_length)
+        # Per-day mode without a memmap leaves train_size null; fall back to
+        # the prepared train length so the estimate (logging cadence only)
+        # never crashes after expensive data prep.
+        if not episode_length and hasattr(dataset, "train_df"):
+            episode_length = len(dataset.train_df)
+        estimated_episodes = max(1, config.training.max_steps // (episode_length or 1))
         price_series = (
             dataset.train_df[dataset.price_column]
             if isinstance(dataset, PreparedDataset)
@@ -1492,6 +2224,7 @@ class EvaluationRunParams:
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "EvaluationRunParams":
+        from trading_rl.data.preparation import symbol_from_path
         from trading_rl.evaluation.benchmarks import benchmarks_from_config
 
         price_column = config.env.price_column or "close"
@@ -1505,10 +2238,10 @@ class EvaluationRunParams:
             allocation_ma_window=config.training.allocation_ma_window,
             eval_plots=tuple(config.evaluation.eval_plots),
             benchmarks=benchmarks_from_config(config.benchmarks),
-            # Per-day scenarios list one file per (symbol, day); count symbols,
-            # as build_final_metrics does, not files.
+            # Per-day scenarios list one file per (symbol, day); count symbols
+            # by filename prefix, as build_final_metrics does, not files (#1895).
             n_total_symbols=(
-                len({Path(p).parent.name for p in data_paths}) if data_paths else None
+                len({symbol_from_path(p) for p in data_paths}) if data_paths else None
             ),
             env_name=config.env.name,
             positions=config.env.positions,

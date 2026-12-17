@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -29,6 +30,38 @@ def _scenario_name(path: Path, root: Path) -> str:
     return str(relative.parent if relative.parent != Path() else relative.stem)
 
 
+def _scenario_pattern(config: dict[str, Any], config_file: Path) -> str:
+    """Name the generator pattern a scenario's data comes from.
+
+    Shipped scenarios name their generator config in ``data.data_config``
+    rather than in a top-level ``data_generator`` section; reading only the
+    latter listed every synthetic scenario as "N/A" (#1985).
+
+    Args:
+        config: Parsed scenario YAML.
+        config_file: Path of that YAML, for resolving a relative data_config.
+
+    Returns:
+        The ``pattern_type``, or ``"N/A"`` for a scenario without a generator.
+    """
+    import yaml
+
+    from trading_rl.config import REPO_ROOT
+
+    generator = config.get("data_generator") or {}
+    data_config = (config.get("data") or {}).get("data_config")
+    if not generator and data_config:
+        # Relative to the repo root in shipped scenarios; the cwd and the
+        # scenario's own folder are accepted as in DataGeneratorCommand.
+        candidate = Path(str(data_config))
+        for path in (candidate, REPO_ROOT / candidate, config_file.parent / candidate):
+            if path.is_file():
+                with path.open("r", encoding="utf-8") as f:
+                    generator = (yaml.safe_load(f) or {}).get("data_generator") or {}
+                break
+    return str(generator.get("pattern_type") or "N/A")
+
+
 class ScenariosCommand(BaseCommand):
     """List available scenario configurations or delete them."""
 
@@ -37,10 +70,14 @@ class ScenariosCommand(BaseCommand):
 
         config_dir = Path("src/configs/scenarios")
         if not config_dir.exists():
+            # The root is cwd-relative; outside the repo root (e.g. an MCP
+            # server started elsewhere) a normal return read as "ok, nothing
+            # there" (#1740). Fail like the checkpoints command does.
             self.console.print(
-                "[red]Config directory not found: src/configs/scenarios[/red]"
+                "[red]Config directory not found: src/configs/scenarios "
+                f"(cwd: {Path.cwd()}); run from the repository root.[/red]"
             )
-            return
+            raise typer.Exit(1)
 
         config_files = sorted(config_dir.glob("**/*.yaml"))
 
@@ -97,9 +134,7 @@ class ScenariosCommand(BaseCommand):
                 )
                 algorithm = config.get("training", {}).get("algorithm", "N/A")
                 data_path = config.get("data", {}).get("data_path", "N/A")
-                pattern_type = config.get("data_generator", {}).get(
-                    "pattern_type", "N/A"
-                )
+                pattern_type = _scenario_pattern(config, config_file)
 
                 name = _scenario_name(config_file, config_dir)
                 self.console.print(f"[green]{name}[/green] ({config_file.name}):")

@@ -269,6 +269,59 @@ class TestTrainingResultsExport:
         assert payload["val"]["n_steps"] == 0
         assert payload["val"]["metrics"] == {"total_return": -0.02}
 
+    def test_save_training_results_json_without_splits_removes_stale_results(
+        self, tmp_path: Path
+    ) -> None:
+        # A skip_final_eval re-run must not leave the previous run's numbers
+        # in the shared log_dir for the exporter to read as current (#1726).
+        config = self._config(tmp_path)
+        log_dir = Path(config.logging.log_dir)
+        log_dir.mkdir(parents=True)
+        (log_dir / "results.json").write_text('{"test": {"final_reward": 0.42}}')
+        (log_dir / "results.json.meta.json").write_text("{}")
+        (log_dir / "evaluated_checkpoint.json").write_text('{"trained_steps": 600000}')
+
+        out_path = save_training_results_json(
+            config, {"split_results": {}, "total_env_steps": 200}
+        )
+
+        assert out_path is None
+        assert not (log_dir / "results.json").exists()
+        assert not (log_dir / "results.json.meta.json").exists()
+        assert not (log_dir / "evaluated_checkpoint.json").exists()
+
+    def test_save_training_results_json_records_the_evaluated_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        # The exporter needs the checkpoint to pick the run's own config (#1679).
+        config = self._config(tmp_path)
+        config.experiment_name = "exp"
+        config.seed = 7
+        checkpoint = tmp_path / "logs" / "run_checkpoint.pt"
+        final_metrics = {
+            "total_env_steps": 400,
+            "split_results": {
+                "test": {
+                    "final_reward": 0.0,
+                    "last_positions": [],
+                    "evaluation_report": MetricReport(total_return=0.1),
+                }
+            },
+        }
+
+        out_path = save_training_results_json(
+            config, final_metrics, checkpoint=checkpoint
+        )
+
+        record = json.loads((out_path.parent / "evaluated_checkpoint.json").read_text())
+        assert record == {
+            "experiment_name": "exp",
+            "seed": 7,
+            "checkpoint": str(checkpoint),
+            "trained_steps": 400,
+            "checkpoint_sha256": None,
+        }
+
     def test_save_training_results_json_honours_metrics_enabled(
         self, tmp_path: Path
     ) -> None:

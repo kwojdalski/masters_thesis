@@ -29,6 +29,7 @@ from plotnine import (
 # Import thesis visual style
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from cli.legacy import rename_options
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from trading_rl.evaluation.thesis_theme import (
     FIGURE_HEIGHT,
     FIGURE_WIDTH,
@@ -43,17 +44,33 @@ _RENAMED = {"--output-dir": "--output"}
 # ---------------------------------------------------------------------------
 # Configure scenarios here
 # ---------------------------------------------------------------------------
+# Log dirs as _derive_experiment_name builds them: every path part below
+# scenarios/ joins the name, so scenarios under pooled/ carry a "pooled_"
+# prefix, and the root honors EXPERIMENT_OUTPUT_DIR (#1718).
 SCENARIOS: list[tuple[str, str]] = [
-    ("output/experiments/td3_hft_lob_state_space_pooled_streaming_selected_dsr", "TD3"),
     (
-        "output/experiments/ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",
+        str(
+            EXPERIMENT_OUTPUT_DIR
+            / "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
+        ),
+        "TD3",
+    ),
+    (
+        str(
+            EXPERIMENT_OUTPUT_DIR
+            / "pooled_ddpg_hft_lob_state_space_pooled_streaming_selected_dsr"
+        ),
         "DDPG",
     ),
-    # ("output/experiments/some_other_scenario", "Label"),
+    # (str(EXPERIMENT_OUTPUT_DIR / "<subdir>_<scenario>"), "Label"),
 ]
 
-# Benchmark run names present in every portfolio_value_plot.csv
-_BENCHMARK_RUNS: frozenset[str] = frozenset({"Buy-and-Hold", "TWAP", "VWAP", "Random"})
+# Per-run labels of the evaluated policy, in order of preference: learners
+# write "Deterministic", the RANDOM baseline is relabelled "Random" by
+# policy_plot_identity (#1715). Every other Run in a portfolio_value_plot.csv
+# is a benchmark; an allow-list silently dropped whichever ones it did not
+# name, e.g. Short-and-Hold and Max Profit (#1438).
+_POLICY_RUNS: tuple[str, ...] = ("Deterministic", "Random")
 
 # Wong (2011) colorblind-safe colors for agent lines, in order
 _AGENT_COLORS: list[str] = [
@@ -88,6 +105,16 @@ def _load_csv(log_dir: str | Path, split: str, symbol: str) -> pd.DataFrame:
 def _bah_final(df: pd.DataFrame) -> float | None:
     bah = df[df["Run"] == "Buy-and-Hold"]
     return float(bah["Portfolio_Value"].iloc[-1]) if not bah.empty else None
+
+
+def _policy_run(df: pd.DataFrame) -> str | None:
+    """Run label of the evaluated policy in one equity CSV, if any.
+
+    "Deterministic" wins when present, so a learner's extra "Random" rollout
+    stays a baseline line rather than replacing the policy.
+    """
+    runs = set(df["Run"].astype(str))
+    return next((r for r in _POLICY_RUNS if r in runs), None)
 
 
 def build_merged_df(
@@ -140,20 +167,22 @@ def build_merged_df(
         # equity curve, the value the comparison is mostly read for.
         keep_steps = set(all_steps[::stride]) | {all_steps[-1]}
 
+        policy_run = _policy_run(raw)
+
         # Add benchmarks once (they are identical across scenarios on the same data)
         if not benchmarks_added:
             bench = raw[
-                raw["Run"].isin(_BENCHMARK_RUNS) & raw["Steps"].isin(keep_steps)
+                (raw["Run"] != policy_run) & raw["Steps"].isin(keep_steps)
             ].copy()
             if not bench.empty:
                 frames.append(bench)
             benchmarks_added = True
 
         # Add agent line with scenario label
-        agent = raw[raw["Run"] == "Deterministic"].copy()
-        if agent.empty:
-            print(f"WARNING: no 'Deterministic' run in '{label}' — skipping")
+        if policy_run is None:
+            print(f"WARNING: no policy run {_POLICY_RUNS} in '{label}' — skipping")
             continue
+        agent = raw[raw["Run"] == policy_run].copy()
         agent = agent[agent["Steps"].isin(keep_steps)].copy()
         agent["Run"] = label
         frames.append(agent)
@@ -189,6 +218,18 @@ def _build_linetype(
     for run in benchmark_runs:
         lt[run] = LINETYPE.get(run, "dashed")
     return lt
+
+
+def _positive_int(value: str) -> int:
+    """Argparse type for ``--stride``: a slice step must be at least 1.
+
+    0 made ``all_steps[::stride]`` raise after the CSVs were loaded, and a
+    negative step silently sampled a different grid from the last step (#1719).
+    """
+    stride = int(value)
+    if stride < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {stride}")
+    return stride
 
 
 def plot_equity_comparison(
@@ -238,7 +279,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--stride",
-        type=int,
+        type=_positive_int,
         default=50,
         help="Plot every Nth step to keep file size manageable (default: 50)",
     )

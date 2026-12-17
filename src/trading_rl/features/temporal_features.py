@@ -7,6 +7,20 @@ from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
 
 
+def _exchange_index(df: pd.DataFrame, params: dict | None) -> pd.DatetimeIndex:
+    """The index in ``params.exchange_tz`` when set, else unchanged.
+
+    A naive index is taken as UTC, as the loaders store it.
+    """
+    index = df.index
+    tz = (params or {}).get("exchange_tz")
+    if tz:
+        if index.tz is None:
+            index = index.tz_localize("UTC")
+        index = index.tz_convert(tz)
+    return index
+
+
 def _hour_fraction(df: pd.DataFrame, params: dict | None) -> np.ndarray:
     """Time of day as a fraction of 24 h, optionally in exchange local time.
 
@@ -17,12 +31,7 @@ def _hour_fraction(df: pd.DataFrame, params: dict | None) -> np.ndarray:
     trained so far saw.
     """
     params = params or {}
-    index = df.index
-    tz = params.get("exchange_tz")
-    if tz:
-        if index.tz is None:
-            index = index.tz_localize("UTC")
-        index = index.tz_convert(tz)
+    index = _exchange_index(df, params)
     hour = np.asarray(index.hour, dtype=float)
     if params.get("fractional_hours", False):
         hour = hour + np.asarray(index.minute, dtype=float) / 60.0
@@ -108,6 +117,9 @@ class DayOfWeekSinFeature(Feature):
     sin(2π × day_fraction)
 
     This ensures Sunday is close to Monday in feature space.
+
+    ``params.exchange_tz`` takes the weekday in exchange time, as for the hour
+    features; without it the index's own zone is used, as before.
     """
 
     def __init__(self, config):
@@ -123,8 +135,10 @@ class DayOfWeekSinFeature(Feature):
         if not isinstance(df.index, pd.DatetimeIndex):
             raise ValueError("day_of_week_sin requires DataFrame with DatetimeIndex")
 
-        # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1)
-        day_of_week = df.index.day_of_week
+        # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1).
+        # The weekday is taken in exchange time like the hour, or US
+        # after-hours bars on the next UTC date get the next weekday (#1825).
+        day_of_week = _exchange_index(df, self.config.params).day_of_week
         day_fraction = day_of_week / 7.0
 
         # Apply sine transformation
@@ -142,6 +156,9 @@ class DayOfWeekCosFeature(Feature):
 
     Day of week (0=Monday, 6=Sunday) is converted to fraction [0, 1) and then:
     cos(2π × day_fraction)
+
+    ``params.exchange_tz`` takes the weekday in exchange time, as for the hour
+    features; without it the index's own zone is used, as before.
     """
 
     def __init__(self, config):
@@ -157,8 +174,10 @@ class DayOfWeekCosFeature(Feature):
         if not isinstance(df.index, pd.DatetimeIndex):
             raise ValueError("day_of_week_cos requires DataFrame with DatetimeIndex")
 
-        # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1)
-        day_of_week = df.index.day_of_week
+        # Extract day of week (0=Monday, 6=Sunday) and convert to fraction [0, 1).
+        # The weekday is taken in exchange time like the hour, or US
+        # after-hours bars on the next UTC date get the next weekday (#1825).
+        day_of_week = _exchange_index(df, self.config.params).day_of_week
         day_fraction = day_of_week / 7.0
 
         # Apply cosine transformation

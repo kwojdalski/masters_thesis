@@ -21,3 +21,71 @@ def test_difference_in_observation_yaml_is_reported(tmp_path: Path) -> None:
     assert a["train.seed"] == b["train.seed"]
     assert a["observation.env.feature_columns"] != b["observation.env.feature_columns"]
     assert diff_scenarios.load_scenario(dirs[0], "train.yaml") == {"seed": 1}
+
+
+def test_file_missing_from_every_scenario_is_an_error(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A mistyped --file must not report the scenarios as identical (#1710)."""
+    import pytest
+
+    dirs = []
+    for name, fee in (("a", 0.0001), ("b", 0)):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(f"env:\n  trading_fees: {fee}\n")
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", "--file", "train", *dirs])
+    with pytest.raises(SystemExit) as exc:
+        diff_scenarios.main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "not found in any scenario" in out
+    assert "identical" not in out
+
+
+def test_floats_differing_after_six_digits_are_reported(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """`:g` formatting made 33333.333333333336 and 33333.3 look equal (#1791)."""
+    dirs = []
+    for name, scale, fee in (("a", "33333.333333333336", "0"), ("b", "33333.3", "0.0")):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(f"env:\n  reward_scale: {scale}\n  fee: {fee}\n")
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", *dirs])
+    diff_scenarios.main()
+
+    out = capsys.readouterr().out
+    assert "All configs are identical" not in out
+    assert "train.env.reward_scale" in out
+    assert "33333.333333333336" in out
+    # An int 0 and a float 0.0 are the same setting.
+    assert "train.env.fee" not in out
+
+
+def test_omitted_key_differs_from_explicit_null(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """An omitted key takes the default, an explicit null overrides it (#1975)."""
+    dirs = []
+    for name, body in (
+        ("a", "env:\n  fee: 0\n"),
+        ("b", "env:\n  fee: 0\n  obs_clip: null\n"),
+    ):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "train.yaml").write_text(body)
+        dirs.append(str(d))
+
+    monkeypatch.setattr(sys, "argv", ["diff", *dirs])
+    diff_scenarios.main()
+
+    out = capsys.readouterr().out
+    assert "All configs are identical" not in out
+    assert "train.env.obs_clip" in out
+    assert "(unset)" in out
+    assert "null" in out

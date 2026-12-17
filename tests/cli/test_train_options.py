@@ -5,6 +5,7 @@ from __future__ import annotations
 import runpy
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 _CLI_SCRIPT = Path(__file__).resolve().parents[2] / "src" / "cli.py"
@@ -22,6 +23,17 @@ def test_additional_steps_without_a_checkpoint_is_rejected() -> None:
 
     assert result.exit_code != 0
     assert "--from-checkpoint" in result.output
+
+
+@pytest.mark.parametrize("steps", ["0", "-300"])
+def test_non_positive_additional_steps_is_rejected(steps: str) -> None:
+    """#1647: a non-positive budget must not be read as a successful resume."""
+    result = CliRunner().invoke(
+        _cli()["app"],
+        ["train", "x", "--from-last-checkpoint", "--additional-steps", steps],
+    )
+
+    assert result.exit_code == 2, result.output
 
 
 def test_local_logging_flags_keep_the_global_ones(monkeypatch) -> None:

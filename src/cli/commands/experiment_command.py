@@ -23,6 +23,12 @@ class ExperimentParams:
     config_overrides: list[str] | None = None
     clear_cache: bool = False
 
+    def __post_init__(self) -> None:
+        # range(n_trials) runs nothing for 0 or negatives yet reports success.
+        # Checked here so the CLI and the MCP tool both reject it (#1433).
+        if self.n_trials < 1:
+            raise ValueError(f"n_trials must be >= 1, got {self.n_trials}")
+
 
 class ExperimentCommand(BaseCommand):
     """Command for running multiple experiments with MLflow tracking."""
@@ -124,6 +130,10 @@ class ExperimentCommand(BaseCommand):
             )
 
             started = {"n": 0}
+            interrupted: dict[str, int | None] = {"trial": None}
+
+            def _on_trial_interrupted(trial_number: int) -> None:
+                interrupted["trial"] = trial_number
 
             def _on_trial_start(trial_number: int, n_trials: int) -> None:
                 started["n"] = trial_number + 1
@@ -140,11 +150,15 @@ class ExperimentCommand(BaseCommand):
                     experiment_name=config.experiment_name,
                     max_total_seconds=config.max_total_seconds,
                     on_trial_start=_on_trial_start,
+                    on_trial_interrupted=_on_trial_interrupted,
                 )
                 progress.update(task, description="Experiments complete!")
 
                 self._display_experiment_results(
-                    experiment_result, params.n_trials, started["n"]
+                    experiment_result,
+                    params.n_trials,
+                    started["n"],
+                    interrupted["trial"],
                 )
                 return experiment_result
 
@@ -153,15 +167,27 @@ class ExperimentCommand(BaseCommand):
                 raise e
 
     def _display_experiment_results(
-        self, experiment_result: str, n_trials: int, n_started: int | None = None
+        self,
+        experiment_result: str,
+        n_trials: int,
+        n_started: int | None = None,
+        interrupted_trial: int | None = None,
     ) -> None:
         """Display experiment results.
 
         The sweep stops early on a time budget or Ctrl-C, so report the trials
-        actually started rather than the requested count (#1295).
+        actually run rather than the requested count (#1295). An interrupted
+        trial is only partially trained, so it is not counted as completed
+        even when it was the last one started (#1491).
         """
         n_run = n_trials if n_started is None else n_started
-        if n_run < n_trials:
+        if interrupted_trial is not None:
+            n_run = min(n_run, interrupted_trial)
+            self.console.print(
+                f"\n[bold yellow]Stopped early: ran {n_run} of {n_trials} "
+                f"trials (trial {interrupted_trial + 1} interrupted)[/bold yellow]"
+            )
+        elif n_run < n_trials:
             self.console.print(
                 f"\n[bold yellow]Stopped early: ran {n_run} of {n_trials} "
                 "trials[/bold yellow]"

@@ -26,7 +26,8 @@ class CheckpointsParams:
     dry_run: bool = False
 
 
-_STEP_IN_NAME = re.compile(r"_step_(\d+)")
+# Anchored on the checkpoint part: run names such as resumed_step_N also contain "_step_".
+_STEP_IN_NAME = re.compile(r"checkpoint_(?:interrupt_)?step_(\d+)")
 
 
 def _parse_checkpoint_step(filename: str) -> int | None:

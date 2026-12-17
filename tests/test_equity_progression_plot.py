@@ -55,3 +55,51 @@ def test_explicit_max_plot_points_further_caps_each_series() -> None:
 
 def test_returns_none_below_two_checkpoints() -> None:
     assert create_equity_progression_plot(_history(1)) is None
+
+
+def test_equity_paths_are_rescaled_to_the_given_initial_capital() -> None:
+    """Broker NLV paths plot in the run's capital, not the $10,000 default (#1619)."""
+    history = [
+        (500, ReturnSeries(np.array([1e6, 1.01e6, 1.02e6]), ReturnKind.EQUITY)),
+        (1000, ReturnSeries(np.array([1e6, 0.99e6, 1.03e6]), ReturnKind.EQUITY)),
+    ]
+    plot = create_equity_progression_plot(history, initial_portfolio_value=1e6)
+
+    assert plot is not None
+    for _, group in plot.data.groupby("Training_Step"):
+        assert group["Portfolio_Value"].iloc[0] == pytest.approx(1e6)
+    last = plot.data.groupby("Training_Step")["Portfolio_Value"].last()
+    assert last.to_list() == pytest.approx([1.02e6, 1.03e6])
+
+
+def test_train_val_progression_waits_for_two_checkpoints_in_a_split() -> None:
+    """One checkpoint per split drew an empty figure (#1621)."""
+    from trading_rl.evaluation.plots import create_train_val_progression_plot
+
+    def _entry(step: int) -> tuple[int, ReturnSeries]:
+        return (step, ReturnSeries(np.full(5, 0.001), ReturnKind.SIMPLE))
+
+    assert create_train_val_progression_plot([_entry(1000)], [_entry(1000)]) is None
+
+    plot = create_train_val_progression_plot(
+        [_entry(1000), _entry(2000)], [_entry(2000)]
+    )
+    assert plot is not None
+    fig = plot.draw()
+    ax = fig.axes[0]
+    # The single val checkpoint is drawn as a marker beside the train line.
+    assert len(ax.lines) + len(ax.collections) >= 2
+
+
+def test_training_step_labels_distinguish_adjacent_breaks() -> None:
+    """int(v / 1000) labelled 1,500 as "1k" and 500 as "0k" (#1615)."""
+    from trading_rl.evaluation.plots import _format_training_steps
+
+    assert _format_training_steps([0, 200, 500, 1000, 1500, 12_500]) == [
+        "0",
+        "200",
+        "500",
+        "1k",
+        "1.5k",
+        "12.5k",
+    ]

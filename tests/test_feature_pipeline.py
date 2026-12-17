@@ -186,3 +186,41 @@ class TestConfigLoading:
         result2 = pipeline2.transform(train_df)
 
         pd.testing.assert_frame_equal(result1, result2)
+
+
+def test_pipeline_rejects_duplicate_output_names():
+    """Issue #1593: a second rsi used to overwrite the first silently."""
+    configs = [
+        {"name": "rsi", "feature_type": "rsi", "params": {"period": 14}},
+        {"name": "rsi", "feature_type": "rsi", "params": {"period": 50}},
+    ]
+    with pytest.raises(ValueError, match="feature_rsi"):
+        FeaturePipeline.from_config_dict(configs)
+    configs[1]["output_name"] = "feature_rsi_50"
+    pipeline = FeaturePipeline.from_config_dict(configs)
+    assert pipeline.get_feature_names() == ["feature_rsi", "feature_rsi_50"]
+
+
+def test_transform_split_reads_gap_rows_before_val():
+    """Issue #1589: CV val features were computed as if val followed train."""
+    rng = np.random.default_rng(0)
+    n = 300
+    close = 100.0 * np.exp(np.cumsum(rng.normal(0, 0.001, n)))
+    df = pd.DataFrame(
+        {"close": close},
+        index=pd.date_range("2024-01-02 09:30", periods=n, freq="1min"),
+    )
+    pipeline = FeaturePipeline.from_config_dict(
+        [{"name": "log_return", "feature_type": "log_return", "normalize": False}]
+    )
+    pipeline.fit(df.iloc[:200])
+
+    train, val = pipeline.transform_split(
+        df.iloc[:200], df.iloc[250:], gap_df=df.iloc[200:250]
+    )
+
+    true_return = np.log(df["close"].iloc[250] / df["close"].iloc[249])
+    assert val.iloc[0, 0] == pytest.approx(true_return)
+    assert len(val) == 50
+    assert val.index[0] == df.index[250]
+    assert train.index[-1] == df.index[199]

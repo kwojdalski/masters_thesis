@@ -119,11 +119,8 @@ def _align_feature_frames(
     # One pass over train+val, as prepare_data does: transforming val on its own
     # restarts the session-aware normalisers mid-session and yields cold-start
     # z-scores up to thousands (#1269).
-    all_features = pipeline.transform(pd.concat([train_df, val_df]))
-    # The pipeline drops NaN rows, so split by timestamp rather than position.
-    split = all_features.index.searchsorted(val_df.index[0], side="left")
-    train_features = all_features.iloc[:split]
-    val_features = all_features.iloc[split:]
+    # Split by row provenance: timestamps repeat in LOB data (#1452).
+    train_features, val_features = pipeline.transform_split(train_df, val_df)
 
     if train_features.empty or val_features.empty:
         raise ValueError(
@@ -135,6 +132,45 @@ def _align_feature_frames(
         val_features,
         [cfg.__dict__.copy() for cfg in pipeline.feature_configs],
     )
+
+
+# Fewest non-overlapping IC windows a file needs before its rolling IC series
+# is trusted. With fewer, the series is a handful of near-identical windows:
+# its std is close to zero and mean/std explodes (#1774). Shorter samples are
+# scored by one full-sample IC instead.
+_MIN_IC_BLOCKS = 5
+
+
+def _trusted_ic_window(n_rows: int, window_size: int | None) -> int | None:
+    """Rolling IC window to use on ``n_rows`` rows, or None for full-sample IC.
+
+    Args:
+        n_rows: Usable (aligned, non-NaN) rows.
+        window_size: Configured rolling IC window; None or <= 1 means
+            full-sample IC.
+
+    Returns:
+        ``window_size`` when at least ``_MIN_IC_BLOCKS`` non-overlapping
+        windows fit in ``n_rows``, otherwise None.
+    """
+    if window_size is None or window_size <= 1:
+        return None
+    if n_rows < _MIN_IC_BLOCKS * window_size:
+        return None
+    return int(window_size)
+
+
+def _full_sample_ic_tstat(ic: float, n_rows: int) -> float:
+    """t-statistic of one full-sample rank correlation ``ic`` on ``n_rows`` rows.
+
+    Uses the usual ``r * sqrt((n - 2) / (1 - r^2))``. NaN when undefined.
+    """
+    if not np.isfinite(ic) or n_rows <= 2:
+        return float("nan")
+    denom = 1.0 - ic * ic
+    if denom <= 0.0:
+        return float("nan")
+    return float(ic * np.sqrt((n_rows - 2) / denom))
 
 
 def _score_feature_at_horizon(
@@ -149,14 +185,25 @@ def _score_feature_at_horizon(
     ic_std_raw = ic_series.std()
     if len(ic_series) == 0:
         mean_ic = ic_std = icir = ic_tstat = ic_positive_ratio = 0.0
-    elif not (ic_std_raw > 1e-10):
-        # Single observation (window_size=None) or zero variance: ICIR is
-        # undefined; use mean_ic directly so the feature is not silently
-        # zeroed (mirrors features/selector.py's _build_icir_score_table).
-        mean_ic = float(ic_series.mean())
-        ic_std = 1e-10
+    elif len(ic_series) == 1:
+        # One full-sample IC (window_size None, or the short-sample fallback):
+        # ICIR is undefined, so use mean_ic directly rather than zeroing the
+        # feature. Its std is undefined too, and the t-stat comes from the
+        # rank correlation on the aligned rows; a 1e-10 std and a 0.0 t-stat
+        # read as measurements and dragged down cross-file means (#1779).
+        mean_ic = float(ic_series.iloc[0])
+        ic_std = float("nan")
         icir = mean_ic
-        ic_tstat = 0.0
+        n_rows = len(pd.concat([feat_train, train_target], axis=1).dropna())
+        ic_tstat = _full_sample_ic_tstat(mean_ic, n_rows)
+        ic_positive_ratio = float(mean_ic > 0)
+    elif not (ic_std_raw > 1e-10):
+        # Rolling IC with zero variance: ICIR is undefined; use mean_ic so the
+        # feature is not silently zeroed (mirrors _build_icir_score_table).
+        mean_ic = float(ic_series.mean())
+        ic_std = float(ic_std_raw)
+        icir = mean_ic
+        ic_tstat = _ic_tstat(ic_series, window_size)
         ic_positive_ratio = float((ic_series > 0).mean())
     else:
         mean_ic = float(ic_series.mean())
@@ -178,7 +225,18 @@ def _score_feature_at_horizon(
     }
 
 
-def _build_score_table(
+_SCORE_STAT_COLUMNS = (
+    "mean_ic",
+    "ic_std",
+    "icir",
+    "ic_tstat",
+    "ic_positive_ratio",
+    "val_mean_ic",
+    "ic_stability",
+)
+
+
+def _build_horizon_table(
     train_features: pd.DataFrame,
     val_features: pd.DataFrame,
     train_raw: pd.DataFrame,
@@ -188,20 +246,19 @@ def _build_score_table(
     window_size: int,
     target_type: TargetType = TargetType.SHARPE,
 ) -> pd.DataFrame:
-    """Build per-feature IC/ICIR scoring table across multiple Sharpe-proxy horizons.
+    """Score every feature against every horizon target.
 
-    For each feature, scores are computed against every horizon target. The row
-    with the highest |ICIR| is kept as the representative score, and
-    ``best_horizon`` records which horizon produced it.
+    Returns one row per scored (feature, horizon) pair, with the horizon in
+    ``horizon``. A feature that could not be scored at any horizon gets one
+    row with ``horizon`` missing and NaN stats, so it is still reported. All
+    horizons of one feature are scored with the same IC window, so their
+    ICIRs are comparable.
     """
     feature_cols = list(train_features.columns)
     rows: list[dict] = []
 
     for feat in feature_cols:
-        best: dict[str, float] = {}
-        best_icir_abs = -1.0
-        best_h = horizons[0]
-
+        aligned: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
         for h in horizons:
             train_target = _build_target(train_raw, h, target_type, vol_window)
             val_target = _build_target(val_raw, h, target_type, vol_window)
@@ -213,22 +270,53 @@ def _build_score_table(
             val_aligned = pd.concat([val_features[feat], val_target], axis=1).dropna()
 
             if len(train_aligned) < 10:
-                continue
-
-            effective_window = window_size
-            if window_size and window_size > 1 and len(train_aligned) < window_size:
-                # No full rolling window fits: every ICIR would be 0 and the
-                # selection silently empty (#1289). Score on the full sample.
                 logger.warning(
-                    "window_size={} exceeds {} usable train rows (feature={} "
-                    "horizon={}); falling back to full-sample IC",
-                    window_size,
-                    len(train_aligned),
+                    "Skipping feature={} horizon={}: {} usable train rows after "
+                    "the vol_window={} warm-up and forward shift (need 10)",
                     feat,
                     h,
+                    len(train_aligned),
+                    vol_window,
                 )
-                effective_window = None
+                continue
+            aligned[h] = (train_aligned, val_aligned)
 
+        if not aligned:
+            # No horizon could be scored: report NaN rather than a fabricated
+            # zero score at a horizon that was never evaluated (#1608).
+            rows.append(
+                {
+                    "feature": feat,
+                    "horizon": None,
+                    **{col: float("nan") for col in _SCORE_STAT_COLUMNS},
+                }
+            )
+            continue
+
+        # Decide the IC window once per feature: the forward shift leaves the
+        # long horizons fewer rows, and scoring them by full-sample IC while the
+        # short ones get a rolling ICIR would compare a bounded IC with an
+        # unbounded ICIR when picking the best horizon (#1606).
+        min_rows = min(len(tr) for tr, _ in aligned.values())
+        effective_window = _trusted_ic_window(min_rows, window_size)
+        if window_size and window_size > 1 and effective_window is None:
+            # Below window_size rows every ICIR would be 0 and the selection
+            # silently empty (#1289). Just above it, the rolling IC is a few
+            # near-identical windows whose tiny std made ICIR explode and
+            # picked the horizon with the fewest rows (#1774). Score on the
+            # full sample until _MIN_IC_BLOCKS non-overlapping windows fit.
+            logger.warning(
+                "{} usable train rows hold fewer than {} windows of {} "
+                "(feature={} horizons={}); falling back to full-sample IC at "
+                "every horizon",
+                min_rows,
+                _MIN_IC_BLOCKS,
+                window_size,
+                feat,
+                list(aligned),
+            )
+
+        for h, (train_aligned, val_aligned) in aligned.items():
             if len(val_aligned) < 10:
                 logger.warning(
                     "Insufficient val data for feature={} horizon={} ({} rows); "
@@ -253,113 +341,307 @@ def _build_score_table(
                     val_aligned.iloc[:, 1],
                     effective_window,
                 )
+            stats["ic_stability"] = abs(stats["mean_ic"] - stats["val_mean_ic"])
+            rows.append({"feature": feat, "horizon": h, **stats})
 
-            if abs(stats["icir"]) > best_icir_abs:
-                best_icir_abs = abs(stats["icir"])
-                best = stats
-                best_h = h
+    table = pd.DataFrame(rows, columns=["feature", "horizon", *_SCORE_STAT_COLUMNS])
+    table["horizon"] = table["horizon"].astype("Int64")
+    return table
 
-        rows.append(
+
+def _pick_best_horizon(horizon_table: pd.DataFrame) -> pd.DataFrame:
+    """Keep each feature's row at the horizon with the largest |ICIR|.
+
+    ``horizon_table`` holds one row per (feature, horizon), as returned by
+    :func:`_build_horizon_table` or averaged across files. Every reported stat
+    then belongs to the one horizon named in ``best_horizon``. A feature with
+    no finite ICIR at any horizon keeps a NaN row (#1608).
+    """
+    table = horizon_table.reset_index(drop=True)
+    abs_icir = table["icir"].abs()
+    scored = abs_icir.notna()
+    # Ties keep the first (shortest listed) horizon, as the old strict ">" did.
+    best_idx = abs_icir[scored].groupby(table.loc[scored, "feature"]).idxmax()
+    best = table.loc[best_idx.to_numpy()]
+
+    unscored = [f for f in table["feature"].unique() if f not in best_idx.index]
+    if unscored:
+        filler = pd.DataFrame(
             {
-                "feature": feat,
-                "best_horizon": best_h,
-                "mean_ic": best.get("mean_ic", 0.0),
-                "ic_std": best.get("ic_std", 1e-10),
-                "icir": best.get("icir", 0.0),
-                "ic_tstat": best.get("ic_tstat", 0.0),
-                "ic_positive_ratio": best.get("ic_positive_ratio", 0.0),
-                "val_mean_ic": best.get("val_mean_ic", 0.0),
-                "ic_stability": abs(
-                    best.get("mean_ic", 0.0) - best.get("val_mean_ic", 0.0)
-                ),
+                "feature": unscored,
+                "horizon": pd.array([pd.NA] * len(unscored), dtype="Int64"),
+                **{col: float("nan") for col in _SCORE_STAT_COLUMNS},
             }
         )
+        best = pd.concat([best, filler], ignore_index=True)
 
-    return (
-        pd.DataFrame(rows)
-        .sort_values("icir", ascending=False, key=abs)
-        .reset_index(drop=True)
+    best = best.rename(columns={"horizon": "best_horizon"})
+    best["best_horizon"] = best["best_horizon"].astype("Int64")
+    best = best[["feature", "best_horizon", *_SCORE_STAT_COLUMNS]]
+    return best.sort_values("icir", ascending=False, key=abs).reset_index(drop=True)
+
+
+def _build_score_table(
+    train_features: pd.DataFrame,
+    val_features: pd.DataFrame,
+    train_raw: pd.DataFrame,
+    val_raw: pd.DataFrame,
+    horizons: list[int],
+    vol_window: int,
+    window_size: int,
+    target_type: TargetType = TargetType.SHARPE,
+) -> pd.DataFrame:
+    """Build per-feature IC/ICIR scoring table across multiple Sharpe-proxy horizons.
+
+    For each feature, scores are computed against every horizon target. The row
+    with the highest |ICIR| is kept as the representative score, and
+    ``best_horizon`` records which horizon produced it.
+    """
+    return _pick_best_horizon(
+        _build_horizon_table(
+            train_features,
+            val_features,
+            train_raw,
+            val_raw,
+            horizons,
+            vol_window,
+            window_size,
+            target_type,
+        )
     )
+
+
+@dataclass(frozen=True)
+class _SelectionRows:
+    """One file's training rows for the conditional IC redundancy filter.
+
+    ``features`` keeps the training rows in time order, so a rolling IC window
+    never spans two files. ``targets`` maps each horizon to its proxy target,
+    aligned with ``features`` by position.
+    """
+
+    features: pd.DataFrame
+    targets: dict[int, pd.Series]
+
+
+# Max training rows per file kept for the redundancy filter. Every file's rows
+# stay in memory until selection ends, so the filter works on a subsample of
+# each training split rather than all of it.
+_SELECTION_ROW_CAP = 50_000
+# Block length for the subsample when no rolling IC window is configured.
+_SELECTION_BLOCK_ROWS = 1_000
+
+
+def _selection_positions(
+    n_rows: int, window_size: int | None, cap: int = _SELECTION_ROW_CAP
+) -> np.ndarray:
+    """Row positions of a time-spread subsample of at most ``cap`` rows.
+
+    Order-book events cluster at the open, so the leading ``cap`` rows of a
+    day covered only its first minutes and the residual gate judged every
+    pick on opening microstructure (#1829). The kept rows are instead
+    contiguous blocks at evenly spaced offsets across the whole split, in
+    time order. A block is one rolling IC window long, so the non-overlapping
+    windows that :func:`_residual_tstat` samples each fall inside one block
+    and never span the gap between two.
+
+    Args:
+        n_rows: Rows in the training split.
+        window_size: Rolling IC window; None or <= 1 means full-sample IC.
+        cap: Maximum number of positions to return.
+
+    Returns:
+        Sorted, unique integer positions into the training split.
+    """
+    if n_rows <= cap:
+        return np.arange(n_rows)
+    block = (
+        int(window_size)
+        if window_size is not None and window_size > 1
+        else _SELECTION_BLOCK_ROWS
+    )
+    block = min(block, cap)
+    n_blocks = cap // block
+    starts = np.linspace(0, n_rows - block, n_blocks).astype(np.int64)
+    return (starts[:, None] + np.arange(block)[None, :]).ravel()
+
+
+def _selection_rows(
+    train_features: pd.DataFrame,
+    train_price_df: pd.DataFrame,
+    config: FeatureResearchConfig,
+) -> _SelectionRows:
+    """Keep the training rows the redundancy filter residualizes, in time order.
+
+    At most ``_SELECTION_ROW_CAP`` rows are kept, spread across the whole
+    split by :func:`_selection_positions`. Targets are built on the full
+    training split before subsampling, so each kept row's forward return
+    uses the true later training prices.
+    """
+    positions = _selection_positions(len(train_features), config.research.window_size)
+    features = train_features.iloc[positions].reset_index(drop=True)
+    targets = {
+        h: _build_target(
+            train_price_df,
+            h,
+            config.research.target_type,
+            config.research.vol_window,
+        )
+        .iloc[positions]
+        .reset_index(drop=True)
+        for h in config.research.horizons
+    }
+    # The residualizing regression needs every feature present on a row.
+    complete = features.notna().all(axis=1).to_numpy()
+    # float32 halves the memory held across files; ranks and OLS residuals
+    # of z-scored features do not need double precision.
+    return _SelectionRows(
+        features=features[complete].reset_index(drop=True).astype(np.float32),
+        targets={
+            h: t[complete].reset_index(drop=True).astype(np.float32)
+            for h, t in targets.items()
+        },
+    )
+
+
+def _residual_tstat(
+    residual: pd.Series, target: pd.Series, window_size: int | None
+) -> float:
+    """IC t-statistic of one residualized candidate in one file; NaN if undefined.
+
+    The redundancy gate needs a statistic whose null distribution does not
+    depend on the sample length. A residual ICIR does: for pure noise its
+    spread is about sqrt(window_size / n_rows), roughly 0.2 at the default
+    settings, so it cleared the 0.02 ICIR threshold most of the time and a
+    near-copy of a selected feature was kept (#1776). The t-statistic is
+    approximately N(0, 1) for noise at any sample length: it comes from
+    non-overlapping rolling windows when at least ``_MIN_IC_BLOCKS`` fit, and
+    from the full-sample IC otherwise.
+    """
+    aligned = pd.concat([residual, target], axis=1).dropna()
+    window = _trusted_ic_window(len(aligned), window_size)
+    ic_series = _compute_ic_series(
+        aligned.iloc[:, 0], aligned.iloc[:, 1], window_size=window
+    )
+    if len(ic_series) == 0:
+        return float("nan")
+    if window is None:
+        return _full_sample_ic_tstat(float(ic_series.iloc[0]), len(aligned))
+    tstat = _ic_tstat(ic_series, window)
+    return tstat if np.isfinite(tstat) else float("nan")
 
 
 def _select_features(
     scores: pd.DataFrame,
-    feature_data: pd.DataFrame,
-    target: pd.Series,
+    per_file_rows: list[_SelectionRows],
     top_k: int,
     icir_threshold: float = 0.02,
+    window_size: int | None = None,
+    residual_tstat_threshold: float = 2.0,
 ) -> list[str]:
     """Greedy selection using conditional IC for redundancy filtering.
 
-    Before any feature is selected, a candidate's conditional IC equals its
-    precomputed (time-windowed, per-symbol) ``icir`` from ``scores``. Once a
-    feature has been selected, its linear signal is regressed out of all
-    remaining candidates, and IC is recomputed on the residual against
-    ``target`` before the next candidate is gated -- mirrors
-    ``_select_features_conditional_ic`` in features/selector.py (issue #170).
-    The recheck uses a single pooled, non-windowed Spearman IC
-    (``window_size=None``) because ``feature_data``/``target`` here are
-    pooled across symbols and randomly subsampled, so a rolling time-window
-    would mix rows from unrelated symbols/positions.
-    """
-    if len(feature_data) == 0:
-        return []
+    Candidates are visited in ``scores`` order, and every candidate must have
+    a precomputed cross-file ``|icir| >= icir_threshold``. Once a feature has
+    been selected, its linear signal is regressed out of all remaining
+    candidates within each file, and each later candidate must also show
+    significant incremental IC: the IC t-statistic of its residual against the
+    target at the candidate's ``best_horizon`` is computed on each file's
+    training rows (see :func:`_residual_tstat`), the per-file values are
+    pooled as ``sum(t) / sqrt(n_files)``, and the candidate is kept only when
+    that pooled value reaches ``residual_tstat_threshold`` in absolute value.
+    The validation rows play no role in selection (#1316). The residual gate
+    used to compare a residual ICIR with ``icir_threshold``, which pure noise
+    cleared at the default settings (#1776).
 
+    Args:
+        scores: Ranked table with ``feature``, ``icir`` and ``best_horizon``.
+        per_file_rows: Each file's training rows and horizon targets.
+        top_k: Maximum number of features to select.
+        icir_threshold: Minimum absolute ICIR to be selected.
+        window_size: Rolling IC window, the one that produced ``scores``.
+        residual_tstat_threshold: Minimum absolute pooled residual IC
+            t-statistic for every candidate after the first.
+
+    Returns:
+        Selected feature names, in selection order.
+    """
+    files = [rows for rows in per_file_rows if len(rows.features) > 0]
+    if not files:
+        # No file kept a complete training row, so there is nothing to
+        # residualize. The train ICIR ranking still holds; selecting nothing
+        # would let row availability alone decide the outcome (#1613).
+        logger.warning(
+            "No usable training rows for the redundancy filter; selecting the "
+            "top {} features by train ICIR without residualization",
+            top_k,
+        )
+        icir = scores.set_index("feature")["icir"].astype(float)
+        eligible = icir[np.isfinite(icir) & (icir.abs() >= icir_threshold)]
+        return list(eligible.sort_values(key=abs, ascending=False).index[:top_k])
+
+    indexed = scores.set_index("feature")
+    original_icir = indexed["icir"].to_dict()
+    best_horizon = indexed["best_horizon"].to_dict()
+    remaining_features = [f for f in scores["feature"] if f in files[0].features]
+    residuals = [rows.features[remaining_features].copy() for rows in files]
+    original_std = [rows.features[remaining_features].std() for rows in files]
     selected: list[str] = []
-    remaining_features = list(scores["feature"])
-    residual_data = feature_data.copy()
-    original_icir = scores.set_index("feature")["icir"].to_dict()
     min_residual_std = 1e-10
 
-    for candidate in scores["feature"]:
+    for candidate in list(remaining_features):
         if len(selected) >= top_k:
             break
-        if candidate not in remaining_features:
-            continue
-
-        candidate_std = residual_data[candidate].std()
-        if not (candidate_std > min_residual_std):
-            continue
 
         # Stage-2 screen applies to every candidate, not only the first (#1340).
-        if abs(float(original_icir.get(candidate, 0.0))) < icir_threshold:
+        # NaN marks a feature that could not be scored (#1608); abs(nan) < x is
+        # False, so it must be rejected explicitly.
+        candidate_score = float(original_icir.get(candidate, 0.0))
+        if not np.isfinite(candidate_score) or abs(candidate_score) < icir_threshold:
             continue
 
         if not selected:
-            candidate_icir = float(original_icir.get(candidate, 0.0))
+            if not any(r[candidate].std() > min_residual_std for r in residuals):
+                continue
         else:
-            ic_series = _compute_ic_series(
-                residual_data[candidate], target, window_size=None
-            )
-            if len(ic_series) == 0:
-                candidate_icir = 0.0
-            else:
-                mean_ic = float(ic_series.mean())
-                ic_std = float(ic_series.std())
-                candidate_icir = (
-                    mean_ic / ic_std
-                    if (ic_std > 1e-10 and len(ic_series) > 1)
-                    else mean_ic
+            target_h = int(best_horizon[candidate])
+            per_file_tstat = []
+            for rows, residual, std in zip(files, residuals, original_std, strict=True):
+                res = residual[candidate]
+                # Nothing but float32 round-off left once the selected features
+                # are regressed out: its "IC" would rank noise.
+                res_std = res.std()
+                if not (res_std > min_residual_std and res_std > 1e-6 * std[candidate]):
+                    per_file_tstat.append(float("nan"))
+                    continue
+                per_file_tstat.append(
+                    _residual_tstat(res, rows.targets[target_h], window_size)
                 )
-                if not np.isfinite(candidate_icir):
-                    candidate_icir = 0.0
-
-        if abs(candidate_icir) < icir_threshold:
-            continue
+            finite = [v for v in per_file_tstat if np.isfinite(v)]
+            # Files with no defined residual t-statistic are left out, as
+            # unscored files are left out of the cross-file score average.
+            # Stouffer pooling keeps the noise null at N(0, 1) for any number
+            # of files, so the threshold means the same for 1 or 18 files.
+            pooled_tstat = (
+                float(np.sum(finite) / np.sqrt(len(finite))) if finite else 0.0
+            )
+            if abs(pooled_tstat) < residual_tstat_threshold:
+                continue
 
         selected.append(candidate)
         remaining_features.remove(candidate)
 
         if len(selected) < top_k and remaining_features:
-            selected_matrix = residual_data[selected].values
-            # With an intercept: features that differ by a constant are redundant.
-            regressor = LinearRegression()
-            regressor.fit(selected_matrix, residual_data[remaining_features].values)
-
-            predicted = regressor.predict(selected_matrix)
-            residual_data[remaining_features] = (
-                residual_data[remaining_features].values - predicted
-            )
+            for residual in residuals:
+                selected_matrix = residual[selected].to_numpy()
+                # With an intercept: features that differ by a constant are
+                # redundant.
+                regressor = LinearRegression()
+                regressor.fit(selected_matrix, residual[remaining_features].to_numpy())
+                predicted = regressor.predict(selected_matrix)
+                residual[remaining_features] = (
+                    residual[remaining_features].to_numpy() - predicted
+                )
 
     return selected
 
@@ -408,6 +690,7 @@ def _write_summary(
         f"- Proxy target horizons: `{config.research.horizons}` ({_target_description(config)})",
         f"- Requested top_k: `{config.research.top_k}`",
         f"- ICIR threshold: `{config.research.icir_threshold}`",
+        f"- Residual IC t-stat threshold: `{config.research.residual_tstat_threshold}`",
         "",
         "## Selected Features",
         "",
@@ -452,8 +735,8 @@ def _load_rows(data_path: str, config: FeatureResearchConfig) -> pd.DataFrame:
 
 
 def _sample_rows(
-    features: pd.DataFrame, target: pd.Series
-) -> tuple[pd.DataFrame, pd.Series]:
+    features: pd.DataFrame, target: pd.Series | None = None
+) -> tuple[pd.DataFrame, pd.Series | None]:
     """Draw the same _VAL_POOL_CAP rows from both, by position.
 
     Order-book timestamps repeat, and selecting by label returns every row that
@@ -462,7 +745,7 @@ def _sample_rows(
     rows = np.random.default_rng(0).choice(len(features), _VAL_POOL_CAP, replace=False)
     return (
         features.iloc[rows].reset_index(drop=True),
-        target.iloc[rows].reset_index(drop=True),
+        None if target is None else target.iloc[rows].reset_index(drop=True),
     )
 
 
@@ -491,23 +774,65 @@ def _drop_warmup(
     return train_features.iloc[warmup_rows:], train_price_df.iloc[warmup_rows:]
 
 
+def _resolve_split(n_rows: int, config: FeatureResearchConfig) -> tuple[int, int]:
+    """Train and validation row counts for one file of ``n_rows`` rows.
+
+    Feature research has no test split, so rows after the validation slice
+    are never scored. A ``train_size`` at least as large as the file (the
+    pooled per-day configs set it so) means "score this whole file": the
+    first 80% becomes the scoring split and all remaining rows the
+    validation split. Halving the remainder, as the training data split
+    does to leave a test slice, silently dropped the last 10% of every
+    file, the end of the session (#1828).
+
+    Args:
+        n_rows: Rows in the loaded file.
+        config: Research config; ``data.train_size`` and
+            ``data.validation_size`` are read.
+
+    Returns:
+        ``(train_size, validation_size)``.
+
+    Raises:
+        ValueError: If the validation slice is empty or runs past the file.
+    """
+    train_size = config.data.train_size
+    proportional = train_size >= n_rows
+    if proportional:
+        train_size = max(10, int(n_rows * 0.8))
+    remaining = n_rows - train_size
+    if config.data.validation_size is not None:
+        validation_size = config.data.validation_size
+    elif proportional:
+        validation_size = remaining
+    else:
+        validation_size = remaining // 2
+    if validation_size <= 0 or validation_size > remaining:
+        raise ValueError(
+            f"validation_size={validation_size} invalid for a {n_rows}-row file "
+            f"(post-train remainder is {remaining})."
+        )
+    return train_size, validation_size
+
+
 def _score_single_symbol(
     data_path: str,
     config: FeatureResearchConfig,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, list[dict]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, _SelectionRows, list[dict]]:
     """Load one symbol, split, compute features, score IC/ICIR.
 
-    Returns (scores, val_features_sample, val_target_sample, feature_configs).
+    Returns (scores, val_features_sample, selection_rows, feature_configs).
+    ``scores`` holds one row per (feature, horizon), so the caller can average
+    files at each horizon before picking the best one (#1408).
 
-    val_target_sample is the primary-horizon proxy target (config.research
-    horizons[0]/target_type), aligned to val_features_sample's rows, so the
-    caller can recompute conditional IC during redundancy filtering in
-    _select_features.
+    selection_rows holds a time-spread subsample of this file's training rows
+    and horizon targets, at most _SELECTION_ROW_CAP, for the residual IC gate in _select_features (#1316).
+    val_features_sample only feeds the reported correlation matrix.
 
     All large intermediate frames (raw data, train split, train features) are
     explicitly deleted before returning so peak RSS stays proportional to one
     symbol at a time. val_features_sample is capped at _VAL_POOL_CAP rows —
-    sufficient for pooled correlation and redundancy pruning.
+    sufficient for the pooled correlation matrix.
     """
     symbol = Path(data_path).stem
 
@@ -516,21 +841,11 @@ def _score_single_symbol(
     # that was already prepared for training gets a free hit here.
     # Cache stores: train_features, val_features, train_price, val_price.
     cache_entry: Path | None = None
-    validation_size_resolved: int | None = None
 
     if config.data.feature_cache_dir and Path(data_path).exists():
-        # Resolve validation_size now so the cache key is stable.
-        raw_len = len(_load_rows(data_path, config))
-        train_size_cfg = config.data.train_size
-        # Apply the same proportional fallback used below so the cache key
-        # is consistent with the actual split that will be computed.
-        if train_size_cfg >= raw_len:
-            train_size_cfg = max(10, int(raw_len * 0.8))
-        remaining_cfg = raw_len - train_size_cfg
-        validation_size_resolved = (
-            config.data.validation_size
-            if config.data.validation_size is not None
-            else remaining_cfg // 2
+        # Resolve the split now so the cache key matches the split used below.
+        train_size_cfg, validation_size_resolved = _resolve_split(
+            len(_load_rows(data_path, config)), config
         )
         _feat_cfg_path = config.data.feature_groups or config.data.feature_config
         _cfg_sig = (
@@ -581,7 +896,7 @@ def _score_single_symbol(
             train_features, train_price_df = _drop_warmup(
                 train_features, train_price_df, config.data.warmup_rows, symbol
             )
-            scores = _build_score_table(
+            scores = _build_horizon_table(
                 train_features,
                 val_features,
                 train_price_df,
@@ -591,16 +906,11 @@ def _score_single_symbol(
                 window_size=config.research.window_size,
                 target_type=config.research.target_type,
             )
-            val_target = _build_target(
-                val_price_df,
-                config.research.horizons[0],
-                config.research.target_type,
-                config.research.vol_window,
-            )
+            selection_rows = _selection_rows(train_features, train_price_df, config)
             del train_features, train_price_df, val_price_df
             if len(val_features) > _VAL_POOL_CAP:
-                val_features, val_target = _sample_rows(val_features, val_target)
-            return scores, val_features, val_target, feature_configs
+                val_features, _ = _sample_rows(val_features)
+            return scores, val_features, selection_rows, feature_configs
         logger.info(
             "feature research cache miss symbol={} key={}", symbol, cache_key[:8]
         )
@@ -608,34 +918,15 @@ def _score_single_symbol(
 
     raw_df = _load_rows(data_path, config)
 
-    train_size = config.data.train_size
-    # When train_size is larger than the file (per-day mode where we want the
-    # full file as training), use 80 % of the file as train and 10 % as val.
-    if train_size >= len(raw_df):
-        train_size = max(10, int(len(raw_df) * 0.8))
+    train_size, validation_size = _resolve_split(len(raw_df), config)
+    if config.data.train_size >= len(raw_df):
         logger.info(
-            "train_size exceeds file length for '{}' — using proportional split "
-            "train={} (80%) val={} (10%)",
+            "train_size exceeds file length for '{}' - using proportional split "
+            "train={} val={} of {} rows",
             symbol,
             train_size,
-            int(len(raw_df) * 0.1),
-        )
-
-    remaining = len(raw_df) - train_size
-    validation_size = (
-        validation_size_resolved
-        if validation_size_resolved is not None
-        else (
-            config.data.validation_size
-            if config.data.validation_size is not None
-            else remaining // 2
-        )
-    )
-
-    if validation_size <= 0 or validation_size >= remaining:
-        raise ValueError(
-            f"validation_size={validation_size} invalid for symbol '{symbol}' "
-            f"(post-train remainder is {remaining})."
+            validation_size,
+            len(raw_df),
         )
 
     train_df = raw_df.iloc[:train_size].copy()
@@ -669,7 +960,7 @@ def _score_single_symbol(
     train_features, train_price_df = _drop_warmup(
         train_features, train_price_df, config.data.warmup_rows, symbol
     )
-    scores = _build_score_table(
+    scores = _build_horizon_table(
         train_features,
         val_features,
         train_price_df,
@@ -679,41 +970,53 @@ def _score_single_symbol(
         window_size=config.research.window_size,
         target_type=config.research.target_type,
     )
-    val_target = _build_target(
-        val_price_df,
-        config.research.horizons[0],
-        config.research.target_type,
-        config.research.vol_window,
-    )
+    selection_rows = _selection_rows(train_features, train_price_df, config)
     del train_features, train_price_df, val_price_df
 
     if len(val_features) > _VAL_POOL_CAP:
-        val_features, val_target = _sample_rows(val_features, val_target)
+        val_features, _ = _sample_rows(val_features)
 
-    return scores, val_features, val_target, feature_configs
+    return scores, val_features, selection_rows, feature_configs
 
 
-def _aggregate_symbol_scores(per_symbol_scores: list[pd.DataFrame]) -> pd.DataFrame:
-    """Average per-feature IC statistics across symbols.
+def _average_horizon_tables(per_symbol_tables: list[pd.DataFrame]) -> pd.DataFrame:
+    """Average per-file stats separately at every (feature, horizon).
 
-    best_horizon is set to the most frequently dominant horizon across symbols.
+    Means skip NaN, so a file where a feature could not be scored at a horizon
+    is left out of that average instead of counting as zero (#1608).
     """
-    combined = pd.concat(per_symbol_scores, ignore_index=True)
-    agg = (
-        combined.groupby("feature")
-        .agg(
-            best_horizon=("best_horizon", lambda s: int(s.mode().iloc[0])),
-            mean_ic=("mean_ic", "mean"),
-            ic_std=("ic_std", "mean"),
-            icir=("icir", "mean"),
-            ic_tstat=("ic_tstat", "mean"),
-            ic_positive_ratio=("ic_positive_ratio", "mean"),
-            val_mean_ic=("val_mean_ic", "mean"),
-            ic_stability=("ic_stability", "mean"),
-        )
+    combined = pd.concat(per_symbol_tables, ignore_index=True)
+    scored = combined[combined["horizon"].notna()]
+    averaged = (
+        scored.groupby(["feature", "horizon"], sort=False)[list(_SCORE_STAT_COLUMNS)]
+        .mean()
         .reset_index()
     )
-    return agg.sort_values("icir", ascending=False, key=abs).reset_index(drop=True)
+    # Keep features no file could score, so they are reported with NaN stats.
+    missing = sorted(set(combined["feature"]) - set(averaged["feature"]))
+    if missing:
+        unscored = pd.DataFrame(
+            {
+                "feature": missing,
+                "horizon": pd.array([pd.NA] * len(missing), dtype="Int64"),
+                **{col: float("nan") for col in _SCORE_STAT_COLUMNS},
+            }
+        )
+        averaged = pd.concat([averaged, unscored], ignore_index=True)
+    averaged["horizon"] = averaged["horizon"].astype("Int64")
+    return averaged
+
+
+def _aggregate_symbol_scores(per_symbol_tables: list[pd.DataFrame]) -> pd.DataFrame:
+    """Average per-feature IC statistics across files, then pick the horizon.
+
+    Each table holds one row per (feature, horizon). Stats are averaged across
+    files at every horizon first, and only then is the horizon with the
+    largest |mean ICIR| kept. Taking each file's own best horizon before
+    averaging mixed ICIRs from different horizons under one label and biased
+    the pooled |ICIR| upward (#1408).
+    """
+    return _pick_best_horizon(_average_horizon_tables(per_symbol_tables))
 
 
 def run_feature_research(
@@ -746,47 +1049,68 @@ def run_feature_research(
 
     per_symbol_scores: list[pd.DataFrame] = []
     all_val_features: list[pd.DataFrame] = []
-    all_val_targets: list[pd.Series] = []
+    all_selection_rows: list[_SelectionRows] = []
     feature_configs: list[dict] = []
 
     for idx, data_path in enumerate(data_paths):
         symbol = Path(data_path).stem
         logger.info("scoring symbol {}/{}: {}", idx + 1, len(data_paths), symbol)
-        sym_scores, sym_val_features, sym_val_target, sym_feature_configs = (
+        sym_scores, sym_val_features, sym_selection_rows, sym_feature_configs = (
             _score_single_symbol(data_path, config)
         )
         per_symbol_scores.append(sym_scores)
         all_val_features.append(sym_val_features)
-        all_val_targets.append(sym_val_target)
+        all_selection_rows.append(sym_selection_rows)
         if not feature_configs:
             feature_configs = sym_feature_configs
 
         if multi_symbol:
             _sym_csv = output_path / f"feature_scores_{symbol}.csv"
-            sym_scores.to_csv(_sym_csv, index=False)
+            _pick_best_horizon(sym_scores).to_csv(_sym_csv, index=False)
 
             write_asset_meta(_sym_csv, generator="feature_research/service.py")
 
-    scores = (
-        _aggregate_symbol_scores(per_symbol_scores)
-        if multi_symbol
-        else per_symbol_scores[0]
-    )
+    scores = _aggregate_symbol_scores(per_symbol_scores)
+    if scores["icir"].isna().all():
+        raise ValueError(
+            "No feature could be scored at any horizon: every horizon left fewer "
+            "than 10 usable train rows. Increase data.train_size or lower "
+            "data.warmup_rows, research.vol_window or research.horizons "
+            f"(vol_window={config.research.vol_window}, "
+            f"horizons={config.research.horizons}, "
+            f"warmup_rows={config.data.warmup_rows})."
+        )
 
-    # Attach per-file significance counts: how many files had |ICIR| >= threshold.
+    # Attach per-file significance counts: how many files had |ICIR| >= threshold
+    # at the horizon chosen after averaging, so the count describes the same
+    # horizon as the reported ICIR (#1408). A file counts only when its ICIR has
+    # the sign of the pooled ICIR: opposite-sign files do not agree (#1777).
     if multi_symbol and per_symbol_scores:
         n_total = len(per_symbol_scores)
         all_sym = pd.concat(per_symbol_scores, ignore_index=True)
+        chosen = scores[["feature", "best_horizon", "icir"]].rename(
+            columns={"best_horizon": "horizon", "icir": "pooled_icir"}
+        )
+        at_chosen = all_sym.merge(chosen, on=["feature", "horizon"], how="inner")
+        at_chosen["significant"] = (
+            at_chosen["icir"].abs() >= config.research.icir_threshold
+        ) & (np.sign(at_chosen["icir"]) == np.sign(at_chosen["pooled_icir"]))
         sig_counts = (
-            all_sym.groupby("feature")["icir"]
-            .apply(lambda s: int((s.abs() >= config.research.icir_threshold).sum()))
+            at_chosen.groupby("feature")["significant"]
+            .sum()
+            .astype(int)
             .reset_index()
-            .rename(columns={"icir": "n_files_significant"})
+            .rename(columns={"significant": "n_files_significant"})
         )
         sig_counts["pct_files_significant"] = (
             sig_counts["n_files_significant"] / n_total * 100
         ).round(1)
         scores = scores.merge(sig_counts, on="feature", how="left")
+        # A feature no file could score at any horizon has no row to count.
+        scores["n_files_significant"] = (
+            scores["n_files_significant"].fillna(0).astype(int)
+        )
+        scores["pct_files_significant"] = scores["pct_files_significant"].fillna(0.0)
     else:
         # The one file counts only for features that clear the threshold.
         scores["n_files_significant"] = (
@@ -797,25 +1121,15 @@ def run_feature_research(
     feature_cols = scores["feature"].tolist()
     pooled_val_features = pd.concat(all_val_features, ignore_index=True)
     del all_val_features
-    pooled_val_target = pd.concat(all_val_targets, ignore_index=True).rename("_target")
-    del all_val_targets
-
-    # _select_features uses the feature values for linear residualization and
-    # the pooled proxy target for conditional-IC redundancy filtering; drop
-    # NaN rows (from both) so the regression and IC recompute are clean.
-    combined = pd.concat(
-        [pooled_val_features[feature_cols], pooled_val_target], axis=1
-    ).dropna()
-    val_features_clean = combined[feature_cols]
-    val_target_clean = combined["_target"]
-
     selected_features = _select_features(
         scores,
-        val_features_clean,
-        val_target_clean,
+        all_selection_rows,
         top_k=config.research.top_k,
         icir_threshold=config.research.icir_threshold,
+        window_size=config.research.window_size,
+        residual_tstat_threshold=config.research.residual_tstat_threshold,
     )
+    del all_selection_rows
 
     correlation_matrix = pooled_val_features[feature_cols].corr().fillna(0.0)
     del pooled_val_features

@@ -13,6 +13,7 @@ from logger import get_logger, is_level_enabled
 from trading_rl.config import EvaluationConfig, TrainingConfig
 from trading_rl.models import create_ddpg_actor, create_value_network
 from trading_rl.trainers.base import BaseTrainer
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -215,8 +216,12 @@ class DDPGTrainer(BaseTrainer):
             target_value.load_state_dict(checkpoint["target_value_params_state"])
         self.ddpg_loss.actor_network_params.to_module(self.actor)
         self.ddpg_loss.value_network_params.to_module(self.value_net)
-        self.optimizer_actor.load_state_dict(checkpoint["optimizer_actor_state_dict"])
-        self.optimizer_value.load_state_dict(checkpoint["optimizer_value_state_dict"])
+        load_optimizer_state(
+            self.optimizer_actor, checkpoint["optimizer_actor_state_dict"], "actor"
+        )
+        load_optimizer_state(
+            self.optimizer_value, checkpoint["optimizer_value_state_dict"], "value"
+        )
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Run training loop for DDPG agent with batch summary."""

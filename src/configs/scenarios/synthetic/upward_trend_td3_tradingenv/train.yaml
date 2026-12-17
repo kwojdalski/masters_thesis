@@ -1,6 +1,6 @@
 seed: 99
 data:
-  data_path: ./data/raw/synthetic/upward_trend_td3_tradingenv.parquet
+  data_path: ./data/raw/synthetic/upward_drift_large.parquet
   data_config: src/configs/data/upward_drift_large.yaml
   download_data: false
   exchange_names:
@@ -10,7 +10,7 @@ data:
   timeframe: 1h
   data_dir: data
   download_since: '2024-01-01T00:00:00+00:00'
-  train_size: 50000
+  train_size: 40000  # 80% of the 50000 rows upward_drift_large generates (#1689)
 env:
   backend: tradingenv
   trading_fees: 0.001

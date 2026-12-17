@@ -306,6 +306,20 @@ def test_log_return_portfolio_valuation_undoes_reward_scale() -> None:
     assert callback.calls[0]["portfolio_valuation"] == pytest.approx(expected)
 
 
+def test_log_return_bankrupt_episode_is_logged_at_zero_1870() -> None:
+    """gym_trading_env pays -1.0 on a ruined step; read as a log return that is
+    only -63%, but the account was wiped out, so the episode ends at 0."""
+    trainer = _trainer()
+    callback = _Callback()
+    trainer.episode_stats._log_completed_episode(
+        episode_rewards=[-0.01005, -0.01015, -1.58924, -1.0],
+        actions=[0, 0, 0, 0],
+        callback=callback,
+    )
+
+    assert callback.calls[0]["portfolio_valuation"] == 0.0
+
+
 class _FakeEnvWithContextQueue:
     def __init__(self, queue: list) -> None:
         self._episode_context_queue = queue
@@ -417,3 +431,125 @@ def test_policy_actions_keep_window_dims_for_multidim_observations() -> None:
     out = tracker._batch_policy_actions(data, _Callback(), 4)
     assert seen["shape"] == (4, 5, 3)
     assert out == [0.0] * 4
+
+
+class _KwargsHealthSpy:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def record_episode(self, actions, **kwargs) -> None:
+        self.calls.append(kwargs)
+
+
+def test_warmup_episode_is_kept_out_of_both_guardrail_windows() -> None:
+    """#1659: the random warm-up policy is not the agent, so saturation must
+    not score its episodes either (the stale window already skipped them)."""
+    spy = _KwargsHealthSpy()
+    warmup = {"active": True}
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = EpisodeStatsTracker(
+        env=env,
+        logs=defaultdict(list),
+        compute_exploration_ratio=lambda: 0.0,
+        get_last_episode_final_nlv=lambda: (None, None),
+        get_current_episode_context=lambda: (None, None, None),
+        health_monitor=spy,
+        is_warmup=lambda: warmup["active"],
+    )
+    for _ in range(2):
+        tracker._log_completed_episode(
+            episode_rewards=[0.0] * 4,
+            actions=[1.0, -1.0, 1.0, -1.0],
+            callback=_Callback(),
+        )
+        warmup["active"] = False
+
+    assert spy.calls[0]["record_saturation"] is False
+    assert spy.calls[0]["record_stale"] is False
+    assert spy.calls[1]["record_saturation"] is True
+    assert spy.calls[1]["record_stale"] is True
+
+
+def test_anytrading_episodes_are_kept_out_of_the_saturation_window() -> None:
+    """#1660: gym_anytrading has no flat position, so every policy scores a
+    saturation rate of 1.0 and the guardrail would always fire."""
+    from trading_rl.constants import EnvBackend
+    from trading_rl.trainers.health_monitor import TrainingHealthMonitor
+
+    monitor = TrainingHealthMonitor(saturation_max_rate=0.9, saturation_window=1)
+    cb = _Callback()
+    cb.action_backend = EnvBackend.GYM_ANYTRADING_STOCKS
+    env = type("Env", (), {"action_spec": None})()
+    tracker = _tracker(env, monitor)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4, actions=[1, -1, 1, 1], callback=cb
+    )
+
+    assert monitor.state_dict()["saturation_rates"] == []
+    assert monitor.check() is None
+
+
+def test_saturation_uses_noise_free_policy_output() -> None:
+    """#1743: a policy pinned at +1 is fully saturated even when exploration
+    noise pulls many collected actions below the extreme threshold."""
+    spy = _KwargsHealthSpy()
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = _tracker(env, spy)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4,
+        actions=[0.7, 1.0, 0.8, 1.0],
+        callback=_Callback(),
+        policy_actions=[1.0, 1.0, 1.0, 1.0],
+    )
+    assert spy.calls[0]["pct_extreme"] == 1.0
+
+
+def test_saturation_falls_back_to_collected_actions() -> None:
+    spy = _KwargsHealthSpy()
+    env = type(
+        "Env",
+        (),
+        {"action_spec": Bounded(low=-1.0, high=1.0, shape=(1,), dtype=torch.float32)},
+    )()
+    tracker = _tracker(env, spy)
+    tracker._log_completed_episode(
+        episode_rewards=[0.0] * 4, actions=[0.7, 1.0, 0.8, 1.0], callback=_Callback()
+    )
+    assert spy.calls[0]["pct_extreme"] == 0.5
+
+
+def test_gym_trading_env_without_flat_position_skips_saturation() -> None:
+    """#1745: positions [-1, 1] put every executed step at full exposure."""
+    from trading_rl.constants import EnvBackend
+    from trading_rl.trainers.health_monitor import TrainingHealthMonitor
+
+    def run(positions: list[int]) -> list[float]:
+        monitor = TrainingHealthMonitor(saturation_max_rate=0.9, saturation_window=1)
+        cb = _Callback()
+        cb.action_backend = EnvBackend.GYM_TRADING_CONTINUOUS
+        cb.action_positions = positions
+        cb.action_thresholds = [0.0] if len(positions) == 2 else [-0.33, 0.33]
+        env = type(
+            "Env",
+            (),
+            {
+                "action_spec": Bounded(
+                    low=-1.0, high=1.0, shape=(1,), dtype=torch.float32
+                )
+            },
+        )()
+        _tracker(env, monitor)._log_completed_episode(
+            episode_rewards=[0.0] * 4, actions=[0.1, -0.2, 0.5, -0.1], callback=cb
+        )
+        return monitor.state_dict()["saturation_rates"]
+
+    assert run([-1, 1]) == []
+    assert run([-1, 0, 1]) == [0.25]  # only 0.5 leaves the dead zone

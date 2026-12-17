@@ -12,7 +12,12 @@ from logger import get_logger, is_level_enabled
 from trading_rl.config import EvaluationConfig, TrainingConfig
 from trading_rl.constants import LossFunction
 from trading_rl.models import create_sac_actor, create_sac_qvalue_network
-from trading_rl.trainers.base import BaseTrainer, _log_network_stats
+from trading_rl.trainers.base import (
+    BaseTrainer,
+    _install_first_critic,
+    _log_network_stats,
+)
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -172,7 +177,7 @@ class SACTrainer(BaseTrainer):
                 self.config.max_grad_norm,
             )
         self.optimizer_value.step()
-        self.sac_loss.qvalue_network_params[0].to_module(self.value_net)
+        _install_first_critic(self.sac_loss.qvalue_network_params, self.value_net)
 
         value_loss = loss_vals["loss_qvalue"].item()
         self.logs["loss_value"].append(value_loss)
@@ -280,14 +285,20 @@ class SACTrainer(BaseTrainer):
         if target_value is not None and "target_value_params_state" in checkpoint:
             target_value.load_state_dict(checkpoint["target_value_params_state"])
         self.sac_loss.actor_network_params.to_module(self.actor)
-        self.sac_loss.qvalue_network_params[0].to_module(self.value_net)
+        _install_first_critic(self.sac_loss.qvalue_network_params, self.value_net)
         log_alpha_val = checkpoint.get("log_alpha")
         if log_alpha_val is not None:
             with torch.no_grad():
                 self.sac_loss.log_alpha.fill_(log_alpha_val)
-        self.optimizer_actor.load_state_dict(checkpoint["optimizer_actor_state_dict"])
-        self.optimizer_value.load_state_dict(checkpoint["optimizer_value_state_dict"])
-        self.optimizer_alpha.load_state_dict(checkpoint["optimizer_alpha_state_dict"])
+        load_optimizer_state(
+            self.optimizer_actor, checkpoint["optimizer_actor_state_dict"], "actor"
+        )
+        load_optimizer_state(
+            self.optimizer_value, checkpoint["optimizer_value_state_dict"], "value"
+        )
+        load_optimizer_state(
+            self.optimizer_alpha, checkpoint["optimizer_alpha_state_dict"], "alpha"
+        )
 
     def train(self, callback: Any = None) -> dict[str, list]:
         """Run training loop for SAC agent."""

@@ -3,11 +3,13 @@
 For each scenario YAML that is NOT already inside a properly structured directory,
 this script creates a directory with the same base name and writes:
   observation.yaml    — data.feature_config + env.feature_columns + env.mode
-  train.yaml          — everything else
-  evaluate.yaml       — benchmarks + statistical_testing (if present in source)
+  train.yaml          — everything else, including benchmarks and
+                        statistical_testing: training's own evaluation reads
+                        them, and the train command never loads evaluate.yaml
 
 For already-split directories (have train.yaml but no observation.yaml), it just
-extracts the feature keys out of train.yaml and evaluate.yaml into observation.yaml.
+extracts train.yaml's feature keys into observation.yaml; evaluate.yaml keeps
+any feature key that differs from (or is absent in) train.yaml as an override.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ import yaml
 SCENARIOS_DIR = Path("src/configs/scenarios")
 FEATURE_KEYS_DATA = {"feature_config", "feature_groups"}
 FEATURE_KEYS_ENV = {"feature_columns", "mode"}
-EVAL_ONLY_KEYS = {"benchmarks", "statistical_testing"}
 
 
 def _extract(d: dict, keys: set[str]) -> dict:
@@ -54,10 +55,6 @@ def strip_observation_from(config: dict) -> dict:
     return out
 
 
-def build_evaluate_yaml(config: dict) -> dict:
-    return _extract(config, EVAL_ONLY_KEYS)
-
-
 def write_yaml(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
@@ -83,13 +80,11 @@ def migrate_flat_yaml(yaml_path: Path) -> None:
     if features:
         write_yaml(scenario_dir / "observation.yaml", features)
 
-    train = strip_observation_from(config)
-    train_eval_only = _extract(train, EVAL_ONLY_KEYS)
-    train_no_eval = _remove(train, EVAL_ONLY_KEYS)
-    write_yaml(scenario_dir / "train.yaml", train_no_eval)
-
-    if train_eval_only:
-        write_yaml(scenario_dir / "evaluate.yaml", train_eval_only)
+    # benchmarks/statistical_testing stay in train.yaml: training's final and
+    # periodic evaluation reads them, and from_scenario("train") never merges
+    # evaluate.yaml, so moving them silently reset them to defaults (#1712).
+    # evaluate.yaml layers on train.yaml, so no copy is needed there.
+    write_yaml(scenario_dir / "train.yaml", strip_observation_from(config))
 
     yaml_path.unlink()
     print(f"  removed {yaml_path}")
@@ -112,17 +107,16 @@ def migrate_split_dir(scenario_dir: Path) -> None:
         with open(evaluate_path) as f:
             eval_config = yaml.safe_load(f) or {}
 
-    # evaluate.yaml's feature keys move to observation.yaml too; stripping them
-    # without extracting them deleted the evaluation's feature list. A key whose
-    # value differs from train.yaml's stays in evaluate.yaml as an override.
+    # observation.yaml is loaded for every command, train included, so only
+    # train.yaml's feature keys may go there. An evaluate.yaml feature key that
+    # train.yaml lacks or sets differently stays in evaluate.yaml as an
+    # override (#1711); one equal to train.yaml's is redundant and dropped.
     features = build_observation_yaml(train_config)
     kept_in_eval: dict = {}
     for section, values in build_observation_yaml(eval_config).items():
         for key, value in values.items():
-            target = features.setdefault(section, {})
-            if key not in target:
-                target[key] = value
-            elif target[key] != value:
+            train_section = features.get(section, {})
+            if key not in train_section or train_section[key] != value:
                 kept_in_eval.setdefault(section, {})[key] = value
     if features:
         write_yaml(observation_path, features)

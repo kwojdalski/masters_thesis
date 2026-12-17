@@ -10,24 +10,29 @@ features:
     name: "rv_5"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 5
 
   - <<: *norm_true
     name: "rv_20"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
 
   - <<: *norm_true
     name: "rv_60"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 60
 
   - <<: *norm_true
     name: "vol_ratio_5_60"
     feature_type: "volatility_ratio"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1769)
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       short_window: 5
       long_window: 60
 

@@ -16,7 +16,7 @@ Features:
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -79,6 +79,17 @@ def download_single_symbol(
     Returns:
         Dict with download status and info
     """
+    # The fetcher aggregates to 1h when no timeframe is given; resolve that
+    # here so the expected/tracked file is the one it writes (#1556).
+    if aggregate and not timeframe:
+        timeframe = "1h"
+    # A raw download ignores the timeframe (request and file name alike), so
+    # drop it from the tracker key; otherwise CLI --raw ("1h" default) and
+    # interactive raw mode (None) re-buy the same file within the rate limit
+    # (#1886).
+    if not aggregate:
+        timeframe = None
+
     # Determine output file
     if aggregate and timeframe:
         file_suffix = timeframe
@@ -395,7 +406,9 @@ def download_stocks(
             timeframe = timeframe_map.get(timeframe_choice, "1h")
 
     # Parse symbols
-    symbols_list = [s.strip().upper() for s in symbols.split(",")]
+    # Same normalization as batch jobs: drops empty entries (a trailing comma)
+    # and repeated tickers, which would be bought twice in parallel (#1885).
+    symbols_list = _job_symbols(symbols, "download-stocks")
     logger.info(f"Symbols to download: {symbols_list}")
 
     # Download
@@ -504,6 +517,69 @@ def download_stocks(
     _exit_if_any_failed(results)
 
 
+def _job_symbols(symbols: object, job_name: str) -> list[str]:
+    """Normalize the ``symbols`` value of a batch job to a list of tickers.
+
+    A YAML job written as ``symbols: AAPL`` or ``symbols: "AAPL,MSFT"`` loads
+    as a str. Iterating it directly would request one-letter tickers (A, P, L),
+    which are real, different US symbols, so the string is split on commas the
+    same way ``download-stocks --symbols`` does.
+
+    Args:
+        symbols: Raw ``symbols`` value from the job.
+        job_name: Job name, used in the error message.
+
+    Returns:
+        Upper-cased, de-duplicated tickers in their original order.
+
+    Raises:
+        typer.BadParameter: If ``symbols`` is not a str or list, or is empty.
+    """
+    if isinstance(symbols, str):
+        symbols = symbols.split(",")
+    if not isinstance(symbols, list):
+        raise typer.BadParameter(
+            f"job '{job_name}': 'symbols' must be a list or a comma-separated "
+            f"string, got {type(symbols).__name__}"
+        )
+    cleaned = list(
+        dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip())
+    )
+    if not cleaned:
+        raise typer.BadParameter(f"job '{job_name}': 'symbols' is empty")
+    return cleaned
+
+
+def _job_date(value: object, key: str, job_name: str) -> str:
+    """Normalize a batch job date to a ``YYYY-MM-DD`` string.
+
+    ``yaml.safe_load`` turns an unquoted ``2024-01-01`` into a
+    ``datetime.date``. The fetcher parses dates with ``strptime``, which would
+    fail every symbol of the job with an unrelated ``TypeError``, so the date
+    is converted here and any other type is rejected once, naming the key.
+
+    Args:
+        value: Raw date value from the job.
+        key: Job key the value came from, used in the error message.
+        job_name: Job name, used in the error message.
+
+    Returns:
+        The date as a ``YYYY-MM-DD`` string.
+
+    Raises:
+        typer.BadParameter: If the value is missing, a timestamp, or not a
+            date or string.
+    """
+    # datetime is a date subclass; its time part would be silently dropped.
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    raise typer.BadParameter(
+        f"job '{job_name}': '{key}' must be a date (YYYY-MM-DD), got {value!r}"
+    )
+
+
 @app.command()
 def batch(
     config_file: Annotated[
@@ -565,10 +641,14 @@ def batch(
 
     for i, job in enumerate(downloads, 1):
         job_name = job.get("name", f"job_{i}")
-        symbols = job.get("symbols", [])
-        start_date = job.get("start_date")
+        symbols = _job_symbols(job.get("symbols", []), job_name)
+        start_date = _job_date(job.get("start_date"), "start_date", job_name)
         # Resolved here so that the tracker records the file that is written.
-        end_date = job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        end_date = _job_date(
+            job.get("end_date") or datetime.now(tz=UTC).strftime("%Y-%m-%d"),
+            "end_date",
+            job_name,
+        )
         dataset = job.get("dataset", "XNAS.ITCH")
         schema = job.get("schema", "trades")
         timeframe = job.get("timeframe", "1h")

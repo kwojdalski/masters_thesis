@@ -133,9 +133,9 @@ def test_realized_volatility_matches_rolling_log_return_std() -> None:
     log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
     expected = log_returns.rolling(window=2, min_periods=1).std().fillna(0.0)
 
-    result = RealizedVolatilityFeature(_cfg("realized_volatility", window=2)).compute(
-        df
-    )
+    result = RealizedVolatilityFeature(
+        _cfg("realized_volatility", window=2, legacy_session_formula=True)
+    ).compute(df)
 
     np.testing.assert_allclose(result, expected)
 
@@ -154,10 +154,15 @@ def test_volatility_ratio_matches_short_over_long_rolling_volatility() -> None:
     log_returns = np.log(df["close"] / df["close"].shift(1)).fillna(0.0)
     rv_short = log_returns.rolling(window=2, min_periods=1).std()
     rv_long = log_returns.rolling(window=4, min_periods=1).std()
-    expected = (rv_short / (rv_long + 1e-8)).fillna(0.0)
+    expected = (rv_short / rv_long.where(rv_long > 0)).fillna(1.0)
 
     result = VolatilityRatioFeature(
-        _cfg("volatility_ratio", short_window=2, long_window=4)
+        _cfg(
+            "volatility_ratio",
+            short_window=2,
+            long_window=4,
+            legacy_session_formula=True,
+        )
     ).compute(df)
 
     np.testing.assert_allclose(result.to_numpy(), expected.to_numpy(), rtol=1e-10)
@@ -221,6 +226,18 @@ def test_return_lag_uses_past_return_not_current_return() -> None:
     np.testing.assert_allclose(result.to_numpy(), [0.0, 0.0, 0.10, -0.10])
 
 
+def test_return_lag_treats_zero_previous_value_as_undefined() -> None:
+    """#1912: a 0 -> 50 step gave +inf; it now reads 0.0 like volume_change."""
+    df = pd.DataFrame(
+        {"volume": [100.0, 120.0, 0.0, 50.0, 80.0, 0.0, 0.0]},
+        index=pd.date_range("2024-01-02 09:00", periods=7, freq="1h"),
+    )
+    result = ReturnLagFeature(_cfg("return_lag", column="volume", lag=1)).compute(df)
+
+    assert np.isfinite(result.to_numpy()).all()
+    np.testing.assert_allclose(result.to_numpy(), [0.0, 0.0, 0.2, -1.0, 0.0, 0.6, -1.0])
+
+
 def test_rsi_is_normalized_to_minus_one_one_range() -> None:
     result = RSIFeature(_cfg("rsi", period=2)).compute(_priced_frame())
 
@@ -236,16 +253,37 @@ def test_rsi_matches_wilder_ewm_formula_exactly() -> None:
     loss = (-delta.where(delta < 0, 0)).fillna(0)
     avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-    rs = avg_gain / (avg_loss + 1e-8)
-    expected = (100 - (100 / (1 + rs)) - 50) / 50
+    total = avg_gain + avg_loss
     # No move yet on the first row: neutral, not oversold (#930).
-    expected = expected.mask((avg_gain == 0) & (avg_loss == 0), 0.0)
+    rsi = (100 * avg_gain / total.where(total > 0)).fillna(50.0)
+    expected = (rsi - 50) / 50
 
     result = RSIFeature(_cfg("rsi", period=period)).compute(df)
 
     np.testing.assert_allclose(result.to_numpy(), expected.to_numpy(), rtol=1e-10)
     assert result.iloc[1] == pytest.approx(1.0, abs=3e-8)
     assert result.iloc[2] < result.iloc[1]
+
+
+def test_rsi_keeps_its_level_through_a_long_flat_stretch() -> None:
+    """Issue #1770: decayed Wilder averages must not drift to oversold."""
+    up = pd.DataFrame({"close": 100.0 + 0.01 * np.minimum(np.arange(400), 5)})
+    mixed = pd.DataFrame(
+        {"close": [100.0, 100.01, 100.02, 100.03, 100.02] + [100.02] * 395}
+    )
+
+    up_out = RSIFeature(_cfg("rsi")).compute(up)
+    mixed_out = RSIFeature(_cfg("rsi")).compute(mixed)
+    legacy = RSIFeature(_cfg("rsi", legacy_formula=True)).compute(up)
+
+    np.testing.assert_allclose(up_out.iloc[5:].to_numpy(), 1.0)
+    np.testing.assert_allclose(
+        mixed_out.iloc[4:].to_numpy(), mixed_out.iloc[4], rtol=1e-9
+    )
+    assert legacy.iloc[-1] == pytest.approx(-1.0, abs=1e-6)
+    # Scale-free: a series on a micro price scale gives the same values.
+    tiny = RSIFeature(_cfg("rsi")).compute(mixed * 1e-9)
+    np.testing.assert_allclose(tiny.to_numpy(), mixed_out.to_numpy(), rtol=1e-9)
 
 
 def test_queue_depletion_accounts_for_best_price_moves():
@@ -411,3 +449,82 @@ def test_hour_features_follow_exchange_time_across_dst() -> None:
     fractional = {**params, "fractional_hours": True}
     cos = HourCosFeature(_cfg("hour_cos", **fractional)).compute(df)
     assert cos.iloc[0] == pytest.approx(np.cos(2 * np.pi * (9 + 35 / 60) / 24))
+
+
+def test_day_of_week_uses_exchange_tz_when_set():
+    # Friday 18:00 and 19:00 ET in winter; 19:00 ET is Saturday 00:00 UTC
+    # (#1825).
+    df = pd.DataFrame(
+        index=pd.DatetimeIndex(["2024-01-12 23:00:00", "2024-01-13 00:00:00"])
+    )
+    params = {"exchange_tz": "America/New_York"}
+    friday = 4 / 7.0
+
+    sin = DayOfWeekSinFeature(_cfg("day_of_week_sin", **params)).compute(df)
+    cos = DayOfWeekCosFeature(_cfg("day_of_week_cos", **params)).compute(df)
+    np.testing.assert_allclose(sin, np.sin(2 * np.pi * friday))
+    np.testing.assert_allclose(cos, np.cos(2 * np.pi * friday))
+
+    # Without the param the index's own (UTC) day is kept for old checkpoints.
+    utc = DayOfWeekSinFeature(_cfg("day_of_week_sin")).compute(df)
+    assert utc.iloc[1] == pytest.approx(np.sin(2 * np.pi * 5 / 7.0))
+
+
+def test_transform_split_anchors_val_trend_at_val_start():
+    """Val trend restarts at 1.0 in transform_split, as in prepare_data (#1500)."""
+    from trading_rl.features import FeaturePipeline
+    from trading_rl.features.base import FeatureConfig
+
+    idx = pd.date_range("2024-01-02 15:00", periods=10, freq="1min")
+    df = pd.DataFrame({"close": np.linspace(100, 109, 10)}, index=idx)
+    train, val = df.iloc[:6], df.iloc[6:]
+    p = FeaturePipeline(
+        [FeatureConfig(name="trend", feature_type="trend", normalize=False)]
+    )
+    p.fit(train)
+    _, val_feat = p.transform_split(train, val)
+    assert val_feat["feature_trend"].iloc[0] == pytest.approx(1.0)
+
+
+def test_detect_session_breaks_ignores_regular_sparse_bars():
+    """Daily/4h bars are not one session per row (#1496)."""
+    from trading_rl.features.utils import detect_session_breaks
+
+    assert detect_session_breaks(pd.bdate_range("2023-01-02", periods=30)) == [0]
+    assert detect_session_breaks(
+        pd.date_range("2023-01-02", periods=30, freq="4h")
+    ) == [0]
+    intraday = pd.date_range("2024-01-02 09:00", periods=5, freq="1min").append(
+        pd.date_range("2024-01-03 09:00", periods=5, freq="1min")
+    )
+    assert detect_session_breaks(intraday) == [0, 5]
+
+
+def test_detect_session_breaks_keeps_overnight_gaps_of_hourly_bars():
+    """Hourly bars at the 1h default threshold keep overnight breaks (#1607)."""
+    from trading_rl.features.utils import detect_session_breaks
+
+    idx = pd.DatetimeIndex([])
+    for day in ("2024-01-02", "2024-01-03", "2024-01-04"):
+        idx = idx.append(pd.date_range(f"{day} 09:30", periods=7, freq="1h"))
+    assert detect_session_breaks(idx, 1.0) == [0, 7, 14]
+
+
+def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
+    """Top-level normalization keys reach every feature entry (#1499)."""
+    from trading_rl.features import FeaturePipeline
+
+    path = tmp_path / "set.yaml"
+    path.write_text(
+        "use_time_weights: true\n"
+        "session_break_threshold_hours: 4.0\n"
+        "normalization_method: rolling\n"
+        "features:\n"
+        "  - {name: a, feature_type: log_return}\n"
+        "  - {name: b, feature_type: log_return, session_break_threshold_hours: 2.0}\n"
+    )
+    pipeline = FeaturePipeline.from_yaml(str(path))
+    cfgs = [f.config for f in pipeline.features]
+    assert all(c.use_time_weights for c in cfgs)
+    assert all(c.normalization_method == "rolling" for c in cfgs)
+    assert [c.session_break_threshold_hours for c in cfgs] == [4.0, 2.0]

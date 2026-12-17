@@ -15,6 +15,14 @@ _US_TRADING_DAYS: int = 252
 _US_TRADING_HOURS: float = 6.5  # hours per trading day
 
 
+# Version of the rule in trading_rl.evaluation.report.infer_periods_per_year_from_index.
+# Prepared caches store the inferred factor and reuse it on every hit, so the
+# version is part of their signature: bump it whenever the rule's result
+# changes, or caches built under the old rule keep the old factor (#1963).
+# 2: daily bars on weekend dates (24/7 markets) count 365 days (#1926).
+PERIODS_PER_YEAR_RULE_VERSION: int = 2
+
+
 def _ppy(bars_per_day: float) -> int:
     """Periods per year for a given bar size under the US equity calendar."""
     return round(_US_TRADING_DAYS * bars_per_day)
@@ -100,6 +108,10 @@ class EnvMode(StrEnum):
     SHARED = "shared"
     MFT = "mft"
     HFT = "hft"
+
+
+# Values valid for env.mode; SHARED is only a feature domain.
+RUN_MODES = frozenset({EnvMode.MFT, EnvMode.HFT})
 
 
 class EnvBackend(StrEnum):
@@ -230,6 +242,29 @@ class MetricName(StrEnum):
     ALPHA = "alpha"
     INFORMATION_RATIO = "information_ratio"
     TRACKING_ERROR = "tracking_error"
+    # Every other MetricReport field. Without a member here a field can never
+    # pass the ``metrics.enabled`` filter, so n_trades, pct_neutral and the
+    # short-window flags were silently dropped from every report (#1764).
+    N_PERIODS = "n_periods"
+    N_BARS = "n_bars"
+    PERIODS_PER_YEAR_USED = "periods_per_year_used"
+    SAMPLE_YEARS = "sample_years"
+    SAMPLE_TOO_SHORT_TO_ANNUALIZE = "sample_too_short_to_annualize"
+    DOWNSIDE_BARS = "downside_bars"
+    MEAN_RETURN = "mean_return"
+    STD_RETURN = "std_return"
+    SHARPE_RATIO_ANNUALIZED = "sharpe_ratio_annualized"
+    SHARPE_EXPOST = "sharpe_expost"
+    SORTINO_RATIO_ANNUALIZED = "sortino_ratio_annualized"
+    ULCER_INDEX = "ulcer_index"
+    VAR_99 = "var_99"
+    CVAR_99 = "cvar_99"
+    DOWNSIDE_DEVIATION_ANNUALIZED = "downside_deviation_annualized"
+    TAIL_RATIO = "tail_ratio"
+    GROSS_PROFIT = "gross_profit"
+    GROSS_LOSS = "gross_loss"
+    N_TRADES = "n_trades"
+    PCT_NEUTRAL = "pct_neutral"
 
 
 class MBOSide(StrEnum):

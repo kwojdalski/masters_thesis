@@ -207,6 +207,36 @@ def test_paired_round_off_differences_count_as_ties():
     assert not t["significant"]
 
 
+def test_paired_float32_reward_round_off_counts_as_ties():
+    """Issue #1834: gym_trading_env log-return rewards are stored as float32,
+    so a step whose P&L equals the benchmark's differs from it by ~3e-12.
+    The paired tests must see the same input as with float64 rewards."""
+    from trading_rl.evaluation.benchmarks import BenchmarkSpec
+
+    rng = np.random.default_rng(0)
+    # $100 stock, one-cent ticks, price moves on ~30% of steps.
+    ticks = rng.integers(-2, 3, 3000) * (rng.random(3000) < 0.3)
+    prices = 100.0 + 0.01 * np.r_[0, np.cumsum(ticks)]
+    b = prices[1:] / prices[:-1] - 1.0
+    long = rng.random(len(b)) < 0.8
+    log_r = np.where(long, np.log(prices[1:] / prices[:-1]), 0.0)
+    exact = np.expm1(log_r)
+    via_f32 = np.expm1(log_r.astype(np.float32).astype(np.float64))
+    assert np.max(np.abs(via_f32 - exact)) > 1e-12
+    spec = BenchmarkSpec(name="buy_and_hold", compute_returns=lambda n: b[:n])
+
+    def _p(strategy: np.ndarray) -> float:
+        out = run_all_statistical_tests(
+            strategy_returns=strategy,
+            benchmarks=[spec],
+            max_steps=len(b),
+            config=_config(["mann_whitney"]),
+        )
+        return out["baselines"][0]["mann_whitney"]["p_value"]
+
+    assert _p(via_f32) == _p(exact)
+
+
 def test_empty_strategy_is_not_significant_against_random():
     """Issue #1339: no data means no verdict, never p = 1/(B+1)."""
     from trading_rl.evaluation.statistical_test_registry import PermutationMeanTest

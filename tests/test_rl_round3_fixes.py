@@ -212,6 +212,33 @@ def test_in_memory_env_snapshots_final_nlv_before_reset() -> None:
     assert wrapper._episode_final_nlv_queue == [(pytest.approx(ended), steps)]
 
 
+def test_in_memory_env_queues_zero_final_nlv_after_bankruptcy_1872() -> None:
+    # Short into a price jump: the ruin step leaves the broker NLV negative,
+    # which training logged as a loss beyond -100% of the capital.
+    idx = pd.date_range("2024-01-01", periods=8, freq="h")
+    df = pd.DataFrame(
+        {
+            "close": [100, 101, 102, 260, 270, 280, 290, 300.0],
+            "feature_a": np.arange(8.0),
+        },
+        index=idx,
+    )
+    env = TradingEnvXYFactory().make(df, price_column="close", obs_clip=None)
+    wrapper = _gym_wrapper(env)
+    wrapper.reset()
+    for _ in range(6):
+        _, _, terminated, truncated, _ = wrapper.step(
+            np.array([-1.0], dtype=np.float32)
+        )
+        if terminated or truncated:
+            break
+    assert wrapper.bankrupt
+    steps = len(wrapper._env.broker.track_record)
+    wrapper.reset()
+
+    assert wrapper._episode_final_nlv_queue == [(0.0, steps)]
+
+
 def test_log_return_episode_logs_env_nlv_not_penalised_reward_sum() -> None:
     from collections import defaultdict
 

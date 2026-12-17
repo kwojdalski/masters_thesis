@@ -229,3 +229,23 @@ def test_build_raises_on_missing_price_column() -> None:
     df = pd.DataFrame({"close": [1.0, 2.0, 3.0]})
     with pytest.raises(ValueError, match="mid"):
         BenchmarkEngine.build(df, object(), price_column="mid")
+
+
+def _short_spec(backend: str | None):
+    market = pd.DataFrame({"close": [100.0, 110.0, 130.0, 120.0, 260.0]})
+    config = SimpleNamespace(enabled_set=frozenset({BenchmarkName.SHORT_AND_HOLD}))
+    specs, _ = BenchmarkEngine.build(market, config, "close", backend=backend)
+    return specs[0]
+
+
+def test_short_and_hold_holds_fixed_shares_on_gym_trading_env() -> None:
+    """gym_trading_env keeps a held short's share count; so must the benchmark (#1850)."""
+    returns = np.asarray(_short_spec("gym_trading_env.discrete").compute_returns(4))
+    # Value of a short opened at 100 is 2 - p/100: 1.0, 0.9, 0.7, 0.8, ruined.
+    np.testing.assert_allclose(returns, [-0.1, 0.7 / 0.9 - 1, 0.8 / 0.7 - 1, -1.0])
+    assert np.prod(1.0 + returns[:3]) - 1.0 == pytest.approx(-0.2)
+
+
+def test_short_and_hold_rebalanced_elsewhere() -> None:
+    returns = np.asarray(_short_spec("tradingenv").compute_returns(2))
+    np.testing.assert_allclose(returns, [-0.1, -(130.0 / 110.0 - 1)])

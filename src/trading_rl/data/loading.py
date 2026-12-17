@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from gym_trading_env.downloader import download
 from sklearn.preprocessing import StandardScaler
 
 from logger import get_logger
+from trading_rl.data_fetchers.crypto import patched_download
 from trading_rl.data_loading import MemmapPaths
 
 logger = get_logger(__name__)
@@ -121,6 +122,185 @@ def with_symbol_states(
     return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
 
 
+def _observed_entries(
+    entries: dict[str, Any] | None, observed: Iterable[str] | None
+) -> dict[str, Any]:
+    """Per-feature entries without the per-symbol block, limited to *observed*."""
+    keep = None if observed is None else set(observed)
+    return {
+        k: v
+        for k, v in (entries or {}).items()
+        if k != _SYMBOL_STATES and (keep is None or k in keep)
+    }
+
+
+def feature_pipeline_state_mismatches(
+    stored: dict[str, Any] | None,
+    refit: dict[str, Any] | None,
+    rtol: float = 1e-4,
+    observed: Iterable[str] | None = None,
+) -> list[str]:
+    """Differences between a checkpoint's scaler state and a refitted one.
+
+    Compares feature names and every numeric statistic (mean, var, scale,
+    ...) of the representative symbol. The per-symbol block is skipped: its
+    symbols depend on the evaluation run, not on the feature definitions.
+
+    Args:
+        stored: ``feature_pipeline_state`` saved with the checkpoint.
+        refit: State of the pipeline fitted for this evaluation.
+        rtol: Relative tolerance for numeric statistics. Loose enough for
+            float round-off between builds; a changed feature definition or
+            normalization moves the statistics far more.
+        observed: Columns the policy observes. The state covers every
+            normalized feature of the file, so a change to one the policy never
+            sees would refuse an unaffected checkpoint (#1973). None compares
+            all features.
+
+    Returns:
+        Human-readable descriptions of each difference; empty when they agree.
+    """
+    import math
+    from numbers import Real
+
+    stored = _observed_entries(stored, observed)
+    refit = _observed_entries(refit, observed)
+    problems = []
+    if missing := sorted(set(stored) - set(refit)):
+        problems.append(f"features normalized in training but not now: {missing}")
+    if added := sorted(set(refit) - set(stored)):
+        problems.append(f"features normalized now but not in training: {added}")
+    for name in sorted(set(stored) & set(refit)):
+        old, new = stored[name] or {}, refit[name] or {}
+        for stat in sorted(set(old) & set(new)):
+            a, b = old[stat], new[stat]
+            if not (isinstance(a, Real) and isinstance(b, Real)):
+                continue
+            if not math.isclose(float(a), float(b), rel_tol=rtol, abs_tol=1e-12):
+                problems.append(f"{name}.{stat}: checkpoint {a:.6g}, now {b:.6g}")
+    return problems
+
+
+def feature_definition_fingerprints(pipeline: Any) -> dict[str, str]:
+    """Fingerprint of each feature's definition, keyed by output name.
+
+    Covers the feature type, parameters and normalization settings, plus the
+    code-side formula and normalizer versions the caches key on. Only fields
+    set away from their defaults are hashed, so a new ``FeatureConfig`` field
+    does not change every fingerprint.
+
+    Args:
+        pipeline: A FeaturePipeline (or anything with ``feature_configs``).
+
+    Returns:
+        Mapping from feature output name to an MD5 hex digest.
+    """
+    import dataclasses
+    import hashlib
+    import json
+
+    from trading_rl.data.cache import (
+        _epsilon_signature,
+        _formula_signature,
+        _normalization_signature,
+    )
+
+    fingerprints: dict[str, str] = {}
+    for fc in getattr(pipeline, "feature_configs", None) or []:
+        definition: dict[str, Any] = {}
+        if dataclasses.is_dataclass(fc):
+            for f in dataclasses.fields(fc):
+                # The domain is a validation tag; it does not change the values.
+                if f.name in {"domain", "name", "output_name"}:
+                    continue
+                value = getattr(fc, f.name)
+                default = (
+                    f.default
+                    if f.default is not dataclasses.MISSING
+                    else (
+                        f.default_factory()
+                        if f.default_factory is not dataclasses.MISSING
+                        else dataclasses.MISSING
+                    )
+                )
+                if f.name == "params" and not value:
+                    continue
+                if value != default:
+                    definition[f.name] = value
+        definition["code"] = {
+            **_formula_signature(fc),
+            **_epsilon_signature(fc),
+            **_normalization_signature(fc),
+        }
+        payload = json.dumps(definition, sort_keys=True, default=str)
+        fingerprints[fc.get_output_name()] = hashlib.md5(
+            payload.encode(), usedforsecurity=False
+        ).hexdigest()
+    return fingerprints
+
+
+def _stateful_feature_names(pipeline: Any) -> set[str]:
+    """Output names of the features whose scaler has train-time statistics."""
+    from trading_rl.features.base import RollingWindowScaler
+
+    names = set()
+    for feature in getattr(pipeline, "features", None) or []:
+        scaler = getattr(feature, "scaler", None)
+        if scaler is None or isinstance(scaler, RollingWindowScaler):
+            continue
+        if hasattr(scaler, "state_dict") or isinstance(scaler, StandardScaler):
+            names.add(feature.get_output_name())
+    return names
+
+
+def feature_definition_mismatches(
+    stored_definitions: dict[str, str] | None,
+    stored_state: dict[str, Any] | None,
+    pipeline: Any,
+    observed: Iterable[str] | None = None,
+) -> list[str]:
+    """Differences between the checkpoint's features and the current pipeline.
+
+    Restoring the stored scaler state copies statistics by output name only, so
+    a changed formula, window or normalization under the same name would be
+    scored with the training statistics of another feature (#1974).
+
+    Args:
+        stored_definitions: ``feature_definitions`` saved with the checkpoint;
+            None for checkpoints written before they were stored.
+        stored_state: ``feature_pipeline_state`` saved with the checkpoint.
+        pipeline: The pipeline built from the current feature config.
+        observed: Columns the policy observes; features outside them do not
+            reach the policy and are not compared (#1973). None compares all.
+
+    Returns:
+        Human-readable descriptions of each difference; empty when they agree.
+    """
+    keep = None if observed is None else set(observed)
+    problems = []
+    stored_names = {
+        k for k, v in _observed_entries(stored_state, observed).items() if v
+    }
+    if stored_names:
+        stateful_now = _stateful_feature_names(pipeline)
+        if keep is not None:
+            stateful_now &= keep
+        if missing := sorted(stored_names - stateful_now):
+            problems.append(f"features normalized in training but not now: {missing}")
+        if added := sorted(stateful_now - stored_names):
+            problems.append(f"features normalized now but not in training: {added}")
+    if stored_definitions:
+        current = _observed_entries(feature_definition_fingerprints(pipeline), observed)
+        stored_definitions = _observed_entries(stored_definitions, observed)
+        if changed := sorted(
+            name
+            for name in set(stored_definitions) | set(current)
+            if stored_definitions.get(name) != current.get(name)
+        ):
+            problems.append(f"feature definitions changed since training: {changed}")
+    return problems
+
+
 def build_feature_pipeline_with_state(
     feature_config: Any,
     *,
@@ -224,11 +404,9 @@ def download_trading_data(
         data_dir: Directory to save downloaded data
         since: Start date for data download
     """
-    if download is None:
-        raise ImportError(
-            "gym_trading_env package is required for data downloading. "
-            "Install it with: pip install gym-trading-env"
-        )
+    # The library's own _download_symbol raises under pandas 3 and keeps the
+    # still-open candle, so use the same corrected copy as fetch_crypto (#1883).
+    download = patched_download()
 
     logger.info("download data symbols={} exchanges={}", symbols, exchange_names)
     download(

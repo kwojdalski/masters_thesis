@@ -77,7 +77,10 @@ FAILED_SCENARIOS=()
 
 for scenario in "${SCENARIOS[@]}"; do
     echo "Running scenario: $scenario"
-    if ! uv run python src/cli.py train "$scenario" --trials "$TRIALS"; then
+    # Unattended batch: log guardrail WARNs rather than waiting at the prompt
+    # (FATAL findings still fail the scenario).
+    if ! uv run python src/cli.py train "$scenario" --trials "$TRIALS" \
+        --config-override training.skip_guardrail_prompts=true; then
         echo "ERROR: Scenario $scenario failed!"
         FAILED_SCENARIOS+=("$scenario")
         continue

@@ -155,3 +155,29 @@ def test_hft_tradingenv_enforces_min_1us_gap_even_when_index_is_unique():
 
     min_gap = train_out.index.to_series().diff().dropna().min()
     assert min_gap >= pd.Timedelta(microseconds=1)
+
+
+def test_derive_close_rejects_crossed_quotes() -> None:
+    # #1888: the mid and the bid/ask fills were built from an inverted book.
+    from trading_rl.data.hft import _derive_close_hft_single
+
+    df = pd.DataFrame(
+        {"bid_px_00": [100.0, 100.02], "ask_px_00": [100.01, 100.0]},
+        index=pd.date_range("2024-01-01", periods=2, freq="1s"),
+    )
+    with pytest.raises(ValueError, match="crossed quote"):
+        _derive_close_hft_single(df, "train", logging.getLogger("t"))
+
+
+def test_hft_tradingenv_rejects_out_of_order_rows():
+    """#1960: sorting after the feature transform misaligned lagged features."""
+    config = ExperimentConfig()
+    config.env.mode = "hft"
+    config.env.backend = "tradingenv"
+    logger = logging.getLogger("test_hft")
+
+    idx = pd.date_range("2026-02-25 14:30", periods=4, freq="s")
+    df = pd.DataFrame({"price": [1.0, 2.0, 3.0, 4.0]}, index=idx[[0, 2, 1, 3]])
+
+    with pytest.raises(ValueError, match=r"row 2 .* comes before row 1"):
+        _ensure_unique_index_for_hft_tradingenv(df, df, df, config, logger)

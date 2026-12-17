@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import typer
 from rich.table import Table
 
-from ..services.mlflow_uri import resolve_tracking_uri
+from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
 from .base_command import BaseCommand
 
 
@@ -27,6 +27,12 @@ class ArtifactsParams:
     dry_run: bool = False
     max_runs: int | None = 50  # None: every run
 
+    def __post_init__(self) -> None:
+        # 0 would read as "no limit" on the server path but as "no run" on the
+        # file-store path; a negative value crashes search_runs (#1650).
+        if self.max_runs is not None and self.max_runs < 1:
+            raise ValueError(f"max_runs must be >= 1 or None, got {self.max_runs}")
+
 
 class ArtifactsCommand(BaseCommand):
     """List MLflow artifacts grouped by experiment and run."""
@@ -37,13 +43,21 @@ class ArtifactsCommand(BaseCommand):
 
         # Explicit URI: never read or write mlflow's process-global tracking URI.
         params.tracking_uri = resolve_tracking_uri(params.tracking_uri)
-        client = MlflowClient(tracking_uri=params.tracking_uri)
+        # Opening a missing sqlite store would create it and list it as empty.
+        require_existing_store(params.tracking_uri)
 
         if params.run_id:
+            try:
+                client = MlflowClient(tracking_uri=params.tracking_uri)
+            except Exception as exc:
+                self.handle_error(exc, "artifact")
             self._handle_single_run(client, mlflow, params)
             return
 
-        self._handle_all_experiments(client, mlflow, params)
+        # The client is built only once the store is known to open: MLflow 3
+        # refuses a ./mlruns file store in the constructor, which used to crash
+        # before the file-store fallback below could run (#1736).
+        self._handle_all_experiments(None, mlflow, params)
 
     def _handle_single_run(
         self, client: Any, mlflow: Any, params: ArtifactsParams
@@ -88,11 +102,15 @@ class ArtifactsCommand(BaseCommand):
         self._print_run_artifacts(exp_name, run, artifacts_list)
 
     def _handle_all_experiments(
-        self, client: Any, mlflow: Any, params: ArtifactsParams
+        self, client: Any | None, mlflow: Any, params: ArtifactsParams
     ) -> None:
         experiments_list, file_store_fallback, mlruns_dir = (
             self._safe_search_experiments(params.tracking_uri)
         )
+        if client is None and not file_store_fallback:
+            from mlflow.tracking import MlflowClient
+
+            client = MlflowClient(tracking_uri=params.tracking_uri)
         exp_pattern = re.compile(params.experiment) if params.experiment else None
         targets = [
             exp
@@ -150,7 +168,11 @@ class ArtifactsCommand(BaseCommand):
             else:
                 runs = client.search_runs(
                     experiment_ids=[exp["experiment_id"]],
-                    max_results=min(params.max_runs or 50_000, 50_000),
+                    max_results=(
+                        50_000
+                        if params.max_runs is None
+                        else min(params.max_runs, 50_000)
+                    ),
                     order_by=["start_time DESC"],
                 )
                 if not runs:
@@ -327,17 +349,22 @@ class ArtifactsCommand(BaseCommand):
                 run_id = meta.get("run_id") or meta.get("run_uuid")
                 if not run_id:
                     continue
-                run_name = ""
-                tags = meta.get("tags") or []
-                for tag in tags:
-                    if tag.get("key") == "mlflow.runName":
-                        run_name = tag.get("value") or ""
-                        break
+                # Match the server path, which lists active runs only (#1736).
+                if meta.get("lifecycle_stage") == "deleted":
+                    continue
+                # A file store keeps the name as run_name in meta.yaml (and in
+                # tags/mlflow.runName), not in a "tags" list (#1736).
+                run_name = meta.get("run_name") or ""
+                if not run_name:
+                    tag_file = run_dir / "tags" / "mlflow.runName"
+                    if tag_file.is_file():
+                        run_name = tag_file.read_text(encoding="utf-8").strip()
                 runs.append(
                     {
                         "run_id": run_id,
                         "run_name": run_name,
                         "artifact_uri": meta.get("artifact_uri"),
+                        "start_time": meta.get("start_time") or 0,
                     }
                 )
             except Exception as e:
@@ -345,6 +372,9 @@ class ArtifactsCommand(BaseCommand):
                     "skip unreadable run meta path={} err={}", meta_path, e
                 )
                 continue
+        # Newest first, like the server path's order_by, so --limit keeps the
+        # most recent runs instead of whatever iterdir() yields (#1736).
+        runs.sort(key=lambda r: r["start_time"], reverse=True)
         return runs
 
     def _list_artifacts_file_store(
@@ -404,8 +434,12 @@ class ArtifactsCommand(BaseCommand):
         if hasattr(client, "delete_artifacts"):
             client.delete_artifacts(run_id, artifact_path)
             return True
-        if hasattr(mlflow, "artifacts") and hasattr(
-            mlflow.artifacts, "delete_artifacts"
+        # No client means the file-store fallback: mlflow.artifacts would
+        # resolve the run through the global tracking URI, not this store.
+        if (
+            client is not None
+            and hasattr(mlflow, "artifacts")
+            and hasattr(mlflow.artifacts, "delete_artifacts")
         ):
             mlflow.artifacts.delete_artifacts(run_id, artifact_path)
             return True

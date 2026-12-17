@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._io import log_dataset_summary
+from ._io import log_dataset_summary, require_positive_prices
 from ._types import DEFAULT_SYNTHETIC_START_DATE
 
 
@@ -24,6 +24,7 @@ def generate_trending_pattern(
     volatility: float = 0.03,
     consolidation_prob: float = 0.2,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
     legacy_ohlc: bool = False,
 ) -> pd.DataFrame:
@@ -69,7 +70,7 @@ def generate_trending_pattern(
         )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     prices = np.zeros(n_samples)
     prices[0] = base_price
 
@@ -155,7 +156,8 @@ def generate_trending_pattern(
     df = pd.DataFrame(
         {"open": opens, "high": highs, "low": lows, "close": prices, "volume": volumes},
         index=dates,
-    ).abs()
+    )
+    df = require_positive_prices(df, context="Trending pattern")
 
     output_path = output_dir / output_file
     df.to_parquet(output_path)

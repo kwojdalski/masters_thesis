@@ -48,6 +48,11 @@ try:
 except Exception:
     _EXPERIMENT_OUTPUT_DIR = Path("output/experiments")
 
+try:
+    from trading_rl.config import sqlite_store_path as _sqlite_store_path
+except Exception:
+    _sqlite_store_path = None
+
 
 def _repo_root() -> Path:
     # thesis/qmd/src/thesis_mlflow_results.py -> repo root is 3 levels up
@@ -55,7 +60,22 @@ def _repo_root() -> Path:
 
 
 def mlflow_db_path() -> Path:
-    return _repo_root() / "mlflow.db"
+    """SQLite file of the store train/evaluate log to (#1949).
+
+    Honors ``MLFLOW_TRACKING_URI`` like ``trading_rl.config`` does, with a
+    relative path anchored at the repo root; ``<repo>/mlflow.db`` otherwise.
+    """
+    default = _repo_root() / "mlflow.db"
+    if _sqlite_store_path is None:
+        return default
+    path = _sqlite_store_path(base=_repo_root())
+    if path is None:
+        if _logger is not None:
+            _logger.warning(
+                "MLFLOW_TRACKING_URI is not a sqlite store; reading {}", default
+            )
+        return default
+    return path
 
 
 def thesis_results_root() -> Path:
@@ -311,24 +331,50 @@ def find_evaluation_plot_data(
             return []
         return sorted(plot_dir.glob(f"**/{pattern}"))
 
-    def _find_parquets(name: str) -> list[Path]:
-        return _split_ordered(f"*_{name}_data.parquet")
+    frame_names = ("rewards", "actions", "actions_ma", "equity")
 
-    for frame_name in ("rewards", "actions", "actions_ma", "equity"):
-        files = _find_parquets(frame_name)
-        if files:
-            try:
-                result[frame_name] = pd.read_parquet(files[-1])
-                sidecar = load_asset_meta(files[-1])
-                if sidecar:
-                    result.setdefault("asset_meta", {})[frame_name] = sidecar
-            except Exception as exc:
-                _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
+    # Pick one evaluation -- one split dir and one <timestamp> prefix -- and
+    # read every frame and the meta from it only. Choosing files[-1] per
+    # frame let optional frames (actions_ma, equity) and the meta come from
+    # another split or an older evaluation of a resumed run, so e.g. the
+    # validation equity curve was shown under test rewards (#1565). The meta
+    # is the preferred anchor because it is written last, after every frame;
+    # a frame is the anchor only for dirs that have no meta at all.
+    anchor: Path | None = None
+    suffix = ""
+    for suffix in ("_plot_meta.json", *(f"_{n}_data.parquet" for n in frame_names)):
+        hits = _split_ordered(f"*{suffix}")
+        if hits:
+            anchor = hits[-1]
+            break
+    if anchor is None:
+        return result
+    eval_dir = anchor.parent
+    prefix = anchor.name.removesuffix(suffix)
+    # Record which split the frames were read from, so a caption cannot call a
+    # val or train rollout the held-out test split (#1685).
+    rel_parts = eval_dir.relative_to(plot_dir).parts
+    if rel_parts:
+        dir_split = rel_parts[0].split("_", 1)[0]
+        if dir_split in ("test", "val", "train"):
+            result["source_split"] = dir_split
 
-    meta_files = _split_ordered("*_plot_meta.json")
-    if meta_files:
+    for frame_name in frame_names:
+        frame_path = eval_dir / f"{prefix}_{frame_name}_data.parquet"
+        if not frame_path.exists():
+            continue
         try:
-            with open(meta_files[-1], encoding="utf-8") as f:
+            result[frame_name] = pd.read_parquet(frame_path)
+            sidecar = load_asset_meta(frame_path)
+            if sidecar:
+                result.setdefault("asset_meta", {})[frame_name] = sidecar
+        except Exception as exc:
+            _log_fallback(f"reading rollout parquet for {frame_name!r}", exc)
+
+    meta_path = eval_dir / f"{prefix}_plot_meta.json"
+    if meta_path.exists():
+        try:
+            with open(meta_path, encoding="utf-8") as f:
                 result.update(json.load(f))
         except Exception as exc:
             _log_fallback("reading plot metadata json", exc)
@@ -459,6 +505,11 @@ def find_exported_plot_data(
                     provenance[key] = recorded[key]
         except Exception as exc:
             _log_fallback("reading exported rollout provenance", exc)
+
+    # The directory actually read outranks the recorded split: an export of
+    # several splits records none, and the reader then picks one itself.
+    if data.get("source_split"):
+        provenance["split"] = data["source_split"]
 
     # Whether the rollout is the checkpoint behind the results tables is
     # something to check, not assume: a re-export from an earlier checkpoint
@@ -1128,6 +1179,14 @@ def _load_experiment_snapshot_impl(experiment_name: str) -> ExperimentSnapshot:
                     exp_run = getattr(exported, slot)
                     if live_run is not None and exp_run is not None:
                         _supplement_run_from_export(live_run, exp_run)
+                # Only a RUNNING run in mlflow.db (a re-train in progress, or a
+                # crashed run never ended) left latest_finished None, which
+                # dropped the exported finished run the tables are rendered
+                # from, and with it their provenance notes (#1566). The
+                # running slot is not filled the same way: live MLflow is the
+                # authority on what is running now.
+                if live.latest_finished is None:
+                    live.latest_finished = exported.latest_finished
             return live
     except Exception as exc:
         _log_fallback(f"loading live MLflow snapshot for {experiment_name!r}", exc)
@@ -1194,6 +1253,44 @@ def _results_split_entries(results: dict, prefix: str) -> tuple[dict, dict]:
     return pooled, per_symbol
 
 
+def _run_spans_symbols(run: dict[str, Any]) -> bool:
+    """Whether an MLflow run trained on more than one symbol.
+
+    Reads ``data.data_paths`` and ``data.val_data_paths`` from the run's
+    effective-config artifact, taking each symbol from the filename prefix as
+    data preparation does. Falls back to the ``data_symbols`` parameter for
+    runs without that artifact.
+
+    Args:
+        run: Row from ``latest_run_for_experiment``.
+
+    Returns:
+        True when the run's data covers two or more symbols.
+    """
+    import yaml
+
+    artifact_dir = _artifact_dir_from_uri(run.get("artifact_uri"))
+    configs = (
+        sorted((artifact_dir / "config").glob("effective_config*.yaml"))
+        if artifact_dir is not None
+        else []
+    )
+    for path in configs:
+        try:
+            data = (yaml.safe_load(path.read_text()) or {}).get("data") or {}
+        except Exception as exc:
+            _log_fallback(f"reading {path}", exc)
+            continue
+        paths = [*(data.get("data_paths") or []), *(data.get("val_data_paths") or [])]
+        if paths:
+            return len({Path(str(p)).name.split("_")[0] for p in paths}) > 1
+    try:
+        symbols = json.loads((run.get("params") or {}).get("data_symbols", "[]"))
+    except (TypeError, ValueError):
+        return False
+    return isinstance(symbols, list) and len(symbols) > 1
+
+
 def _warn_on_split_mismatch(
     scenario_name: str, report: dict[str, Any], requested_split: str, source: str
 ) -> None:
@@ -1211,8 +1308,13 @@ def _warn_on_split_mismatch(
         return
     message = (
         f"{scenario_name}: metrics come from the {source_split!r} split, not "
-        f"{requested_split!r} ({source}). These are NOT out-of-sample results."
+        f"{requested_split!r} ({source})."
     )
+    if source_split in ("val", "train"):
+        # Only a val/train source is in-sample for model selection; test
+        # numbers handed to a val request are out-of-sample, just the wrong
+        # split (#1567).
+        message += " These are NOT out-of-sample results."
     if _logger is not None:
         _logger.warning(message)
     else:  # pragma: no cover - logger is configured in normal thesis builds
@@ -1239,6 +1341,15 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     if snap_path.exists():
         try:
             data = json.loads(snap_path.read_text())
+            source_split = (
+                data.get("__source_split__") if isinstance(data, dict) else None
+            )
+            # The snapshot holds one split, resolved test-first. A test request
+            # may get a deliberate --allow-split-fallback export (warned
+            # below), but any other request must never be answered with
+            # another split's numbers: fall through to MLflow, then {} (#1567).
+            if split != "test" and source_split not in (None, split):
+                data = None
             if isinstance(data, dict) and data:
                 _warn_on_split_mismatch(scenario_name, data, split, str(snap_path))
                 return data
@@ -1250,7 +1361,22 @@ def load_scenario_metrics(scenario_name: str, *, split: str = "test") -> dict[st
     # 2. MLflow
     try:
         live = _load_experiment_snapshot_from_mlflow(scenario_name)
-        if live.latest_finished is not None:
+        if live.latest_finished is not None and _run_spans_symbols(
+            live.latest_finished
+        ):
+            # Training's own evaluation_data/<split>/ of a multi-symbol run is
+            # the representative eval symbol's series alone; the exporter
+            # refuses it for the same reason (#1894). Report the gap instead.
+            message = (
+                f"{scenario_name}: newest MLflow run trains on several symbols; "
+                "its split metrics cover one symbol, not the scenario. Export "
+                "a per-symbol evaluate snapshot."
+            )
+            if _logger is not None:
+                _logger.warning(message)
+            else:  # pragma: no cover - logger is configured in thesis builds
+                print(f"WARNING: {message}")
+        elif live.latest_finished is not None:
             # The snapshot's evaluation_report is always resolved test-first,
             # which ignored ``split``; re-resolve with the requested one first.
             others = tuple(s for s in ("test", "val", "train") if s != split)

@@ -73,7 +73,8 @@ def test_prepare_rejects_overrides_without_source() -> None:
 def test_prepare_resolves_explicit_checkpoint_alias() -> None:
     checkpoint = Path("checkpoint.pt")
     prepared = _service().prepare(
-        TrainingConfigRequest(from_checkpoint=checkpoint),
+        # A scenario is required since #1403: a checkpoint alone stores no config.
+        TrainingConfigRequest(scenario="demo", from_checkpoint=checkpoint),
         load_config=lambda *_args: ExperimentConfig(),
         resolve_seed=lambda seed: seed or 1,
     )
@@ -148,3 +149,79 @@ def test_prepare_falls_back_to_mtime_when_no_checkpoint_has_a_parseable_step(
     )
 
     assert prepared.checkpoint_path == newer
+
+
+def _seeded_checkpoint(tmp_path: Path, seed: int) -> Path:
+    import torch
+
+    path = tmp_path / "trial_checkpoint_step_5.pt"
+    torch.save({"algorithm": "TD3", "seed": seed}, path)
+    return path
+
+
+def test_resume_adopts_the_seed_stored_in_the_checkpoint(tmp_path: Path) -> None:
+    """#1845: a run trained with seed=7 outside a seed_<N> dir resumes with 7."""
+    config = ExperimentConfig()
+    config.experiment_name = "trial"
+    config.logging.log_dir = str(tmp_path)
+    # The checkpoint stub is a TD3 run; #1841 skips other algorithms.
+    config.training.algorithm = "TD3"
+    config.seed = 42
+    _seeded_checkpoint(tmp_path, 7)
+
+    prepared = _service().prepare(
+        TrainingConfigRequest(scenario="demo", from_last_checkpoint=True),
+        load_config=lambda *_args: config,
+        resolve_seed=lambda seed: seed or 1,
+    )
+
+    assert prepared.config.seed == 7
+    assert prepared.config.logging.log_dir == str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [{"seed": 3}, {"config_overrides": ["seed=3"]}],
+)
+def test_explicit_seed_wins_over_the_checkpoint_seed(
+    tmp_path: Path, request_kwargs: dict
+) -> None:
+    config = ExperimentConfig()
+    config.experiment_name = "trial"
+    config.logging.log_dir = str(tmp_path)
+    # The checkpoint stub is a TD3 run; #1841 skips other algorithms.
+    config.training.algorithm = "TD3"
+    # The stub loader ignores overrides; this is what seed=3 would produce.
+    config.seed = 3
+    _seeded_checkpoint(tmp_path, 7)
+
+    prepared = _service().prepare(
+        TrainingConfigRequest(
+            scenario="demo", from_last_checkpoint=True, **request_kwargs
+        ),
+        load_config=lambda *_args: config,
+        resolve_seed=lambda seed: seed or 1,
+    )
+
+    assert prepared.config.seed == 3
+
+
+@pytest.mark.parametrize("overridden, expected", [(False, 7), (True, 3)])
+def test_explicit_seed_wins_over_the_sweep_trial_seed(
+    tmp_path: Path, overridden: bool, expected: int
+) -> None:
+    """#1935: a seed override beats the seed_<N> folder seed, as in #1845."""
+    from cli.services.training_config_service import adopt_trial_dir_seed
+
+    config = ExperimentConfig()
+    config.logging.log_dir = str(tmp_path)
+    config.seed = 3
+    trial_dir = tmp_path / "seed_7"
+    trial_dir.mkdir()
+    checkpoint = trial_dir / "trial_checkpoint_step_5.pt"
+    checkpoint.touch()
+
+    adopt_trial_dir_seed(config, checkpoint, seed_overridden=overridden)
+
+    assert config.seed == expected
+    assert config.logging.log_dir == str(trial_dir)

@@ -72,7 +72,10 @@ def analyze_column(series: pd.Series, column_name: str) -> dict:
         "dtype": str(series.dtype),
         "non_null_count": series.notna().sum(),
         "null_count": series.isna().sum(),
-        "null_percentage": float(series.isna().sum() / len(series) * 100),
+        # An empty split has no rows to be null in; avoid 0/0.
+        "null_percentage": (
+            float(series.isna().sum() / len(series) * 100) if len(series) else 0.0
+        ),
     }
 
     # Numeric analysis
@@ -141,7 +144,11 @@ def format_analysis_result(result: dict, max_col_width: int = 30) -> str:
         )
 
     # Numeric results
-    if "mean" in result:
+    if "mean" in result and result["mean"] is None:
+        # analyze_column stores None statistics for an all-NaN column or an
+        # empty split; formatting them would abort the whole report (#1551).
+        lines.append("\n⚠️  All values null: no statistics available")
+    elif "mean" in result:
         lines.append("\n📈 STATISTICS:")
         lines.append(f"  Mean:   {result['mean']:.4f}")
         lines.append(f"  Median: {result['median']:.4f}")
@@ -316,6 +323,21 @@ def split_files(data_dir: Path) -> dict[str, Path]:
     return files
 
 
+def _locate_memmap(path: Path, data_dir: Path) -> Path | None:
+    """Find a memmap listed in the cache metadata, independent of the cwd.
+
+    Metadata written before #1948 stores paths relative to the cwd of the
+    build (e.g. ``data/memmap/x/0_train_data.npy``), so a relative entry is
+    also tried against each ancestor of the prepared directory.
+    """
+    if path.is_absolute():
+        return path if path.exists() else None
+    for base in (Path.cwd(), *data_dir.resolve().parents):
+        if (base / path).exists():
+            return base / path
+    return None
+
+
 def memmap_train_sample(
     data_dir: Path, max_rows: int = 500_000
 ) -> tuple[pd.DataFrame, int, int] | None:
@@ -328,8 +350,18 @@ def memmap_train_sample(
     meta_path = data_dir / "_prepared_cache_metadata.json"
     if not meta_path.exists():
         return None
-    files = [Path(f) for f in json.loads(meta_path.read_text()).get("memmap_files", [])]
-    if not files or not all(f.exists() for f in files):
+    listed = json.loads(meta_path.read_text()).get("memmap_files", [])
+    if not listed:
+        return None
+    files = [_locate_memmap(Path(f), data_dir) for f in listed]
+    missing = [f for f, found in zip(listed, files, strict=True) if found is None]
+    if missing:
+        # Falling back silently would validate the staging sample as TRAIN.
+        print(
+            f"Warning: {meta_path} lists {len(missing)} training memmap(s) that "
+            f"cannot be found (e.g. {missing[0]}); validating "
+            "train_prepared.parquet, which may be only a staging sample"
+        )
         return None
     arrays = [np.load(f, mmap_mode="r") for f in files]
     total = sum(len(a) for a in arrays)

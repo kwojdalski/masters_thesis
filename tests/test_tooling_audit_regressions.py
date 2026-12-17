@@ -144,6 +144,14 @@ def test_scenarios_are_matched_by_scenario_not_file_name(tmp_path, monkeypatch) 
     assert "No scenarios matched" in _dry_run("train")
 
 
+def test_scenarios_fail_when_root_is_missing(tmp_path, monkeypatch) -> None:
+    """#1740: a missing scenario root returned normally (MCP ok=True)."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(typer.Exit) as exc:
+        ScenariosCommand(_console()).execute(ScenariosParams())
+    assert exc.value.exit_code == 1
+
+
 def test_data_generator_accepts_a_scenario_directory(monkeypatch) -> None:
     monkeypatch.chdir(_ROOT)
     path = DataGeneratorCommand(_console())._resolve_config_path(
@@ -156,6 +164,12 @@ def test_data_generator_accepts_a_scenario_directory(monkeypatch) -> None:
 def test_mcp_purge_needs_force() -> None:
     with pytest.raises(ValueError, match="force"):
         require_force_for_delete(None, False, False, False, purge=True)
+
+
+def test_mcp_delete_rejects_pattern_with_delete_all() -> None:
+    """Issue #1524: a pattern plus delete_all must not widen to everything."""
+    with pytest.raises(ValueError, match="not both"):
+        require_force_for_delete("expA", True, True, False)
 
 
 def test_peek_correlates_features_with_their_own_rows() -> None:

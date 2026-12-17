@@ -36,6 +36,8 @@ class StreamingTradingEnv(TradingEnv):
         episode_length: Number of rows per episode window.
         **gym_kwargs: Forwarded to :class:`gym_trading_env.environments.TradingEnv`
             (positions, trading_fees, reward_function, etc.).
+        obs_clip: When set, 'feature*' columns are clipped to
+            ``[-obs_clip, obs_clip]``.
             Do *not* pass ``df`` or ``max_episode_duration``.
     """
 
@@ -45,16 +47,44 @@ class StreamingTradingEnv(TradingEnv):
         episode_length: int,
         seed: int | None = None,
         feature_columns: list[str] | None = None,
+        obs_clip: float | None = None,
         **gym_kwargs,
     ) -> None:
         if not memmap_paths:
             raise ValueError("memmap_paths must contain at least one entry")
+        if int(episode_length) < 2:
+            # One reset row plus one step row is the minimum for gym_trading_env;
+            # smaller windows IndexError in the first step (#1536).
+            raise ValueError(f"episode_length must be >= 2, got {episode_length}")
 
         self._memmap_paths = memmap_paths
         self._episode_length = episode_length
         self._feature_columns = feature_columns
+        self._obs_clip = obs_clip
         self._symbol_queue: list[int] = []
         self._symbol_rng = np.random.default_rng(seed)
+
+        if feature_columns:
+            # A typo would otherwise drop every feature column silently (#1466).
+            known = set.intersection(*(set(mp.columns) for mp in memmap_paths))
+            if (
+                "feature_position" in feature_columns
+                and "feature_position" not in known
+            ):
+                # Same rule as the in-memory builder (#1730): this env serves
+                # gym_trading_env only, which never supplies feature_position,
+                # so _load_window would drop it silently (#1750).
+                raise ValueError(
+                    "env.feature_columns lists 'feature_position', the runtime "
+                    "position feature of the tradingenv backends. gym_trading_env "
+                    "does not supply it (its dynamic features already carry the "
+                    "position); remove it from env.feature_columns."
+                )
+            missing = sorted(set(feature_columns) - known)
+            if missing:
+                raise ValueError(
+                    f"env.feature_columns missing from memmap data: {missing}"
+                )
 
         for mp in memmap_paths:
             if mp.n_rows < episode_length:
@@ -111,6 +141,12 @@ class StreamingTradingEnv(TradingEnv):
                     c for c in window.columns if "feature" in str(c) and c not in keep
                 ]
             )
+        obs_clip = getattr(self, "_obs_clip", None)
+        if obs_clip is not None:
+            # Same bound the tradingenv and anytrading backends apply (#1464).
+            cols = [c for c in window.columns if "feature" in str(c)]
+            if cols:
+                window[cols] = window[cols].clip(-obs_clip, obs_clip)
         return window
 
     # ------------------------------------------------------------------

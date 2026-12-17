@@ -14,7 +14,8 @@ from logger import get_logger, is_level_enabled
 from trading_rl.config import EvaluationConfig, TrainingConfig
 from trading_rl.constants import LossFunction
 from trading_rl.models import create_td3_actor, create_td3_qvalue_network
-from trading_rl.trainers.base import BaseTrainer
+from trading_rl.trainers.base import BaseTrainer, _install_first_critic
+from trading_rl.trainers.checkpointing import load_optimizer_state
 
 logger = get_logger(__name__)
 
@@ -219,7 +220,7 @@ class TD3Trainer(BaseTrainer):
                 self.config.max_grad_norm,
             )
         self.optimizer_value.step()
-        self.td3_loss.qvalue_network_params[0].to_module(self.value_net)
+        _install_first_critic(self.td3_loss.qvalue_network_params, self.value_net)
 
         value_loss = loss_vals["loss_qvalue"].item()
         self.logs["loss_value"].append(value_loss)
@@ -312,9 +313,13 @@ class TD3Trainer(BaseTrainer):
             checkpoint["target_value_params_state"]
         )
         self.td3_loss.actor_network_params.to_module(self.actor)
-        self.td3_loss.qvalue_network_params[0].to_module(self.value_net)
-        self.optimizer_actor.load_state_dict(checkpoint["optimizer_actor_state_dict"])
-        self.optimizer_value.load_state_dict(checkpoint["optimizer_value_state_dict"])
+        _install_first_critic(self.td3_loss.qvalue_network_params, self.value_net)
+        load_optimizer_state(
+            self.optimizer_actor, checkpoint["optimizer_actor_state_dict"], "actor"
+        )
+        load_optimizer_state(
+            self.optimizer_value, checkpoint["optimizer_value_state_dict"], "value"
+        )
 
     def _post_eval_trace_hook(self, eval_rollout: Any) -> None:
         if not is_level_enabled("TRACE"):

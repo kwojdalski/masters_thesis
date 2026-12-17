@@ -78,8 +78,14 @@ class TestLogReturnScaleIsMultiplicative:
         assert reward == pytest.approx(raw, rel=1e-9)
 
     def test_zero_scale_raises_instead_of_dividing_by_zero(self):
-        with pytest.raises(ValueError, match="non-zero"):
+        with pytest.raises(ValueError, match="finite number > 0"):
             RewardRegistry.create("log_return", eta=0.01, scale=0.0)
+
+    @pytest.mark.parametrize("scale", [float("inf"), float("nan")])
+    def test_non_finite_scale_raises_1869(self, scale):
+        # 1/inf == 0 would make tradingenv divide every reward by zero.
+        with pytest.raises(ValueError, match="finite number > 0"):
+            RewardRegistry.create("log_return", eta=0.01, scale=scale)
 
 
 class TestScenarioConfigsPreserveRuntimeRewardMagnitude:
