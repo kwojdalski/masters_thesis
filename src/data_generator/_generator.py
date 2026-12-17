@@ -98,7 +98,16 @@ class PriceDataGenerator:
         end_date: str | None = None,
         sample_size: int | None = None,
     ) -> pd.DataFrame:
-        """Generate synthetic data by sampling from an existing parquet file."""
+        """Generate synthetic data by sampling from an existing parquet file.
+
+        Raises
+        ------
+        ValueError
+            If ``sample_size`` is below 1; 0 used to write an empty file with a
+            warning that blamed the date filter (#1921).
+        """
+        if sample_size is not None and sample_size < 1:
+            raise ValueError(f"sample_size must be at least 1, got {sample_size}")
         df = self.load_data(source_file)
 
         if start_date is not None:

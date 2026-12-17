@@ -410,7 +410,7 @@ def data_generate(
         None, "--end-date", help="Last day to keep, included (YYYY-MM-DD)"
     ),
     sample_size: int | None = typer.Option(
-        None, "--sample-size", help="Number of rows to sample randomly"
+        None, "--sample-size", min=1, help="Number of rows to sample randomly"
     ),
     n_periods: int | None = typer.Option(
         None, "--n-periods", help="Number of sine wave periods", show_default=False

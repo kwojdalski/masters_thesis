@@ -252,3 +252,43 @@ def test_output_file_sub_path_is_joined_onto_output_dir(tmp_path: Path) -> None:
 
     assert (out_dir / "b" / "c.parquet").exists()
     assert not (out_dir / "c.parquet").exists()
+
+
+@pytest.mark.parametrize("size", [0, -1])
+def test_sample_size_below_one_is_rejected(tmp_path: Path, size: int) -> None:
+    """Issue #1921: --sample-size 0 wrote an empty parquet and exited 0."""
+    index = pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC")
+    pd.DataFrame({"close": range(10)}, index=index).to_parquet(tmp_path / "in.parquet")
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="at least 1"):
+        gen.generate_synthetic_sample("in.parquet", "out.parquet", sample_size=size)
+
+    assert not (tmp_path / "out.parquet").exists()
+
+
+def test_cli_sample_size_option_has_a_minimum(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    cli = Path(__file__).resolve().parents[1] / "src" / "cli.py"
+    result = subprocess.run(  # noqa: S603 -- sys.executable + fixed args
+        [
+            sys.executable,
+            str(cli),
+            "data",
+            "generate",
+            "--input",
+            "x.parquet",
+            "--sample-size",
+            "0",
+            "-o",
+            str(tmp_path / "out.parquet"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert not (tmp_path / "out.parquet").exists()
