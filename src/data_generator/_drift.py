@@ -43,6 +43,13 @@ def generate_upward_drift_pattern(
         volatility,
     )
 
+    if n_samples < 1:
+        raise ValueError(f"n_samples must be at least 1, got {n_samples}")
+    # The floor is a fraction of the running peak: above 1 every close is
+    # lifted over the peak and the series turns into a monotone ramp (#1934).
+    if not 0 < pullback_floor <= 1:
+        raise ValueError(f"pullback_floor must be in (0, 1], got {pullback_floor}")
+
     rng = np.random.default_rng(seed)
     dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     steps = np.arange(n_samples)

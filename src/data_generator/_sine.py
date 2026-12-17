@@ -45,6 +45,12 @@ def generate_sine_wave_pattern(
         freq,
     )
 
+    if n_periods < 1 or samples_per_period < 1:
+        raise ValueError(
+            "n_periods and samples_per_period must be at least 1, got "
+            f"{n_periods} and {samples_per_period}"
+        )
+
     rng = np.random.default_rng(seed)
     total_samples = n_periods * samples_per_period
     # endpoint=False: otherwise the last sample lands on the end of the final

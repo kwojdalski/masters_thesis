@@ -292,3 +292,61 @@ def test_cli_sample_size_option_has_a_minimum(tmp_path: Path) -> None:
 
     assert result.returncode == 2, result.stderr
     assert not (tmp_path / "out.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"pullback_floor": 2.0}, "pullback_floor"),
+        ({"pullback_floor": 0.0}, "pullback_floor"),
+        ({"n_samples": 0}, "n_samples"),
+    ],
+)
+def test_upward_drift_rejects_out_of_range_sizes_and_floor(
+    tmp_path: Path, kwargs: dict, match: str
+) -> None:
+    """Issue #1934: a floor above 1 turned the series into a 2x-peak ramp."""
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match=match):
+        gen.generate_upward_drift_pattern(output_file="bad.parquet", **kwargs)
+    assert not (tmp_path / "bad.parquet").exists()
+
+
+@pytest.mark.parametrize("kwargs", [{"n_periods": 0}, {"samples_per_period": 0}])
+def test_sine_wave_rejects_empty_sizes(tmp_path: Path, kwargs: dict) -> None:
+    """Issue #1934: zero sizes crashed with a bare IndexError."""
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="at least 1"):
+        gen.generate_sine_wave_pattern(output_file="bad.parquet", **kwargs)
+
+
+@pytest.mark.parametrize("option", [["--drift-floor", "2"], ["--drift-samples", "0"]])
+def test_cli_rejects_out_of_range_drift_options(
+    tmp_path: Path, option: list[str]
+) -> None:
+    """Issue #1934: typer bounds reject the values before any generation."""
+    import subprocess
+    import sys
+
+    cli = Path(__file__).resolve().parents[1] / "src" / "cli.py"
+    result = subprocess.run(  # noqa: S603 -- sys.executable + fixed args
+        [
+            sys.executable,
+            str(cli),
+            "data",
+            "generate",
+            "--kind",
+            "upward-drift",
+            *option,
+            "-o",
+            str(tmp_path / "out.parquet"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert not (tmp_path / "out.parquet").exists()

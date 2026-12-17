@@ -376,6 +376,17 @@ def data_copy(
     _generate(DataGenerationParams(copy=True, **locations))
 
 
+def _check_pullback_floor(value: float | None) -> float | None:
+    """Reject a pullback floor outside (0, 1].
+
+    The floor is a fraction of the running peak; above 1 every close is lifted
+    over the peak and the series becomes a monotone ramp (#1934).
+    """
+    if value is not None and not 0 < value <= 1:
+        raise typer.BadParameter(f"pullback floor must be in (0, 1], got {value}")
+    return value
+
+
 class SyntheticKind(StrEnum):
     """Patterns that can be generated without a config file."""
 
@@ -413,11 +424,16 @@ def data_generate(
         None, "--sample-size", min=1, help="Number of rows to sample randomly"
     ),
     n_periods: int | None = typer.Option(
-        None, "--n-periods", help="Number of sine wave periods", show_default=False
+        None,
+        "--n-periods",
+        min=1,
+        help="Number of sine wave periods",
+        show_default=False,
     ),
     samples_per_period: int | None = typer.Option(
         None,
         "--samples-per-period",
+        min=1,
         help="Samples per sine wave period",
         show_default=False,
     ),
@@ -436,6 +452,7 @@ def data_generate(
     drift_samples: int | None = typer.Option(
         None,
         "--drift-samples",
+        min=1,
         help="Number of samples for drift pattern",
         show_default=False,
     ),
@@ -451,7 +468,8 @@ def data_generate(
     drift_floor: float | None = typer.Option(
         None,
         "--drift-floor",
-        help="Pullback floor multiplier for drift pattern",
+        callback=_check_pullback_floor,
+        help="Pullback floor multiplier for drift pattern, in (0, 1]",
         show_default=False,
     ),
 ):
