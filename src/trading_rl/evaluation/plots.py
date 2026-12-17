@@ -1340,18 +1340,23 @@ def create_price_plot(
 
     prices = df[price_column]
     n = len(prices)
+    positions = np.arange(n)
     if n > max_points:
         # Ceiling stride and a kept last row, as for the rollout and equity
         # plots (#934, #1363): floor overshot the cap up to 2x (#1620).
         step = -(-n // max_points)
-        prices = prices.iloc[_strided_index(n, step)]
+        positions = _strided_index(n, step)
+        prices = prices.iloc[positions]
 
     use_datetime = isinstance(df.index, pd.DatetimeIndex)
     if use_datetime:
         plot_df = pd.DataFrame({"x": prices.index, "price": prices.values})
         x_label = "Time"
     else:
-        plot_df = pd.DataFrame({"x": range(len(prices)), "price": prices.values})
+        # Original step positions, not positions in the thinned series: the
+        # latter divided every step by the stride, so the axis disagreed with
+        # the reward and action plots (#1925).
+        plot_df = pd.DataFrame({"x": positions, "price": prices.values})
         x_label = "Step"
 
     plot = (

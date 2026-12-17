@@ -46,3 +46,14 @@ def test_intraday_split_keeps_clock_time_labels() -> None:
 
     assert labels
     assert all(len(label) == len("00:00:00") for label in labels)
+
+
+def test_thinned_step_axis_keeps_original_step_numbers() -> None:
+    """The step axis showed positions in the thinned series (#1925)."""
+    n = 12_000
+    df = pd.DataFrame({"close": np.arange(n, dtype=float)})
+    plot = create_price_plot(df, max_points=5_000)
+
+    assert plot is not None
+    assert plot.data["x"].iloc[-1] == n - 1
+    np.testing.assert_array_equal(plot.data["x"].to_numpy(), plot.data["price"])
