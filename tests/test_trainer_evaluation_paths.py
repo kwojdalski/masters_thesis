@@ -190,6 +190,53 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
     assert calls["merged_args"] == ("reward-plot", "action-plot", "equity-plot")
 
 
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [("gym_trading_env.discrete", True), ("tradingenv", False)],
+)
+def test_run_evaluation_equity_plot_holds_static_short_on_gym_trading_env(
+    monkeypatch, backend: str, expected: bool
+) -> None:
+    """#1878: the training-time equity plot drew Short-and-Hold at constant
+    exposure on gym_trading_env, unlike the benchmark table (#1850)."""
+    calls: dict[str, Any] = {}
+
+    class FakeEvaluator:
+        def __init__(self, env_factory, policy, config):
+            pass
+
+        def evaluate_split(self, split, df, env):
+            return SimpleNamespace(
+                plots={},
+                final_reward=0.0,
+                last_positions=[0.0],
+                simple_returns=np.array([0.01, -0.02]),
+                return_series=ReturnSeries(np.array([0.01, -0.02]), ReturnKind.SIMPLE),
+            )
+
+    def fake_equity_curve_plot(*args, **kwargs):
+        calls["equity_kwargs"] = kwargs
+        return "equity-plot"
+
+    import trading_rl.evaluation.evaluator as evaluator_module
+    import trading_rl.utils as utils_module
+
+    monkeypatch.setattr(evaluator_module, "StrategyEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        utils_module, "create_equity_curve_plot", fake_equity_curve_plot
+    )
+    config = _minimal_experiment_config()
+    config.env.backend = backend
+    trainer = SimpleNamespace(actor="actor", env="env", total_count=0, total_episodes=0)
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0, 104.0]})
+
+    _run_evaluation(
+        trainer, df, max_steps=4, config=config, algorithm="PPO", eval_env="env"
+    )
+
+    assert calls["equity_kwargs"]["static_short"] is expected
+
+
 def test_run_evaluation_skips_equity_plot_without_strategy_series(
     monkeypatch,
 ) -> None:

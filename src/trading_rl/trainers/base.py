@@ -273,6 +273,7 @@ def _run_evaluation(
         StrategyEvaluatorConfig,
     )
     from trading_rl.evaluation.returns import (
+        holds_static_shares,
         is_anytrading_backend,
         is_broker_backend,
     )
@@ -366,6 +367,9 @@ def _run_evaluation(
                 df_prices=latency_price_frame(df, params) if params else df,
                 broker_returns=bool(params) and is_broker_backend(params.backend),
                 flat_start=bool(params) and is_anytrading_backend(params.backend),
+                # Same Short-and-Hold as the benchmark table and the evaluator
+                # plot: a fixed share count on gym_trading_env (#1850, #1878).
+                static_short=bool(params) and holds_static_shares(params.backend),
                 env=env_to_use,
                 actual_returns_list=[plot_series],
                 initial_portfolio_value=(
