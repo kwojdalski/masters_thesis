@@ -646,6 +646,32 @@ class BaseTrainer(ABC):
         self._last_optimization_step = step
         return step
 
+    def _log_periodic_eval_metrics(self, mean_reward: float, sum_reward: float) -> None:
+        """Send a periodic eval result to the tracking callback.
+
+        Without this the ``eval_interval`` rollouts reached only the console and
+        ``self.logs``, so no learning curve was recorded (#1924). The step is the
+        optimization step the evaluation ran at, the axis ``eval_interval``
+        counts in.
+
+        Parameters
+        ----------
+        mean_reward : float
+            Mean per-step reward of the eval rollout.
+        sum_reward : float
+            Summed reward of the eval rollout.
+        """
+        step = getattr(self, "_last_optimization_step", None)
+        if step is None:
+            return
+        # Callbacks are duck-typed; one without log_metric (e.g. the null
+        # callback or a test double) simply does not track these.
+        log_metric = getattr(self.callback, "log_metric", None)
+        if log_metric is None:
+            return
+        log_metric("eval_reward_mean", mean_reward, step=step)
+        log_metric("eval_reward_sum", sum_reward, step=step)
+
     def _should_log_step(self, step: int) -> bool:
         """Return True when progress logging should run at this optimization step."""
         return step % max(1, self.config.log_interval) == 0
@@ -910,6 +936,7 @@ class BaseTrainer(ABC):
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
             self.logs["eval_step_count"].append(max_steps)
+            self._log_periodic_eval_metrics(mean_reward, sum_reward)
 
             self._post_eval_trace_hook(eval_rollout)
 

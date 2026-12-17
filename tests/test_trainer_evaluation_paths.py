@@ -361,3 +361,49 @@ def test_ddpg_evaluate_uses_dedicated_eval_env_and_logs_rollout_stats() -> None:
     assert trainer.logs["eval_reward_mean"] == pytest.approx([5.0 / 3.0])
     assert trainer.logs["eval_reward_sum"] == pytest.approx([5.0])
     assert trainer.logs["eval_step_count"] == [6]
+
+
+class _MetricRecorder:
+    def __init__(self) -> None:
+        self.metrics: list[tuple[str, float, int | None]] = []
+
+    def log_metric(self, key: str, value: float, *, step: int | None = None) -> None:
+        self.metrics.append((key, value, step))
+
+
+@pytest.mark.parametrize("trainer_cls", [TD3Trainer, PPOTrainer])
+def test_periodic_evaluate_logs_reward_metrics_at_optimization_step_1924(
+    trainer_cls: type,
+) -> None:
+    trainer = trainer_cls.__new__(trainer_cls)
+    trainer.eval_config = _EvalConfig(resolved_steps=3)
+    trainer._eval_data_len = 7
+    trainer._eval_env = _RolloutEnv([1.0, 2.0, 3.0], [1, 2, 3])
+    trainer.env = _RolloutEnv([9.0], [1])
+    trainer.actor = "actor"
+    trainer.logs = defaultdict(list)
+    recorder = _MetricRecorder()
+    trainer.callback = recorder
+    trainer._last_optimization_step = 4000
+
+    trainer_cls._evaluate(trainer)
+
+    assert recorder.metrics == [
+        ("eval_reward_mean", pytest.approx(2.0), 4000),
+        ("eval_reward_sum", pytest.approx(6.0), 4000),
+    ]
+
+
+def test_periodic_evaluate_tolerates_callback_without_log_metric_1924() -> None:
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.eval_config = _EvalConfig(resolved_steps=3)
+    trainer._eval_data_len = 7
+    trainer._eval_env = _RolloutEnv([1.0], [1])
+    trainer.actor = "actor"
+    trainer.logs = defaultdict(list)
+    trainer.callback = None
+    trainer._last_optimization_step = 10
+
+    TD3Trainer._evaluate(trainer)
+
+    assert trainer.logs["eval_reward_mean"] == pytest.approx([1.0])

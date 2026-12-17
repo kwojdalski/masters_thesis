@@ -227,6 +227,7 @@ class RecurrentPPOTrainer(PPOTrainerContinuous):
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
             self.logs["eval_step_count"].append(max_steps)
+            self._log_periodic_eval_metrics(mean_reward, sum_reward)
 
             eval_data_len = (
                 self._eval_data_len if self._eval_data_len is not None else "?"
