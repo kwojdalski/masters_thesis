@@ -43,7 +43,7 @@ from rich.markup import escape
 
 from cli.legacy import OVERRIDE, renamed
 from logger.config import get_global_config as _get_global_logging_config
-from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR, scenario_experiment_name
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CLI = ["uv", "run", "python", str(_REPO_ROOT / "src" / "cli.py")]
@@ -317,7 +317,16 @@ def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
 
 
 def _scenario_name(scenario: str) -> str:
-    return scenario.split("/")[-1]
+    """Directory name of a scenario, whatever spelling the set uses.
+
+    ``pooled/foo``, ``pooled/foo/`` and ``pooled/foo/train.yaml`` all name
+    ``foo``. A plain ``split("/")[-1]`` gave ``""`` or ``"train.yaml"`` for the
+    last two, so every arm shared one output directory and log file (#1865).
+    """
+    path = Path(scenario.rstrip("/"))
+    if path.suffix in (".yaml", ".yml"):
+        path = path.parent
+    return path.name
 
 
 def _log_file(scenario: str, suffix: str, args: RunArgs | None = None) -> Path:
@@ -677,7 +686,9 @@ def _export_all(scenarios: list[str], args: RunArgs) -> None:
                 "--input",
                 str(args.experiment_set.output_root / _scenario_name(scenario)),
                 "--experiment-name",
-                scenario.replace("/", "_"),
+                # A trailing slash or train.yaml must not leak into the
+                # snapshot name (#1865).
+                scenario_experiment_name(scenario),
             ]
         )
     _con.print("[green]Thesis snapshots updated.[/green]")
@@ -698,6 +709,17 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             f"{hypothesis} as a list of scenarios"
         )
     scenarios = configured
+    # Each arm trains and evaluates in output_root/<name>; two scenarios with
+    # the same name would share a directory and evaluate each other's
+    # checkpoint (#1865).
+    names = [_scenario_name(scenario) for scenario in scenarios]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates or "" in names:
+        raise typer.BadParameter(
+            f"Experiment set {args.experiment_set.name!r} lists {hypothesis} "
+            f"scenarios that do not map to unique directory names: "
+            f"{', '.join(repr(name) for name in duplicates or [''])}"
+        )
     eval_only = _EVAL_ONLY[hypothesis]
     skip_guardrails = args.skip_guardrails or args.dev
 

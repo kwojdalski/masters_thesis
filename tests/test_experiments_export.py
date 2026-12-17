@@ -73,3 +73,40 @@ def test_training_extras_suppress_prompts_after_preflight(monkeypatch, tmp_path)
     )
     assert "training.skip_guardrail_prompts=true" in seen
     assert "training.skip_guardrails=true" not in seen
+
+
+def test_scenario_spellings_map_to_one_directory_1865():
+    """Issue #1865: a trailing slash or train.yaml must not change the directory."""
+    for spelling in (
+        "pooled/td3_h4_reward_dsr",
+        "pooled/td3_h4_reward_dsr/",
+        "pooled/td3_h4_reward_dsr/train.yaml",
+        "src/configs/scenarios/pooled/td3_h4_reward_dsr/train.yml",
+    ):
+        assert ex._scenario_name(spelling) == "td3_h4_reward_dsr", spelling
+    assert ex._scenario_name("pooled/td3_fee_0.5bp/") == "td3_fee_0.5bp"
+
+
+def test_export_name_ignores_trailing_slash_1865(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(ex, "_run_simple", lambda cmd, *a, **k: calls.append(cmd))
+    ex._export_all(["pooled/td3_x/"], _args(tmp_path))
+    (cmd,) = calls
+    assert cmd[cmd.index("--input") + 1] == str(tmp_path / "td3_x")
+    assert cmd[cmd.index("--experiment-name") + 1] == "pooled_td3_x"
+
+
+def test_duplicate_scenario_directories_are_rejected_1865(tmp_path):
+    import pytest
+    import typer
+
+    args = _args(tmp_path)
+    args.experiment_set = ex.ExperimentSet(
+        name="t",
+        output_root=tmp_path,
+        export_to_thesis=False,
+        hypotheses={"h4": ["pooled/td3_x/", "pooled/td3_x/train.yaml"]},
+        overrides=[],
+    )
+    with pytest.raises(typer.BadParameter, match="unique directory names"):
+        ex.run_hypothesis("h4", args)
