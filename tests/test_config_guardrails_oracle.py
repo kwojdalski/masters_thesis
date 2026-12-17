@@ -151,3 +151,36 @@ def test_missing_feature_config_warns_instead_of_passing(tmp_path: Path) -> None
     ]
     assert len(missing) == 1
     assert missing[0].severity == Severity.WARN
+
+
+def test_oracle_in_feature_set_but_not_observed_passes(tmp_path: Path) -> None:
+    # env.feature_columns restricts the observation, so an oracle output the
+    # pipeline builds but the agent never sees is not a leak (#1901).
+    config = ExperimentConfig()
+    config.data.feature_config = str(_oracle_feature_config(tmp_path / "oracle.yaml"))
+    config.env.feature_columns = ["feature_log_return"]
+
+    findings = check_config_guardrails(config)
+
+    assert not any(f.parameter == _ORACLE_PARAM for f in findings)
+
+
+def test_custom_named_oracle_in_feature_columns_is_flagged(tmp_path: Path) -> None:
+    path = tmp_path / "oracle.yaml"
+    path.write_text(
+        """
+features:
+  - name: peek
+    output_name: feature_peek
+    feature_type: mid_price_future_velocity
+""".lstrip()
+    )
+    config = ExperimentConfig()
+    config.data.feature_config = str(path)
+    config.env.feature_columns = ["feature_peek", "feature_log_return"]
+
+    findings = check_config_guardrails(config)
+
+    oracle = [f for f in findings if f.parameter == _ORACLE_PARAM]
+    assert len(oracle) == 1
+    assert "feature_peek" in oracle[0].message

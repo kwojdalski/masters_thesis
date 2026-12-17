@@ -279,21 +279,26 @@ def _pipeline_feature_specs(config: ExperimentConfig) -> list[tuple[str, str]] |
 
 
 def _configured_oracle_features(config: ExperimentConfig) -> list[str]:
-    """Return configured oracle feature names from env columns and the pipeline."""
-    found: set[str] = set()
+    """Return the oracle feature names the agent actually observes.
 
-    for column in getattr(config.env, "feature_columns", None) or []:
-        if str(column) in _ORACLE_FEATURE_OUTPUTS:
-            found.add(str(column))
+    Every backend builds the observation from ``env.feature_columns`` when it
+    is set and drops the other columns, so an oracle output that the feature
+    set builds but the column list leaves out never reaches the agent (#1901).
+    Only when ``feature_columns`` is null (observe every ``feature_*`` column)
+    do the pipeline outputs decide, as in ``_has_microstructure_feature``.
+    """
+    pipeline_oracles = {
+        output_name or feature_type
+        for output_name, feature_type in _pipeline_feature_specs(config) or []
+        if feature_type in _ORACLE_FEATURE_TYPES
+        or output_name in _ORACLE_FEATURE_OUTPUTS
+    }
 
-    for output_name, feature_type in _pipeline_feature_specs(config) or []:
-        if (
-            feature_type in _ORACLE_FEATURE_TYPES
-            or output_name in _ORACLE_FEATURE_OUTPUTS
-        ):
-            found.add(output_name or feature_type)
-
-    return sorted(found)
+    columns = getattr(config.env, "feature_columns", None)
+    if columns:
+        oracle_names = pipeline_oracles | _ORACLE_FEATURE_OUTPUTS
+        return sorted({str(c) for c in columns if str(c) in oracle_names})
+    return sorted(pipeline_oracles)
 
 
 def _check_oracle_features_require_opt_in(config: ExperimentConfig) -> Finding | None:
