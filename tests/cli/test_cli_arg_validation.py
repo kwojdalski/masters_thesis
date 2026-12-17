@@ -62,3 +62,28 @@ def test_guardrail_all_finds_scenarios_outside_repo_root(app, tmp_path, monkeypa
     assert "No scenarios found" not in result.output
     assert seen, result.output
     assert result.exit_code == 1  # every (stubbed) scenario fails to load
+
+
+def test_config_list_outside_repo_root(app, tmp_path, monkeypatch):
+    """#1950: the default config dir was resolved against the cwd."""
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["config", "list", "--limit", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert "top 1 of" in result.output
+
+
+def test_config_list_rejects_missing_dir(app, tmp_path):
+    result = CliRunner().invoke(app, ["config", "list", "--dir", str(tmp_path / "no")])
+    assert result.exit_code == 2, result.output
+
+
+def test_data_list_creates_no_directories(app, tmp_path, monkeypatch):
+    """#1950: listing created ./data/raw/synthetic and exited 0 on a missing dir."""
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["data", "list", "--input", str(tmp_path / "no")])
+
+    assert result.exit_code != 0, result.output
+    assert list(tmp_path.iterdir()) == []

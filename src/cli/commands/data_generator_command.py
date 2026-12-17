@@ -369,14 +369,22 @@ class DataGeneratorCommand(BaseCommand):
     ):
         """Create and configure data generator."""
         from data_generator import PriceDataGenerator
+        from trading_rl.config import REPO_ROOT
 
         source_dir = params.source_dir or "data/raw/binance"
+        if params.list_files and params.source_dir is None:
+            # Listing the default must not depend on the cwd (#1950).
+            source_dir = str(REPO_ROOT / "data" / "raw" / "binance")
         output_dir, _ = self._resolve_output_targets(
             params.output_dir, params.output_file, defaults.data
         )
         output_dir = output_dir or "data/raw/synthetic"
 
-        return PriceDataGenerator(source_dir=source_dir, output_dir=output_dir)
+        return PriceDataGenerator(
+            source_dir=source_dir,
+            output_dir=output_dir,
+            create_output_dir=not params.list_files,
+        )
 
     def _resolve_output_targets(
         self,
@@ -399,6 +407,11 @@ class DataGeneratorCommand(BaseCommand):
         """List available source files."""
         # Console, not logger: the MCP tool returns the console buffer, and
         # `data list` must print regardless of LOG_LEVEL.
+        if not Path(generator.source_dir).is_dir():
+            # An empty listing with exit 0 hides a wrong --input or cwd (#1950).
+            raise FileNotFoundError(
+                f"source directory does not exist: {generator.source_dir}"
+            )
         source_files = generator.list_source_files()
         if not source_files:
             self.console.print("No parquet files found in source directory")

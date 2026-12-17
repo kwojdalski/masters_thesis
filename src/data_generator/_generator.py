@@ -43,6 +43,7 @@ class PriceDataGenerator:
         source_dir: str = "data/raw/binance",
         output_dir: str = "data/raw/synthetic",
         log_level: int | str | None = None,
+        create_output_dir: bool = True,
     ) -> None:
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         requested_level = log_level or os.getenv("DATA_GENERATOR_LOG_LEVEL")
@@ -56,7 +57,10 @@ class PriceDataGenerator:
 
         self.source_dir = Path(source_dir)
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        # A read-only use such as `data list` must not leave a stray output
+        # directory in whatever cwd it ran from (#1950).
+        if create_output_dir:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
 
         self.logger.debug(
             "Initialized generator with source_dir={}, output_dir={}",

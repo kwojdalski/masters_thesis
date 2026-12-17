@@ -950,7 +950,10 @@ def config_list(
     """
     import yaml
 
-    base = search_dir or Path("src/configs")
+    # Anchored at the package, not the cwd, as for the guardrail (#1655, #1950).
+    base = search_dir or Path(__file__).resolve().parent / "configs"
+    if not base.is_dir():
+        raise typer.BadParameter(f"not a directory: {base}", param_hint="--dir")
     yamls = sorted(base.rglob("*.yaml"), key=lambda p: p.stat().st_mtime, reverse=True)
 
     if pattern:
