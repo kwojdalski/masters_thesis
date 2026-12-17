@@ -70,7 +70,6 @@ def setup_logging(
     """Setup logging configuration."""
     log_level = os.getenv("LOG_LEVEL") or params.log_level
     Path(params.log_dir).mkdir(parents=True, exist_ok=True)
-    Path(params.tensorboard_dir).mkdir(parents=True, exist_ok=True)
     log_file_path = (
         str(Path(params.log_dir) / params.log_file) if params.log_to_file else None
     )

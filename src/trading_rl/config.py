@@ -639,7 +639,6 @@ class LoggingConfig:
     log_dir: str = field(default_factory=lambda: str(EXPERIMENT_OUTPUT_DIR))
     log_file: str = "trading_env_debug.log"
     log_level: str = "INFO"
-    tensorboard_dir: str = "runs"
     log_to_file: bool = False  # Write logs to log_dir/log_file (disabled by default)
     save_plots: bool = False  # Save training plots to disk in addition to MLflow
     log_oracle_alignment_plot: bool = (
@@ -1519,6 +1518,9 @@ _LEGACY_UNKNOWN_KEYS: dict[str, frozenset[str]] = {
     # data.data_config: the generator config path; read only by `data generate`
     # (#1915), never by training.
     "data": frozenset({"data_config"}),
+    # logging.tensorboard_dir: removed (#1952); nothing ever wrote TensorBoard
+    # logs. Effective configs saved before then carry the default "runs".
+    "logging": frozenset({"tensorboard_dir"}),
 }
 
 
@@ -1944,6 +1946,10 @@ class ExperimentConfig:
                     )
                 )
 
+        # A non-default value expects TensorBoard logs that are never written.
+        if (config_dict.get("logging") or {}).get("tensorboard_dir", "runs") != "runs":
+            unknown_keys.append("logging.tensorboard_dir")
+
         # Legacy env key migration: price_columns (list) → price_column (str)
         if "env" in config_dict:
             env_dict = config_dict["env"]
@@ -2079,7 +2085,6 @@ class LoggingParams:
     log_dir: str
     log_file: str
     log_to_file: bool
-    tensorboard_dir: str
 
     @classmethod
     def from_config(cls, config: ExperimentConfig) -> "LoggingParams":
@@ -2088,7 +2093,6 @@ class LoggingParams:
             log_dir=config.logging.log_dir,
             log_file=config.logging.log_file,
             log_to_file=config.logging.log_to_file,
-            tensorboard_dir=config.logging.tensorboard_dir,
         )
 
 

@@ -166,6 +166,7 @@ def test_streaming_params_coerce_null_like_in_memory_path_1623() -> None:
     assert streaming.exec_latency_us == 0.0
     assert streaming.action_every_n_steps == 1
 
+
 @pytest.mark.parametrize("value", [0.0, -1.0])
 @pytest.mark.parametrize("algorithm", ["PPO", "RECURRENT_PPO"])
 def test_non_positive_vf_coef_is_rejected(algorithm: str, value: float) -> None:
@@ -175,6 +176,7 @@ def test_non_positive_vf_coef_is_rejected(algorithm: str, value: float) -> None:
             {"training": {"algorithm": algorithm, "ppo": {"vf_coef": value}}}
         )
 
+
 @pytest.mark.parametrize("key", ["noise_clip", "policy_noise"])
 def test_negative_td3_noise_settings_are_rejected(key: str) -> None:
     # A negative noise_clip turned target smoothing into a constant offset (#1516).
@@ -183,17 +185,20 @@ def test_negative_td3_noise_settings_are_rejected(key: str) -> None:
             {"training": {"algorithm": "TD3", "td3": {key: -0.3}}}
         )
 
+
 @pytest.mark.parametrize("value", [1.5, -0.5, 99])
 def test_gamma_outside_unit_interval_is_rejected(value: float) -> None:
     # gamma=99 (typo for 0.99) trained with a diverging bootstrap target (#1517).
     with pytest.raises(ValueError, match="gamma"):
         ExperimentConfig.from_dict({"training": {"gamma": value}})
 
+
 @pytest.mark.parametrize("value", [0, -5])
 def test_sample_size_below_one_is_rejected(value: int) -> None:
     # sample_size=0 crashed PPO and made TD3 losses NaN (#1518).
     with pytest.raises(ValueError, match="sample_size"):
         ExperimentConfig.from_dict({"training": {"sample_size": value}})
+
 
 @pytest.mark.parametrize("algorithm", ["TD3", "DDPG", "SAC"])
 @pytest.mark.parametrize("value", [0, -1])
@@ -206,6 +211,7 @@ def test_off_policy_optim_steps_below_one_is_rejected(
             {"training": {"algorithm": algorithm, "optim_steps_per_batch": value}}
         )
 
+
 @pytest.mark.parametrize("value", [0.0, -0.1])
 def test_non_positive_sac_initial_alpha_is_rejected(value: float) -> None:
     # initial_alpha<=0 crashed in math.log inside SACLoss (#1519).
@@ -213,3 +219,22 @@ def test_non_positive_sac_initial_alpha_is_rejected(value: float) -> None:
         ExperimentConfig.from_dict(
             {"training": {"algorithm": "SAC", "sac": {"initial_alpha": value}}}
         )
+
+
+def test_tensorboard_dir_is_retired(tmp_path, monkeypatch) -> None:
+    """#1952: no TensorBoard writer exists, so no ./runs directory is made."""
+    from trading_rl.config import LoggingParams
+    from trading_rl.pipeline.training import setup_logging
+
+    # Effective configs saved before the removal carry the default.
+    legacy = ExperimentConfig.from_dict(
+        {"logging": {"tensorboard_dir": "runs", "log_dir": str(tmp_path / "logs")}}
+    )
+    with pytest.raises(ValueError, match=r"logging\.tensorboard_dir"):
+        ExperimentConfig.from_dict({"logging": {"tensorboard_dir": "tb"}})
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_RL_LOGGING_OWNED", "1")
+    setup_logging(LoggingParams.from_config(legacy))
+
+    assert not (tmp_path / "runs").exists()
