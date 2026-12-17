@@ -70,15 +70,17 @@ def _load_single(results_json: Path, split: str) -> tuple[dict[str, float], Spli
 
 def load_metrics_with_seeds(
     log_dir: Path, split: str
-) -> tuple[dict[str, float], dict[str, float], int, SplitEntry]:
+) -> tuple[dict[str, float], dict[str, float], int, SplitEntry, dict[str, int]]:
     """Load metrics, aggregating across seed sub-directories when present.
 
     Returns:
-        (mean_metrics, std_metrics, n_seeds, basis)
+        (mean_metrics, std_metrics, n_seeds, basis, counts)
         std_metrics is empty when n_seeds == 1, and omits a metric with
         fewer than two finite seed values. ``basis`` records how each
         seed's split was resolved (pooled entry, or a mean over per-symbol
         entries) so the table can show it and flag a mixed comparison.
+        ``counts`` maps each aggregated metric to the number of finite seed
+        values behind its mean; it is empty for a single seed.
     """
     loaded = [
         _load_single(path, split) for path in seed_result_files(log_dir, split=split)
@@ -86,7 +88,7 @@ def load_metrics_with_seeds(
     loaded = [(m, b) for m, b in loaded if m]
 
     if not loaded:
-        return {}, {}, 0, SplitEntry({}, "", [])
+        return {}, {}, 0, SplitEntry({}, "", []), {}
 
     seed_metrics = [m for m, _ in loaded]
     # Seeds of one scenario must share a basis; if they do not, the basis is
@@ -94,12 +96,13 @@ def load_metrics_with_seeds(
     basis = seeds_basis([b for _, b in loaded])
 
     if len(seed_metrics) == 1:
-        return seed_metrics[0], {}, 1, basis
+        return seed_metrics[0], {}, 1, basis, {}
 
     # Aggregate: mean and std across seeds for each metric key
     all_keys = {k for m in seed_metrics for k in m}
     mean_m: dict[str, float] = {}
     std_m: dict[str, float] = {}
+    counts: dict[str, int] = {}
     for key in all_keys:
         # Same rule as results_io._mean_numeric: one inf seed (profit factor
         # with no losing step) made the mean inf and the std nan.
@@ -113,12 +116,15 @@ def load_metrics_with_seeds(
         ]
         if vals:
             mean_m[key] = float(np.mean(vals))
+            # The row shows Seeds = n_seeds, so a mean over fewer finite seeds
+            # must carry its own count (#1864).
+            counts[key] = len(vals)
             # One finite value has no dispersion estimate; a 0.0 here printed
             # as "+-0.000" beside a Seeds count of 2 and read as two seeds
             # that agreed exactly (#1478).
             if len(vals) > 1:
                 std_m[key] = float(np.std(vals, ddof=1))
-    return mean_m, std_m, len(seed_metrics), basis
+    return mean_m, std_m, len(seed_metrics), basis, counts
 
 
 def fmt_val(key: str, val: Any, fmt_str: str) -> str:
@@ -151,13 +157,15 @@ def build_report_table(
     scenarios: list[dict[str, Any]], split: str, console: Console
 ) -> Table | None:
     # Collect data for all scenarios
-    rows: list[tuple[dict, dict[str, float], dict[str, float], int, SplitEntry]] = []
+    rows: list[
+        tuple[dict, dict[str, float], dict[str, float], int, SplitEntry, dict[str, int]]
+    ] = []
     for sc in scenarios:
         log_dir = Path(sc.get("log_dir", ""))
-        mean_m, std_m, n, basis = load_metrics_with_seeds(log_dir, split)
-        rows.append((sc, mean_m, std_m, n, basis))
+        mean_m, std_m, n, basis, counts = load_metrics_with_seeds(log_dir, split)
+        rows.append((sc, mean_m, std_m, n, basis, counts))
 
-    if not any(m for _, m, _, _, _ in rows):
+    if not any(m for _, m, *_ in rows):
         console.print(
             "[yellow]  No results.json found for any scenario — skipping.[/yellow]"
         )
@@ -165,13 +173,13 @@ def build_report_table(
 
     # Deltas against the baseline are meaningless when the arms were not
     # evaluated on the same symbol set, so say so before printing them.
-    warning = basis_warning([r for *_, r in rows])
+    warning = basis_warning([r[4] for r in rows])
     if warning:
         console.print(f"[bold red]  {warning}[/bold red]")
 
     # Find baseline metrics for delta computation
     baseline_metrics: dict[str, float] = {}
-    for sc, mean_m, _, _, _ in rows:
+    for sc, mean_m, *_ in rows:
         if sc.get("baseline") and mean_m:
             baseline_metrics = mean_m
             break
@@ -190,7 +198,7 @@ def build_report_table(
         for _, display, _ in _METRICS:
             t.add_column(f"Δ {display}", justify="right")
 
-    for sc, mean_m, std_m, n_seeds, _basis in rows:
+    for sc, mean_m, std_m, n_seeds, _basis, counts in rows:
         label = sc.get("label", "?")
         n_features = str(sc.get("n_features", "—"))
         seeds_str = str(n_seeds) if n_seeds > 0 else "—"
@@ -208,9 +216,11 @@ def build_report_table(
                     std_val = std_m[key]
                     std_str = fmt_val(key, std_val, fmt_str)
                     cell = f"{cell} ±{std_str}"
-                elif n_seeds > 1 and key in mean_m:
-                    # Mean present without a std: only one seed was finite.
-                    cell = f"{cell} (n=1)"
+                n_finite = counts.get(key, n_seeds)
+                if n_seeds > 1 and key in mean_m and n_finite < n_seeds:
+                    # Fewer finite seeds than the Seeds column shows (a single
+                    # one has no std at all, #1478); say how many (#1864).
+                    cell = f"{cell} (n={n_finite})"
                 row_vals.append(cell)
 
             delta_vals = []
@@ -230,7 +240,7 @@ def build_report_table(
 
     # This table is already 15 columns wide, so the basis goes in the caption
     # rather than a 16th column that would truncate every metric.
-    bases = {r.key: r for *_, r in rows if r.kind}
+    bases = {r.key: r for r in (row[4] for row in rows) if r.kind}
     only = next(iter(bases.values())) if len(bases) == 1 else None
     if only is not None and only.kind != "mixed":
         t.caption = (

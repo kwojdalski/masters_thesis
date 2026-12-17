@@ -61,7 +61,7 @@ def test_h3_seed_aggregation_drops_non_finite_seeds(monkeypatch):
         "_load_single",
         lambda p, s: (seeds[p], module.SplitEntry({}, "pooled", [])),
     )
-    mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
+    mean, std, n_seeds, _, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.15)
     assert math.isfinite(std["profit_factor"])
     assert n_seeds == 3
@@ -82,10 +82,45 @@ def test_h3_single_finite_seed_reports_no_std(monkeypatch):
         "_load_single",
         lambda p, s: (seeds[p], module.SplitEntry({}, "pooled", [])),
     )
-    mean, std, n_seeds, _ = module.load_metrics_with_seeds(Path("."), "test")
+    mean, std, n_seeds, _, _ = module.load_metrics_with_seeds(Path("."), "test")
     assert mean["profit_factor"] == pytest.approx(1.8)
     assert "profit_factor" not in std
     assert n_seeds == 2
+
+
+def test_h3_subset_mean_is_marked_with_its_seed_count(monkeypatch):
+    """Issue #1864: a mean over 2 of 3 seeds must not read as a 3-seed mean."""
+    from rich.console import Console
+
+    sys.path.insert(0, str(_ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "h3_report", _ROOT / "scripts" / "h3_feature_sensitivity_report.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    seeds = [
+        {"profit_factor": 1.1, "sharpe_ratio": 0.1},
+        {"profit_factor": None, "sharpe_ratio": 0.2},
+        {"profit_factor": 1.5, "sharpe_ratio": 0.3},
+    ]
+    monkeypatch.setattr(module, "seed_result_files", lambda _d, split=None: [0, 1, 2])
+    monkeypatch.setattr(
+        module,
+        "_load_single",
+        lambda p, s: (seeds[p], module.SplitEntry({}, "pooled", [])),
+    )
+    _, _, n_seeds, _, counts = module.load_metrics_with_seeds(Path("."), "test")
+    assert n_seeds == 3
+    assert counts == {"profit_factor": 2, "sharpe_ratio": 3}
+
+    console = Console(width=400, record=True)
+    table = module.build_report_table(
+        [{"label": "arm", "log_dir": "."}], "test", console
+    )
+    console.print(table)
+    text = console.export_text()
+    assert "1.300 ±0.283 (n=2)" in text
+    assert "0.200 ±0.100 (n=" not in text
 
 
 def test_yaml_global_detection_uses_feature_config_defaults(tmp_path):

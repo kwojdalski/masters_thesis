@@ -166,7 +166,7 @@ def test_h3_seeds_on_different_bases_are_flagged_mixed(tmp_path):
     from scripts import h3_feature_sensitivity_report as h3
 
     _write_mixed_arm(tmp_path)
-    _, _, n_seeds, basis = h3.load_metrics_with_seeds(tmp_path, "test")
+    _, _, n_seeds, basis, _ = h3.load_metrics_with_seeds(tmp_path, "test")
     assert n_seeds == 2
     assert basis.kind == "mixed"
 
