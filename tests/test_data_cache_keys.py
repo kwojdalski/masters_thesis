@@ -14,6 +14,7 @@ from logger import get_logger
 from trading_rl.constants import EnvMode
 from trading_rl.data.loading import PreparedDataset
 from trading_rl.data.preparation import build_prepared_dataset
+from trading_rl.data_loading import LazyDataFrame
 
 _LOG = get_logger(__name__)
 
@@ -193,3 +194,46 @@ def test_feature_cache_hit_returns_state_fitted_on_this_train_size(
     # The 400-row state is now stored as well, and the 200-row one is kept.
     assert state(200, cache) == state(200, None)
     assert state(400, cache) == fresh
+
+
+def test_prepared_cache_from_an_older_annualization_rule_is_rebuilt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached factor of an older inference rule is not served again (#1963)."""
+    import trading_rl.data.cache as cache_module
+    import trading_rl.evaluation.report as report
+
+    path = _write_ohlcv(tmp_path, "BTC", 400)
+    df = pd.read_parquet(path)
+    df.index = pd.date_range("2024-01-01", periods=len(df), freq="1D")
+    df.to_parquet(path)
+    config = _config(
+        tmp_path,
+        data_path=path,
+        lazy_load=True,
+        prepared_data_dir=str(tmp_path / "prep"),
+    )
+
+    def factor() -> int:
+        test_df = build_prepared_dataset(config, _LOG).test_df
+        attrs = (
+            test_df.stored_attrs()
+            if isinstance(test_df, LazyDataFrame)
+            else test_df.attrs
+        )
+        return attrs[report.DATASET_PERIODS_PER_YEAR_ATTR]
+
+    current = factor()
+    assert current == 365  # daily bars on every calendar day (#1926)
+    # A cache written by code with another rule and an older rule version.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            cache_module,
+            "PERIODS_PER_YEAR_RULE_VERSION",
+            cache_module.PERIODS_PER_YEAR_RULE_VERSION - 1,
+        )
+        patch.setattr(report, "infer_periods_per_year_from_index", lambda _: 1)
+        stale = factor()
+
+    assert stale == 1
+    assert factor() == current

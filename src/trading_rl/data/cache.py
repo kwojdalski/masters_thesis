@@ -11,7 +11,11 @@ from typing import Any
 import pandas as pd
 
 from logger import get_logger
-from trading_rl.constants import EvalSymbolSelection, SplitName
+from trading_rl.constants import (
+    PERIODS_PER_YEAR_RULE_VERSION,
+    EvalSymbolSelection,
+    SplitName,
+)
 from trading_rl.data_loading import (
     MEMMAP_FORMAT_VERSION,
     MemmapPaths,
@@ -306,6 +310,9 @@ def _config_cache_signature(config: Any) -> dict[str, Any]:
         "env_backend": getattr(config.env, "backend", None),
         "price_column": getattr(config.env, "price_column", None),
         **_validation_signature(config),
+        # The cached splits carry the inferred annualization factor, which a
+        # hit reuses instead of inferring again (#1963).
+        "periods_per_year_rule": PERIODS_PER_YEAR_RULE_VERSION,
         # filter_lob_levels removes LOB events before feature computation and
         # warmup_rows drops early normalized training rows — both change which
         # rows end up in the prepared cache, so they must be part of the

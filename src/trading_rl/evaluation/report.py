@@ -127,6 +127,9 @@ def infer_periods_per_year_from_index(index: pd.Index) -> int | None:
 
     Returns None when the index is not a DatetimeIndex or contains fewer than
     two usable timestamps.
+
+    Bump ``trading_rl.constants.PERIODS_PER_YEAR_RULE_VERSION`` with any change
+    to the result, so prepared caches holding the old factor are rebuilt.
     """
     if not isinstance(index, pd.DatetimeIndex) or len(index) < 2:
         return None

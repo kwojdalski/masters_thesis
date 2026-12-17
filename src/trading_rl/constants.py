@@ -15,6 +15,14 @@ _US_TRADING_DAYS: int = 252
 _US_TRADING_HOURS: float = 6.5  # hours per trading day
 
 
+# Version of the rule in trading_rl.evaluation.report.infer_periods_per_year_from_index.
+# Prepared caches store the inferred factor and reuse it on every hit, so the
+# version is part of their signature: bump it whenever the rule's result
+# changes, or caches built under the old rule keep the old factor (#1963).
+# 2: daily bars on weekend dates (24/7 markets) count 365 days (#1926).
+PERIODS_PER_YEAR_RULE_VERSION: int = 2
+
+
 def _ppy(bars_per_day: float) -> int:
     """Periods per year for a given bar size under the US equity calendar."""
     return round(_US_TRADING_DAYS * bars_per_day)
