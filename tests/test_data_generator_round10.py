@@ -171,3 +171,36 @@ def test_lob_generator_rejects_non_positive_prices(tmp_path: Path) -> None:
         )
 
     assert not (tmp_path / "lob_neg.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    ("spread", "noise", "spacing"),
+    [(0.01, 0.01, 0.10), (0.01, 0.001, 0.10), (0.02, 0.01, 0.01), (0.12, 0.001, 0.10)],
+)
+def test_lob_generator_book_is_never_crossed(
+    tmp_path: Path, spread: float, noise: float, spacing: float
+) -> None:
+    """Issue #1914: independent bid/ask noise crossed 37% of one-tick books."""
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+    df = gen.generate_hft_sine_wave_lob(
+        "lob.parquet",
+        n_events=5000,
+        base_price=50.0,
+        spread=spread,
+        price_noise_std=noise,
+        level_spacing=spacing,
+    )
+    bids = df[[f"bid_px_{lvl:02d}" for lvl in range(10)]].to_numpy()
+    asks = df[[f"ask_px_{lvl:02d}" for lvl in range(10)]].to_numpy()
+    tick = 0.01
+
+    assert (asks[:, 0] - bids[:, 0] >= tick - 1e-9).all()
+    assert (np.diff(bids, axis=1) <= -tick + 1e-9).all()
+    assert (np.diff(asks, axis=1) >= tick - 1e-9).all()
+
+
+def test_lob_generator_rejects_sub_tick_spread(tmp_path: Path) -> None:
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="below tick_size"):
+        gen.generate_hft_sine_wave_lob("lob.parquet", n_events=100, spread=0.005)
