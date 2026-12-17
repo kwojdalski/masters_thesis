@@ -282,3 +282,20 @@ def test_memmap_cache_rejects_files_without_format_marker(tmp_path) -> None:
     (tmp_path / "0_format.txt").unlink()
     assert load_memmap_paths(tmp_path)[0].format_version == 1
     assert not _memmap_cache_compatible(config, tmp_path, logger)
+
+
+def test_save_symbol_memmap_keeps_bool_columns_as_float(tmp_path) -> None:
+    """#1964: bool features were dropped from the memmap but kept in val/test."""
+    df = pd.DataFrame(
+        {
+            "close": [1.0, 2.0, 3.0],
+            "feature_up": [True, False, True],
+            "symbol": ["A", "A", "A"],
+        },
+        index=pd.date_range("2024-01-01", periods=3, freq="h"),
+    )
+    mp = save_symbol_memmap(df, tmp_path, "0")
+
+    assert mp.columns == ["close", "feature_up"]
+    data = np.load(mp.data_path)
+    np.testing.assert_array_equal(data[:, 1], [1.0, 0.0, 1.0])

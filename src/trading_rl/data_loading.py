@@ -370,6 +370,12 @@ def save_symbol_memmap(
             .astype(np.float64)
         )
 
+    # Boolean columns hold 0/1 values; select_dtypes(np.number) excludes them,
+    # so a bool feature was dropped here but kept in val/test (#1964).
+    bool_cols = [c for c in df.columns if pd.api.types.is_bool_dtype(df[c])]
+    if bool_cols:
+        df = df.astype(dict.fromkeys(bool_cols, np.float32))
+
     # Drop non-numeric columns — they cannot be stored as float32 and are not
     # needed by the streaming environment (e.g. ticker symbol string columns).
     numeric_df = df.select_dtypes(include=[np.number])
