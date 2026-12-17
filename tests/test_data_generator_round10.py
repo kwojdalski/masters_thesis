@@ -159,3 +159,15 @@ def test_default_output_name_follows_the_config(tmp_path: Path) -> None:
     assert len(pd.read_parquet(out / "small.parquet")) == 20
     assert len(pd.read_parquet(out / "large.parquet")) == 40
     assert len(pd.read_parquet(out / "mr.parquet")) == 30
+
+
+def test_lob_generator_rejects_non_positive_prices(tmp_path: Path) -> None:
+    """Issue #1913: amplitude > base_price wrote bids down to -2.97."""
+    gen = PriceDataGenerator(source_dir=str(tmp_path), output_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="to or below zero"):
+        gen.generate_hft_sine_wave_lob(
+            "lob_neg.parquet", n_events=2000, base_price=3.0, amplitude=5.0
+        )
+
+    assert not (tmp_path / "lob_neg.parquet").exists()

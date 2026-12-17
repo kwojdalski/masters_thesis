@@ -199,6 +199,20 @@ def generate_hft_sine_wave_lob(
         bid_ct[:, lvl] = rng.integers(1, 5, n_events, dtype=np.uint32)
         ask_ct[:, lvl] = rng.integers(1, 5, n_events, dtype=np.uint32)
 
+    # The OHLC generators reject impossible parameters via
+    # require_positive_prices (#1700); the book needs the same guard, or a
+    # negative bid reaches the log-return features as NaN (#1913). Every event
+    # price is a book price, so checking the book covers them too.
+    lowest_bid = float(bid_px.min())
+    if not (np.isfinite(bid_px).all() and np.isfinite(ask_px).all()):
+        raise ValueError("HFT sine wave LOB: parameters make the price inf/NaN")
+    if lowest_bid <= 0:
+        raise ValueError(
+            "HFT sine wave LOB: parameters drive the price to or below zero"
+            f" (min bid {lowest_bid:.6g}); lower the amplitude, spread,"
+            " level_spacing or price_noise_std, or raise base_price"
+        )
+
     # Action distribution matches real AAPL: A ~41%, C ~37%, T ~22%
     actions = rng.choice(
         np.array(["A", "C", "T"], dtype=object), size=n_events, p=[0.41, 0.37, 0.22]
