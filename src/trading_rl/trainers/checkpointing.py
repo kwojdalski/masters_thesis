@@ -146,7 +146,9 @@ def record_evaluated_checkpoint(
     """
     payload = {
         **(identity or {}),
-        "checkpoint": str(checkpoint) if checkpoint else None,
+        # Absolute: a path relative to evaluate's cwd is unreadable from the
+        # export's cwd, which silently disabled its stale-results guard (#1951).
+        "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
         "trained_steps": trained_steps,
         "checkpoint_sha256": checkpoint_fingerprint(checkpoint),
     }

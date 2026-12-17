@@ -656,6 +656,15 @@ def _evaluated_checkpoint(eval_dir: Path) -> Path | None:
     # resolving it against the cwd made checkpoint.exists() cwd-dependent.
     if not path.is_absolute() and (_repo_root() / path).exists():
         path = _repo_root() / path
+    if not path.exists():
+        # Records written before #1951 may hold a path relative to evaluate's
+        # cwd; without the file the newer-checkpoint guard cannot run.
+        logger.warning(
+            "evaluated checkpoint {} recorded in {} not found; cannot check "
+            "for a newer checkpoint",
+            checkpoint,
+            record,
+        )
     return path
 
 

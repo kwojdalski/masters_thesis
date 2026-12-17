@@ -980,3 +980,31 @@ def test_partially_finite_metric_is_not_averaged_over_a_subset(tmp_path: Path) -
     assert "sortino_ratio" not in resolved.entry["metrics"]
     # A nested leaf missing on one symbol is just as partial.
     assert "total_return" not in resolved.entry["benchmarks"].get("buy_and_hold", {})
+
+
+def test_relative_evaluate_checkpoint_is_found_from_another_cwd(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1951: a cwd-relative --checkpoint disabled the newer-checkpoint guard."""
+    from trading_rl.trainers.checkpointing import record_evaluated_checkpoint
+
+    train = tmp_path / "train"
+    work = tmp_path / "work"
+    eval_dir = tmp_path / "eval"
+    for d in (train, work, eval_dir):
+        d.mkdir()
+    old = train / "x_checkpoint_step_100000.pt"
+    old.write_bytes(b"old")
+    monkeypatch.chdir(work)
+    record_evaluated_checkpoint(eval_dir, Path("../train") / old.name, 100000)
+    results_file = eval_dir / "results.json"
+    results_file.write_text("{}")
+    newer = train / "x_checkpoint_step_3000000.pt"
+    newer.write_bytes(b"new")
+    os.utime(results_file, (1, 1))
+
+    monkeypatch.chdir(tmp_path)
+    evaluated = export_eval_to_thesis._evaluated_checkpoint(eval_dir)
+
+    assert evaluated == old.resolve()
+    assert export_eval_to_thesis._newer_checkpoint(results_file, evaluated) == newer
