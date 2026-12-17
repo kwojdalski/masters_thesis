@@ -372,3 +372,17 @@ def test_frames_per_batch_check_counts_steps_not_rows() -> None:
     assert _check_frames_per_batch_vs_train_size(config) is not None
     config.training.frames_per_batch = 125
     assert _check_frames_per_batch_vs_train_size(config) is None
+
+
+def test_frames_per_batch_check_per_day_mode_keeps_train_size_rows() -> None:
+    # Per-day in-memory mode removes warm-up per day before train_size (#1904).
+    config = ExperimentConfig()
+    config.data.memmap_dir = None
+    config.data.val_data_paths = ["val_day.parquet"]
+    config.data.train_size = 500
+    config.data.warmup_rows = 300
+    config.env.backend = "gym_trading_env.continuous"
+    config.training.frames_per_batch = 300
+    assert _check_frames_per_batch_vs_train_size(config) is None
+    config.training.frames_per_batch = 500
+    assert _check_frames_per_batch_vs_train_size(config) is not None

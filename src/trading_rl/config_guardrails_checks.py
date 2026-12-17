@@ -689,7 +689,7 @@ def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding |
     count is ``env.streaming_episode_length`` in streaming mode
     (``data.memmap_dir``) and ``train_size - warmup_rows`` in memory, because
     ``_finalize_splits`` drops the warm-up rows from the training split before
-    the env is built. An n-row episode has n - 1 steps, and gym_anytrading
+    the env is built (in per-day mode it is ``train_size``). An n-row episode has n - 1 steps, and gym_anytrading
     starts after its observation window, so it has ``window_size`` fewer (#1902).
     """
     f = config.training.frames_per_batch
@@ -702,9 +702,17 @@ def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding |
         if ts is None:  # train_size: null means "use every row" — no ratio to check
             return None
         w = getattr(config.data, "warmup_rows", 0) or 0
-        rows = ts - w
-        source = f"train_size - warmup_rows = {ts:_} - {w:_} = {rows:_}"
-        parameter = "training.frames_per_batch / data.train_size / data.warmup_rows"
+        if getattr(config.data, "val_data_paths", None):
+            # Per-day mode strips warmup_rows from each day file before
+            # train_size caps the training frame, so the episode keeps all
+            # train_size rows (or the whole day, if shorter) (#1904).
+            rows = ts
+            source = f"train_size={ts:_} (per-day mode, warm-up already removed)"
+            parameter = "training.frames_per_batch / data.train_size"
+        else:
+            rows = ts - w
+            source = f"train_size - warmup_rows = {ts:_} - {w:_} = {rows:_}"
+            parameter = "training.frames_per_batch / data.train_size / data.warmup_rows"
     if rows <= 0:
         # An empty split is reported FATAL by _check_train_size_vs_warmup_rows.
         return None
