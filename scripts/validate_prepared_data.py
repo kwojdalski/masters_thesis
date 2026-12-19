@@ -17,9 +17,16 @@ import numpy as np
 import pandas as pd
 
 
+def _is_numeric(series: pd.Series) -> bool:
+    """Numeric including pandas nullable dtypes, which np.issubdtype rejects."""
+    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(
+        series
+    )
+
+
 def detect_outliers_iqr(series: pd.Series) -> dict:
     """Detect outliers using IQR method."""
-    if len(series) == 0 or not np.issubdtype(series.dtype, np.number):
+    if len(series) == 0 or not _is_numeric(series):
         return {"count": 0, "percentage": 0.0}
 
     Q1 = series.quantile(0.25)
@@ -43,7 +50,7 @@ def detect_outliers_iqr(series: pd.Series) -> dict:
 
 def detect_outliers_zscore(series: pd.Series, threshold: float = 3.0) -> dict:
     """Detect outliers using z-score method."""
-    if len(series) == 0 or not np.issubdtype(series.dtype, np.number):
+    if len(series) == 0 or not _is_numeric(series):
         return {"count": 0, "percentage": 0.0}
 
     mean = series.mean()
@@ -79,15 +86,13 @@ def analyze_column(series: pd.Series, column_name: str) -> dict:
     }
 
     # Numeric analysis
-    try:
-        is_numeric = np.issubdtype(series.dtype, np.number)
-    except (TypeError, AttributeError):
-        is_numeric = False
-
-    if is_numeric:
+    if _is_numeric(series):
+        # Nullable statistics can be pd.NA, which float() rejects.
+        series = series.astype(float)
         result.update(
             {
                 "count": len(series),
+                "unique_count": series.nunique(),
                 "mean": float(series.mean()) if not series.isna().all() else None,
                 "std": float(series.std()) if not series.isna().all() else None,
                 "min": float(series.min()) if not series.isna().all() else None,
@@ -241,7 +246,7 @@ def generate_summary_report(results: list[dict]) -> str:
     constant_cols = [
         r["column"]
         for r in results
-        if "std" in r and r["std"] is not None and r["std"] < 1e-10
+        if "std" in r and r["unique_count"] == 1 and r["non_null_count"] > 1
     ]
     if constant_cols:
         potential_issues.append(
@@ -365,13 +370,20 @@ def memmap_train_sample(
         return None
     arrays = [np.load(f, mmap_mode="r") for f in files]
     total = sum(len(a) for a in arrays)
+    # Ceiling, so that the sample never exceeds max_rows.
+    step = max(1, -(-total // max_rows))
+    seen = 0
     frames = []
     for f, arr in zip(files, arrays, strict=True):
         columns = json.loads(
             (f.parent / f.name.replace("_train_data.npy", "_columns.json")).read_text()
         )
-        step = max(1, total // max_rows)
-        frames.append(pd.DataFrame(np.asarray(arr[::step]), columns=columns))
+        # Continue the stride of the previous file: restarting it at row 0 would
+        # take a row of every short file.
+        frames.append(
+            pd.DataFrame(np.asarray(arr[-seen % step :: step]), columns=columns)
+        )
+        seen += len(arr)
     return pd.concat(frames, ignore_index=True), len(files), total
 
 
