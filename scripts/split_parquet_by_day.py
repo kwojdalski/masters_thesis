@@ -31,6 +31,22 @@ def _end_date(p: Path) -> str:
     return dates[-1] if dates else ""
 
 
+def _with_utc_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Index *df* by UTC time, promoting a timestamp column if needed."""
+    if not isinstance(df.index, pd.DatetimeIndex):
+        # Integer row numbers would parse as nanoseconds after 1970.
+        for column in ("timestamp", "ts_recv", "ts_event"):
+            if column in df.columns:
+                df = df.set_index(column)
+                break
+        else:
+            raise ValueError(
+                "no datetime index and no timestamp, ts_recv or ts_event column"
+            )
+    df.index = pd.to_datetime(df.index, utc=True)
+    return df
+
+
 def find_source(symbol: str, source_dir: Path | None = None) -> Path | None:
     """Return the us_hours parquet with the latest end date for this symbol."""
     sources = find_sources(symbol, source_dir)
@@ -64,8 +80,7 @@ def split_symbol(
 
     for source in sources:
         print(f"  [{symbol}] reading {source.name}  ...", end=" ", flush=True)
-        df = pd.read_parquet(source)
-        df.index = pd.to_datetime(df.index, utc=True)
+        df = _with_utc_index(pd.read_parquet(source))
         print(f"{len(df):,} rows")
 
         for date, group in df.groupby(df.index.date):
