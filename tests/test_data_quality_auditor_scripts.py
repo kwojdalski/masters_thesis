@@ -127,3 +127,18 @@ def test_clustered_nulls_differ_from_spaced_ones(nulls: list[int], expected: str
     """Issue #2055: the average gap ignored where the nulls in between sit."""
     mask = [i in nulls for i in range(100)]
     assert missing.classify_mechanism("a", mask, {"a": mask}).startswith(expected)
+
+
+def test_threshold_applies_to_text_and_json(tmp_path: Path, monkeypatch, capsys):
+    """Issues #2129, #2130: complete columns were listed and JSON ignored it."""
+    csv_file = tmp_path / "d.csv"
+    rows = [f"1,{'' if i == 0 else 1},{'' if i < 60 else 1}\n" for i in range(100)]
+    csv_file.write_text("full,rare,sparse\n" + "".join(rows))
+
+    text = _run(missing, monkeypatch, capsys, csv_file, "--threshold", "0.5")
+    assert "Nulls: 60 (60.0%)" in text
+    assert text.count("Nulls:") == 1
+
+    args = ("--threshold", "0.5", "--format", "json")
+    report = json.loads(_run(missing, monkeypatch, capsys, csv_file, *args))
+    assert [c["column"] for c in report["columns"]] == ["sparse"]

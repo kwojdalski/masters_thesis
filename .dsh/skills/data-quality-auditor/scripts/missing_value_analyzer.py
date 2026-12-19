@@ -176,18 +176,15 @@ def compute_cooccurrence(
     return pairs[:top_n]
 
 
-def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: float):
-    total = len(rows)
-    print("=" * 64)
-    print("MISSING VALUE ANALYSIS REPORT")
-    print("=" * 64)
-    print(f"Rows: {total}  |  Columns: {len(headers)}")
-
+def analyze_columns(
+    headers: list[str], rows: list[dict], masks: dict, threshold: float
+) -> list[dict]:
+    """Analyze the columns that have nulls at or above the threshold fraction."""
     results = []
     for col in headers:
         mask = masks[col]
         stats = null_stats(mask)
-        if stats["pct"] / 100 < threshold and stats["count"] > 0:
+        if stats["count"] == 0 or stats["pct"] / 100 < threshold:
             continue
         raw_vals = [row.get(col, "") for row in rows]
         col_type = infer_type(raw_vals)
@@ -203,7 +200,16 @@ def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: f
                 "strategy": strategy,
             }
         )
+    return results
 
+
+def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: float):
+    print("=" * 64)
+    print("MISSING VALUE ANALYSIS REPORT")
+    print("=" * 64)
+    print(f"Rows: {len(rows)}  |  Columns: {len(headers)}")
+
+    results = analyze_columns(headers, rows, masks, threshold)
     fully_complete = [col for col in headers if null_stats(masks[col])["count"] == 0]
     print(f"\nFully complete columns: {len(fully_complete)}/{len(headers)}")
 
@@ -266,24 +272,7 @@ def main():
     masks = compute_null_mask(headers, rows)
 
     if args.format == "json":
-        output = []
-        for col in headers:
-            mask = masks[col]
-            stats = null_stats(mask)
-            raw_vals = [row.get(col, "") for row in rows]
-            col_type = infer_type(raw_vals)
-            mechanism = classify_mechanism(col, mask, masks)
-            strategy = recommend_strategy(stats["pct"], col_type)
-            output.append(
-                {
-                    "column": col,
-                    "null_count": stats["count"],
-                    "null_pct": stats["pct"],
-                    "col_type": col_type,
-                    "mechanism": mechanism,
-                    "strategy": strategy,
-                }
-            )
+        output = analyze_columns(headers, rows, masks, args.threshold)
         print(json.dumps({"total_rows": len(rows), "columns": output}, indent=2))
     else:
         print_report(headers, rows, masks, args.threshold)
