@@ -42,7 +42,7 @@ done < <(find "$SCENARIOS_ROOT" -mindepth 2 -name train.yaml | LC_ALL=C sort)
 if [[ -n "$FILTER" ]]; then
     SCENARIOS=()
     for scenario in "${ALL_SCENARIOS[@]}"; do
-        if echo "$scenario" | grep -q "$FILTER"; then
+        if echo "$scenario" | grep -q -- "$FILTER"; then
             SCENARIOS+=("$scenario")
         fi
     done

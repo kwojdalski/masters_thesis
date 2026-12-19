@@ -410,3 +410,12 @@ def test_run_all_scenarios_covers_the_scenario_tree(tmp_path: Path):
     assert "pooled/td3_h5_events_k8_dsr" in trained
     assert len(trained) == len(expected)
     assert set(trained) == expected
+
+
+def test_run_all_scenarios_filter_may_start_with_a_dash(tmp_path: Path):
+    """Issue #2125: grep read a pattern such as -e as an option."""
+    env, _ = _fake_uv(tmp_path)
+    result = _run_script("run_all_scenarios.sh", ["--filter", "-e"], tmp_path, env)
+    assert result.returncode == 1
+    assert "No scenarios match filter pattern: '-e'" in result.stdout
+    assert "grep" not in result.stderr
