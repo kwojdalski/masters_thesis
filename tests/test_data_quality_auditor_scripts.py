@@ -148,3 +148,38 @@ def test_explicit_iqr_multiplier_is_used():
     """Issue #2002: a multiplier of 3 was replaced by 1.5."""
     result = outliers.analyze_column("a", [1, 2, 3, 4], "iqr", 3.0)
     assert (result["lower_bound"], result["upper_bound"]) == (-2.75, 7.75)
+
+
+def test_zero_mad_is_indeterminate_unless_constant(tmp_path, monkeypatch, capsys):
+    """Issue #2131: [1, 1, 1, 100] was declared clean although never scored."""
+    result = outliers.analyze_column("a", [1, 1, 1, 100], "mzscore", 3.5)
+    assert result["outlier_count"] is None
+    assert result["risk_assessment"].startswith("Indeterminate")
+    constant = outliers.analyze_column("a", [1, 1, 1, 1], "mzscore", 3.5)
+    assert constant["risk_assessment"].startswith("Clean")
+
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a\n1\n1\n1\n100\n")
+    out = _run(outliers, monkeypatch, capsys, csv_file, "--method", "mzscore")
+    assert "INDETERMINATE COLUMNS" in out
+    assert "Clean columns" not in out
+
+
+@pytest.mark.parametrize("method", ["iqr", "zscore", "mzscore"])
+def test_excluded_values_are_reported(method: str, tmp_path: Path, monkeypatch, capsys):
+    """Issues #2056, #2133: infinity gave a clean verdict, bad cells vanished."""
+    csv_file = tmp_path / "d.csv"
+    rows = ["1,1", "2,2", "3,3", "4,4", "inf,oops", "5,oops"]
+    csv_file.write_text("a,b\n" + "\n".join(rows) + "\n")
+    args = ("--method", method)
+
+    text = _run(outliers, monkeypatch, capsys, csv_file, *args)
+    assert "a: 0 non-numeric, 1 non-finite" in text
+    assert "b: 2 non-numeric, 0 non-finite" in text
+    assert "Clean columns: b" in text
+
+    report = _run(outliers, monkeypatch, capsys, csv_file, *args, "--format", "json")
+    a, b = json.loads(report)
+    assert (a["nonfinite_count"], a["outlier_count"]) == (1, 0)
+    assert a["risk_assessment"].startswith("Non-finite")
+    assert b["invalid_count"] == 2
