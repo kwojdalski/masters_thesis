@@ -233,9 +233,8 @@ def seed_result_files(log_dir: Path, split: str | None = None) -> list[Path]:
     seed dirs left over from an earlier sweep are excluded via the sweep
     manifest.
 
-    With ``split`` set, only groups holding that split are considered: a later
-    evaluate of another split (e.g. a train-only results.json in the
-    ``pooled_`` dir) must not hide the test evaluation still on disk (#1379).
+    With ``split`` set, rank each group by the newest file holding that split.
+    This keeps updates to other splits from changing the selected group.
     """
     groups = [
         files
@@ -246,15 +245,17 @@ def seed_result_files(log_dir: Path, split: str | None = None) -> list[Path]:
         )
         if files
     ]
-    if split is not None:
-        groups = [
-            files
-            for files in groups
-            if any(load_split_entry(f, split).entry for f in files)
+    ranked = []
+    for files in groups:
+        relevant = [
+            path
+            for path in files
+            if split is None or load_split_entry(path, split).entry
         ]
-    if not groups:
-        return []
-    return max(groups, key=lambda files: max(f.stat().st_mtime for f in files))
+        if relevant:
+            ranked.append((max(path.stat().st_mtime for path in relevant), files))
+    newest = max(ranked, key=lambda group: group[0], default=None)
+    return newest[1] if newest is not None else []
 
 
 def seeds_basis(entries: list[SplitEntry]) -> SplitEntry:

@@ -150,6 +150,8 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     # Before the empty-input branch too: a symbol whose first file is empty
     # (e.g. a holiday filtered to nothing) has no output directory yet.
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if not df.index.is_monotonic_increasing:
+        df = df.sort_index(kind="stable")
 
     if df.empty:
         df.to_parquet(dst)
@@ -203,18 +205,10 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     if trade_mask is not None:
         attr_cols = [c for c in _TRADE_ATTR_COLS if c in df.columns]
         if attr_cols and bool(trade_mask.any()):
-            # .resample().any() is unavailable on this resampler; max() over a
-            # boolean series is the equivalent reduction.
-            had_trade = (
-                trade_mask.astype("int8")
-                .resample(freq)
-                .max()
-                .reindex(out.index, fill_value=0)
-                .astype(bool)
-            )
-            last_trade = (
-                df.loc[trade_mask, attr_cols].resample(freq).last().reindex(out.index)
-            )
+            trade_pos = row_pos[trade_mask].resample(freq).max().dropna()
+            last_trade = df[attr_cols].iloc[trade_pos.astype(int).to_numpy()]
+            last_trade = last_trade.set_axis(trade_pos.index)
+            had_trade = out.index.isin(trade_pos.index)
             for col in attr_cols:
                 out[col] = out[col].where(~had_trade, last_trade[col])
     for col, series in sum_cols.items():
@@ -222,10 +216,8 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     if trade_vol_series is not None:
         out["trade_volume"] = trade_vol_series
 
-    # Drop bars where the LOB top-of-book is entirely NaN (no events in that second)
-    lob_anchor = [c for c in ("bid_px_00", "ask_px_00") if c in out.columns]
-    if lob_anchor:
-        out = out.dropna(subset=lob_anchor, how="all")
+    # A book clear can leave both quotes missing even though the bin has events.
+    out = out.loc[present]
 
     # Keep all numeric columns as float64. resample().last() already produces
     # float64 for integer-origin columns; converting to pandas Int64 (nullable)

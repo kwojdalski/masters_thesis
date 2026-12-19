@@ -63,6 +63,23 @@ def test_newer_group_without_the_split_does_not_hide_the_test_group(tmp_path):
     assert load_run_entry(run, "train").entry == {"metrics": {"total_return": 9}}
 
 
+def test_newer_unrelated_seed_does_not_change_the_selected_test_group(tmp_path):
+    import os
+
+    _write_seed(tmp_path, 1, -0.1)
+    _write_seed(tmp_path, 2, 0.0)
+    seed_test = tmp_path / "seed_1" / "results.json"
+    seed_train = tmp_path / "seed_2" / "results.json"
+    seed_train.write_text(json.dumps({"train": {"total_return": 0.9}}))
+    standalone = tmp_path / "results.json"
+    standalone.write_text(json.dumps({"test": {"total_return": 0.3}}))
+    for path, timestamp in ((seed_test, 1000), (standalone, 2000), (seed_train, 3000)):
+        os.utime(path, (timestamp, timestamp))
+
+    assert load_run_entry(tmp_path, "test").entry == {"total_return": 0.3}
+    assert load_run_entry(tmp_path, "train").entry == {"total_return": 0.9}
+
+
 def test_training_double_underscore_key_names_the_symbol(tmp_path):
     from cli.commands.collect_results_command import _symbol_from_split_key
     from trading_rl.evaluation.results_io import load_split_entry
