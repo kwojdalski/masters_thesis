@@ -728,3 +728,72 @@ def test_filter_us_hours_keeps_exchange_trading_days_only():
     out = filter_us_trading_hours(pd.DataFrame({"x": 1}, index=index))
 
     assert list(out.index) == list(index[len(closed) :])
+
+
+def test_validate_per_symbol_counts_outliers_among_observed_values():
+    """Issue #2049: nulls in the denominator hid the outlier rate."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    values = [1.0, 1.0, 1.0, 1.0, 100.0] + [None] * 95
+    df = pd.DataFrame({"symbol": "A", "size": values})
+
+    result = vps.analyze_column_by_symbol(df, "size")
+
+    assert result["symbols"]["A"]["outliers"]["percentage"] == 20.0
+
+
+def test_validate_per_symbol_shows_rows_without_a_symbol(capsys):
+    """Issue #2116: NaN never equals itself, so these rows formed an empty group."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame({"symbol": ["A", None, None], "size": [1.0, 2.0, 3.0]})
+    df.index = [0, 0, 0]  # pooled frames repeat timestamps
+
+    symbols = vps.analyze_column_by_symbol(df, "size")["symbols"]
+    assert {name: data["count"] for name, data in symbols.items()} == {
+        "A": 1,
+        vps.MISSING_SYMBOL: 2,
+    }
+    vps.validate_split_per_symbol(df, "val", ["size"])
+    assert "2 rows have no symbol" in capsys.readouterr().out
+
+
+def test_validate_per_symbol_analyses_nullable_integers():
+    """Issue #2117: Int64 columns had no statistics."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame(
+        {"symbol": ["A", "A", "B"], "size": pd.array([1, None, 5], dtype="Int64")}
+    )
+
+    symbols = vps.analyze_column_by_symbol(df, "size")["symbols"]
+
+    assert symbols["A"]["mean"] == 1.0
+    assert symbols["B"]["max"] == 5.0
+    assert symbols["A"]["dtype"] == "Int64"
+
+
+def test_validate_per_symbol_reports_the_pooled_outlier_rate():
+    """Issue #2159: a fixed 16-17% was claimed whatever the data held."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    def compare(narrow: list[float], wide: list[float]) -> str:
+        df = pd.DataFrame(
+            {
+                "symbol": ["A"] * len(narrow) + ["B"] * len(wide),
+                "size": narrow + wide,
+            }
+        )
+        return vps.compare_symbol_ranges(vps.analyze_column_by_symbol(df, "size"))
+
+    spread = [float(x) for x in range(-90, 91)]
+    assert "flags 10.0% of values" in compare([0.0, 1.0] * 45, [100.0, 110.0] * 5)
+    assert "OUTLIER EXPLANATION" not in compare([0.0, 1.0], spread)

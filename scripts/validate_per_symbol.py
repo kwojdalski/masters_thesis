@@ -15,6 +15,22 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+MISSING_SYMBOL = "<missing>"
+
+
+def _iqr_outliers(values: pd.Series) -> dict:
+    """Count values beyond 1.5 IQR; the share is of observed values."""
+    q25, q75 = float(values.quantile(0.25)), float(values.quantile(0.75))
+    iqr = q75 - q25
+    lower_bound, upper_bound = q25 - 1.5 * iqr, q75 + 1.5 * iqr
+    outliers = (values < lower_bound) | (values > upper_bound)
+    return {
+        "count": int(outliers.sum()),
+        "percentage": float(outliers.sum() / values.notna().sum() * 100),
+        "lower_bound": lower_bound,
+        "upper_bound": upper_bound,
+    }
+
 
 def analyze_column_by_symbol(
     df: pd.DataFrame, column: str, symbol_col: str = "symbol"
@@ -25,23 +41,34 @@ def analyze_column_by_symbol(
 
     result = {"column": column, "symbols": {}}
 
-    for symbol in df[symbol_col].unique():
-        symbol_data = df[df[symbol_col] == symbol][column]
+    # np.issubdtype rejects pandas nullable dtypes; bool has no quantiles.
+    values = df[column]
+    is_numeric = pd.api.types.is_numeric_dtype(
+        values
+    ) and not pd.api.types.is_bool_dtype(values)
+    if is_numeric:
+        values = values.astype(float)
+        if values.notna().any():
+            result["pooled_outlier_pct"] = _iqr_outliers(values)["percentage"]
+
+    # dropna=False: rows without a symbol must be shown, not lost. By position,
+    # since pooled frames repeat timestamps across symbols.
+    groups = values.groupby(
+        df[symbol_col].to_numpy(), sort=False, observed=True, dropna=False
+    )
+    for symbol, symbol_data in groups:
+        if pd.isna(symbol):
+            symbol = MISSING_SYMBOL
 
         symbol_result = {
             "count": len(symbol_data),
             "non_null_count": symbol_data.notna().sum(),
             "null_count": symbol_data.isna().sum(),
             "null_percentage": float(symbol_data.isna().sum() / len(symbol_data) * 100),
-            "dtype": str(symbol_data.dtype),
+            "dtype": str(df[column].dtype),
         }
 
         # Numeric analysis
-        try:
-            is_numeric = np.issubdtype(symbol_data.dtype, np.number)
-        except (TypeError, AttributeError):
-            is_numeric = False
-
         if is_numeric and not symbol_data.isna().all():
             symbol_result.update(
                 {
@@ -56,19 +83,7 @@ def analyze_column_by_symbol(
             )
 
             # Outlier detection per symbol
-            Q1 = symbol_result["q25"]
-            Q3 = symbol_result["q75"]
-            IQR = Q3 - Q1
-            lower_bound = Q1 - 1.5 * IQR
-            upper_bound = Q3 + 1.5 * IQR
-
-            outliers = (symbol_data < lower_bound) | (symbol_data > upper_bound)
-            symbol_result["outliers"] = {
-                "count": int(outliers.sum()),
-                "percentage": float(outliers.sum() / len(symbol_data) * 100),
-                "lower_bound": lower_bound,
-                "upper_bound": upper_bound,
-            }
+            symbol_result["outliers"] = _iqr_outliers(symbol_data)
 
         result["symbols"][symbol] = symbol_result
 
@@ -168,14 +183,15 @@ def compare_symbol_ranges(result: dict) -> str:
     lines.append(f"  Mean range: {cur}{mean_range:.2f}")
 
     # Explain why cross-symbol analysis shows high outliers
-    if min_range > 0 and max_range / min_range > 5.0:
+    pooled_pct = result["pooled_outlier_pct"]
+    if min_range > 0 and max_range / min_range > 5.0 and pooled_pct > 0:
         ratio = max_range / min_range
         lines.append("\n⚠️  CROSS-SYMBOL OUTLIER EXPLANATION:")
         lines.append(f"  The widest-range symbol (max {cur}{max(ranges):.2f}) has a")
         lines.append(f"  {ratio:.1f}× wider range than the narrowest-range symbol.")
-        lines.append("  This explains why 'combined' analysis shows 16-17% outliers -")
+        lines.append(f"  Pooling the symbols flags {pooled_pct:.1f}% of values as")
         lines.append(
-            "  it's comparing different stock price levels, not data quality issues."
+            "  outliers; different levels per symbol can cause that without bad data."
         )
 
     lines.append(f"{'=' * 70}")
@@ -196,6 +212,9 @@ def validate_split_per_symbol(
         print("No 'symbol' column found - skipping this split")
         return
     print(f"Symbols: {df['symbol'].nunique()} unique")
+    missing = int(df["symbol"].isna().sum())
+    if missing:
+        print(f"⚠️  {missing:,} rows have no symbol (shown as {MISSING_SYMBOL})")
 
     # Every requested column that is present: a second hard-coded list
     # silently dropped bid_px_00/ask_px_00, the quotes HFT envs trade at (#1716).
