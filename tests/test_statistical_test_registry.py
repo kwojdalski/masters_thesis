@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from trading_rl.evaluation.statistical_test_registry import (
+    BootstrapTest,
     MannWhitneyTest,
     PermutationMeanTest,
     TTest,
@@ -281,3 +282,44 @@ def test_run_statistical_tests_records_counts_and_skips_unknown_tests() -> None:
     assert result["n_baseline_samples"] == len(BASELINE)
     assert "t_test" in result
     assert "unknown_test" not in result
+
+
+def test_infinite_bootstrap_draws_are_not_valid_2047() -> None:
+    class _SometimesInfinite(BootstrapTest):
+        name = "fake_bootstrap"
+
+        def compute_metric(self, returns: np.ndarray) -> float:
+            return np.inf if returns[0] > 0.9 else float(np.mean(returns))
+
+    result = _SometimesInfinite().run(
+        np.array([0.1, 0.2, 0.3, 1.0]), np.zeros(4), n_bootstrap=200, seed=0
+    )
+
+    assert 0 < result["n_bootstrap_valid"] < 200
+    assert np.isfinite(result["strategy_fake_ci_upper"])
+    assert np.isfinite(result["difference_ci_upper"])
+
+
+@pytest.mark.parametrize("confidence", [0.9, 0.95, 0.99])
+def test_p_value_equal_to_alpha_is_not_significant_2048(
+    monkeypatch, confidence: float
+) -> None:
+    alpha = {0.9: 0.1, 0.95: 0.05, 0.99: 0.01}[confidence]
+    from trading_rl.evaluation import statistical_test_registry as registry
+
+    for name in ("ttest_ind", "mannwhitneyu"):
+        monkeypatch.setattr(registry.stats, name, lambda *a, **k: (0.0, alpha))
+    for test in (TTest(), MannWhitneyTest()):
+        result = test.run(STRATEGY, BASELINE, confidence_level=confidence)
+        assert result["p_value"] == alpha
+        assert result["significant"] is False
+
+
+def test_rank_test_is_named_after_the_test_that_ran_2155() -> None:
+    paired = MannWhitneyTest().run(STRATEGY, STRATEGY[::-1], paired=True)
+    unpaired = MannWhitneyTest().run(STRATEGY, BASELINE)
+
+    assert paired["test_name"] == "wilcoxon_signed_rank"
+    assert "w_statistic" in paired and "u_statistic" not in paired
+    assert unpaired["test_name"] == "mann_whitney"
+    assert "u_statistic" in unpaired and "w_statistic" not in unpaired

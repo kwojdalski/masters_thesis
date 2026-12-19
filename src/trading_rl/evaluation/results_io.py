@@ -33,7 +33,9 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
     """``seed_*/results.json`` files of the most recent sweep in ``directory``.
 
     Uses the sweep manifest when present; directories written before the
-    manifest existed fall back to every ``seed_*`` result.
+    manifest existed fall back to every ``seed_*`` result. A manifest that
+    exists but cannot be read raises: falling back would average stale seeds
+    from an earlier sweep in as current (#2015).
     """
     files = sorted(directory.glob("seed_*/results.json"))
     manifest = directory / SEED_SWEEP_MANIFEST
@@ -41,8 +43,10 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
         return files
     try:
         seeds = json.loads(manifest.read_text())["seeds"]
-    except (json.JSONDecodeError, OSError, KeyError, TypeError):
-        return files
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError(f"malformed seed sweep manifest {manifest}: {exc!r}") from exc
+    if not isinstance(seeds, list):
+        raise ValueError(f"malformed seed sweep manifest {manifest}: seeds={seeds!r}")
     wanted = {f"seed_{seed}" for seed in seeds}
     return [f for f in files if f.parent.name in wanted]
 
@@ -97,7 +101,8 @@ def _mean_numeric(entries: list[Any], *, require_all: bool = False) -> Any:
     """Recursively average a list of identically-shaped metric structures.
 
     Numeric leaves are averaged over the finite values; non-numeric leaves
-    (labels, provenance strings) keep the first non-null value. Nested dicts
+    (labels, provenance strings) keep the first non-null value; a leaf with
+    only non-finite numbers has no mean and is None. Nested dicts
     are walked so an entry's ``benchmarks`` sub-tree is averaged alongside its
     ``metrics``.
 
@@ -137,8 +142,16 @@ def _mean_numeric(entries: list[Any], *, require_all: bool = False) -> Any:
     if numbers:
         if require_all and len(numbers) < len(entries):
             return None
-        return sum(numbers) / len(numbers)
-    non_null = [e for e in entries if e is not None]
+        total = sum(numbers)
+        if math.isinf(total):
+            # Dividing first avoids the overflow; only then, to keep usual bits.
+            return sum(x / len(numbers) for x in numbers)
+        return total / len(numbers)
+    non_null = [
+        e
+        for e in entries
+        if e is not None and not (isinstance(e, float) and not math.isfinite(e))
+    ]
     return non_null[0] if non_null else None
 
 
@@ -152,13 +165,17 @@ def _per_symbol_entries(
 ) -> list[tuple[str, dict[str, Any]]]:
     """``(symbol, entry)`` pairs of the ``<split>_<SYMBOL>`` entries with metrics."""
     prefix = f"{split}_"
-    return [
+    by_symbol: dict[str, dict[str, Any]] = {}
+    for key, entry in data.items():
+        if not key.startswith(prefix) or not _has_metrics(entry):
+            continue
         # Training writes "<split>__SYM", evaluate writes "<split>_SYM"; both
         # must name the same symbol or basis_warning flags comparable rows.
-        (key[len(prefix) :].lstrip("_"), entry)
-        for key, entry in data.items()
-        if key.startswith(prefix) and _has_metrics(entry)
-    ]
+        # When both exist evaluate wins, so no symbol is averaged twice (#2008).
+        symbol = key[len(prefix) :].lstrip("_")
+        if symbol not in by_symbol or key == f"{prefix}{symbol}":
+            by_symbol[symbol] = entry
+    return list(by_symbol.items())
 
 
 def raw_split_entries(

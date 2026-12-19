@@ -120,11 +120,12 @@ def test_return_series_simple_to_cumulative_log_can_include_initial_zero() -> No
     np.testing.assert_allclose(cumulative.values, expected)
 
 
-def test_return_series_rejects_non_positive_initial_equity() -> None:
+@pytest.mark.parametrize("initial", [0.0, float("nan"), float("inf")])
+def test_return_series_rejects_invalid_initial_equity(initial) -> None:
     series = ReturnSeries(np.array([0.10]), ReturnKind.SIMPLE)
 
     with pytest.raises(ValueError, match="initial_value"):
-        series.to_equity(initial_value=0.0)
+        series.to_equity(initial_value=initial)
 
 
 def test_reward_series_converts_log_rewards_to_simple_returns() -> None:
@@ -142,6 +143,7 @@ def test_reward_series_counts_ruin_penalty_as_total_loss_1346() -> None:
     rewards = RewardSeries(
         np.array([0.0, np.log(0.5), -1.0]),
         RewardType.LOG_RETURN,
+        ruined=np.array([False, False, True]),
     )
 
     simple = rewards.to_return_series().to_simple()
@@ -319,7 +321,16 @@ def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
     np.testing.assert_allclose(recomputed, broker_nlv)
 
 
-def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
+@pytest.mark.parametrize("ruined", [None, np.array([False, False])])
+def test_genuine_log_return_of_minus_one_is_not_ruin_1989(ruined) -> None:
+    rewards = RewardSeries(np.array([-1.0, 0.1]), RewardType.LOG_RETURN, ruined=ruined)
+
+    simple = rewards.to_return_series().to_simple()
+
+    np.testing.assert_allclose(simple.values, np.expm1([-1.0, 0.1]))
+
+
+def test_reward_series_books_nonlegacy_ruin_reward_as_total_loss_1469() -> None:
     from trading_rl.rewards import ruin_reward
 
     ruin = ruin_reward(RewardType.LOG_RETURN, 1.0)
@@ -327,9 +338,50 @@ def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
     rewards = RewardSeries(
         np.array([0.0, np.log(0.5), ruin]),
         RewardType.LOG_RETURN,
-        ruin_value=ruin,
+        ruined=np.array([False, False, True]),
     )
 
     simple = rewards.to_return_series().to_simple()
 
     np.testing.assert_allclose(simple.values, np.array([0.0, -0.5, -1.0]))
+
+
+def test_cumulative_log_is_rebased_to_its_baseline_2062() -> None:
+    series = ReturnSeries(
+        np.array([2.0, 2.1]), ReturnKind.CUMULATIVE_LOG, includes_initial=True
+    )
+
+    np.testing.assert_allclose(series.to_cumulative_log().values, [0.1])
+    np.testing.assert_allclose(
+        series.to_cumulative_log(include_initial=True).values, [0.0, 0.1]
+    )
+    np.testing.assert_allclose(
+        series.to_equity(100.0).values, [100.0, 100.0 * np.exp(0.1)]
+    )
+
+
+def test_fractional_action_indices_are_not_mapped_2089() -> None:
+    from trading_rl.evaluation.returns import discrete_indices_to_positions
+
+    assert discrete_indices_to_positions([1.000001], [-1, 0, 1]) is None
+    np.testing.assert_array_equal(
+        discrete_indices_to_positions([2.0, 0.0], [-1, 0, 1]), [1.0, -1.0]
+    )
+
+
+def test_first_traded_row_reads_a_property_2090() -> None:
+    from trading_rl.evaluation.returns import first_traded_row
+
+    class Inner:
+        @property
+        def _start_tick(self) -> int:
+            return 7
+
+    assert first_traded_row(SimpleNamespace(_env=Inner())) == 7
+    assert first_traded_row(SimpleNamespace(_env=SimpleNamespace())) == 0
+
+
+def test_cross_validate_nlv_rejects_a_short_broker_path_2152() -> None:
+    rollout = {"action": torch.zeros(3)}
+    with pytest.raises(ValueError, match="1 values, expected 4"):
+        cross_validate_nlv(rollout, np.array([100.0]), np.full(4, 100.0))

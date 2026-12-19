@@ -158,6 +158,10 @@ def compute_strategy_simple_returns_for_split(
             RewardSeries(
                 strategy_log_returns,
                 RewardType.LOG_RETURN,
+                ruined=rollout["next", "terminated"]
+                .cpu()
+                .reshape(-1)
+                .numpy()[: split_ctx.max_steps],
             )
             .to_return_series()
             .to_simple()

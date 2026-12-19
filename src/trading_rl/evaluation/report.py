@@ -303,6 +303,10 @@ def build_evaluation_report_for_trainer(
             RewardSeries(
                 strategy_log_returns,
                 RewardType.LOG_RETURN,
+                ruined=rollout["next", "terminated"]
+                .cpu()
+                .reshape(-1)
+                .numpy()[:max_steps],
             )
             .to_return_series()
             .to_simple()

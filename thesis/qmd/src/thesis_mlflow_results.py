@@ -801,7 +801,10 @@ def format_statistical_significance_summary(
             rows.append(
                 {
                     "Symbol": str(symbol) if symbol else None,
-                    "Test": str(test_name).replace("_", " ").title(),
+                    # A paired "mann_whitney" ran the Wilcoxon test (#2155).
+                    "Test": str(test_result.get("test_name", test_name))
+                    .replace("_", " ")
+                    .title(),
                     "Benchmark": baseline_name.replace("_", " ").title(),
                     "p-value": float(p_value),
                     # The verdict uses the run's configured confidence_level

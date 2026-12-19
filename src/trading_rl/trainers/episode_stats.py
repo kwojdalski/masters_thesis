@@ -124,6 +124,7 @@ class EpisodeStatsTracker:
         self._warned_policy_fallback = False
         self._warned_no_flat_position = False
         self._pending_rewards: list[float] = []
+        self._pending_ruined: list[bool] = []
         self._pending_actions: list[Any] = []
 
     def process_batch(self, data: Any, callback: Any) -> None:
@@ -134,10 +135,19 @@ class EpisodeStatsTracker:
         done_flags = (
             data["next", "done"].detach().cpu().reshape(-1).to(torch.bool).tolist()
         )
+        ruined_flags = (
+            data["next", "terminated"]
+            .detach()
+            .cpu()
+            .reshape(-1)
+            .to(torch.bool)
+            .tolist()
+        )
         actions = self.extract_logged_actions(data.get("action"), callback)
         policy_actions = self._batch_policy_actions(data, callback, len(actions))
 
         pending_rewards = self._pending_rewards
+        pending_ruined = self._pending_ruined
         pending_actions = self._pending_actions
         pending_policy = self._pending_policy_actions
         segment_start = 0
@@ -151,6 +161,7 @@ class EpisodeStatsTracker:
             episode_policy = [*pending_policy, *policy_actions[segment_start : idx + 1]]
             self._log_completed_episode(
                 episode_rewards=episode_rewards,
+                ruined=[*pending_ruined, *ruined_flags[segment_start : idx + 1]],
                 actions=episode_actions,
                 callback=callback,
                 policy_actions=(
@@ -158,11 +169,13 @@ class EpisodeStatsTracker:
                 ),
             )
             pending_rewards = []
+            pending_ruined = []
             pending_actions = []
             pending_policy = []
             segment_start = idx + 1
 
         self._pending_rewards = [*pending_rewards, *rewards[segment_start:]]
+        self._pending_ruined = [*pending_ruined, *ruined_flags[segment_start:]]
         self._pending_actions = [*pending_actions, *actions[segment_start:]]
         self._pending_policy_actions = [
             *pending_policy,
@@ -276,6 +289,7 @@ class EpisodeStatsTracker:
         episode_rewards: list[float],
         actions: list[Any],
         callback: Any,
+        ruined: list[bool] | None = None,
         policy_actions: list[Any] | None = None,
     ) -> None:
         """Log one completed episode assembled from one or more collector batches."""
@@ -297,7 +311,7 @@ class EpisodeStatsTracker:
             # internal per-step clipping (default +/-2.0, applied before
             # summation) actually fires.
             reward_scale = getattr(callback, "reward_scale", 1.0)
-            # RewardSeries books gym_trading_env's -1.0 ruin penalty as -100%;
+            # RewardSeries books the ruined step (terminated) as -100%;
             # exp(sum) read it as a -63% log return, so a wiped-out account was
             # logged with capital left (#1870), unlike evaluation (#1346).
             from trading_rl.evaluation.returns import RewardSeries
@@ -308,6 +322,7 @@ class EpisodeStatsTracker:
                     RewardSeries(
                         np.asarray(episode_rewards, dtype=float) / reward_scale,
                         RewardType.LOG_RETURN,
+                        ruined=ruined,
                     )
                     .to_return_series()
                     .to_equity(initial_val)

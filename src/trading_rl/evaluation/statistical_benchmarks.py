@@ -629,8 +629,9 @@ def compute_random_baseline_returns(
             rewards = (
                 rollout["next", "reward"].detach().cpu().reshape(-1).numpy()[:max_steps]
             )
+            ruined = rollout["next", "terminated"].cpu().reshape(-1).numpy()[:max_steps]
             random_returns.append(
-                RewardSeries(rewards, RewardType.LOG_RETURN)
+                RewardSeries(rewards, RewardType.LOG_RETURN, ruined=ruined)
                 .to_return_series()
                 .to_simple()
                 .values

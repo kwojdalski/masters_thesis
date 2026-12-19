@@ -8,8 +8,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from logger import get_logger
 from trading_rl.constants import ReportingFrequency
 from trading_rl.evaluation.returns import ReturnSeries
+
+logger = get_logger(__name__)
 
 # Ordered coarsest-first: pick the largest bar size still yielding ≥ _MIN_SR_OBSERVATIONS.
 _REPORTING_LADDER: list[ReportingFrequency] = [
@@ -124,6 +127,9 @@ _NAN = float("nan")
 # exact `diff != 0` test counts ~every step as a trade (897k "trades" in 969k
 # steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
+# Slack on that cutoff, so a move of exactly 1% is never a trade whatever its
+# rounding (0.30 -> 0.31 was one, 0.20 -> 0.21 was not). Covers float32 actions.
+_TRADE_EPS_SLACK = 1e-7
 
 # Returns and drawdowns no larger than this are float round-off, not P&L. The
 # broker recomputes NLV at every rebalance, so rebalancing at an unchanged price
@@ -429,13 +435,13 @@ def _trade_mask(actions: np.ndarray) -> np.ndarray:
         values = path[:, 0].tolist()
         anchor = values[0]
         for i, value in enumerate(values[1:]):
-            if abs(value - anchor) > _TRADE_EPS:
+            if abs(value - anchor) > _TRADE_EPS + _TRADE_EPS_SLACK:
                 mask[i] = True
                 anchor = value
         return mask
     anchor_row = path[0]
     for i in range(1, len(path)):
-        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS:
+        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS + _TRADE_EPS_SLACK:
             mask[i - 1] = True
             anchor_row = path[i]
     return mask
@@ -582,8 +588,16 @@ def build_metric_report(
     # the ddof=1 sigma above shrank skew by ((n-1)/n)^1.5 and kurtosis by
     # ((n-1)/n)^2 before the -3.
     sigma_pop = float(np.std(r)) if r.size > 1 else 0.0
-    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 and not _flat else np.nan
-    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 and not _flat else np.nan
+    skew = (
+        float(np.mean(((r - mu) / sigma_pop) ** 3))
+        if sigma_pop > 0 and not _flat
+        else np.nan
+    )
+    kurt = (
+        float(np.mean(((r - mu) / sigma_pop) ** 4) - 3)
+        if sigma_pop > 0 and not _flat
+        else np.nan
+    )
 
     # Trade statistics on the raw per-step series (_r_finite), not the compounded
     # reporting bars: at bar resolution a mildly-drifting session makes every bar
@@ -633,8 +647,22 @@ def build_metric_report(
 
     if actions is not None and len(actions) > 0:
         actions_arr = np.asarray(actions, dtype=float)
-        if actions_arr.size == _r_orig.size:
-            actions_arr = actions_arr[np.isfinite(_r_orig)]
+        # The broker books the move after the last action one return later, so a
+        # ruined tradingenv path ends in a -100% return without its own action.
+        ruin_tail = len(actions_arr) == _r_orig.size - 1 and _r_orig[-1] == -1.0
+        if len(actions_arr) != _r_orig.size and not ruin_tail:
+            raise ValueError(
+                f"{len(actions_arr)} actions for {_r_orig.size} returns; position "
+                "and return metrics would cover different horizons"
+            )
+        known = np.isfinite(actions_arr.reshape(len(actions_arr), -1)).all(axis=1)
+        if not known.all():
+            logger.warning(
+                "position metrics exclude {} of {} steps with a non-finite action",
+                int((~known).sum()),
+                known.size,
+            )
+        actions_arr = actions_arr[known & np.isfinite(_r_orig[: len(actions_arr)])]
     elif benchmark_position_side is not None and _r_finite.size > 0:
         # One entry per raw step, as for an agent. Sizing this by reporting bars
         # gave buy-and-hold a holding period in bars beside the agent's in steps.
@@ -657,7 +685,9 @@ def build_metric_report(
     # Exposure within _TRADE_EPS of flat is neutral: a continuous policy never
     # emits exactly 0, so a sign test called float noise long or short and made
     # pct_neutral structurally 0 (#1645). Discrete positions are 0 or |p| >= 0.5.
-    if actions_arr.size > 0:
+    # A one-hot or multi-asset row has no single direction: averaging its cells
+    # reported an always-short one-hot vector as one-third long (#2044).
+    if actions_arr.size > 0 and actions_arr.size == len(actions_arr):
         pct_long = float(np.mean(actions_arr > _TRADE_EPS))
         pct_short = float(np.mean(actions_arr < -_TRADE_EPS))
         pct_neutral = float(np.mean(np.abs(actions_arr) <= _TRADE_EPS))

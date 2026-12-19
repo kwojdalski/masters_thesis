@@ -62,11 +62,14 @@ def write_asset_meta(path: str | Path, *, generator: str | None = None) -> None:
 
 
 def load_asset_meta(path: str | Path) -> dict[str, str] | None:
-    """Read the .meta.json sidecar for *path*.  Returns None if absent or unreadable."""
+    """Read the .meta.json sidecar for *path*.  Returns None if absent or malformed."""
     mp = meta_path(path)
     if not mp.exists():
         return None
     try:
-        return json.loads(mp.read_text())
+        meta = json.loads(mp.read_text())
     except Exception:
         return None
+    if isinstance(meta, dict) and all(isinstance(v, str) for v in meta.values()):
+        return meta
+    return None
