@@ -276,3 +276,11 @@ class TestBuildMetricReportWithActions:
         ).all()
         column = build_metric_report(np.full(5, 0.01), None, -np.ones((5, 1)), 252)
         assert column["pct_short"] == 1.0
+
+    def test_missing_actions_are_excluded_from_shares_2168(self):
+        actions = [1.0, np.nan, -1.0, 0.0]
+        report = build_metric_report(np.full(4, 0.01), None, actions, 252)
+        shares = [report[f"pct_{s}"] for s in ("long", "short", "neutral")]
+        assert shares == pytest.approx([1 / 3] * 3)
+        unknown = build_metric_report(np.full(2, 0.01), None, [np.nan] * 2, 252)
+        assert np.isnan(unknown["pct_long"]) and np.isnan(unknown["n_trades"])

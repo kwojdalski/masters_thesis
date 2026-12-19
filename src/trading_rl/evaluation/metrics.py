@@ -8,8 +8,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from logger import get_logger
 from trading_rl.constants import ReportingFrequency
 from trading_rl.evaluation.returns import ReturnSeries
+
+logger = get_logger(__name__)
 
 # Ordered coarsest-first: pick the largest bar size still yielding ≥ _MIN_SR_OBSERVATIONS.
 _REPORTING_LADDER: list[ReportingFrequency] = [
@@ -649,7 +652,14 @@ def build_metric_report(
                 f"{len(actions_arr)} actions for {_r_orig.size} returns; position "
                 "and return metrics would cover different horizons"
             )
-        actions_arr = actions_arr[np.isfinite(_r_orig[: len(actions_arr)])]
+        known = np.isfinite(actions_arr.reshape(len(actions_arr), -1)).all(axis=1)
+        if not known.all():
+            logger.warning(
+                "position metrics exclude {} of {} steps with a non-finite action",
+                int((~known).sum()),
+                known.size,
+            )
+        actions_arr = actions_arr[known & np.isfinite(_r_orig[: len(actions_arr)])]
     elif benchmark_position_side is not None and _r_finite.size > 0:
         # One entry per raw step, as for an agent. Sizing this by reporting bars
         # gave buy-and-hold a holding period in bars beside the agent's in steps.
