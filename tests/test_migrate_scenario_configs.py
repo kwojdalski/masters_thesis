@@ -144,3 +144,12 @@ def test_supporting_yaml_in_a_scenario_is_left_alone(
     assert all(p.read_text() == "a: 1\n" for p in supporting)
     assert not flat.exists()
     assert (tmp_path / "g/flat/observation.yaml").exists()
+
+
+def test_scenarios_dir_does_not_depend_on_cwd(tmp_path: Path, monkeypatch) -> None:
+    """Issue #2146: running outside the repository processed nothing."""
+    monkeypatch.chdir(tmp_path)
+    assert mig.SCENARIOS_DIR.is_dir()
+    monkeypatch.setattr(mig, "SCENARIOS_DIR", tmp_path / "absent")
+    with pytest.raises(SystemExit, match="not found"):
+        mig.main()

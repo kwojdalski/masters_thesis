@@ -15,11 +15,12 @@ any feature key that differs from (or is absent in) train.yaml as an override.
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import yaml
 
-SCENARIOS_DIR = Path("src/configs/scenarios")
+SCENARIOS_DIR = Path(__file__).resolve().parents[1] / "src/configs/scenarios"
 FEATURE_KEYS_DATA = {"feature_config", "feature_groups"}
 FEATURE_KEYS_ENV = {"feature_columns", "mode"}
 
@@ -146,6 +147,8 @@ def migrate_split_dir(scenario_dir: Path) -> None:
 
 
 def main() -> None:
+    if not SCENARIOS_DIR.is_dir():
+        sys.exit(f"error: scenarios directory not found: {SCENARIOS_DIR}")
     print(f"Migrating scenarios in {SCENARIOS_DIR}\n")
 
     for path in sorted(SCENARIOS_DIR.rglob("*.yaml")):
