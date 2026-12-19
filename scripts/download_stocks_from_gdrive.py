@@ -197,28 +197,40 @@ def _destination_path(destination: Path, relative_name: str) -> Path:
 
 
 def pick_files_with_fzf(files: list[dict]) -> list[dict]:
+    """Let the user pick files; empty if they cancel, RuntimeError if fzf fails."""
     fzf_path = shutil.which("fzf")
     if not fzf_path:
         raise RuntimeError("fzf not found. Install with: brew install fzf")
 
-    entries = "\n".join(f["name"] for f in files)
+    # Drive allows equal names and any character in them, so selections come
+    # back by position (hidden from the list), in NUL-separated records.
+    entries = "\0".join(f"{i}\t{f['name']}" for i, f in enumerate(files))
     result = subprocess.run(  # noqa: S603 -- fzf_path is resolved via shutil.which, not user input
         [
             fzf_path,
             "--multi",
+            "--read0",
+            "--print0",
+            "--delimiter=\t",
+            "--with-nth=2..",
             "--prompt=Select files to download (TAB=multi-select, ENTER=confirm)> ",
         ],
         input=entries,
         capture_output=True,
         text=True,
     )
-    if result.returncode != 0:
+    if result.returncode in (1, 130):  # no match, or cancelled with Esc/Ctrl-C
         return []
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"fzf failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
 
-    selected_names = {
-        line.strip() for line in result.stdout.splitlines() if line.strip()
-    }
-    return [f for f in files if f["name"] in selected_names]
+    return [
+        files[int(record.split("\t", 1)[0])]
+        for record in result.stdout.split("\0")
+        if record
+    ]
 
 
 def _resolve_url(cli_url: str | None) -> str:
@@ -255,7 +267,11 @@ def main() -> int:
             logger.warning("No files found in the Drive folder.")
             return 1
 
-        selected = pick_files_with_fzf(remote_files)
+        try:
+            selected = pick_files_with_fzf(remote_files)
+        except RuntimeError as exc:
+            logger.error(exc)
+            return 2
         if not selected:
             logger.info("No files selected. Exiting.")
             return 0
