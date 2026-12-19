@@ -24,6 +24,8 @@ class _FakeRollout:
     def __getitem__(self, key):
         if key == ("next", "reward"):
             return self._rewards
+        if key == ("next", "terminated"):
+            return torch.zeros_like(self._rewards, dtype=torch.bool)
         if key == "action":
             return self._actions
         raise KeyError(key)

@@ -24,7 +24,10 @@ class _RolloutEnv:
             {
                 "action": torch.zeros(max_steps, 1),
                 "next": TensorDict(
-                    {"reward": torch.zeros(max_steps, 1)},
+                    {
+                        "reward": torch.zeros(max_steps, 1),
+                        "terminated": torch.zeros(max_steps, 1, dtype=torch.bool),
+                    },
                     batch_size=[max_steps],
                 ),
             },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -11,7 +12,6 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, RewardType
-from trading_rl.rewards import _INVALID_VALUATION_PENALTY
 
 logger = get_logger(__name__)
 
@@ -137,10 +137,10 @@ class RewardSeries:
     values: np.ndarray
     reward_type: str
     name: str = "strategy"
-    # Reward the env paid on a ruined step. Defaults to the gym_trading_env
-    # penalty; pass trading_rl.rewards.ruin_reward(...) for envs whose ruin
-    # reward is configured (the non-legacy value is scale-dependent, #1469).
-    ruin_value: float = _INVALID_VALUATION_PENALTY
+    # Per-step bankruptcy flags. Every env here terminates only on ruin, so pass
+    # the rollout's ("next", "terminated"). The reward alone cannot tell: the
+    # gym_trading_env penalty of -1 is also a valid log return (#1989).
+    ruined: Sequence[bool] | np.ndarray | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -154,14 +154,13 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
-        ruin = np.isclose(self.values, self.ruin_value, rtol=1e-12, atol=0.0)
-        if ruin.any():
+        if self.ruined is not None and np.any(self.ruined):
             # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
             # stream of a gym_trading_env step whose portfolio fell to zero or
             # below. Read as a log return it is only -63%; a ruined account
             # lost everything, so count that step as -100% (#1346).
             simple = np.expm1(self.values)
-            simple[ruin] = -1.0
+            simple[np.asarray(self.ruined, dtype=bool).reshape(-1)] = -1.0
             return ReturnSeries(simple, ReturnKind.SIMPLE, self.name)
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
 

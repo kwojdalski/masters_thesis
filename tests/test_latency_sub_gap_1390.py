@@ -114,6 +114,7 @@ def test_episode_stats_records_resolved_latency_ticks_per_episode() -> None:
                 {
                     "reward": torch.zeros(n, 1),
                     "done": torch.tensor([False, True, False, True]).reshape(n, 1),
+                    "terminated": torch.zeros(n, 1, dtype=torch.bool),
                 },
                 batch_size=[n],
             ),

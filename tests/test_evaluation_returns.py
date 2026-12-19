@@ -142,6 +142,7 @@ def test_reward_series_counts_ruin_penalty_as_total_loss_1346() -> None:
     rewards = RewardSeries(
         np.array([0.0, np.log(0.5), -1.0]),
         RewardType.LOG_RETURN,
+        ruined=np.array([False, False, True]),
     )
 
     simple = rewards.to_return_series().to_simple()
@@ -319,7 +320,16 @@ def test_cross_validate_nlv_recomputes_weighted_price_path() -> None:
     np.testing.assert_allclose(recomputed, broker_nlv)
 
 
-def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
+@pytest.mark.parametrize("ruined", [None, np.array([False, False])])
+def test_genuine_log_return_of_minus_one_is_not_ruin_1989(ruined) -> None:
+    rewards = RewardSeries(np.array([-1.0, 0.1]), RewardType.LOG_RETURN, ruined=ruined)
+
+    simple = rewards.to_return_series().to_simple()
+
+    np.testing.assert_allclose(simple.values, np.expm1([-1.0, 0.1]))
+
+
+def test_reward_series_books_nonlegacy_ruin_reward_as_total_loss_1469() -> None:
     from trading_rl.rewards import ruin_reward
 
     ruin = ruin_reward(RewardType.LOG_RETURN, 1.0)
@@ -327,7 +337,7 @@ def test_reward_series_detects_configured_nonlegacy_ruin_reward_1469() -> None:
     rewards = RewardSeries(
         np.array([0.0, np.log(0.5), ruin]),
         RewardType.LOG_RETURN,
-        ruin_value=ruin,
+        ruined=np.array([False, False, True]),
     )
 
     simple = rewards.to_return_series().to_simple()

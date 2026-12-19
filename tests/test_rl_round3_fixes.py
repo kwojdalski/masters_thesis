@@ -379,6 +379,7 @@ def test_stale_policy_is_measured_on_the_noise_free_policy_output() -> None:
             "action": torch.tensor(noisy, dtype=torch.float32).reshape(n, 1),
             ("next", "reward"): torch.zeros(n, 1),
             ("next", "done"): done,
+            ("next", "terminated"): torch.zeros_like(done),
         },
         batch_size=[n],
     )

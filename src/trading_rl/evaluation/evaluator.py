@@ -627,7 +627,10 @@ class StrategyEvaluator:
             self.config.backend
         ):
             rewards = rollout["next", "reward"].detach().cpu().numpy()[:max_steps]
-            return RewardSeries(rewards, self.config.reward_type).to_return_series()
+            ruined = rollout["next", "terminated"].cpu().numpy()[:max_steps]
+            return RewardSeries(
+                rewards, self.config.reward_type, ruined=ruined
+            ).to_return_series()
 
         return None
 
