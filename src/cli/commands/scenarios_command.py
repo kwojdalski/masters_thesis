@@ -115,7 +115,8 @@ class ScenariosCommand(BaseCommand):
                 raise typer.Exit(0)
             for path in targets:
                 path.unlink(missing_ok=True)
-            self.console.print(f"[green]Deleted {len(targets)} scenarios.[/green]")
+            names = {_scenario_name(f, config_dir) for f in targets}
+            self.console.print(f"[green]Deleted {len(names)} scenarios.[/green]")
             raise typer.Exit(0)
 
         self.console.print(

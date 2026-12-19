@@ -56,3 +56,18 @@ def test_flat_files_in_one_folder_are_separate_scenarios(tmp_path, monkeypatch) 
             ScenariosParams(delete="family/a", force=True)
         )
     assert [p.name for p in root.rglob("*.yaml")] == ["b.yaml"]
+
+
+def test_removal_counts_scenarios_not_files(tmp_path, monkeypatch) -> None:
+    """#2188"""
+    root = tmp_path / "src" / "configs" / "scenarios" / "demo"
+    root.mkdir(parents=True)
+    for name in ("train", "evaluate", "observation"):
+        (root / f"{name}.yaml").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    console = Console(file=io.StringIO(), width=300)
+
+    with pytest.raises(typer.Exit):
+        ScenariosCommand(console).execute(ScenariosParams(delete_all=True, force=True))
+
+    assert "Deleted 1 scenarios" in console.file.getvalue()
