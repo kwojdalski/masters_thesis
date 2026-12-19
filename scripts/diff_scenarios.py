@@ -124,6 +124,11 @@ def _str(v: Any) -> str:
     return str(v)
 
 
+def _typed(v: Any) -> str:
+    """Comparison form: `_str` with strings quoted, so "true" differs from true."""
+    return repr(v) if isinstance(v, str) else _str(v)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Show config differences across scenario directories.",
@@ -174,7 +179,7 @@ def main() -> None:
         all_keys = [
             k
             for k in all_keys
-            if len({_str(cfg.get(k, _MISSING)) for cfg in configs}) > 1
+            if len({_typed(cfg.get(k, _MISSING)) for cfg in configs}) > 1
         ]
 
     if not all_keys:
@@ -188,6 +193,10 @@ def main() -> None:
 
     for key in all_keys:
         values = [_str(cfg.get(key, _MISSING)) for cfg in configs]
+        typed = [_typed(cfg.get(key, _MISSING)) for cfg in configs]
+        # Show the quotes when values of different types would print the same.
+        if len(set(values)) < len(set(typed)):
+            values = typed
         # Highlight cells that differ from the first column
         styled = []
         for i, v in enumerate(values):

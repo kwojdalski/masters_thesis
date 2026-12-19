@@ -99,3 +99,18 @@ def test_flattened_keys_keep_dotted_keys_and_empty_mappings(tmp_path: Path) -> N
     # A file that sets nothing adds no key (#2145).
     (tmp_path / "evaluate.yaml").write_text("# nothing\n")
     assert diff_scenarios.load_scenario(tmp_path, None) == {}
+
+
+def test_boolean_differs_from_the_same_looking_string(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """true and "true" render alike but are different settings (#2144)."""
+    for name, value in (("a", "true"), ("b", "'true'")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "train.yaml").write_text(f"flag: {value}\n")
+    dirs = [str(tmp_path / n) for n in "ab"]
+    monkeypatch.setattr(sys, "argv", ["diff", *dirs])
+    diff_scenarios.main()
+    out = capsys.readouterr().out
+    assert "train.flag" in out
+    assert "'true'" in out
