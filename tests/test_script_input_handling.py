@@ -438,3 +438,30 @@ def test_run_random_experiments_launches_do_not_share_a_directory(tmp_path: Path
         assert result.returncode == 0, result.stdout + result.stderr
     runs = list((tmp_path / "experiments").iterdir())
     assert [len(list(run.glob("*.log"))) for run in runs] == [1, 1]
+
+
+def test_run_random_experiments_draws_distinct_seeds(tmp_path: Path):
+    """Issue #2105: seeds were drawn with replacement."""
+    script = (REPO_ROOT / "scripts/run_random_experiments.sh").read_text()
+    # Run only the draw, over a range small enough that a repeat is certain.
+    start = script.index("    # Redraw until")
+    draw = script[start : script.index('    echo "', start)]
+    draw = draw.replace("$RANDOM\n", "$((RANDOM % 20))\n")
+    loop = f'USED_SEEDS=" "\nfor i in {{1..20}}; do\n{draw}\necho $RANDOM_SEED\ndone\n'
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and repo script
+        ["/bin/bash", "-uc", loop], capture_output=True, text=True, timeout=60
+    )
+    assert sorted(map(int, result.stdout.split())) == list(range(20))
+
+
+@pytest.mark.parametrize("num_trials", ["32769", "99999999999999999999"])
+def test_run_random_experiments_rejects_more_trials_than_seeds(
+    tmp_path: Path, num_trials: str
+):
+    """Issue #2105: $RANDOM has only 32768 distinct values."""
+    env, log = _fake_uv(tmp_path)
+    args = [num_trials, "pooled/x"]
+    result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+    assert result.returncode == 1
+    assert "at most 32768" in result.stdout
+    assert not log.exists()

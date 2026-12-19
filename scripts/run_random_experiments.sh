@@ -33,6 +33,13 @@ if ! [[ "$NUM_TRIALS" =~ ^[1-9][0-9]*$ ]]; then
     exit 1
 fi
 
+# $RANDOM has 32768 values and every trial needs its own. The length check comes
+# first because -gt cannot compare numbers beyond 64 bits.
+if [ "${#NUM_TRIALS}" -gt 5 ] || [ "$NUM_TRIALS" -gt 32768 ]; then
+    echo "num_trials must be at most 32768 (the number of distinct seeds), got '$NUM_TRIALS'"
+    exit 1
+fi
+
 echo "🎲 Running $NUM_TRIALS experiments with different random seeds..."
 echo "📊 Config: $CONFIG_NAME"
 echo ""
@@ -49,9 +56,14 @@ done
 
 # Run experiments with different seeds
 FAILED_TRIALS=()
+USED_SEEDS=" "
 for i in $(seq 1 $NUM_TRIALS); do
-    # Generate random seed
+    # Redraw until the seed is new: a repeated seed only repeats a trial
     RANDOM_SEED=$RANDOM
+    while [[ "$USED_SEEDS" == *" $RANDOM_SEED "* ]]; do
+        RANDOM_SEED=$RANDOM
+    done
+    USED_SEEDS+="$RANDOM_SEED "
 
     echo "🚀 Trial $i/$NUM_TRIALS with seed=$RANDOM_SEED"
     echo "   Started: $(date)"
