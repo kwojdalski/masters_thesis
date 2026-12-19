@@ -144,3 +144,19 @@ def _categories(*body: str) -> list[str]:
 )
 def test_star_lines_are_comments_only_inside_block_comments(body, expected):
     assert _categories(*body) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (["+doWork();"], []),
+        (["-doWork()", "+doWork();"], ["semicolon-style"] * 2),
+        (["-a();", "+a();"], []),
+        # An earlier-sorting addition must not shift the pairs.
+        (["-b = 'x'", "+a = 1", '+b = "x"'], ["quote-style-swap"] * 2),
+        # Each changed line counts once, even when two rules match it.
+        (["-# 'x'", '+# "x"'], ["comment-only"] * 2),
+    ],
+)
+def test_style_findings_need_a_matching_counterpart(body, expected):
+    assert _categories(*body) == expected

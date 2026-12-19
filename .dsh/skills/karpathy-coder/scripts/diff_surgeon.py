@@ -47,7 +47,6 @@ IMPORT_LINE = re.compile(r"^[+]\s*(?:import |from \S+ import |const .* = require
 TYPE_ANNOTATION = re.compile(
     r"^[+-].*:\s*(?:str|int|float|bool|list|dict|Optional|Union|Any|string|number|boolean)\b"
 )
-SEMICOLON_CHANGE = re.compile(r"^[+-].*;\s*$")
 TRAILING_COMMA = re.compile(r"^[+-].*,\s*$")
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
@@ -155,53 +154,46 @@ def classify_line(line_text, in_block_comment=False):
         return "comment-only"
     if DOCSTRING_ADD.match(line_text):
         return "docstring-addition"
-    if SEMICOLON_CHANGE.match(line_text):
-        # Check if ONLY change is semicolon
-        stripped = line_text[1:].rstrip(";").rstrip()
-        if not stripped.strip():
-            return None
-        return "semicolon-style"
     return None
 
 
+def style_swaps(lines):
+    """Map indexes of paired -/+ lines that differ only in style to a category."""
+    swaps = {}
+    deleted = {}
+    for wanted in "-+":
+        hunk = 0
+        for i, ln in enumerate(lines):
+            hunk += ln["type"] == "hunk_header"
+            if ln["type"] != "change" or ln["text"][0] != wanted:
+                continue
+            text = ln["text"][1:].strip()
+            bare = text.rstrip("; \t")
+            candidates = deleted.setdefault((hunk, bare.replace('"', "'")), [])
+            if wanted == "-":
+                candidates.append((i, text, bare))
+            elif candidates:
+                match = next((c for c in candidates if c[1] == text), candidates[0])
+                candidates.remove(match)
+                if match[1] != text:
+                    same_quotes = match[2] == bare
+                    category = "semicolon-style" if same_quotes else "quote-style-swap"
+                    swaps[match[0]] = swaps[i] = category
+    return swaps
+
+
 def analyze_file_diff(file_data):
-    """Analyze a single file's diff for noise."""
+    """Analyze a single file's diff for noise, with at most one finding per line."""
     findings = []
-    change_lines = [ln for ln in file_data["lines"] if ln["type"] == "change"]
-    total_changes = len(change_lines)
-
-    if total_changes == 0:
-        return findings
-
-    # Detect paired +/- that are only whitespace/style changes
-    additions = [ln["text"] for ln in change_lines if ln["text"].startswith("+")]
-    deletions = [ln["text"] for ln in change_lines if ln["text"].startswith("-")]
-
-    in_comment = block_comment_lines(file_data["lines"])
-    for i, line_data in enumerate(file_data["lines"]):
+    lines = file_data["lines"]
+    in_comment = block_comment_lines(lines)
+    swaps = style_swaps(lines)
+    for i, line_data in enumerate(lines):
         if line_data["type"] != "change":
             continue
-        category = classify_line(line_data["text"], i in in_comment)
+        category = classify_line(line_data["text"], i in in_comment) or swaps.get(i)
         if category:
-            findings.append(
-                {
-                    "category": category,
-                    "line": line_data["text"][:120],
-                }
-            )
-
-    # Detect quote-style swaps (paired changes where only quotes differ)
-    for a, d in zip(sorted(additions), sorted(deletions), strict=False):
-        a_norm = a[1:].replace('"', "'").strip()
-        d_norm = d[1:].replace('"', "'").strip()
-        if a_norm == d_norm and a[1:].strip() != d[1:].strip():
-            findings.append(
-                {
-                    "category": "quote-style-swap",
-                    "line": f"{d[:60]} → {a[:60]}",
-                }
-            )
-
+            findings.append({"category": category, "line": line_data["text"][:120]})
     return findings
 
 
