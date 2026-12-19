@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from trading_rl.features.lob_common import LOBFeature, impact_price_side, safe_divide
@@ -394,11 +395,17 @@ class PriceVampFeature(LOBFeature):
         Raises
         ------
         ValueError
-            If a side notional is negative or a resolved notional is <= 0.
+            If a notional is not finite, a side notional is negative or a
+            resolved notional is <= 0.
         """
         notional = float(self._p("notional", 1000))
         bid_notional = float(self._p("bid_notional", 0))
         ask_notional = float(self._p("ask_notional", 0))
+        if not np.isfinite([notional, bid_notional, ask_notional]).all():
+            raise ValueError(
+                "price_vamp: params.notional/bid_notional/ask_notional must be "
+                f"finite, got {notional}/{bid_notional}/{ask_notional}"
+            )
         if bid_notional < 0 or ask_notional < 0:
             raise ValueError(
                 "price_vamp: params.bid_notional/ask_notional must be >= 0, "

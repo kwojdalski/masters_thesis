@@ -528,3 +528,13 @@ def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
     assert all(c.use_time_weights for c in cfgs)
     assert all(c.normalization_method == "rolling" for c in cfgs)
     assert [c.session_break_threshold_hours for c in cfgs] == [4.0, 2.0]
+
+
+@pytest.mark.parametrize("key", ["notional", "bid_notional", "ask_notional"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_price_vamp_rejects_non_finite_notional(key: str, value: float) -> None:
+    """#2153."""
+    from trading_rl.features.lob_book_features import PriceVampFeature
+
+    with pytest.raises(ValueError, match="finite"):
+        PriceVampFeature(_cfg("price_vamp", **{key: value})).required_columns()
