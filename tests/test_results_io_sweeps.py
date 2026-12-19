@@ -280,3 +280,20 @@ def test_malformed_sweep_manifest_is_an_error_2015(tmp_path, manifest):
     (tmp_path / SEED_SWEEP_MANIFEST).write_text(manifest)
     with pytest.raises(ValueError, match="malformed seed sweep manifest"):
         load_run_entry(tmp_path, "test")
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([float("inf"), float("inf")], None),  # #2060
+        ([float("nan"), float("-inf")], None),  # #2060
+        ([1e308, 1e308], 1e308),  # #2061
+        ([1.0, 2.0], 1.5),
+        (["x", "y"], "x"),
+    ],
+)
+@pytest.mark.parametrize("require_all", [True, False])
+def test_mean_numeric_is_finite_or_none(values, expected, require_all):
+    from trading_rl.evaluation.results_io import _mean_numeric
+
+    assert _mean_numeric(values, require_all=require_all) == expected

@@ -101,7 +101,8 @@ def _mean_numeric(entries: list[Any], *, require_all: bool = False) -> Any:
     """Recursively average a list of identically-shaped metric structures.
 
     Numeric leaves are averaged over the finite values; non-numeric leaves
-    (labels, provenance strings) keep the first non-null value. Nested dicts
+    (labels, provenance strings) keep the first non-null value; a leaf with
+    only non-finite numbers has no mean and is None. Nested dicts
     are walked so an entry's ``benchmarks`` sub-tree is averaged alongside its
     ``metrics``.
 
@@ -141,8 +142,16 @@ def _mean_numeric(entries: list[Any], *, require_all: bool = False) -> Any:
     if numbers:
         if require_all and len(numbers) < len(entries):
             return None
-        return sum(numbers) / len(numbers)
-    non_null = [e for e in entries if e is not None]
+        total = sum(numbers)
+        if math.isinf(total):
+            # Dividing first avoids the overflow; only then, to keep usual bits.
+            return sum(x / len(numbers) for x in numbers)
+        return total / len(numbers)
+    non_null = [
+        e
+        for e in entries
+        if e is not None and not (isinstance(e, float) and not math.isfinite(e))
+    ]
     return non_null[0] if non_null else None
 
 
