@@ -126,3 +126,21 @@ def test_parse_hunks_keeps_changes_that_look_like_headers():
     body = ["--- count", "+++ count", "+x\fy"]
     (file_data,) = diff_surgeon.parse_hunks(_diff(*body))
     assert _changes(file_data) == body
+
+
+def _categories(*body: str) -> list[str]:
+    (file_data,) = diff_surgeon.parse_hunks(_diff(*body))
+    return [f["category"] for f in diff_surgeon.analyze_file_diff(file_data)]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ([" f(", "+    **kwargs,", " )"], []),
+        ([" /**", "+ * Doc.", "  */"], ["comment-only"]),
+        # The hunk starts inside the comment.
+        (["  * Old.", "+ * Doc.", "  */", "+  * factor"], ["comment-only"]),
+    ],
+)
+def test_star_lines_are_comments_only_inside_block_comments(body, expected):
+    assert _categories(*body) == expected

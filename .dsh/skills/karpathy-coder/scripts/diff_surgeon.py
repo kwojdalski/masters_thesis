@@ -36,7 +36,10 @@ from pathlib import Path
 
 # --- Noise detectors ---
 
-COMMENT_ONLY = re.compile(r"^[+-]\s*(?:#|//|/\*|\*|<!--)")
+COMMENT_ONLY = re.compile(r"^[+-]\s*(?:#|//|/\*|<!--)")
+STAR_LINE = re.compile(r"^[+-]\s*\*")
+BLOCK_OPEN = re.compile(r"^.\s*/\*")
+BLOCK_CLOSE = re.compile(r"^.\s*\*(?:.*\*)?/\s*$")
 WHITESPACE_ONLY = re.compile(r"^[+-]\s*$")
 QUOTE_CHANGE = re.compile(r'^[+-]\s*.*["\'].*["\']')
 DOCSTRING_ADD = re.compile(r'^[+]\s*"""')
@@ -103,7 +106,9 @@ def parse_hunks(diff_text):
             marker = line[:1]
             if marker in ("+", "-"):
                 files[-1]["lines"].append({"type": "change", "text": line})
-            elif marker not in (" ", ""):
+            elif marker in (" ", ""):
+                files[-1]["lines"].append({"type": "context", "text": line})
+            else:
                 continue
             old_left -= marker != "+"
             new_left -= marker != "-"
@@ -120,11 +125,33 @@ def parse_hunks(diff_text):
     return files
 
 
-def classify_line(line_text):
+def block_comment_lines(lines):
+    """Return indexes of lines inside a /* */ block, as far as the hunks show it."""
+    inside = set()
+    start, opened = 0, False
+    for i, ln in enumerate([*lines, {"type": "hunk_header", "text": ""}]):
+        text = ln["text"]
+        if ln["type"] == "hunk_header":
+            if opened:
+                inside.update(range(start, i))
+            start, opened = i + 1, False
+            continue
+        if not opened and BLOCK_OPEN.match(text):
+            start, opened = i, True
+        # A close without an open means that the hunk began inside the comment.
+        if "*/" in text if opened else BLOCK_CLOSE.match(text):
+            inside.update(range(start, i + 1))
+            start, opened = i + 1, False
+    return inside
+
+
+def classify_line(line_text, in_block_comment=False):
     """Classify a changed line. Returns a noise category or None if intentional."""
     if WHITESPACE_ONLY.match(line_text):
         return "whitespace"
-    if COMMENT_ONLY.match(line_text):
+    if COMMENT_ONLY.match(line_text) or (
+        in_block_comment and STAR_LINE.match(line_text)
+    ):
         return "comment-only"
     if DOCSTRING_ADD.match(line_text):
         return "docstring-addition"
@@ -150,11 +177,12 @@ def analyze_file_diff(file_data):
     additions = [ln["text"] for ln in change_lines if ln["text"].startswith("+")]
     deletions = [ln["text"] for ln in change_lines if ln["text"].startswith("-")]
 
-    noise_count = 0
-    for line_data in change_lines:
-        category = classify_line(line_data["text"])
+    in_comment = block_comment_lines(file_data["lines"])
+    for i, line_data in enumerate(file_data["lines"]):
+        if line_data["type"] != "change":
+            continue
+        category = classify_line(line_data["text"], i in in_comment)
         if category:
-            noise_count += 1
             findings.append(
                 {
                     "category": category,
@@ -174,7 +202,6 @@ def analyze_file_diff(file_data):
                 }
             )
 
-    noise_count / total_changes if total_changes > 0 else 0
     return findings
 
 
