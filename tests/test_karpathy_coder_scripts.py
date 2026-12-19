@@ -7,6 +7,8 @@ SCRIPTS = Path(__file__).parent.parent / ".claude/skills/karpathy-coder/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import assumption_linter  # noqa: E402
+import goal_verifier  # noqa: E402
+import pytest  # noqa: E402
 
 
 def _missing_verification(text: str) -> list[str]:
@@ -19,3 +21,23 @@ def test_indented_continuation_belongs_to_numbered_item():
     assert not _missing_verification("1. Add cache\n\n   Verify: run pytest\n")
     # Unindented prose after the list is not part of the plan block.
     assert _missing_verification("1. Add cache\n   with a TTL\nVerify nothing\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "titles"),
+    [
+        ("- Run pytest\n  - on 3.13\n* Ship\n", ["- Run pytest", "* Ship"]),
+        # Bullets below an explicit step are its details, not extra steps.
+        ("1. Add cache\n- verify: pytest\n2. Ship\n", ["1. Add cache", "2. Ship"]),
+        ("1. Run\n```\n1. sample\n- x\n```\n2. Ship\n", ["1. Run", "2. Ship"]),
+        ("~~~\n```\n1. sample\n~~~\n", []),
+        ("- ```sh\n  1. sample\n  ```\n1. Ship\n", ["1. Ship"]),
+    ],
+)
+def test_extract_steps(text, titles):
+    assert [s["title"] for s in goal_verifier.extract_steps(text)] == titles
+
+
+def test_fenced_command_still_counts_as_verification():
+    (step,) = goal_verifier.extract_steps("1. Add cache\n```\npytest -q\n```\n")
+    assert goal_verifier.score_step(step) == (3, "concrete")

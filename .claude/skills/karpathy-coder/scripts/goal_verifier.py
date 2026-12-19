@@ -52,9 +52,44 @@ VAGUE_VERIFY = re.compile(
 STEP_PATTERN = re.compile(
     r"^(?:\d+[\.\)]\s+|[-*]\s+\[.\]\s+|[-*]\s+(?:Step\s+\d+))", re.M
 )
+BULLET = re.compile(r"^(\s*)[-*+]\s+\S")
+FENCE_OPEN = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})")
 VERIFY_LABEL = re.compile(
     r"(?:verify|check|success\s+criteria|done\s+when|acceptance)\s*:", re.I
 )
+
+
+def _unfenced(lines):
+    """Return a flag per line: True when it is outside fenced code."""
+    flags = []
+    fence = ""
+    for line in lines:
+        flags.append(not fence)
+        if fence:
+            stripped = line.strip()
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = ""
+        elif m := FENCE_OPEN.match(line):
+            fence = m.group(1)
+    return flags
+
+
+def _step_flags(lines):
+    """Return a flag per line: True when it starts a plan step."""
+    unfenced = _unfenced(lines)
+    flags = [
+        ok and bool(STEP_PATTERN.match(line.strip()))
+        for line, ok in zip(lines, unfenced, strict=True)
+    ]
+    if any(flags):
+        return flags
+    # Plain bullets are steps only without explicit ones, where they hold details.
+    bullets = [
+        BULLET.match(line) if ok else None
+        for line, ok in zip(lines, unfenced, strict=True)
+    ]
+    top = min((len(m.group(1)) for m in bullets if m), default=0)
+    return [bool(m) and len(m.group(1)) == top for m in bullets]
 
 
 def extract_steps(text):
@@ -64,8 +99,8 @@ def extract_steps(text):
     current_step = None
     current_body = []
 
-    for line in lines:
-        if STEP_PATTERN.match(line.strip()):
+    for line, is_step in zip(lines, _step_flags(lines), strict=True):
+        if is_step:
             if current_step:
                 steps.append({"title": current_step, "body": "\n".join(current_body)})
             current_step = line.strip()
