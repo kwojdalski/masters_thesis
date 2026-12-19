@@ -49,7 +49,10 @@ def _final_checkpoint_meta(path: Path) -> tuple[str | None, int | None]:
 
         data = torch.load(path, weights_only=True, map_location="cpu")
         total = data.get("total_count")
-        return data.get("mlflow_experiment_name"), int(total) if total else None
+        return (
+            data.get("mlflow_experiment_name"),
+            None if total is None else int(total),
+        )
     except Exception:
         return None, None
 

@@ -129,3 +129,18 @@ def test_failed_buffer_removal_is_reported_and_keeps_the_checkpoint(
     assert "Deleted 1 of 2" in console.export_text()
     # Kept, so a rerun still finds the buffer next to it.
     assert [p.name for p in tmp_path.glob("*.pt")] == ["exp_checkpoint_step_100.pt"]
+
+
+@pytest.mark.parametrize("total", [0, None])
+def test_final_checkpoint_distinguishes_zero_steps_from_unknown(
+    tmp_path: Path, total: int | None
+) -> None:
+    """#2187"""
+    import torch
+
+    from cli.commands.checkpoints_command import _final_checkpoint_meta
+
+    path = tmp_path / "run_checkpoint.pt"
+    torch.save({"mlflow_experiment_name": "exp_a", "total_count": total}, path)
+
+    assert _final_checkpoint_meta(path) == ("exp_a", total)
