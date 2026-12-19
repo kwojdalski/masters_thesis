@@ -8,6 +8,7 @@ import pytest
 
 from trading_rl.features.base import (
     Feature,
+    RollingWindowScaler,
     RunningMeanStd,
     TimeWeightedRunningMeanStd,
 )
@@ -266,3 +267,14 @@ def test_time_weighted_fit_does_not_continue_an_earlier_series():
     scaler = TimeWeightedRunningMeanStd().fit(later).fit(earlier)
     assert scaler.mean == pytest.approx(2.5)
     assert scaler.total_weight == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("epsilon", [-2.0, np.nan, np.inf])
+@pytest.mark.parametrize(
+    "scaler_cls", [RunningMeanStd, TimeWeightedRunningMeanStd, RollingWindowScaler]
+)
+def test_invalid_epsilon_is_rejected(scaler_cls, epsilon):
+    """#2154: a negative variance term made every z-score NaN, then 0."""
+    with pytest.raises(ValueError, match="epsilon"):
+        scaler_cls(epsilon=epsilon)
+    scaler_cls(epsilon=0.0)

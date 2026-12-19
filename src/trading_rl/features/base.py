@@ -93,6 +93,13 @@ def _is_flat(var, scale, rtol: float = _FLAT_VARIANCE_RTOL):
     return np.asarray(var) <= rtol * np.asarray(scale) ** 2
 
 
+def _checked_epsilon(epsilon: float) -> float:
+    """Return epsilon, or raise: a negative or NaN one turns z-scores into NaN -> 0."""
+    if not (np.isfinite(epsilon) and epsilon >= 0):
+        raise ValueError(f"epsilon must be finite and >= 0, got {epsilon}")
+    return epsilon
+
+
 class RollingWindowScaler:
     """Causal rolling window z-score normalization.
 
@@ -110,7 +117,7 @@ class RollingWindowScaler:
         """
         self.window = window
         self.min_periods = min_periods
-        self.epsilon = epsilon
+        self.epsilon = _checked_epsilon(epsilon)
         self._fitted = False
 
     def fit(self, data: np.ndarray) -> "RollingWindowScaler":
@@ -215,7 +222,7 @@ class RunningMeanStd:
         self.mean = 0.0
         self.var = 1.0
         self.count = 0
-        self.epsilon = epsilon
+        self.epsilon = _checked_epsilon(epsilon)
         self._fitted = False
 
     def reset(self) -> "RunningMeanStd":
@@ -397,7 +404,7 @@ class TimeWeightedRunningMeanStd:
         self.mean = 0.0
         self.var = 1.0
         self.total_weight = 0.0  # Sum of all time weights (not event count)
-        self.epsilon = epsilon
+        self.epsilon = _checked_epsilon(epsilon)
         self._fitted = False
 
     def reset(self) -> "TimeWeightedRunningMeanStd":
