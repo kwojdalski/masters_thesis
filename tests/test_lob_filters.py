@@ -206,3 +206,35 @@ def test_get_lob_change_stats_single_row_has_zero_pct_1663() -> None:
     stats = get_lob_change_stats(_lob_frame().iloc[:1], levels=1)
 
     assert (stats["pct_changes"] == 0.0).all()
+
+
+@pytest.mark.parametrize("levels", [0, -1])
+def test_filter_valid_lob_rejects_non_positive_levels_2028(levels: int) -> None:
+    with pytest.raises(ValueError, match="levels must be >= 1"):
+        filter_valid_lob(_lob_frame(), levels=levels)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("bid_px_01", -1.0),
+        ("bid_px_01", 0.0),
+        ("ask_px_01", float("inf")),
+        ("bid_sz_01", float("inf")),
+        ("ask_sz_01", 0.0),
+    ],
+)
+def test_filter_valid_lob_requires_positive_finite_levels_2029(
+    column: str, value: float
+) -> None:
+    df = _lob_frame().iloc[:2].copy()
+    df.loc[df.index[1], column] = value
+    kept = filter_valid_lob(df, levels=2, max_spread_bps=500.0)
+    assert kept.index.tolist() == [df.index[0]]
+
+
+def test_filter_valid_lob_min_size_is_inclusive_2050() -> None:
+    df = _lob_frame().iloc[:1]  # best sizes 10 and 11
+    options = {"levels": 1, "max_spread_bps": 500.0}
+    assert len(filter_valid_lob(df, min_size=10, **options)) == 1
+    assert filter_valid_lob(df, min_size=10.5, **options).empty
