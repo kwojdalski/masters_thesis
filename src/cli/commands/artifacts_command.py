@@ -107,7 +107,8 @@ class ArtifactsCommand(BaseCommand):
                 )
                 for entry in targets
             )
-            self._report_deleted(deleted, len(targets))
+            if not self._report_deleted(deleted, len(targets)):
+                raise typer.Exit(1)
             return
         self._print_run_artifacts(exp_name, run, artifacts_list)
 
@@ -134,6 +135,7 @@ class ArtifactsCommand(BaseCommand):
             raise typer.Exit(0)
 
         delete_any = params.delete_all or params.delete
+        exit_code = 0
         for exp in sorted(targets, key=lambda e: e["name"]):
             delete_targets = []
             if file_store_fallback:
@@ -228,7 +230,7 @@ class ArtifactsCommand(BaseCommand):
                     params.force,
                 ):
                     self.console.print("[yellow]Deletion cancelled.[/yellow]")
-                    raise typer.Exit(0)
+                    raise typer.Exit(exit_code)
                 deleted = 0
                 for run_id_val, artifact_uri, entry in delete_targets:
                     if not artifact_uri:
@@ -240,16 +242,21 @@ class ArtifactsCommand(BaseCommand):
                     deleted += self._delete_artifact_path(
                         client, run_id_val, entry_path, artifact_uri
                     )
-                self._report_deleted(deleted, len(delete_targets))
+                if not self._report_deleted(deleted, len(delete_targets)):
+                    exit_code = 1
+        if exit_code:
+            raise typer.Exit(exit_code)
 
-    def _report_deleted(self, deleted: int, requested: int) -> None:
+    def _report_deleted(self, deleted: int, requested: int) -> bool:
+        """Print the outcome; False when some artifacts are still there."""
         if deleted == requested:
             self.console.print(f"[green]Deleted {deleted} artifacts.[/green]")
-        else:
-            self.console.print(
-                f"[yellow]Deleted {deleted} of {requested} artifacts; the rest "
-                "could not be removed (unsupported backend or already gone).[/yellow]"
-            )
+            return True
+        self.console.print(
+            f"[yellow]Deleted {deleted} of {requested} artifacts; the rest "
+            "could not be removed (unsupported backend or already gone).[/yellow]"
+        )
+        return False
 
     def _print_run_artifacts(
         self, exp_name: str, run: Any, artifacts_list: list

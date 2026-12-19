@@ -176,3 +176,25 @@ def test_removal_prunes_only_the_folders_it_emptied(tmp_path: Path) -> None:
     assert command._delete_artifact_path(object(), "run1", "a/b/c.txt", str(tmp_path))
 
     assert [p.name for p in tmp_path.rglob("*")] == ["unrelated"]
+
+
+@pytest.mark.parametrize("run_id", ["run1", None])
+def test_incomplete_removal_exits_nonzero(
+    run_id: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2149: a partial removal was reported but returned success."""
+    command = ArtifactsCommand(Console(record=True, width=200))
+    client = _OneRunClient("s3://bucket/run1/artifacts", _entry("b.txt"))
+    monkeypatch.setattr(
+        command,
+        "_safe_search_experiments",
+        lambda _uri: ([{"experiment_id": "1", "name": "exp_a"}], False, None),
+    )
+    params = ArtifactsParams(run_id=run_id, delete_all=True, force=True)
+    handler = command._handle_single_run if run_id else command._handle_all_experiments
+
+    with pytest.raises(typer.Exit) as exc:
+        handler(client, None, params)
+
+    assert exc.value.exit_code == 1
+    assert "Deleted 0 of 1" in command.console.export_text()
