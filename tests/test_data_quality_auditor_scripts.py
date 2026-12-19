@@ -99,3 +99,11 @@ def test_mixed_integers_and_fractions_are_float(module):
     """Issue #2076: 1, 2, 3.5 was typed as int."""
     assert module.infer_type(["1", "2", "3.5"]) == "float"
     assert module.infer_type(["1", "2", "3"]) == "int"
+
+
+def test_constant_check_does_not_lower_severity(tmp_path: Path, monkeypatch, capsys):
+    """Issue #2077: a 90% missing constant column fell from red to yellow."""
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a,b\n" + "x,1\n" + ",2\n" * 9)
+    out = _run(profiler, monkeypatch, capsys, csv_file)
+    assert "\N{LARGE RED CIRCLE} a" in out

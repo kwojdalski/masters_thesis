@@ -227,7 +227,8 @@ def print_report(
                 "excluded from the statistics"
             )
         if p["is_constant"]:
-            status = "🟡"
+            if status == "🟢":
+                status = "🟡"
             col_issues.append("Constant column — zero variance, likely useless")
         if p["is_high_cardinality"] and p["inferred_type"] == "string":
             col_issues.append(
