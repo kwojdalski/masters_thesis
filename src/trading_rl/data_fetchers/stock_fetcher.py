@@ -250,9 +250,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             parsed = datetime.strptime(start_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
         except ValueError:
             return start_date
-        return (
-            pd.Timestamp(parsed, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
-        )
+        return pd.Timestamp(parsed, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
 
     @classmethod
     def _inclusive_end(cls, end_date: str, schema: str | None = None) -> str:
@@ -325,7 +323,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
         if "volume" not in normalized.columns and "size" in normalized.columns:
             normalized["volume"] = normalized["size"]
 
-        return normalized.sort_index()
+        # Stable: tied trades keep feed order, which decides a bar's open and close.
+        return normalized.sort_index(kind="stable")
 
     def _convert_to_ohlcv(
         self,
@@ -363,7 +362,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
         else:
             frames.append(self._resample_ohlcv(working, timeframe))
 
-        result = pd.concat(frames).sort_index()
+        result = pd.concat(frames).sort_index(kind="stable")
         self.logger.info(
             "Converted {} {} records to {} OHLCV bars ({})",
             len(df),
@@ -377,11 +376,11 @@ class StockDataFetcher(BaseMarketDataFetcher):
     def _ensure_datetime_index(df: pd.DataFrame) -> pd.DataFrame:
         working = df.copy()
         if isinstance(working.index, pd.DatetimeIndex):
-            return working.sort_index()
+            return working.sort_index(kind="stable")
         for column in ("timestamp", "ts_event", "time"):
             if column in working.columns:
                 working[column] = pd.to_datetime(working[column], utc=True)
-                return working.set_index(column).sort_index()
+                return working.set_index(column).sort_index(kind="stable")
         return working
 
     @staticmethod
@@ -546,7 +545,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             group.resample(frequency).agg(how).dropna().assign(symbol=symbol)
             for symbol, group in bars.groupby("symbol", sort=False)
         ]
-        return pd.concat(frames).sort_index()
+        return pd.concat(frames).sort_index(kind="stable")
 
     # Empty bins are kept flat only across short gaps. A longer stretch with no
     # trades is a closed market (night, weekend), and flat zero-volume bars

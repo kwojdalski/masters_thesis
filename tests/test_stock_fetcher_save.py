@@ -4,6 +4,7 @@ instead of symbols actually present in the fetched data (issue #464)."""
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from trading_rl.data_fetchers.stock_fetcher import StockDataFetcher
 
@@ -50,3 +51,19 @@ class TestSaveStockDataFilename:
         written = list(tmp_path.glob("*.parquet"))
         assert len(written) == 1
         assert written[0].name == "AAPL_2024-01-02_2024-01-03_1h.parquet"
+
+
+@pytest.mark.parametrize("as_column", [False, True])
+def test_tied_trades_keep_feed_order_when_sorted(as_column):
+    """Issue #1997: an unstable sort changed which tied trade closed the bar."""
+    n = 1000
+    tied = pd.Timestamp("2026-03-02 15:00", tz="UTC")
+    times = pd.DatetimeIndex([tied + pd.Timedelta("1s"), *[tied] * n], name="timestamp")
+    df = pd.DataFrame({"price": range(n + 1)}, index=times)
+    if as_column:
+        df = df.reset_index()
+
+    expected = [*range(1, n + 1), 0]
+    normalized = StockDataFetcher._normalize_databento_frame(df, symbols=["AAPL"])
+    assert normalized["price"].tolist() == expected
+    assert StockDataFetcher._ensure_datetime_index(df)["price"].tolist() == expected
