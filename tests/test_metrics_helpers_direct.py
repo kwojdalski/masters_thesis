@@ -284,3 +284,10 @@ class TestBuildMetricReportWithActions:
         assert shares == pytest.approx([1 / 3] * 3)
         unknown = build_metric_report(np.full(2, 0.01), None, [np.nan] * 2, 252)
         assert np.isnan(unknown["pct_long"]) and np.isnan(unknown["n_trades"])
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_one_percent_moves_are_never_trades_2063(self, dtype):
+        for start in np.arange(-100, 100) / 100:
+            path = np.array([start, start + 0.01], dtype=dtype)
+            assert _holding_period(path) == 2.0
+            assert _holding_period(path + np.array([0, 0.001], dtype=dtype)) == 1.0

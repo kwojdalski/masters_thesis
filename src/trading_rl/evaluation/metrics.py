@@ -127,6 +127,9 @@ _NAN = float("nan")
 # exact `diff != 0` test counts ~every step as a trade (897k "trades" in 969k
 # steps). 1e-2 = 1% of the [-1, 1] action range.
 _TRADE_EPS = 1e-2
+# Slack on that cutoff, so a move of exactly 1% is never a trade whatever its
+# rounding (0.30 -> 0.31 was one, 0.20 -> 0.21 was not). Covers float32 actions.
+_TRADE_EPS_SLACK = 1e-7
 
 # Returns and drawdowns no larger than this are float round-off, not P&L. The
 # broker recomputes NLV at every rebalance, so rebalancing at an unchanged price
@@ -432,13 +435,13 @@ def _trade_mask(actions: np.ndarray) -> np.ndarray:
         values = path[:, 0].tolist()
         anchor = values[0]
         for i, value in enumerate(values[1:]):
-            if abs(value - anchor) > _TRADE_EPS:
+            if abs(value - anchor) > _TRADE_EPS + _TRADE_EPS_SLACK:
                 mask[i] = True
                 anchor = value
         return mask
     anchor_row = path[0]
     for i in range(1, len(path)):
-        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS:
+        if float(np.abs(path[i] - anchor_row).sum()) > _TRADE_EPS + _TRADE_EPS_SLACK:
             mask[i - 1] = True
             anchor_row = path[i]
     return mask
