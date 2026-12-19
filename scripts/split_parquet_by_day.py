@@ -6,15 +6,20 @@ Output layout:
 Usage:
     uv run python scripts/split_parquet_by_day.py
     uv run python scripts/split_parquet_by_day.py --dry-run
+
+A day file that already exists keeps the timestamps the sources lack. Delete it
+first to rebuild the day from the current sources only.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
 
 SYMBOLS = ["AAPL", "MSFT", "TSLA", "META", "AMZN", "AVGO"]
 SOURCE_DIR = Path("data/raw/stocks")
@@ -47,6 +52,29 @@ def _with_utc_index(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _fill_gaps(base: pd.DataFrame, other: pd.DataFrame) -> pd.DataFrame:
+    """Add the rows of *other* at timestamps *base* lacks, in time order.
+
+    Whole timestamps, not rows: identical events at one timestamp are valid, so
+    comparing rows could not tell them from the overlap of two extracts.
+    """
+    missing = other[~other.index.isin(base.index)]
+    if missing.empty:
+        return base
+    return pd.concat([base, missing]).sort_index(kind="stable")
+
+
+def _read_day(path: Path) -> pd.DataFrame | None:
+    """Read an existing day file; None if it is absent or not valid parquet."""
+    if not path.exists():
+        return None
+    try:
+        return _with_utc_index(pd.read_parquet(path))
+    except pa.ArrowInvalid as exc:
+        print(f"    replacing unreadable {path}: {exc}")
+        return None
+
+
 def find_source(symbol: str, source_dir: Path | None = None) -> Path | None:
     """Return the us_hours parquet with the latest end date for this symbol."""
     sources = find_sources(symbol, source_dir)
@@ -75,8 +103,7 @@ def split_symbol(
 
     out_dir = (OUT_DIR if out_dir is None else out_dir) / symbol
     written: list[Path] = []
-    # A day can sit in two overlapping windows; keep the fuller copy.
-    best_rows: dict[str, int] = {}
+    split_days: set[str] = set()
 
     for source in sources:
         print(f"  [{symbol}] reading {source.name}  ...", end=" ", flush=True)
@@ -85,14 +112,23 @@ def split_symbol(
 
         for date, group in df.groupby(df.index.date):
             date_str = str(date)
-            if len(group) <= best_rows.get(date_str, 0):
-                continue
-            best_rows[date_str] = len(group)
             out_path = out_dir / f"{symbol}_{date_str}{SUFFIX}"
+            existing = _read_day(out_path)
+            if existing is not None:
+                # Of two sources the fuller copy wins a shared timestamp. A file
+                # from an earlier run only fills gaps: the source may correct it.
+                if date_str in split_days and len(existing) > len(group):
+                    group = _fill_gaps(existing, group)
+                else:
+                    group = _fill_gaps(group, existing)
+            split_days.add(date_str)
             print(f"    {date_str}  {len(group):>9,} rows  →  {out_path}")
             if not dry_run:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                group.to_parquet(out_path)
+                # Rename into place: a failed write must not destroy the old day.
+                part_path = out_path.with_name(out_path.name + ".part")
+                group.to_parquet(part_path)
+                os.replace(part_path, out_path)
                 if out_path not in written:
                     written.append(out_path)
 
