@@ -73,6 +73,8 @@ def rename_options(
             # In front, where no option taking several values can swallow it.
             positional.append(value)
         elif isinstance(new, tuple):
+            if has_value and warn:
+                _usage_error(f"Option '{name}' does not take a value.")
             rest += new
         else:
             rest.append(f"{new}={value}" if has_value else new)

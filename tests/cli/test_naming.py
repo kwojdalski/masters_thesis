@@ -273,3 +273,12 @@ def test_renamed_option_without_a_value_is_an_error(args, capsys) -> None:
     assert "'--config' requires an argument" in capsys.readouterr().err
     # Shell completion parses unfinished lines and must not exit.
     rename_options(args, {"--config": POSITIONAL}, warn=False)
+
+
+def test_old_flag_rejects_an_attached_value(capsys) -> None:
+    """#2127: --list=false asked for the listing."""
+    with pytest.raises(SystemExit) as exc:
+        rename_options(["--list=false"], {"--list": ()})
+
+    assert exc.value.code == 2
+    assert "'--list' does not take a value" in capsys.readouterr().err
