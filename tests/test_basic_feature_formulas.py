@@ -530,6 +530,16 @@ def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
     assert [c.session_break_threshold_hours for c in cfgs] == [4.0, 2.0]
 
 
+@pytest.mark.parametrize("lag", [0.9, 1.5])
+def test_return_lag_rejects_fractional_lags(lag: float) -> None:
+    """#2091."""
+    from trading_rl.features.price_features import ReturnLagFeature
+
+    with pytest.raises(ValueError, match="integer lag"):
+        ReturnLagFeature(_cfg("return_lag", lag=lag))
+    ReturnLagFeature(_cfg("return_lag", lag=2.0))
+
+
 @pytest.mark.parametrize("key", ["notional", "bid_notional", "ask_notional"])
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
 def test_price_vamp_rejects_non_finite_notional(key: str, value: float) -> None:

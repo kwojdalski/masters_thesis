@@ -214,10 +214,13 @@ class ReturnLagFeature(Feature):
         """Reject lags that would place a future return on the current row.
 
         Raises:
-            ValueError: If ``params.lag`` is below 1 (#1612).
+            ValueError: If ``params.lag`` is below 1 (#1612) or fractional.
         """
         super().__init__(config)
-        lag = int(config.params.get("lag", 1))
+        raw_lag = config.params.get("lag", 1)
+        lag = int(raw_lag)
+        if lag != float(raw_lag):
+            raise ValueError(f"return_lag requires an integer lag, got {raw_lag}")
         # shift(-1) puts the t -> t+1 return on row t, the quantity the reward
         # pays at that step; look-ahead features must be opted into explicitly.
         if lag < 1:
