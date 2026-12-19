@@ -189,11 +189,11 @@ def analyze_plan(text, source):
         "has_final_verification": has_final,
         "verdict": verdict,
         "step_results": step_results,
-        "recommendations": _recommendations(step_results, has_final),
+        "recommendations": _recommendations(step_results, has_final, verdict),
     }
 
 
-def _recommendations(step_results, has_final):
+def _recommendations(step_results, has_final, verdict):
     recs = []
     none_steps = [s for s in step_results if s["level"] == "none"]
     vague_steps = [s for s in step_results if s["level"] == "vague"]
@@ -208,6 +208,10 @@ def _recommendations(step_results, has_final):
         )
     if not has_final:
         recs.append("No final/end-to-end verification step. Add one at the end.")
+    if not recs and verdict != "STRONG":
+        recs.append(
+            "Checks are mostly manual. Add concrete ones (test, command, metric)."
+        )
     if not recs:
         recs.append("Plan has strong verification coverage. Good to go.")
     return recs

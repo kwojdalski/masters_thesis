@@ -49,3 +49,12 @@ def test_fenced_command_still_counts_as_verification():
 def test_numeric_performance_target_is_concrete(target):
     step = {"title": f"1. Tune: {target}", "body": ""}
     assert goal_verifier.score_step(step) == (3, "concrete")
+
+
+def test_strong_advice_requires_strong_verdict():
+    weak = goal_verifier.analyze_plan("1. Final review\n", "t")
+    assert weak["verdict"] == "WEAK"
+    assert "strong" not in " ".join(weak["recommendations"])
+    strong = goal_verifier.analyze_plan("1. Final pytest run\n", "t")
+    assert strong["verdict"] == "STRONG"
+    assert "strong" in strong["recommendations"][0]
