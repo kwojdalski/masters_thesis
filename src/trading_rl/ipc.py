@@ -145,6 +145,8 @@ class IpcServer:
     def start(self) -> None:
         IPC_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.sock_path.exists():
+            if _accepts_connections(self.sock_path):
+                raise OSError(f"ipc run_id {self.run_id!r} is already being served")
             self.sock_path.unlink()
         self._listener = Listener(str(self.sock_path), family="AF_UNIX")
         self.meta_path.write_text(
@@ -228,14 +230,15 @@ class IpcServer:
             except OSError:
                 pass
             self._listener = None
+            # Only files this server created: after a refused start() they
+            # belong to the live server with the same run_id.
+            for path in (self.sock_path, self.meta_path):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
         # Safeguard: a thread that failed to exit must not pin the trainer.
         self.trainer = None
-        for path in (self.sock_path, self.meta_path):
-            try:
-                path.unlink()
-            except OSError:
-                # Missing, or left by another user after a failed start().
-                pass
         logger.debug("ipc server stopped run_id={}", self.run_id)
 
 
@@ -280,10 +283,23 @@ def list_registered() -> list[dict[str, Any]]:
             meta_path.unlink(missing_ok=True)
             sock_path.unlink(missing_ok=True)
             continue
+        if not _accepts_connections(sock_path):
+            # A reused pid, or a live server with a full backlog: not listed, but
+            # the files stay, since deleting them would cut off the latter.
+            continue
         meta["alive"] = alive
         meta["sock_path"] = str(sock_path)
         entries.append(meta)
     return entries
+
+
+def _accepts_connections(sock_path: Path) -> bool:
+    """Whether a server listens on the socket, not just whether its file exists."""
+    try:
+        Client(str(sock_path), family="AF_UNIX").close()
+    except OSError:
+        return False
+    return True
 
 
 def _pid_alive(pid: int) -> bool:

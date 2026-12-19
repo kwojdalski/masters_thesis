@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import typer
 
@@ -32,6 +35,30 @@ def resolve_tracking_uri(tracking_uri: str | None = None) -> str:
         import mlflow
 
         return mlflow.get_tracking_uri()
+
+
+def local_path(uri: str | None) -> Path | None:
+    """Filesystem path of a ``file:`` or plain-path URI, else None."""
+    if not uri:
+        return None
+    parsed = urlparse(uri)
+    if parsed.scheme == "file":
+        return Path(url2pathname(parsed.path))
+    if parsed.scheme == "" or len(parsed.scheme) == 1:  # plain or Windows drive
+        return Path(uri)
+    return None
+
+
+def search_all_experiments(client: Any, **kwargs: Any) -> list[Any]:
+    """Return every page of ``client.search_experiments``, not just the first 1000."""
+    from mlflow.utils import get_results_from_paginated_fn
+
+    return get_results_from_paginated_fn(
+        lambda size, token: client.search_experiments(
+            max_results=size, page_token=token, **kwargs
+        ),
+        1000,
+    )
 
 
 def require_existing_store(uri: str) -> None:

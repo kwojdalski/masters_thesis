@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Generator
@@ -17,7 +18,6 @@ class _Record:
     calls: int = 0
     total_s: float = 0.0
     level: int = 1
-    top_level: bool = False
 
 
 class PipelineProfiler:
@@ -33,9 +33,12 @@ class PipelineProfiler:
 
     def __init__(self, level: int = 1) -> None:
         self.level = level
-        self._records: dict[str, _Record] = defaultdict(_Record)
+        # Keyed by path, not joined name: a stage may have a dot in its name.
+        self._records: dict[tuple[str, ...], _Record] = defaultdict(_Record)
         self._wall_start: float = time.monotonic()
-        self._stack: list[str] = []
+        # Per thread: concurrent stages are not each other's parents.
+        self._local = threading.local()
+        self._lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -47,23 +50,22 @@ class PipelineProfiler:
             yield
             return
 
-        full_name = f"{self._stack[-1]}.{name}" if self._stack else name
-        is_top = not self._stack
-        self._stack.append(full_name)
+        parent = getattr(self._local, "stack", ())
+        path = self._local.stack = (*parent, name)
         t0 = time.monotonic()
         try:
             yield
         finally:
             elapsed = time.monotonic() - t0
-            self._stack.pop()
-            rec = self._records[full_name]
-            rec.calls += 1
-            rec.total_s += elapsed
-            rec.level = level
-            rec.top_level = rec.top_level or is_top
+            self._local.stack = parent
+            with self._lock:
+                rec = self._records[path]
+                rec.calls += 1
+                rec.total_s += elapsed
+                rec.level = level
 
     def top_level_seconds(self) -> float:
-        return sum(r.total_s for r in self._records.values() if r.top_level)
+        return sum(r.total_s for path, r in self._records.items() if len(path) == 1)
 
     def print_table(self, console: Console | None = None) -> None:
         if not self.enabled or not self._records:
@@ -88,12 +90,12 @@ class PipelineProfiler:
                 header, justify="right", no_wrap=True, min_width=len(header)
             )
 
-        for name, rec in sorted(self._records.items(), key=lambda kv: -kv[1].total_s):
+        for path, rec in sorted(self._records.items(), key=lambda kv: -kv[1].total_s):
             pct = 100.0 * rec.total_s / wall_total if wall_total > 0 else 0.0
             avg = rec.total_s / rec.calls if rec.calls else 0.0
             table.add_row(
                 str(rec.level),
-                name,
+                ".".join(path),
                 str(rec.calls),
                 f"{rec.total_s:.2f}",
                 f"{avg:.2f}",

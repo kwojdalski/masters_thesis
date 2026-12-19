@@ -120,12 +120,10 @@ class AttachCommand(BaseCommand):
                     time.sleep(params.interval)
                     try:
                         live.update(self._render(client, params.path))
-                    except (ConnectionRefusedError, FileNotFoundError, OSError):
+                    except (ConnectionError, FileNotFoundError, EOFError):
+                        # Anything else (permissions, a bad --path) is a failure
+                        # and reaches handle_error below.
                         self.console.print("[yellow]Process exited.[/yellow]")
-                        return
-                    except RuntimeError as exc:
-                        # Server-side error (e.g. a bad --path), not an exit.
-                        self.console.print(f"[red]attach failed: {exc}[/red]")
                         return
         except (
             ConnectionRefusedError,

@@ -6,8 +6,9 @@ and consistent across different components.
 """
 
 import functools
+import inspect
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -15,6 +16,7 @@ import pandas as pd
 from loguru import logger as _loguru_logger
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from logger.core import is_level_enabled
 
@@ -185,8 +187,9 @@ def logged_function(
     """Decorator to automatically log function calls and performance."""
 
     def decorator(func: Callable) -> Callable:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
+        @contextmanager
+        def logged(args: tuple, kwargs: dict[str, Any]) -> Iterator[list]:
+            """Log call and outcome; the caller appends its result to the list."""
             func_logger = logger or _loguru_logger
 
             if log_args:
@@ -196,7 +199,8 @@ def logged_function(
 
             start_time = time.time()
             try:
-                result = func(*args, **kwargs)
+                result: list[Any] = []
+                yield result
                 duration = time.time() - start_time
 
                 if log_performance:
@@ -205,14 +209,15 @@ def logged_function(
                     )
 
                 if log_result:
-                    result_str = str(result)
+                    result_str = str(result[0])
                     if len(result_str) > 100:
                         result_str = result_str[:100] + "..."
-                    func_logger.debug(
-                        "Function {} returned: {}", func.__name__, result_str
+                    func_logger.log(
+                        level.upper(),
+                        "Function {} returned: {}",
+                        func.__name__,
+                        result_str,
                     )
-
-                return result
 
             except Exception as e:
                 duration = time.time() - start_time
@@ -223,6 +228,22 @@ def logged_function(
                     {"duration_seconds": duration, "function": func.__name__},
                 )
                 raise
+
+        if inspect.iscoroutinefunction(func):
+
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                with logged(args, kwargs) as result:
+                    result.append(await func(*args, **kwargs))
+                return result[0]
+
+            return async_wrapper
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with logged(args, kwargs) as result:
+                result.append(func(*args, **kwargs))
+            return result[0]
 
         return wrapper
 
@@ -236,12 +257,13 @@ def setup_component_specific_logger(
     return _loguru_logger
 
 
-def _fmt_cell(value: Any) -> str:
+def _fmt_cell(value: Any) -> Text:
+    # Text, not str: Rich would read "[red]" in the data as markup and drop it.
     if pd.isna(value):
-        return "NaN"
+        return Text("NaN")
     if isinstance(value, float):
-        return f"{value:.6f}"
-    return str(value)
+        return Text(f"{value:.6f}")
+    return Text(str(value))
 
 
 def print_df_head(
@@ -266,21 +288,21 @@ def print_df_head(
     console = console or Console()
     head_df = df.head(n_rows)
     all_columns = list(head_df.columns)
-    index_labels = [str(i) for i in head_df.index]
+    positions = range(len(all_columns))
+    index_labels = [Text(str(i)) for i in head_df.index]
 
     if transpose:
 
-        def _build_transposed_table(col_chunk: list[str], page_info: str) -> Table:
+        def _build_transposed_table(col_chunk: range, page_info: str) -> Table:
             t = Table(title=f"{title}{page_info}")
             t.add_column("Column", style="cyan")
             for lbl in index_labels:
                 t.add_column(lbl, justify="right")
             # By position: two equal timestamps in the index make a label
-            # lookup return a Series (#1297).
-            for col in col_chunk:
-                c = all_columns.index(col)
+            # lookup return a Series (#1297), and column names may repeat.
+            for c in col_chunk:
                 t.add_row(
-                    str(col),
+                    Text(str(all_columns[c])),
                     *[_fmt_cell(head_df.iloc[r, c]) for r in range(len(head_df))],
                 )
             return t
@@ -290,11 +312,11 @@ def print_df_head(
             for page, start in enumerate(
                 range(0, len(all_columns), columns_per_page), 1
             ):
-                chunk = all_columns[start : start + columns_per_page]
+                chunk = positions[start : start + columns_per_page]
                 info = f" — rows {start + 1}–{start + len(chunk)} of {len(all_columns)} (page {page}/{n_pages})"
                 console.print(_build_transposed_table(chunk, info))
         else:
-            visible = all_columns[:max_columns]
+            visible = positions[:max_columns]
             hidden = len(all_columns) - len(visible)
             console.print(_build_transposed_table(visible, ""))
             if hidden > 0:
@@ -305,19 +327,16 @@ def print_df_head(
 
     else:
 
-        def _build_table(col_chunk: list[str], page_info: str) -> Table:
+        def _build_table(col_chunk: range, page_info: str) -> Table:
             t = Table(title=f"{title}{page_info}")
             t.add_column("index", style="cyan")
-            for col in col_chunk:
-                t.add_column(str(col), justify="right")
+            for c in col_chunk:
+                t.add_column(Text(str(all_columns[c])), justify="right")
             # By position, not iterrows: iterrows upcasts an all-numeric row to
             # float64, which printed int64 columns as floats and lost digits
             # above 2**53 (#1445).
-            col_positions = [all_columns.index(col) for col in col_chunk]
             for r, label in enumerate(index_labels):
-                t.add_row(
-                    label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_positions]
-                )
+                t.add_row(label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_chunk])
             return t
 
         if paginate:
@@ -325,11 +344,11 @@ def print_df_head(
             for page, start in enumerate(
                 range(0, len(all_columns), columns_per_page), 1
             ):
-                chunk = all_columns[start : start + columns_per_page]
+                chunk = positions[start : start + columns_per_page]
                 info = f" — columns {start + 1}–{start + len(chunk)} of {len(all_columns)} (page {page}/{n_pages})"
                 console.print(_build_table(chunk, info))
         else:
-            visible = all_columns[:max_columns]
+            visible = positions[:max_columns]
             hidden = len(all_columns) - len(visible)
             console.print(_build_table(visible, ""))
             if hidden > 0:
