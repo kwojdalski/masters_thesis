@@ -114,6 +114,18 @@ class TestRunningMeanStd:
 class TestTimeWeightedRunningMeanStd:
     """Test suite for TimeWeightedRunningMeanStd with session awareness."""
 
+    @pytest.mark.parametrize("invalid_weight", [np.nan, np.inf, -1.0])
+    def test_invalid_time_weights_leave_fitted_statistics_unchanged(
+        self, invalid_weight
+    ):
+        scaler = TimeWeightedRunningMeanStd().update(np.array([1.0, 2.0]))
+        previous = scaler.state_dict()
+
+        with pytest.raises(ValueError, match="finite and nonnegative"):
+            scaler.update(np.array([3.0, 4.0]), np.array([1.0, invalid_weight]))
+
+        assert scaler.state_dict() == previous
+
     def test_initialization(self):
         """Test TimeWeightedRunningMeanStd initialization."""
         scaler = TimeWeightedRunningMeanStd(epsilon=1e-4)
