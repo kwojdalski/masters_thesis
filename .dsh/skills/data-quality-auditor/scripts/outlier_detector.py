@@ -28,7 +28,7 @@ NULL_STRINGS = {"", "null", "none", "n/a", "na", "nan", "nil", "undefined", "mis
 
 def load_csv(filepath: str) -> tuple[list[str], list[dict]]:
     with open(filepath, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
+        reader = csv.DictReader(f, restval="")
         headers = reader.fieldnames or []
         # DictReader keeps only the last of several same-named columns.
         duplicates = sorted({h for h in headers if headers.count(h) > 1})

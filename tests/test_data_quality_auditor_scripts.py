@@ -45,6 +45,16 @@ def test_duplicate_headers_are_rejected(module, tmp_path: Path, monkeypatch, cap
     assert "duplicate column names: a" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "name", ["data_profiler", "missing_value_analyzer", "outlier_detector"]
+)
+def test_short_rows_read_as_missing_cells(name: str, tmp_path: Path):
+    csv_file = tmp_path / "short.csv"
+    csv_file.write_text("a,b,c\n1,2,3\n4,5\n")
+    _, rows = _load(name).load_csv(str(csv_file))
+    assert rows[1] == {"a": "4", "b": "5", "c": ""}
+
+
 def test_large_integers_keep_their_spread():
     """Issue #2052: float() merged adjacent integers above 2**53."""
     profile = profiler.profile_column("a", [str(2**53), str(2**53 + 1)])
