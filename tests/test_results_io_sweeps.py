@@ -271,3 +271,12 @@ def test_both_spellings_of_a_symbol_count_once_2008(tmp_path, training_first):
     metrics, _, keys = _aggregate_split_metrics(data)
     assert metrics["x"] == 2.0
     assert keys == ["test_A", "test_B"]
+
+
+@pytest.mark.parametrize("manifest", ['{"seeds": [4', "{}", "[42]", '{"seeds": "42"}'])
+def test_malformed_sweep_manifest_is_an_error_2015(tmp_path, manifest):
+    """Falling back to every seed dir would average stale seeds in."""
+    _write_seed(tmp_path, 42, 0.1)
+    (tmp_path / SEED_SWEEP_MANIFEST).write_text(manifest)
+    with pytest.raises(ValueError, match="malformed seed sweep manifest"):
+        load_run_entry(tmp_path, "test")

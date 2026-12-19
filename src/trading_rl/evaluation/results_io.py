@@ -33,7 +33,9 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
     """``seed_*/results.json`` files of the most recent sweep in ``directory``.
 
     Uses the sweep manifest when present; directories written before the
-    manifest existed fall back to every ``seed_*`` result.
+    manifest existed fall back to every ``seed_*`` result. A manifest that
+    exists but cannot be read raises: falling back would average stale seeds
+    from an earlier sweep in as current (#2015).
     """
     files = sorted(directory.glob("seed_*/results.json"))
     manifest = directory / SEED_SWEEP_MANIFEST
@@ -41,8 +43,10 @@ def latest_sweep_seed_files(directory: Path) -> list[Path]:
         return files
     try:
         seeds = json.loads(manifest.read_text())["seeds"]
-    except (json.JSONDecodeError, OSError, KeyError, TypeError):
-        return files
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError(f"malformed seed sweep manifest {manifest}: {exc!r}") from exc
+    if not isinstance(seeds, list):
+        raise ValueError(f"malformed seed sweep manifest {manifest}: seeds={seeds!r}")
     wanted = {f"seed_{seed}" for seed in seeds}
     return [f for f in files if f.parent.name in wanted]
 
