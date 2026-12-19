@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from trading_rl.evaluation.statistical_test_registry import (
+    BootstrapTest,
     MannWhitneyTest,
     PermutationMeanTest,
     TTest,
@@ -281,3 +282,19 @@ def test_run_statistical_tests_records_counts_and_skips_unknown_tests() -> None:
     assert result["n_baseline_samples"] == len(BASELINE)
     assert "t_test" in result
     assert "unknown_test" not in result
+
+
+def test_infinite_bootstrap_draws_are_not_valid_2047() -> None:
+    class _SometimesInfinite(BootstrapTest):
+        name = "fake_bootstrap"
+
+        def compute_metric(self, returns: np.ndarray) -> float:
+            return np.inf if returns[0] > 0.9 else float(np.mean(returns))
+
+    result = _SometimesInfinite().run(
+        np.array([0.1, 0.2, 0.3, 1.0]), np.zeros(4), n_bootstrap=200, seed=0
+    )
+
+    assert 0 < result["n_bootstrap_valid"] < 200
+    assert np.isfinite(result["strategy_fake_ci_upper"])
+    assert np.isfinite(result["difference_ci_upper"])

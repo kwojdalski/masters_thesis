@@ -170,12 +170,12 @@ class BootstrapTest(StatisticalTest, ABC):
         # material so the CI and p-value can be read for what they are.
         # See issue #669.
         n_requested = int(n_bootstrap)
-        n_valid = int(np.sum(~np.isnan(diff_metrics)))
+        n_valid = int(np.sum(np.isfinite(diff_metrics)))
         degenerate_fraction = 1.0 - n_valid / n_requested if n_requested else 0.0
 
-        strategy_metrics = strategy_metrics[~np.isnan(strategy_metrics)]
-        baseline_metrics = baseline_metrics[~np.isnan(baseline_metrics)]
-        diff_metrics = diff_metrics[~np.isnan(diff_metrics)]
+        strategy_metrics = strategy_metrics[np.isfinite(strategy_metrics)]
+        baseline_metrics = baseline_metrics[np.isfinite(baseline_metrics)]
+        diff_metrics = diff_metrics[np.isfinite(diff_metrics)]
 
         if degenerate_fraction > 0:
             emit = logger.warning if degenerate_fraction > 0.01 else logger.debug
