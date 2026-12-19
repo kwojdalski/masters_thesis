@@ -70,14 +70,14 @@ def test_newer_unrelated_seed_does_not_change_the_selected_test_group(tmp_path):
     _write_seed(tmp_path, 2, 0.0)
     seed_test = tmp_path / "seed_1" / "results.json"
     seed_train = tmp_path / "seed_2" / "results.json"
-    seed_train.write_text(json.dumps({"train": {"total_return": 0.9}}))
+    seed_train.write_text(json.dumps({"train": {"metrics": {"total_return": 0.9}}}))
     standalone = tmp_path / "results.json"
-    standalone.write_text(json.dumps({"test": {"total_return": 0.3}}))
+    standalone.write_text(json.dumps({"test": {"metrics": {"total_return": 0.3}}}))
     for path, timestamp in ((seed_test, 1000), (standalone, 2000), (seed_train, 3000)):
         os.utime(path, (timestamp, timestamp))
 
-    assert load_run_entry(tmp_path, "test").entry == {"total_return": 0.3}
-    assert load_run_entry(tmp_path, "train").entry == {"total_return": 0.9}
+    assert load_run_entry(tmp_path, "test").entry == {"metrics": {"total_return": 0.3}}
+    assert load_run_entry(tmp_path, "train").entry == {"metrics": {"total_return": 0.9}}
 
 
 def test_training_double_underscore_key_names_the_symbol(tmp_path):
