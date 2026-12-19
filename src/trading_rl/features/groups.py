@@ -9,6 +9,7 @@ composition.
 from __future__ import annotations
 
 import difflib
+from copy import deepcopy
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -260,7 +261,8 @@ class FeatureGroupResolver:
         return FeatureConfig(
             name=d["name"],
             feature_type=d["feature_type"],
-            params=d.get("params"),
+            # A copy, so editing a resolved feature leaves the definition alone.
+            params=deepcopy(d.get("params")),
             normalize=d.get("normalize", True),
             normalization_method=d.get("normalization_method", "running"),
             rolling_window=d.get("rolling_window", 1000),

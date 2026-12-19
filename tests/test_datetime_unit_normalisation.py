@@ -60,3 +60,21 @@ def test_hft_index_adjustment_logs_the_duplicates_it_removed() -> None:
     _deduplicate_hft_index_single(pd.DataFrame({"x": range(5)}, index=index), "t", log)
 
     assert messages[-1][2] == 4  # four of five timestamps repeat an earlier one
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    ("index", "message"),
+    [
+        (pd.RangeIndex(2), "DatetimeIndex"),  # 2114
+        (pd.DatetimeIndex(["2024-01-01", None]), "missing timestamps"),  # 2068
+    ],
+)
+def test_inter_event_time_rejects_indexes_without_times(index, message, legacy):
+    feature = FeatureRegistry.create(
+        FeatureConfig(
+            name="t", feature_type="inter_event_time", params={"legacy_formula": legacy}
+        )
+    )
+    with pytest.raises(ValueError, match=message):
+        feature.compute(pd.DataFrame(index=index))

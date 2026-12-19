@@ -117,9 +117,10 @@ def with_symbol_states(
     Each symbol is normalised with its own statistics. Saving only one symbol's
     meant that the others were evaluated with foreign ones.
     """
-    if not state:
+    saved = {k: v for k, v in by_symbol.items() if v}
+    if not state and not saved:
         return state
-    return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
+    return {**(state or {}), _SYMBOL_STATES: saved}
 
 
 def _observed_entries(
@@ -301,6 +302,30 @@ def feature_definition_mismatches(
     return problems
 
 
+def _unrestored_features(pipeline: Any, state: dict[str, Any]) -> list[str]:
+    """Features whose transform needs saved statistics that were not restored.
+
+    A running scaler that resets per session is left out: its transform never
+    reads the saved statistics, and refusing it would reject a checkpoint over
+    a feature added later that the policy does not observe (#1973).
+    """
+    stateful = _stateful_feature_names(pipeline)
+    missing = []
+    for feature in pipeline.features:
+        name, scaler = feature.get_output_name(), feature.scaler
+        if name not in stateful:
+            continue
+        if isinstance(scaler, StandardScaler):
+            ready = True
+        elif feature.config.reset_on_session_break:
+            continue
+        else:
+            ready = scaler._fitted
+        if not ready or not state.get(name):
+            missing.append(name)
+    return missing
+
+
 def build_feature_pipeline_with_state(
     feature_config: Any,
     *,
@@ -347,11 +372,17 @@ def build_feature_pipeline_with_state(
     if state:
         state = state.get(_SYMBOL_STATES, {}).get(symbol) or state
         count = restore_pipeline_state(pipeline, state)
-        # A state keyed by other feature names restores nothing; reporting it as
-        # restored would let callers normalise with fresh statistics.
+        # A state that misses a needed scaler must not be reported as restored:
+        # callers would normalise with fresh statistics or fail in transform.
+        missing = _unrestored_features(pipeline, state)
+        restored = count > 0 and not missing
+        if not restored:
+            logger.warning("feature pipeline state incomplete missing={}", missing)
+            # A caller that fits next must not add to the part that was loaded.
+            pipeline.reset()
         return FeaturePipelineRestoreResult(
             pipeline=pipeline,
-            restored=count > 0,
+            restored=restored,
             state_size=count,
             source=state_source,
         )
@@ -381,7 +412,12 @@ def dump_pipeline_state(pipeline: Any) -> dict[str, dict] | None:
             state[name] = scaler.state_dict()
         elif isinstance(scaler, StandardScaler):
             state[name] = (
-                {"mean": float(scaler.mean_[0]), "scale": float(scaler.scale_[0])}
+                {
+                    "mean": float(scaler.mean_[0]),
+                    "scale": float(scaler.scale_[0]),
+                    # scale_ is 1 for a constant input, so var is not scale**2.
+                    "var": float(scaler.var_[0]),
+                }
                 if hasattr(scaler, "mean_")
                 else {}
             )

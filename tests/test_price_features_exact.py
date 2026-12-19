@@ -72,9 +72,10 @@ class TestLogReturnFeature:
             rtol=1e-10,
         )
 
-    def test_zero_close_raises_instead_of_silently_zeroing(self):
-        df = _ohlcv([100.0, 0.0, 101.0])
-        with pytest.raises(ValueError, match="non-finite"):
+    @pytest.mark.parametrize("bad", [0.0, -1.0])
+    def test_non_positive_close_raises_instead_of_silently_zeroing(self, bad):
+        df = _ohlcv([100.0, bad, 101.0])
+        with pytest.raises(ValueError, match="non-positive"):
             LogReturnFeature(_cfg("log_return")).compute(df)
 
 

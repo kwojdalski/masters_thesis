@@ -528,3 +528,38 @@ def test_from_yaml_top_level_normalization_keys_are_defaults(tmp_path):
     assert all(c.use_time_weights for c in cfgs)
     assert all(c.normalization_method == "rolling" for c in cfgs)
     assert [c.session_break_threshold_hours for c in cfgs] == [4.0, 2.0]
+
+
+@pytest.mark.parametrize("feature_class", [HourSinFeature, HourCosFeature])
+def test_hour_defaults_to_utc_for_an_aware_index(feature_class) -> None:
+    """#2069: one instant has one default encoding whatever the index zone."""
+    new_york = pd.DatetimeIndex(["2024-01-02 09:00"], tz="America/New_York")
+    values = [
+        feature_class(_cfg("hour")).compute(pd.DataFrame(index=index)).iloc[0]
+        for index in (
+            new_york,
+            new_york.tz_convert("UTC"),
+            new_york.tz_convert("UTC").tz_localize(None),
+        )
+    ]
+    assert values[0] == values[1] == values[2]
+
+
+@pytest.mark.parametrize("lag", [0.9, 1.5])
+def test_return_lag_rejects_fractional_lags(lag: float) -> None:
+    """#2091."""
+    from trading_rl.features.price_features import ReturnLagFeature
+
+    with pytest.raises(ValueError, match="integer lag"):
+        ReturnLagFeature(_cfg("return_lag", lag=lag))
+    ReturnLagFeature(_cfg("return_lag", lag=2.0))
+
+
+@pytest.mark.parametrize("key", ["notional", "bid_notional", "ask_notional"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_price_vamp_rejects_non_finite_notional(key: str, value: float) -> None:
+    """#2153."""
+    from trading_rl.features.lob_book_features import PriceVampFeature
+
+    with pytest.raises(ValueError, match="finite"):
+        PriceVampFeature(_cfg("price_vamp", **{key: value})).required_columns()

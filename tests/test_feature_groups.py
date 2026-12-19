@@ -193,3 +193,15 @@ def test_get_group_features_rejects_misspelled_key() -> None:
 
     with pytest.raises(ValueError, match="did you mean 'normalization_method'"):
         resolver.get_group_features("flow")
+
+
+def test_editing_a_resolved_feature_leaves_the_definition_alone(tmp_path):
+    """#2102: resolved params were the resolver's own dict."""
+    path = tmp_path / "groups.yaml"
+    path.write_text(
+        "groups:\n  g:\n    features:\n"
+        "      - {name: rsi, feature_type: rsi, params: {period: 14}}\n"
+    )
+    resolver = FeatureGroupResolver.from_yaml(str(path))
+    resolver.get_group_features("g")[0].params["period"] = 99
+    assert resolver.get_group_features("g")[0].params["period"] == 14

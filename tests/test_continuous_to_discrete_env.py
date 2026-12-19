@@ -54,3 +54,14 @@ def test_two_positions_split_at_a_single_threshold() -> None:
 def test_threshold_count_must_match_positions() -> None:
     with pytest.raises(ValueError, match="threshold"):
         ContinuousToDiscreteAction([-1, 1], [-0.33, 0.33])
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    ("positions", "thresholds"), [([-1, 0, 1], [-0.33, 0.33]), ([-1, 1], [0.0])]
+)
+def test_non_finite_actions_are_rejected(positions, thresholds, bad):
+    """#2021: NaN compared False everywhere and executed as a valid position."""
+    transform = ContinuousToDiscreteAction(positions, thresholds)
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        transform._continuous_to_discrete(torch.tensor([[0.5], [bad]]))

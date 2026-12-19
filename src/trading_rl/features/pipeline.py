@@ -383,13 +383,17 @@ class FeaturePipeline:
             if isinstance(scaler, StandardScaler):
                 scaler.mean_ = np.array([feature_state["mean"]])
                 scaler.scale_ = np.array([feature_state["scale"]])
-                scaler.var_ = scaler.scale_**2
+                # States saved before #2064 hold no variance.
+                scaler.var_ = np.array(
+                    [feature_state.get("var", feature_state["scale"] ** 2)]
+                )
                 scaler.n_features_in_ = 1
                 restored += 1
                 continue
             if scaler is not None and hasattr(scaler, "load_state_dict"):
                 scaler.load_state_dict(feature_state)
-                restored += 1
+                # A state with no observations leaves the scaler unfitted.
+                restored += int(scaler._fitted)
         self._is_fitted = True
         return restored
 
