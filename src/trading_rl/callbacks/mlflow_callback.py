@@ -27,6 +27,7 @@ from trading_rl.callbacks.artifacts import (
     log_transformed_data_overview,
     save_observation_sample_artifact,
 )
+from trading_rl.callbacks.tracking import select_experiment
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 from trading_rl.constants import EXTREME_ACTION_FRACTION, RewardType
 
@@ -106,9 +107,7 @@ class MLflowTrainingCallback:
         self.progress_task = None
         self.total_episodes = total_episodes
 
-        if tracking_uri:
-            mlflow.set_tracking_uri(tracking_uri)
-        mlflow.set_experiment(experiment_name)
+        select_experiment(experiment_name, tracking_uri)
 
         if start_run and not mlflow.active_run():
             mlflow.start_run(
