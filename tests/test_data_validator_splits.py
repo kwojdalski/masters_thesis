@@ -172,3 +172,13 @@ def test_close_is_required_in_every_split_2030(split: str) -> None:
     splits[split] = splits[split].drop(columns="close")
     with pytest.raises(ValueError, match=f"{split} data"):
         DataValidator().check_close_column(*splits.values())
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_selected_features_are_required_in_every_split_2031(split: str) -> None:
+    splits = _splits(feature_x=1.0, feature_y=1.0)
+    selected = ["feature_y", "feature_position"]  # position is added by the env
+    DataValidator().check_feature_columns(*splits.values(), selected)
+    splits[split] = splits[split].drop(columns="feature_y")
+    with pytest.raises(ValueError, match=rf"{split} data lacks .*\['feature_y'\]"):
+        DataValidator().check_feature_columns(*splits.values(), selected)

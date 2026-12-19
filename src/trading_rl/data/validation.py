@@ -177,8 +177,18 @@ class DataValidator:
         ):
             check_quotes_not_crossed(split_df, split_name, bid_column, ask_column)
 
-    def check_feature_columns(self, train_df: pd.DataFrame) -> None:
-        """Raise ValueError if no feature_* columns are present."""
+    def check_feature_columns(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        selected_columns: list[str] | None = None,
+    ) -> None:
+        """Raise ValueError if feature columns are absent.
+
+        Training data needs at least one feature_* column, and every split
+        needs each of ``selected_columns`` (``env.feature_columns``).
+        """
         feature_cols = [
             col for col in train_df.columns if str(col).startswith("feature_")
         ]
@@ -187,6 +197,22 @@ class DataValidator:
                 "No feature_* columns found in prepared data. "
                 "Define features in data.feature_config."
             )
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            # feature_position is added by the env at run time, not prepared.
+            missing = [
+                col
+                for col in selected_columns or []
+                if col not in split_df.columns and col != "feature_position"
+            ]
+            if missing:
+                raise ValueError(
+                    f"{split_name} data lacks columns selected in "
+                    f"env.feature_columns: {missing}"
+                )
 
     def check_env_feature_columns_prefix(
         self,
@@ -502,12 +528,15 @@ class DataValidator:
             test_df: Test split DataFrame.
             config: Config object exposing at least ``config.env.feature_columns``.
         """
+        selected_columns = getattr(
+            getattr(config, "env", None), "feature_columns", None
+        )
         # Always-on structural checks
         self.check_empty_splits(train_df, val_df, test_df)
         self.check_close_column(train_df, val_df, test_df)
         self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
         self.check_quotes(train_df, val_df, test_df, *quote_columns(config))
-        self.check_feature_columns(train_df)
+        self.check_feature_columns(train_df, val_df, test_df, selected_columns)
         self.check_env_feature_columns_prefix(config)
 
         # Optionally-disabled data quality checks
@@ -518,9 +547,6 @@ class DataValidator:
         if self.check_duplicates:
             self.check_duplicate_index(train_df, val_df, test_df)
         if self.check_zero_variance:
-            selected_columns = getattr(
-                getattr(config, "env", None), "feature_columns", None
-            )
             self.check_zero_variance_features(
                 train_df, val_df, test_df, selected_columns
             )
