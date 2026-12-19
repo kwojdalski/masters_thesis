@@ -33,6 +33,11 @@ _BOOTSTRAP_DEGENERATE_SIGNIFICANCE_LIMIT = 0.05
 _PERMUTATION_TIE_RTOL = 1e-12
 
 
+def _alpha(confidence_level: float) -> float:
+    """Significance level without the round-off of ``1 - 0.95`` (> 0.05)."""
+    return round(1 - confidence_level, 12)
+
+
 def _two_sided_bootstrap_p_value(samples: np.ndarray) -> float:
     """Return the two-sided bootstrap probability of crossing zero.
 
@@ -332,7 +337,7 @@ class PermutationTest(StatisticalTest, ABC):
             "p_value": float(p_value),
             "n_permutations": n_permutations,
             "paired": paired,
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 
@@ -395,7 +400,7 @@ class TTest(StatisticalTest):
             "paired": paired,
             "strategy_mean": float(np.mean(strategy_returns)),
             "baseline_mean": float(np.mean(baseline_returns)),
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 
@@ -447,7 +452,7 @@ class MannWhitneyTest(StatisticalTest):
             "paired": paired,
             "strategy_median": float(np.median(strategy_returns)),
             "baseline_median": float(np.median(baseline_returns)),
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 

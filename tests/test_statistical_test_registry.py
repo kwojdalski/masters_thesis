@@ -298,3 +298,18 @@ def test_infinite_bootstrap_draws_are_not_valid_2047() -> None:
     assert 0 < result["n_bootstrap_valid"] < 200
     assert np.isfinite(result["strategy_fake_ci_upper"])
     assert np.isfinite(result["difference_ci_upper"])
+
+
+@pytest.mark.parametrize("confidence", [0.9, 0.95, 0.99])
+def test_p_value_equal_to_alpha_is_not_significant_2048(
+    monkeypatch, confidence: float
+) -> None:
+    alpha = {0.9: 0.1, 0.95: 0.05, 0.99: 0.01}[confidence]
+    from trading_rl.evaluation import statistical_test_registry as registry
+
+    for name in ("ttest_ind", "mannwhitneyu"):
+        monkeypatch.setattr(registry.stats, name, lambda *a, **k: (0.0, alpha))
+    for test in (TTest(), MannWhitneyTest()):
+        result = test.run(STRATEGY, BASELINE, confidence_level=confidence)
+        assert result["p_value"] == alpha
+        assert result["significant"] is False
