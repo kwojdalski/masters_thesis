@@ -1,9 +1,11 @@
 """Restoring saved feature scaler state (#973)."""
 
+import pandas as pd
 import pytest
 
 from trading_rl.data.loading import (
     build_feature_pipeline_with_state,
+    dump_pipeline_state,
 )
 from trading_rl.features import create_default_pipeline
 
@@ -92,3 +94,16 @@ def test_count_zero_state_is_not_counted_as_restored() -> None:
         _two_scaler_pipeline(reset_on_session_break=False),
         feature_pipeline_state=state,
     ).restored
+
+
+def test_constant_input_variance_survives_a_round_trip() -> None:
+    """#2064: StandardScaler stores scale 1 for variance 0."""
+    frame = pd.DataFrame({"high": 2.0, "low": 1.0, "close": 1.0}, index=range(5))
+    fitted = _two_scaler_pipeline(normalization_method="global").fit(frame)
+    fresh = _two_scaler_pipeline(normalization_method="global")
+    assert fresh.load_state(dump_pipeline_state(fitted)) == 2
+    assert fresh.features[0].scaler.var_[0] == fitted.features[0].scaler.var_[0] == 0.0
+
+    # A state saved by older code has no variance.
+    fresh.load_state({"feature_high": {"mean": 0.0, "scale": 3.0}})
+    assert fresh.features[0].scaler.var_[0] == 9.0

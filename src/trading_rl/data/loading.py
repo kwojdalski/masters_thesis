@@ -411,7 +411,12 @@ def dump_pipeline_state(pipeline: Any) -> dict[str, dict] | None:
             state[name] = scaler.state_dict()
         elif isinstance(scaler, StandardScaler):
             state[name] = (
-                {"mean": float(scaler.mean_[0]), "scale": float(scaler.scale_[0])}
+                {
+                    "mean": float(scaler.mean_[0]),
+                    "scale": float(scaler.scale_[0]),
+                    # scale_ is 1 for a constant input, so var is not scale**2.
+                    "var": float(scaler.var_[0]),
+                }
                 if hasattr(scaler, "mean_")
                 else {}
             )
