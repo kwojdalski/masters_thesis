@@ -704,3 +704,82 @@ def test_validate_per_symbol_analyses_top_of_book_prices(capsys):
     assert "COLUMN: bid_px_00" in out
     assert "COLUMN: ask_px_00" in out
     assert "$2600.00" in out
+
+
+def _equity_dir(root: Path, name: str, runs: dict[str, dict[int, float]]) -> str:
+    """Write one val_META equity CSV from ``{run: {step: value}}``."""
+    import pandas as pd
+
+    (root / name).mkdir()
+    pd.DataFrame(
+        [
+            {"Steps": step, "Run": run, "Portfolio_Value": value}
+            for run, path in runs.items()
+            for step, value in path.items()
+        ]
+    ).to_csv(root / name / "val_META_portfolio_value_plot.csv", index=False)
+    return str(root / name)
+
+
+def test_compare_equity_curves_keeps_each_runs_last_step_2043(tmp_path: Path):
+    agent = dict.fromkeys(range(10), 1.0)
+    bench = dict.fromkeys(range(11), 1.0)
+    log_dir = _equity_dir(tmp_path, "a", {"Deterministic": agent, "TWAP": bench})
+    merged = compare_equity_curves.build_merged_df([(log_dir, "TD3")], "META", "val", 5)
+    assert sorted(merged.loc[merged["Run"] == "TD3", "Steps"]) == [0, 5, 9]
+    assert sorted(merged.loc[merged["Run"] == "TWAP", "Steps"]) == [0, 5, 10]
+
+
+def test_compare_equity_curves_adds_benchmarks_from_later_files_2097(tmp_path: Path):
+    path = {0: 1.0, 1: 2.0}
+    first = _equity_dir(tmp_path, "a", {"Deterministic": path})
+    second = _equity_dir(tmp_path, "b", {"Deterministic": path, "TWAP": path})
+    third = _equity_dir(tmp_path, "c", {"Deterministic": path, "TWAP": path})
+    merged = compare_equity_curves.build_merged_df(
+        [(first, "A"), (second, "B"), (third, "C")], "META", "val", 1
+    )
+    assert merged["Run"].value_counts().to_dict() == dict.fromkeys(
+        ["A", "B", "C", "TWAP"], 2
+    )
+
+
+def test_compare_equity_curves_warns_on_mismatched_data(tmp_path: Path, capsys):
+    """#2070 unsorted steps, #2156 NaN benchmark, #2157 equal step counts."""
+    bah = "Buy-and-Hold"
+
+    def scenario(name: str, bench: dict[int, float]) -> tuple[str, str]:
+        runs = {"Deterministic": dict.fromkeys(bench, 1.0), bah: bench}
+        return _equity_dir(tmp_path, name, runs), name
+
+    def warnings(*scenarios: tuple[str, str]) -> str:
+        compare_equity_curves.build_merged_df(list(scenarios), "META", "val", 1)
+        return capsys.readouterr().out
+
+    nan = scenario("nan", {1: 5.0, 2: float("nan")})
+    unsorted = scenario("unsorted", {2: 20.0, 1: 10.0})
+    in_order = scenario("in_order", {1: 10.0, 2: 20.0})
+    other = scenario("other", {1: 10.0, 2: 30.0})
+    shifted = scenario("shifted", {5: 10.0, 6: 20.0})
+
+    assert warnings(unsorted, in_order) == ""
+    assert "'other' Buy-and-Hold final=30.00" in warnings(unsorted, other)
+    out = warnings(nan, in_order, other)
+    assert "'nan' Buy-and-Hold final is nan" in out
+    assert "'other' Buy-and-Hold final=30.00" in out
+    assert "on another grid" in warnings(in_order, shifted)
+
+
+def test_compare_equity_curves_rejects_unusable_scenarios(tmp_path: Path):
+    """#2115 no agent at all, #2158 ambiguous labels."""
+    import pytest
+
+    path = {0: 1.0, 1: 2.0}
+    bench_only = _equity_dir(tmp_path, "a", {"TWAP": path})
+    full = _equity_dir(tmp_path, "b", {"Deterministic": path, "TWAP": path})
+    for scenarios, message in (
+        ([(bench_only, "A")], "No agent data"),
+        ([(full, "A"), (full, "A")], "must be unique"),
+        ([(full, "TWAP")], "clash"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            compare_equity_curves.build_merged_df(scenarios, "META", "val", 1)
