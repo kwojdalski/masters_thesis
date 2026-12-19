@@ -196,3 +196,16 @@ def test_empty_output_file_does_not_suppress_a_download(tmp_path) -> None:
 
     tracker.record_download(output_files=[str(empty)], **_request("MSFT"))
     assert tracker.should_download(**_request("MSFT"))[0] is True
+
+
+def test_relative_output_is_checked_after_a_chdir(tmp_path, monkeypatch) -> None:
+    """The recorded path followed the working directory (#2095)."""
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+    (tmp_path / "AAPL.parquet").write_bytes(b"data")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(tmp_path)
+    tracker.record_download(output_files=["AAPL.parquet"], **_request("AAPL"))
+    monkeypatch.chdir(elsewhere)
+
+    assert tracker.should_download(**_request("AAPL"))[0] is False

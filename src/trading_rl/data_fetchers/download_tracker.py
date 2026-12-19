@@ -274,12 +274,13 @@ class DownloadTracker:
         # Get file sizes
         file_info = []
         for filepath in output_files:
-            path = Path(filepath)
+            # Resolved: a relative path names another file after a chdir.
+            path = Path(filepath).resolve()
             if path.exists():
                 stat = path.stat()
                 file_info.append(
                     {
-                        "path": str(filepath),
+                        "path": str(path),
                         "size_bytes": stat.st_size,
                         "mtime_ns": stat.st_mtime_ns,
                         "exists": True,
@@ -288,7 +289,7 @@ class DownloadTracker:
             else:
                 file_info.append(
                     {
-                        "path": str(filepath),
+                        "path": str(path),
                         "size_bytes": 0,
                         "exists": False,
                     }
