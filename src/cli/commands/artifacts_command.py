@@ -6,12 +6,15 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import typer
 from rich.table import Table
 
-from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
+from ..services.mlflow_uri import (
+    local_path,
+    require_existing_store,
+    resolve_tracking_uri,
+)
 from .base_command import BaseCommand
 
 
@@ -295,10 +298,8 @@ class ArtifactsCommand(BaseCommand):
                 "Falling back to scanning the file store.[/yellow]"
             )
 
-        parsed = urlparse(uri)
-        if parsed.scheme in ("", "file"):
-            base_path = Path(parsed.path or uri)
-        else:
+        base_path = local_path(uri)
+        if base_path is None:
             self.console.print(
                 "[red]Unable to recover experiments from non-file tracking URI.[/red]"
             )
@@ -380,12 +381,9 @@ class ArtifactsCommand(BaseCommand):
     def _list_artifacts_file_store(
         self, artifact_uri: str | None, prefix: str | None
     ) -> list[dict[str, str | int]]:
-        if not artifact_uri:
+        artifact_root = local_path(artifact_uri)
+        if artifact_root is None:
             return []
-        parsed = urlparse(artifact_uri)
-        if parsed.scheme not in ("", "file"):
-            return []
-        artifact_root = Path(parsed.path or artifact_uri)
         scan_root = artifact_root / prefix if prefix else artifact_root
         if not scan_root.exists():
             return []
@@ -401,12 +399,9 @@ class ArtifactsCommand(BaseCommand):
         self, artifact_uri: str | None, entries: list[dict[str, str | int]]
     ) -> int:
         """Delete files under a local artifact root; returns how many were removed."""
-        if not artifact_uri:
+        base_path = local_path(artifact_uri)
+        if base_path is None:
             return 0
-        parsed = urlparse(artifact_uri)
-        if parsed.scheme not in ("", "file"):
-            return 0
-        base_path = Path(parsed.path or artifact_uri)
         removed = 0
         for entry in entries:
             path = base_path / entry["path"]

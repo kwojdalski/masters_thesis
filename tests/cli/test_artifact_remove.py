@@ -107,3 +107,16 @@ def test_file_store_list_reaches_fallback_newest_first(
 
     runs = command._safe_list_runs_file_store(tmp_path / "mlruns", exp)
     assert [r["run_name"] for r in runs] == ["run2", "run1"]
+
+
+def test_file_uri_is_decoded_for_listing_and_removal(tmp_path: Path) -> None:
+    """#2088: ``%20`` in a file URI was looked up as a literal path."""
+    root = tmp_path / "my runs"
+    root.mkdir()
+    (root / "b.txt").write_text("x")
+    command = ArtifactsCommand(Console(record=True))
+
+    listed = command._list_artifacts_file_store(root.as_uri(), None)
+    assert [entry["path"] for entry in listed] == ["b.txt"]
+    assert command._delete_artifact_path(object(), "run1", "b.txt", root.as_uri())
+    assert not (root / "b.txt").exists()

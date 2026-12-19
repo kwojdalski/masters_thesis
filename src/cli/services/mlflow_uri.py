@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import typer
 
@@ -32,6 +34,18 @@ def resolve_tracking_uri(tracking_uri: str | None = None) -> str:
         import mlflow
 
         return mlflow.get_tracking_uri()
+
+
+def local_path(uri: str | None) -> Path | None:
+    """Filesystem path of a ``file:`` or plain-path URI, else None."""
+    if not uri:
+        return None
+    parsed = urlparse(uri)
+    if parsed.scheme == "file":
+        return Path(url2pathname(parsed.path))
+    if parsed.scheme == "" or len(parsed.scheme) == 1:  # plain or Windows drive
+        return Path(uri)
+    return None
 
 
 def require_existing_store(uri: str) -> None:

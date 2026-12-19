@@ -8,12 +8,14 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import typer
 
-from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
+from ..services.mlflow_uri import (
+    local_path,
+    require_existing_store,
+    resolve_tracking_uri,
+)
 from .base_command import BaseCommand
 
 if TYPE_CHECKING:
@@ -258,18 +260,6 @@ class ExperimentsCommand(BaseCommand):
         return typer.confirm("Proceed with deletion?", default=False)
 
 
-def _local_path(uri: str | None) -> Path | None:
-    """Filesystem path of a ``file:`` or plain-path URI, else None."""
-    if not uri:
-        return None
-    parsed = urlparse(uri)
-    if parsed.scheme == "file":
-        return Path(url2pathname(parsed.path))
-    if parsed.scheme == "" or len(parsed.scheme) == 1:  # plain or Windows drive
-        return Path(uri)
-    return None
-
-
 def _remove_artifact_dirs(
     run_artifacts: list[tuple[str, str | None]], exp_locations: list[str | None]
 ) -> int:
@@ -289,7 +279,7 @@ def _remove_artifact_dirs(
     """
     removed = 0
     for run_uuid, uri in run_artifacts:
-        path = _local_path(uri)
+        path = local_path(uri)
         if path is None or path.name != "artifacts" or path.parent.name != run_uuid:
             continue
         if path.is_dir():
@@ -299,7 +289,7 @@ def _remove_artifact_dirs(
         with contextlib.suppress(OSError):
             path.parent.rmdir()
     for location in exp_locations:
-        path = _local_path(location)
+        path = local_path(location)
         if path is not None:
             with contextlib.suppress(OSError):
                 path.rmdir()
