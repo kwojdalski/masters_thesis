@@ -140,12 +140,25 @@ class CheckpointsCommand(BaseCommand):
             if not self._confirm_delete(to_confirm, params.force):
                 self.console.print("[yellow]Deletion cancelled.[/yellow]")
                 raise typer.Exit(0)
+            failed = 0
             for path in targets:
-                path.unlink(missing_ok=True)
-                # Provenance sidecar describes a file that no longer exists.
-                meta_path(path).unlink(missing_ok=True)
-                # The replay buffer is the largest part of an off-policy run.
-                shutil.rmtree(_buffer_dir(path), ignore_errors=True)
+                try:
+                    # The replay buffer is the largest part of an off-policy run.
+                    # It goes first: only a surviving .pt lets a rerun find it.
+                    if _buffer_dir(path).is_dir():
+                        shutil.rmtree(_buffer_dir(path))
+                    # Provenance sidecar describes a file that no longer exists.
+                    meta_path(path).unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    failed += 1
+                    self.console.print(f"[red]Could not delete {path}: {exc}[/red]")
+            if failed:
+                self.console.print(
+                    f"[yellow]Deleted {len(targets) - failed} of {len(targets)} "
+                    "checkpoints.[/yellow]"
+                )
+                raise typer.Exit(1)
             self.console.print(f"[green]Deleted {len(targets)} checkpoints.[/green]")
             raise typer.Exit(0)
 
