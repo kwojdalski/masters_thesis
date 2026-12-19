@@ -112,3 +112,62 @@ def test_missing_memmaps_warn_instead_of_silent_fallback(
 
     assert validate_prepared_data.memmap_train_sample(prepared) is None
     assert "cannot be found" in capsys.readouterr().out
+
+
+def test_nullable_features_are_numeric() -> None:
+    """Float64 columns were listed as categorical (#2112)."""
+    import pandas as pd
+
+    result = validate_prepared_data.analyze_column(
+        pd.Series([1.0] * 9 + [50.0, None], dtype="Float64"), "feature_x"
+    )
+    single = validate_prepared_data.analyze_column(
+        pd.Series([1, None], dtype="Int64"), "size"
+    )
+
+    assert result["max"] == 50.0
+    assert result["outliers_iqr"]["count"] == 1
+    assert single["mean"] == 1.0
+    assert "unique_percentage" in validate_prepared_data.analyze_column(
+        pd.Series([True, False]), "flag"
+    )
+    assert "Numeric: 2" in validate_prepared_data.generate_summary_report(
+        [result, single]
+    )
+
+
+def test_only_identical_values_are_constant() -> None:
+    """A tiny but nonzero spread was reported as constant (#2182)."""
+    import pandas as pd
+
+    def summary(values: list[float]) -> str:
+        result = validate_prepared_data.analyze_column(pd.Series(values), "x")
+        return validate_prepared_data.generate_summary_report([result])
+
+    assert "Constant columns" not in summary([0.0, 1e-11])
+    assert "Constant columns (zero variance): 1" in summary([0.1, 0.1, 0.1])
+
+
+def test_memmap_sample_is_capped_and_even_across_files(tmp_path: Path) -> None:
+    """The cap was exceeded (#2045) and short files were oversampled (#2046)."""
+    import json
+
+    import numpy as np
+
+    lengths = [1] * 100 + [800]
+    rows = np.arange(sum(lengths), dtype=np.float32).reshape(-1, 1)
+    files = []
+    for i, part in enumerate(np.split(rows, np.cumsum(lengths)[:-1])):
+        np.save(tmp_path / f"{i}_train_data.npy", part)
+        (tmp_path / f"{i}_columns.json").write_text(json.dumps(["a"]))
+        files.append(str(tmp_path / f"{i}_train_data.npy"))
+    (tmp_path / "_prepared_cache_metadata.json").write_text(
+        json.dumps({"memmap_files": files})
+    )
+
+    sample, n_files, total = validate_prepared_data.memmap_train_sample(
+        tmp_path, max_rows=500
+    )
+
+    assert (n_files, total) == (101, 900)
+    assert sample["a"].tolist() == list(range(0, 900, 2))

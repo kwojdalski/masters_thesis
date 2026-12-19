@@ -18,6 +18,18 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar,
+    GoodFriday,
+    Holiday,
+    USLaborDay,
+    USMartinLutherKingJr,
+    USMemorialDay,
+    USPresidentsDay,
+    USThanksgivingDay,
+    nearest_workday,
+    sunday_to_monday,
+)
 
 # The session is defined in exchange-local wall-clock time. Its UTC offset
 # moves with US daylight saving (UTC-5 in winter, UTC-4 in summer), so the
@@ -28,7 +40,7 @@ _SESSION_CLOSE_HOUR = 16  # exclusive
 _EARLY_CLOSE_HOUR = 13  # exclusive; NYSE/Nasdaq half days close at 13:00 ET
 # Early-close (half) days. Extend when downloading later years: the day after
 # Thanksgiving, Dec 24 on a weekday, and July 3 when July 4 is a weekday
-# (observed holidays that close the market all day are not listed).
+# (holidays that close the market all day are in _ExchangeHolidays).
 EARLY_CLOSE_DATES = frozenset(
     pd.Timestamp(d).date()
     for d in (
@@ -47,9 +59,36 @@ EARLY_CLOSE_DATES = frozenset(
 )
 
 
+class _ExchangeHolidays(AbstractHolidayCalendar):
+    """Full-day NYSE/Nasdaq closures, except unscheduled ones."""
+
+    rules = (
+        # A Saturday New Year's Day is not observed on the Friday before.
+        Holiday("New Year's Day", month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr,
+        USPresidentsDay,
+        GoodFriday,
+        USMemorialDay,
+        Holiday(
+            "Juneteenth",
+            month=6,
+            day=19,
+            start_date="2022-01-01",
+            observance=nearest_workday,
+        ),
+        Holiday("Independence Day", month=7, day=4, observance=nearest_workday),
+        USLaborDay,
+        USThanksgivingDay,
+        Holiday("Christmas Day", month=12, day=25, observance=nearest_workday),
+        Holiday("Day of mourning", year=2025, month=1, day=9),
+    )
+
+
 def filter_us_trading_hours(df: pd.DataFrame) -> pd.DataFrame:
     """
     Filter DataFrame to the regular US equity session (09:30-16:00 ET, 09:30-13:00 on early-close days).
+
+    Weekends and full-day exchange holidays have no session and are dropped.
 
     The session is converted to America/New_York before masking, so the window
     stays correct across the daylight-saving boundary: 09:30 ET is 14:30 UTC
@@ -87,7 +126,10 @@ def filter_us_trading_hours(df: pd.DataFrame) -> pd.DataFrame:
     )
     before_close = local.hour < close_hour
 
-    return df[after_open & before_close]
+    dates = local.tz_localize(None).normalize()
+    trading_day = (dates.day_of_week < 5) & ~dates.isin(_ExchangeHolidays().holidays())
+
+    return df[after_open & before_close & trading_day]
 
 
 def main():

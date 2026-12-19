@@ -476,3 +476,120 @@ def test_run_random_experiments_fails_a_trial_without_its_log(tmp_path: Path):
     result = _run_script("run_random_experiments.sh", args, tmp_path, env)
     assert result.returncode == 1
     assert "training exit 0, log exit 3" in result.stdout
+
+
+@pytest.mark.parametrize("has_attrs", [True, False])
+def test_downsample_refuses_to_reuse_bars_of_another_frequency(
+    tmp_path: Path, monkeypatch, has_attrs: bool
+):
+    """Issue #2092: 5s bars requested over a 1s tree were skipped silently."""
+    import sys
+
+    from scripts import downsample_to_1s
+
+    name = "AAPL_2026-03-02_raw_mbp-10_us_hours.parquet"
+    src, dst = tmp_path / "in" / name, tmp_path / "out" / name
+    src.parent.mkdir()
+
+    def write_source(n: int) -> None:
+        index = pd.date_range("2026-03-02 14:30", periods=n, freq="500ms")
+        pd.DataFrame({"bid_px_00": 1.0}, index=index).to_parquet(src)
+
+    def run(*args: str) -> None:
+        argv = ["x", "--input", str(src.parent), "--output", str(dst.parent), *args]
+        monkeypatch.setattr(sys, "argv", argv)
+        downsample_to_1s.main()
+
+    write_source(40)
+    run()
+    if not has_attrs:
+        bars = pd.read_parquet(dst)
+        bars.attrs = {}
+        bars.to_parquet(dst)
+    before = dst.read_bytes()
+    run()
+    with pytest.raises(SystemExit, match="not 5s"):
+        run("--freq", "5s")
+    assert dst.read_bytes() == before
+
+    run("--freq", "5s", "--overwrite")
+    assert len(pd.read_parquet(dst)) == 4
+    run("--freq", "5000ms")
+    write_source(60)
+    with pytest.raises(SystemExit, match="source had 40 rows, now 60"):
+        run("--freq", "5s")
+
+
+def test_fetch_crypto_suggests_the_written_path(tmp_path: Path, monkeypatch):
+    """Issue #2170: an absolute --output became .//path in the suggested YAML."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_crypto
+
+    monkeypatch.setattr(fetch_crypto, "check_dependencies", lambda: lambda **_: None)
+    result = CliRunner().invoke(
+        fetch_crypto.app, ["download-crypto", "--output", str(tmp_path)]
+    )
+
+    assert result.exit_code == 0, result.output
+    expected = tmp_path / "bitfinex2-BTCUSDT-1h.pkl"
+    assert f"data_path: '{expected}'" in result.output
+
+
+def test_validate_all_raw_lob_separates_readable_from_valid(
+    tmp_path: Path, monkeypatch, capsys
+):
+    """Issues #2111, #2181: files with no timestamps or no book passed as valid."""
+    import sys
+
+    from scripts import validate_all_raw_lob
+
+    index = pd.date_range("2026-03-02 14:30", periods=10, freq="1s")
+    suffix = "raw_mbp-10_us_hours.parquet"
+    _write_lob(tmp_path / f"GOOD_{suffix}", index)
+    _write_lob(tmp_path / f"ROWS_{suffix}", index)
+    rows = pd.read_parquet(tmp_path / f"ROWS_{suffix}").reset_index(drop=True)
+    rows.to_parquet(tmp_path / f"ROWS_{suffix}")
+    pd.DataFrame({"x": range(10)}, index=index).to_parquet(tmp_path / f"X_{suffix}")
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert f"No datetime index in: 1 files (ROWS_{suffix})" in out
+    assert "Readable files: 3" in out
+    assert "Valid files: 1" in out
+
+
+def test_fetch_stocks_records_the_files_actually_written(tmp_path: Path, monkeypatch):
+    """Issue #1998: a renamed symbol was tracked under the requested name."""
+    from scripts import fetch_stocks
+    from trading_rl.data_fetchers import StockDataFetcher
+    from trading_rl.data_fetchers.download_tracker import DownloadTracker
+
+    index = pd.to_datetime(["2024-01-02 15:00"], utc=True)
+    frame = pd.DataFrame({"price": [1.0], "size": [1], "symbol": ["META"]}, index=index)
+    fetcher = StockDataFetcher(output_dir=str(tmp_path / "out"))
+    monkeypatch.setattr(fetcher, "_fetch_databento_data", lambda **_: frame)
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher,
+        tracker,
+        "FB",
+        "2024-01-02",
+        "2024-01-02",
+        "XNAS.ITCH",
+        "trades",
+        None,
+        False,
+        "databento",
+    )
+
+    name = "META_2024-01-02_2024-01-02_raw_trades.parquet"
+    assert result["file"] == name
+    (entry,) = tracker.cache.values()
+    (recorded,) = entry["output_files"]
+    assert recorded["exists"] and recorded["path"].endswith(name)

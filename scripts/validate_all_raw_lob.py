@@ -119,6 +119,8 @@ def main():
             print(f"   Time span: {result['time_span']}")
             if not result["monotonic"]:
                 print("   ⚠️  Timestamps not monotonically increasing")
+        else:
+            print("   ⚠️  Index is not a DatetimeIndex: timestamps not checked")
 
         key_cols = result["key_columns"]
         if len(key_cols) == 4:
@@ -131,7 +133,7 @@ def main():
     print("📋 SUMMARY")
     print(f"{'=' * 70}")
 
-    valid_files = [r for r in results if "error" not in r]
+    readable_files = [r for r in results if "error" not in r]
     issues = []
 
     # Unreadable and incomplete files are issues too (#1305).
@@ -140,13 +142,19 @@ def main():
         issues.append(
             f"Unreadable files: {len(error_files)} ({', '.join(error_files)})"
         )
-    incomplete = [r["file"] for r in valid_files if len(r["key_columns"]) < 4]
+    incomplete = [r["file"] for r in readable_files if len(r["key_columns"]) < 4]
+    no_time_index = [r["file"] for r in readable_files if r["monotonic"] is None]
+    if no_time_index:
+        issues.append(
+            f"No datetime index in: {len(no_time_index)} files "
+            f"({', '.join(no_time_index)})"
+        )
     if incomplete:
         issues.append(
             f"Missing LOB columns in: {len(incomplete)} files ({', '.join(incomplete)})"
         )
 
-    out_of_order = [r["file"] for r in valid_files if r["monotonic"] is False]
+    out_of_order = [r["file"] for r in readable_files if r["monotonic"] is False]
     if out_of_order:
         issues.append(
             f"Out-of-order timestamps in: {len(out_of_order)} files "
@@ -154,24 +162,26 @@ def main():
         )
 
     print(f"Total files: {len(results)}")
-    print(f"Valid files: {len(valid_files)}")
-    if valid_files:
-        total_rows = sum(r["rows"] for r in valid_files)
-        total_nulls = sum(r["null_count"] for r in valid_files)
+    print(f"Readable files: {len(readable_files)}")
+    invalid = {*incomplete, *no_time_index, *out_of_order}
+    print(f"Valid files: {len(readable_files) - len(invalid)}")
+    if readable_files:
+        total_rows = sum(r["rows"] for r in readable_files)
+        total_nulls = sum(r["null_count"] for r in readable_files)
         total_dups = sum(
-            r["duplicates"] for r in valid_files if r["duplicates"] is not None
+            r["duplicates"] for r in readable_files if r["duplicates"] is not None
         )
 
         print(f"Total rows: {total_rows:,}")
         print(f"Total nulls: {total_nulls:,}")
         print(f"Total duplicates: {total_dups:,}")
 
-        high_null_files = [r["file"] for r in valid_files if r["null_pct"] > 1.0]
+        high_null_files = [r["file"] for r in readable_files if r["null_pct"] > 1.0]
         if high_null_files:
             issues.append(f"High null rates in: {len(high_null_files)} files")
 
         high_dup_files = [
-            r["file"] for r in valid_files if r["dup_pct"] and r["dup_pct"] > 10.0
+            r["file"] for r in readable_files if r["dup_pct"] and r["dup_pct"] > 10.0
         ]
         if high_dup_files:
             issues.append(f"High duplicate rates in: {len(high_dup_files)} files")

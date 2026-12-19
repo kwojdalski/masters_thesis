@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import typer
 from dotenv import find_dotenv, load_dotenv
@@ -166,7 +167,19 @@ def fetch_command(job: ThesisStockDownload, output_dir: Path, force: bool) -> li
     return command
 
 
-def _print_summary_table(jobs: list[ThesisStockDownload], output_dir: Path) -> None:
+def _row_count(path: Path) -> int:
+    """Rows recorded in the parquet footer; 0 if the file is unreadable."""
+    try:
+        return pq.read_metadata(path).num_rows
+    except (OSError, pa.ArrowInvalid) as e:
+        logger.warning("summary read failed path={} err={}", path, e)
+        return 0
+
+
+def _print_summary_table(
+    jobs: list[ThesisStockDownload], output_dir: Path, *, raw_only: bool = False
+) -> bool:
+    """Print the state of each dataset; return whether all are usable."""
     table = Table(title="Thesis Dataset Summary", show_header=True, header_style="bold")
     table.add_column("Symbol", style="cyan")
     table.add_column("File", style="dim")
@@ -174,43 +187,52 @@ def _print_summary_table(jobs: list[ThesisStockDownload], output_dir: Path) -> N
     table.add_column("Status", justify="center")
 
     total_rows = 0
+    complete = True
     for job in jobs:
-        filtered_file = output_dir / job.filtered_filename
-        missing_days = [p for p in job.daily_files(output_dir) if not p.exists()]
-        if missing_days:
+        # --no-filter writes neither the filtered nor the daily files.
+        data_file = output_dir / (
+            job.raw_filename if raw_only else job.filtered_filename
+        )
+        days = [] if raw_only else job.daily_files(output_dir)
+        missing_days = [p for p in days if not p.exists()]
+        empty_days = [p for p in days if p.exists() and _row_count(p) == 0]
+        if missing_days or empty_days:
+            complete = False
+            problems = []
+            if missing_days:
+                problems.append(f"missing {len(missing_days)} daily")
+            if empty_days:
+                problems.append(f"{len(empty_days)} daily empty or unreadable")
             # The scenarios read the daily files, so a multi-day file alone
             # is not a usable dataset.
             table.add_row(
                 job.symbol,
                 f"daily/{job.symbol}/",
                 "—",
-                f"[red]missing {len(missing_days)} daily[/red]",
+                f"[red]{', '.join(problems)}[/red]",
             )
-        elif filtered_file.exists():
-            try:
-                n_rows = pq.read_metadata(filtered_file).num_rows
-                total_rows += n_rows
-                table.add_row(
-                    job.symbol, filtered_file.name, f"{n_rows:,}", "[green]ok[/green]"
-                )
-                logger.debug(
-                    "summary symbol={} n_rows={} path={}",
-                    job.symbol,
-                    n_rows,
-                    filtered_file,
-                )
-            except Exception as e:
-                logger.warning("summary read failed symbol={} err={}", job.symbol, e)
-                table.add_row(
-                    job.symbol, filtered_file.name, "—", "[yellow]error[/yellow]"
-                )
+        elif not data_file.exists():
+            complete = False
+            table.add_row(job.symbol, data_file.name, "—", "[red]missing[/red]")
+        elif n_rows := _row_count(data_file):
+            total_rows += n_rows
+            table.add_row(
+                job.symbol, data_file.name, f"{n_rows:,}", "[green]ok[/green]"
+            )
+            logger.debug(
+                "summary symbol={} n_rows={} path={}", job.symbol, n_rows, data_file
+            )
         else:
-            table.add_row(job.symbol, filtered_file.name, "—", "[red]missing[/red]")
+            complete = False
+            table.add_row(
+                job.symbol, data_file.name, "—", "[red]empty or unreadable[/red]"
+            )
 
     table.add_section()
     table.add_row("[bold]Total[/bold]", "", f"[bold]{total_rows:,}[/bold]", "")
     console.print(table)
     logger.info("summary total_rows={} n_files={}", total_rows, len(jobs))
+    return complete
 
 
 def split_command(output_dir: Path, symbols: list[str]) -> list[str]:
@@ -350,12 +372,18 @@ def main(
         run_command(split_command(output_dir, split_symbols), dry_run=dry_run)
 
     logger.info(
-        "thesis data download complete downloaded={} filtered={} skipped={}",
+        "{} downloaded={} filtered={} skipped={}",
+        "thesis data dry run, nothing executed, planned"
+        if dry_run
+        else "thesis data download complete",
         downloaded,
         filtered,
         skipped,
     )
-    _print_summary_table(THESIS_DOWNLOADS, output_dir)
+    complete = _print_summary_table(THESIS_DOWNLOADS, output_dir, raw_only=skip_filter)
+    if not complete and not dry_run:
+        logger.error("thesis datasets are incomplete, see the summary")
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

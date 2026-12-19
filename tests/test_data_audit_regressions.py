@@ -197,7 +197,7 @@ def test_empty_bars_stay_at_the_previous_close(tmp_path: Path) -> None:
 def test_a_deleted_download_is_fetched_again(tmp_path: Path) -> None:
     tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
     output = tmp_path / "x.parquet"
-    output.touch()
+    output.write_bytes(b"data")
     request = {
         "symbols": ["AAPL"],
         "start_date": "2026-03-02",

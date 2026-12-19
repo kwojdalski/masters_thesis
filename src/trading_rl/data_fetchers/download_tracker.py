@@ -3,9 +3,13 @@
 Prevents redundant downloads and implements daily rate limiting.
 """
 
+import fcntl
 import hashlib
 import json
-import threading
+import os
+import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,26 +49,53 @@ class DownloadTracker:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.cache_file = self.cache_dir / "download_history.json"
         self.rate_limit_hours = rate_limit_hours
-        # Parallel downloads share one tracker.
-        self._lock = threading.Lock()
-        self.cache = self._load_cache()
+        try:
+            self.cache = self._load_cache()
+        except OSError as e:
+            logger.warning("load cache failed starting fresh err={}", e)
+            self.cache = {}
 
     def _load_cache(self) -> dict[str, Any]:
-        """Load download cache from JSON file."""
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file) as f:
-                    return json.load(f)
-            except (OSError, json.JSONDecodeError) as e:
-                logger.warning("load cache failed starting fresh err={}", e)
-                return {}
-        return {}
+        """Load download cache from JSON file.
+
+        Raises OSError if an existing file cannot be read: treating it as empty
+        would let the next save erase the history.
+        """
+        try:
+            with open(self.cache_file) as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+        except json.JSONDecodeError as e:
+            # Keep the damaged file: the next save replaces it.
+            backup = self.cache_file.with_suffix(".corrupt")
+            shutil.copy2(self.cache_file, backup)
+            logger.warning(
+                "load cache failed starting fresh backup={} err={}", backup, e
+            )
+            return {}
+
+    @contextmanager
+    def _locked_cache(self) -> Iterator[None]:
+        """Change ``self.cache`` on top of what other trackers have saved.
+
+        Each entry opens the lock file anew, so the lock holds between threads
+        and instances as well as processes.
+        """
+        with open(self.cache_file.with_suffix(".lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.cache = self._load_cache()
+            yield
+            self._save_cache()
 
     def _save_cache(self) -> None:
         """Save download cache to JSON file."""
+        # Rename into place: a reader or a crash must never see half a file.
+        tmp = self.cache_file.with_suffix(".tmp")
         try:
-            with open(self.cache_file, "w") as f:
+            with open(tmp, "w") as f:
                 json.dump(self.cache, f, indent=2, default=str)
+            os.replace(tmp, self.cache_file)
         except OSError as e:
             logger.error("save cache failed err={}", e)
 
@@ -87,6 +118,15 @@ class DownloadTracker:
         files written before this class stored UTC-aware timestamps) as UTC."""
         parsed = datetime.fromisoformat(timestamp)
         return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+    @staticmethod
+    def _has_data(path: str) -> bool:
+        """Whether *path* is a regular file with content.
+
+        An interrupted write leaves zero bytes, which must not count as output.
+        """
+        file = Path(path)
+        return file.is_file() and file.stat().st_size > 0
 
     @staticmethod
     def _file_changed(entry: dict[str, Any]) -> bool:
@@ -152,13 +192,15 @@ class DownloadTracker:
         missing = [
             entry["path"]
             for entry in download_info.get("output_files", [])
-            if not Path(entry["path"]).exists()
+            if not self._has_data(entry["path"])
         ]
         missing += [
-            str(path) for path in expected_output_files or [] if not Path(path).exists()
+            str(path)
+            for path in expected_output_files or []
+            if not self._has_data(path)
         ]
         if missing:
-            return True, f"Output file missing: {', '.join(missing)}"
+            return True, f"Output file missing or empty: {', '.join(missing)}"
 
         # File names do not encode dataset/schema, so another request can have
         # overwritten the file this entry recorded; serving it as SKIPPED would
@@ -232,12 +274,13 @@ class DownloadTracker:
         # Get file sizes
         file_info = []
         for filepath in output_files:
-            path = Path(filepath)
+            # Resolved: a relative path names another file after a chdir.
+            path = Path(filepath).resolve()
             if path.exists():
                 stat = path.stat()
                 file_info.append(
                     {
-                        "path": str(filepath),
+                        "path": str(path),
                         "size_bytes": stat.st_size,
                         "mtime_ns": stat.st_mtime_ns,
                         "exists": True,
@@ -246,7 +289,7 @@ class DownloadTracker:
             else:
                 file_info.append(
                     {
-                        "path": str(filepath),
+                        "path": str(path),
                         "size_bytes": 0,
                         "exists": False,
                     }
@@ -265,9 +308,8 @@ class DownloadTracker:
             "output_files": file_info,
             "rows_downloaded": rows_downloaded,
         }
-        with self._lock:
+        with self._locked_cache():
             self.cache[param_hash] = entry
-            self._save_cache()
         logger.info(
             "record download n_symbols={} n_rows={}", len(symbols), rows_downloaded
         )
@@ -295,7 +337,7 @@ class DownloadTracker:
                 recent.append(entry)
 
         # Sort by timestamp (newest first)
-        recent.sort(key=lambda x: x["timestamp"], reverse=True)
+        recent.sort(key=lambda x: self._parse_timestamp(x["timestamp"]), reverse=True)
         return recent
 
     def cleanup_old_entries(self, days: int = 30) -> int:
@@ -308,26 +350,24 @@ class DownloadTracker:
             Number of entries removed
         """
         cutoff = datetime.now(UTC) - timedelta(days=days)
-        to_remove = []
-
-        for param_hash, info in self.cache.items():
-            download_time = self._parse_timestamp(info["timestamp"])
-            if download_time < cutoff:
-                to_remove.append(param_hash)
-
-        for param_hash in to_remove:
-            del self.cache[param_hash]
+        with self._locked_cache():
+            to_remove = [
+                param_hash
+                for param_hash, info in self.cache.items()
+                if self._parse_timestamp(info["timestamp"]) < cutoff
+            ]
+            for param_hash in to_remove:
+                del self.cache[param_hash]
 
         if to_remove:
-            self._save_cache()
             logger.info("cleanup cache n_removed={}", len(to_remove))
 
         return len(to_remove)
 
     def clear_cache(self) -> None:
         """Clear all download cache."""
-        self.cache = {}
-        self._save_cache()
+        with self._locked_cache():
+            self.cache = {}
         logger.info("download cache cleared")
 
     def get_stats(self) -> dict[str, Any]:

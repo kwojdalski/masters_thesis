@@ -147,13 +147,18 @@ def download_single_symbol(
                 "rows": 0,
             }
 
+        # The fetcher names files after the symbol in the data, which can differ
+        # from the requested one.
+        written = df.attrs.get("output_files", [output_path])
+        output_file = ", ".join(Path(path).name for path in written)
+
         # Record download
         tracker.record_download(
             symbols=[symbol],
             start_date=start_date,
             end_date=end_date,
             source=source,
-            output_files=[output_path],
+            output_files=written,
             dataset=dataset,
             schema=schema,
             timeframe=timeframe,

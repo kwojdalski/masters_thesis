@@ -33,8 +33,12 @@ FETCH_SCHEMA = "mbo"
 
 
 def default_data_path(base_dir: str) -> str:
-    """Cache path named after FETCH_DATASET, FETCH_START and FETCH_SCHEMA."""
+    """Cache path named after every FETCH_* value the request depends on."""
     day = FETCH_START[:10].replace("-", "")
+    window = "-".join(
+        t.replace("-", "").replace(":", "") for t in (FETCH_START, FETCH_END)
+    )
+    symbols = "-".join(sorted(FETCH_SYMBOLS))
     dataset = FETCH_DATASET.lower().replace(".", "-")
     return os.path.join(
         base_dir,
@@ -42,7 +46,7 @@ def default_data_path(base_dir: str) -> str:
         "raw",
         "databento",
         day,
-        f"{dataset}-{day}.{FETCH_SCHEMA}.dbn",
+        f"{dataset}-{window}-{symbols}.{FETCH_SCHEMA}.dbn",
     )
 
 
@@ -58,9 +62,27 @@ class PriceLevel:
 
 
 @dataclass
+class Order:
+    """Resting order state, independent of the event it came from.
+
+    A partial cancel changes the size, which must not alter the caller's record.
+    """
+
+    order_id: int
+    price: int
+    size: int
+    side: str
+    flags: int
+
+    @classmethod
+    def from_mbo(cls, mbo: db.MBOMsg) -> Order:
+        return cls(mbo.order_id, mbo.price, mbo.size, mbo.side, mbo.flags)
+
+
+@dataclass
 class LevelOrders:
     price: int
-    orders: list[db.MBOMsg] = field(default_factory=list, compare=False)
+    orders: list[Order] = field(default_factory=list, compare=False)
 
     def __bool__(self) -> bool:
         return bool(self.orders)
@@ -76,7 +98,7 @@ class LevelOrders:
 
 @dataclass
 class Book:
-    orders_by_id: dict[int, db.MBOMsg] = field(default_factory=dict)
+    orders_by_id: dict[int, Order] = field(default_factory=dict)
     offers: SortedDict[int, LevelOrders] = field(default_factory=SortedDict)
     bids: SortedDict[int, LevelOrders] = field(default_factory=SortedDict)
 
@@ -106,7 +128,7 @@ class Book:
         except KeyError:
             return None
 
-    def get_order(self, id: int) -> db.MBOMsg | None:
+    def get_order(self, id: int) -> Order | None:
         return self.orders_by_id.get(id)
 
     def get_queue_pos(self, id: int) -> int | None:
@@ -147,7 +169,7 @@ class Book:
         assert mbo.side in (MBOSide.ASK, MBOSide.BID)
         # UNDEF_PRICE indicates the book level should be removed
         if mbo.price == db.UNDEF_PRICE and mbo.flags & db.RecordFlags.F_TOB:
-            self._side_levels(mbo.side).clear()
+            self._clear_side(mbo.side)
             return
         # Add: insert a new order
         if mbo.action == MBOAction.ADD:
@@ -166,16 +188,28 @@ class Book:
         self.offers.clear()
         self.bids.clear()
 
+    def _clear_side(self, side: str) -> None:
+        levels = self._side_levels(side)
+        for level in levels.values():
+            for order in level.orders:
+                # TOB orders are not indexed and may reuse an indexed order's ID.
+                if self.orders_by_id.get(order.order_id) is order:
+                    del self.orders_by_id[order.order_id]
+        levels.clear()
+
     def _add(self, mbo: db.MBOMsg) -> None:
         if mbo.flags & db.RecordFlags.F_TOB:
+            self._clear_side(mbo.side)
             levels = self._side_levels(mbo.side)
-            levels.clear()
-            levels[mbo.price] = LevelOrders(price=mbo.price, orders=[mbo])
+            levels[mbo.price] = LevelOrders(
+                price=mbo.price, orders=[Order.from_mbo(mbo)]
+            )
         else:
             level = self._get_or_insert_level(mbo.price, mbo.side)
             assert mbo.order_id not in self.orders_by_id
-            self.orders_by_id[mbo.order_id] = mbo
-            level.orders.append(mbo)
+            order = Order.from_mbo(mbo)
+            self.orders_by_id[mbo.order_id] = order
+            level.orders.append(order)
 
     def _cancel(self, mbo: db.MBOMsg) -> None:
         order = self.orders_by_id[mbo.order_id]
@@ -201,21 +235,22 @@ class Book:
             return
         assert order.side == mbo.side, f"Order {order} changed side to {mbo.side}"
         level = self._get_level(order.price, order.side)
+        modified = Order.from_mbo(mbo)
         if order.price != mbo.price:
             # Changing price loses priority
             level.orders.remove(order)
             if not level:
                 self._remove_level(order.price, mbo.side)
             level = self._get_or_insert_level(mbo.price, mbo.side)
-            level.orders.append(mbo)
+            level.orders.append(modified)
         elif order.size < mbo.size:
             # Increasing size loses priority
             level.orders.remove(order)
-            level.orders.append(mbo)
+            level.orders.append(modified)
         else:
             # Update in place
-            level.orders[level.orders.index(order)] = mbo
-        self.orders_by_id[mbo.order_id] = mbo
+            level.orders[level.orders.index(order)] = modified
+        self.orders_by_id[mbo.order_id] = modified
 
     def _side_levels(self, side: str) -> SortedDict:
         if side == MBOSide.ASK:
