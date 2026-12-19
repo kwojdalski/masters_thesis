@@ -127,7 +127,7 @@ def filter_us_trading_hours(df: pd.DataFrame) -> pd.DataFrame:
     before_close = local.hour < close_hour
 
     dates = local.tz_localize(None).normalize()
-    trading_day = (dates.dayofweek < 5) & ~dates.isin(_ExchangeHolidays().holidays())
+    trading_day = (dates.day_of_week < 5) & ~dates.isin(_ExchangeHolidays().holidays())
 
     return df[after_open & before_close & trading_day]
 
