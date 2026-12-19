@@ -134,3 +134,10 @@ def test_scenario_name_wins_over_a_directory_in_cwd(
     assert diff_scenarios._resolve("./g/s").resolve() == local.resolve()
     with pytest.raises(SystemExit, match="not found"):
         diff_scenarios._resolve("empty")
+
+
+def test_labels_tell_same_named_scenarios_apart() -> None:
+    """Equal folder names in two families gave equal headers (#2184)."""
+    dirs = [Path("x/btc/td3"), Path("x/pooled/td3")]
+    assert diff_scenarios._labels(dirs) == ["btc/td3", "pooled/td3"]
+    assert diff_scenarios._labels([Path("x/a"), Path("y/b")]) == ["a", "b"]

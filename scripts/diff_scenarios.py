@@ -58,6 +58,17 @@ def _resolve(name: str) -> Path:
     raise SystemExit(f"Scenario not found: {name!r}  (tried {candidate} and {p})")
 
 
+def _labels(dirs: list[Path]) -> list[str]:
+    """Shortest trailing paths that tell the scenario directories apart."""
+    parts = [d.resolve().parts for d in dirs]
+    labels: list[str] = []
+    for n in range(1, max(map(len, parts)) + 1):
+        labels = ["/".join(p[-n:]) for p in parts]
+        if len(set(labels)) == len(set(parts)):
+            break
+    return labels
+
+
 def _load(scenario_dir: Path, filename: str) -> dict[str, Any]:
     yaml_path = scenario_dir / filename
     if not yaml_path.exists():
@@ -158,12 +169,16 @@ def main() -> None:
         sys.exit(1)
 
     dirs = [_resolve(s) for s in args.scenarios]
-    labels = [d.name for d in dirs]
+    labels = _labels(dirs)
 
     # A missing file loads as {}, so a mistyped --file (or "train" without
     # ".yaml") would otherwise certify every scenario as identical (#1710).
     if args.file is not None:
-        missing = [d.name for d in dirs if not (d / args.file).is_file()]
+        missing = [
+            label
+            for d, label in zip(dirs, labels, strict=True)
+            if not (d / args.file).is_file()
+        ]
         if len(missing) == len(dirs):
             console.print(f"[red]{args.file!r} not found in any scenario.[/red]")
             sys.exit(1)
@@ -191,7 +206,8 @@ def main() -> None:
     t = Table(show_header=True, header_style="bold", show_lines=False)
     t.add_column("Key", style="cyan", no_wrap=True)
     for label in labels:
-        t.add_column(label, justify="left")
+        # fold: an ellipsis could cut two headers down to the same text.
+        t.add_column(label, justify="left", overflow="fold")
 
     for key in all_keys:
         values = [_str(cfg.get(key, _MISSING)) for cfg in configs]
