@@ -47,12 +47,14 @@ symbol:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 from cli.legacy import rename_options
 
@@ -153,7 +155,11 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     if not df.index.is_monotonic_increasing:
         df = df.sort_index(kind="stable")
 
+    # pandas stores attrs in the parquet metadata; _stale_reason reads them back.
+    attrs = {"resample_freq": freq, "source_rows": len(df)}
+
     if df.empty:
+        df.attrs = attrs
         df.to_parquet(dst)
         return {
             "input_rows": 0,
@@ -223,9 +229,31 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     # float64 for integer-origin columns; converting to pandas Int64 (nullable)
     # would break numpy ufuncs (isinf, isfinite) used in the feature pipeline.
 
+    out.attrs = attrs
     out.to_parquet(dst)
     elapsed = time.perf_counter() - t0
     return {"input_rows": len(df), "output_rows": len(out), "elapsed_s": elapsed}
+
+
+def _stale_reason(src: Path, dst: Path, freq: str) -> str | None:
+    """Why existing bars in *dst* do not match this request, or None."""
+    to_offset = pd.tseries.frequencies.to_offset
+    metadata = pq.read_schema(dst).metadata or {}
+    attrs = json.loads(metadata.get(b"PANDAS_ATTRS", b"{}"))
+    if "resample_freq" in attrs:
+        written = attrs["resample_freq"]
+        source_rows = pq.read_metadata(src).num_rows
+        if attrs["source_rows"] != source_rows:
+            return f"source had {attrs['source_rows']} rows, now {source_rows}"
+    else:
+        # Files from before the attrs: the closest two bars give the frequency.
+        gaps = pd.read_parquet(dst, columns=[]).index.to_series().diff()
+        if gaps.count() == 0:
+            return None
+        written = gaps.min()
+    if to_offset(written) != to_offset(freq):
+        return f"has {written} bars, not {freq}"
+    return None
 
 
 def main() -> None:
@@ -259,6 +287,22 @@ def main() -> None:
     if not files:
         print(f"No parquet files found under {src_root}")
         return
+
+    # Checked up front: skipping would mix frequencies in one tree, and replacing
+    # files without --overwrite could destroy bars other configs read.
+    if not args.overwrite:
+        stale = []
+        for src_path in files:
+            dst_path = dst_root / src_path.relative_to(src_root)
+            if dst_path.exists() and (
+                reason := _stale_reason(src_path, dst_path, freq)
+            ):
+                stale.append(f"  {dst_path}: {reason}")
+        if stale:
+            sys.exit(
+                "Existing output does not match this request. Use another --output "
+                "or --overwrite:\n" + "\n".join(stale)
+            )
 
     print(f"Resampling {len(files)} files  {src_root} -> {dst_root}  freq={freq}")
     total_in = total_out = 0

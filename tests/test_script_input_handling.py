@@ -390,3 +390,45 @@ def test_fetch_stocks_raw_download_key_ignores_timeframe(tmp_path: Path):
 
     assert statuses == ["success", "skipped", "skipped"]
     assert calls == [None]
+
+
+@pytest.mark.parametrize("has_attrs", [True, False])
+def test_downsample_refuses_to_reuse_bars_of_another_frequency(
+    tmp_path: Path, monkeypatch, has_attrs: bool
+):
+    """Issue #2092: 5s bars requested over a 1s tree were skipped silently."""
+    import sys
+
+    from scripts import downsample_to_1s
+
+    name = "AAPL_2026-03-02_raw_mbp-10_us_hours.parquet"
+    src, dst = tmp_path / "in" / name, tmp_path / "out" / name
+    src.parent.mkdir()
+
+    def write_source(n: int) -> None:
+        index = pd.date_range("2026-03-02 14:30", periods=n, freq="500ms")
+        pd.DataFrame({"bid_px_00": 1.0}, index=index).to_parquet(src)
+
+    def run(*args: str) -> None:
+        argv = ["x", "--input", str(src.parent), "--output", str(dst.parent), *args]
+        monkeypatch.setattr(sys, "argv", argv)
+        downsample_to_1s.main()
+
+    write_source(40)
+    run()
+    if not has_attrs:
+        bars = pd.read_parquet(dst)
+        bars.attrs = {}
+        bars.to_parquet(dst)
+    before = dst.read_bytes()
+    run()
+    with pytest.raises(SystemExit, match="not 5s"):
+        run("--freq", "5s")
+    assert dst.read_bytes() == before
+
+    run("--freq", "5s", "--overwrite")
+    assert len(pd.read_parquet(dst)) == 4
+    run("--freq", "5000ms")
+    write_source(60)
+    with pytest.raises(SystemExit, match="source had 40 rows, now 60"):
+        run("--freq", "5s")
