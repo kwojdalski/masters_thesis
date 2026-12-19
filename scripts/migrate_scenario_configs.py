@@ -152,12 +152,9 @@ def main() -> None:
         # Skip the top-level default.yaml (kept as legacy fallback)
         rel = path.relative_to(SCENARIOS_DIR)
 
-        # Already inside a command-component directory (has observation.yaml sibling)
-        if (path.parent / "observation.yaml").exists() and path.name in (
-            "train.yaml",
-            "evaluate.yaml",
-            "observation.yaml",
-            "feature_selection.yaml",
+        # Anything inside a scenario directory is a component or a supporting file
+        if any(
+            (SCENARIOS_DIR / parent / "train.yaml").exists() for parent in rel.parents
         ):
             continue
 

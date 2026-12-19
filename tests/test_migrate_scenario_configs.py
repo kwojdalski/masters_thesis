@@ -123,3 +123,24 @@ def _fail_once_on(monkeypatch, name: str) -> None:
         real(path, data)
 
     monkeypatch.setattr(mig, "write_yaml", write)
+
+
+def test_supporting_yaml_in_a_scenario_is_left_alone(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Issue #2035: a file beside train.yaml was migrated and unlinked."""
+    scenario = tmp_path / "g" / "s"
+    (scenario / "extra").mkdir(parents=True)
+    (scenario / "train.yaml").write_text("env: {mode: x}\n")
+    supporting = [scenario / "notes.yaml", scenario / "extra" / "more.yaml"]
+    for path in supporting:
+        path.write_text("a: 1\n")
+    flat = tmp_path / "g" / "flat.yaml"
+    flat.write_text("env: {mode: y}\n")
+    monkeypatch.setattr(mig, "SCENARIOS_DIR", tmp_path)
+
+    mig.main()
+
+    assert all(p.read_text() == "a: 1\n" for p in supporting)
+    assert not flat.exists()
+    assert (tmp_path / "g/flat/observation.yaml").exists()
