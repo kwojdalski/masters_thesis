@@ -134,6 +134,10 @@ def infer_type(values: list[str]) -> str:
                     counts["float"] += 1
                 except ValueError:
                     counts["string"] += 1
+    if counts["float"]:
+        # One fractional value makes the whole numeric column fractional.
+        counts["float"] += counts["int"]
+        counts["int"] = 0
     return max(counts, key=lambda k: counts[k]) if any(counts.values()) else "string"
 
 

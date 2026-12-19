@@ -92,3 +92,10 @@ def test_monitor_thresholds_reach_both_formats(tmp_path: Path, monkeypatch, caps
         {"column": "a", "mean_min": 0.001, "mean_max": 0.001},
         {"column": "b", "null_pct_max": 75.0},
     ]
+
+
+@pytest.mark.parametrize("module", [profiler, missing])
+def test_mixed_integers_and_fractions_are_float(module):
+    """Issue #2076: 1, 2, 3.5 was typed as int."""
+    assert module.infer_type(["1", "2", "3.5"]) == "float"
+    assert module.infer_type(["1", "2", "3"]) == "int"
