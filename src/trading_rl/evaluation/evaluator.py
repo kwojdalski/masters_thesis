@@ -211,6 +211,32 @@ class SplitEvaluationResult:
     plots: dict[str, Any] | None = None  # Raw plot objects
 
 
+# Steps collected at a time. TorchRL holds each one as its own TensorDict until
+# a rollout ends; a million-step test window needed more than 10 GB.
+_ROLLOUT_BLOCK_STEPS = 10_000
+
+
+def rollout_in_blocks(env: Any, max_steps: int, policy: Any, callback: Any) -> Any:
+    """Return the same episode as ``env.rollout``, stacked block by block."""
+    blocks: list[Any] = []
+    state = None
+    while True:
+        block = env.rollout(
+            max_steps=min(_ROLLOUT_BLOCK_STEPS, max_steps),
+            policy=policy,
+            callback=callback,
+            auto_reset=state is None,
+            tensordict=state,
+        )
+        blocks.append(block)
+        max_steps -= len(block)
+        if max_steps <= 0 or bool(block[-1]["next", "done"].any()):
+            return torch.cat(blocks)
+        state = env.step_mdp(block[-1])
+        # env.rollout skips the callback on the last step it was asked for.
+        callback(env, state)
+
+
 class StrategyEvaluator:
     """Pure evaluation service for trading strategies.
 
@@ -526,10 +552,8 @@ class StrategyEvaluator:
             with torch.no_grad():
                 try:
                     with set_exploration_type(InteractionType.MODE):
-                        rollout = env.rollout(
-                            max_steps=max_steps,
-                            policy=timed_policy,
-                            callback=_progress_cb,
+                        rollout = rollout_in_blocks(
+                            env, max_steps, timed_policy, _progress_cb
                         )
                 except (NotImplementedError, RuntimeError) as exc:
                     if not (
@@ -540,10 +564,8 @@ class StrategyEvaluator:
                         raise
                     # Fallback for distributions without analytical mode
                     with set_exploration_type(InteractionType.DETERMINISTIC):
-                        rollout = env.rollout(
-                            max_steps=max_steps,
-                            policy=timed_policy,
-                            callback=_progress_cb,
+                        rollout = rollout_in_blocks(
+                            env, max_steps, timed_policy, _progress_cb
                         )
         finally:
             gc.enable()
