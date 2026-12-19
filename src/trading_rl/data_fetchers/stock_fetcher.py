@@ -117,7 +117,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
 
         if save_to_file:
             suffix = timeframe if aggregate and timeframe else f"raw_{schema}"
-            self._save_stock_data(
+            saved = self._save_stock_data(
                 df=df,
                 symbols=symbols,
                 start_date=start_date,
@@ -125,6 +125,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
                 file_suffix=suffix,
                 output_filename=output_filename,
             )
+            # On the frame, not the fetcher, which parallel downloads share.
+            df.attrs["output_files"] = [str(path) for path in saved]
 
         return df
 
@@ -616,8 +618,10 @@ class StockDataFetcher(BaseMarketDataFetcher):
         end_date: str,
         file_suffix: str,
         output_filename: str | None,
-    ) -> None:
+    ) -> list[Path]:
+        """Write one parquet file per symbol and return the paths."""
         if "symbol" in df.columns and len(df["symbol"].dropna().unique()) > 1:
+            paths = []
             for symbol in df["symbol"].dropna().unique():
                 symbol_df = df[df["symbol"] == symbol].copy()
                 filename = self._symbol_filename(
@@ -627,8 +631,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
                     file_suffix=file_suffix,
                     output_filename=output_filename,
                 )
-                self._write_parquet(symbol_df, filename)
-            return
+                paths.append(self._write_parquet(symbol_df, filename))
+            return paths
 
         if output_filename is None:
             actual_symbols = (
@@ -650,7 +654,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             output_filename = (
                 f"{symbol_label}_{start_date}_{end_date}_{file_suffix}.parquet"
             )
-        self._write_parquet(df, output_filename)
+        return [self._write_parquet(df, output_filename)]
 
     @staticmethod
     def _symbol_filename(

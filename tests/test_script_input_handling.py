@@ -475,3 +475,35 @@ def test_validate_all_raw_lob_separates_readable_from_valid(
     assert f"No datetime index in: 1 files (ROWS_{suffix})" in out
     assert "Readable files: 3" in out
     assert "Valid files: 1" in out
+
+
+def test_fetch_stocks_records_the_files_actually_written(tmp_path: Path, monkeypatch):
+    """Issue #1998: a renamed symbol was tracked under the requested name."""
+    from scripts import fetch_stocks
+    from trading_rl.data_fetchers import StockDataFetcher
+    from trading_rl.data_fetchers.download_tracker import DownloadTracker
+
+    index = pd.to_datetime(["2024-01-02 15:00"], utc=True)
+    frame = pd.DataFrame({"price": [1.0], "size": [1], "symbol": ["META"]}, index=index)
+    fetcher = StockDataFetcher(output_dir=str(tmp_path / "out"))
+    monkeypatch.setattr(fetcher, "_fetch_databento_data", lambda **_: frame)
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher,
+        tracker,
+        "FB",
+        "2024-01-02",
+        "2024-01-02",
+        "XNAS.ITCH",
+        "trades",
+        None,
+        False,
+        "databento",
+    )
+
+    name = "META_2024-01-02_2024-01-02_raw_trades.parquet"
+    assert result["file"] == name
+    (entry,) = tracker.cache.values()
+    (recorded,) = entry["output_files"]
+    assert recorded["exists"] and recorded["path"].endswith(name)
