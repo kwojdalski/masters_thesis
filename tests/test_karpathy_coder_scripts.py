@@ -8,6 +8,7 @@ SCRIPTS = Path(__file__).parent.parent / ".claude/skills/karpathy-coder/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import assumption_linter  # noqa: E402
+import diff_surgeon  # noqa: E402
 import goal_verifier  # noqa: E402
 import pytest  # noqa: E402
 
@@ -84,3 +85,44 @@ def test_failed_git_diff_is_an_error_not_clean(tmp_path):
     assert result.returncode == 1
     assert "git diff failed" in result.stderr
     assert "CLEAN" not in result.stdout + result.stderr
+
+
+def _diff(*body: str, name: str = "a.js") -> str:
+    """Build a one-hunk plain unified diff around the given body lines."""
+    old = sum(not line.startswith("+") for line in body)
+    new = sum(not line.startswith("-") for line in body)
+    head = [f"--- {name}\t2026-01-01", f"+++ {name}\t2026-01-02"]
+    return "\n".join([*head, f"@@ -1,{old} +1,{new} @@", *body, ""])
+
+
+def _changes(file_data: dict) -> list[str]:
+    return [ln["text"] for ln in file_data["lines"] if ln["type"] == "change"]
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        (r'diff --git "a/caf\303\251.py" "b/caf\303\251.py"', "café.py"),
+        ("diff --git a/x y.py b/x y.py", "x y.py"),
+        (
+            'diff --git a/x b/x\n--- "a/q\\"t.py"\n+++ "b/q\\"t.py"\n@@ -1 +1 @@\n-a\n+b',
+            'q"t.py',
+        ),
+        ("diff --git a/x b/x\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a", "x"),
+    ],
+)
+def test_parse_hunks_file_names(header, name):
+    assert [f["file"] for f in diff_surgeon.parse_hunks(header + "\n")] == [name]
+
+
+def test_parse_hunks_reads_plain_unified_diffs():
+    text = _diff("-a", "+b", name="one.py") + _diff("+c", name="two.py")
+    files = diff_surgeon.parse_hunks(text)
+    assert [f["file"] for f in files] == ["one.py", "two.py"]
+    assert [_changes(f) for f in files] == [["-a", "+b"], ["+c"]]
+
+
+def test_parse_hunks_keeps_changes_that_look_like_headers():
+    body = ["--- count", "+++ count", "+x\fy"]
+    (file_data,) = diff_surgeon.parse_hunks(_diff(*body))
+    assert _changes(file_data) == body

@@ -46,6 +46,7 @@ TYPE_ANNOTATION = re.compile(
 )
 SEMICOLON_CHANGE = re.compile(r"^[+-].*;\s*$")
 TRAILING_COMMA = re.compile(r"^[+-].*,\s*$")
+HUNK_HEADER = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
 def get_diff(args):
@@ -71,29 +72,51 @@ def get_diff(args):
     return result.stdout
 
 
+def _header_path(raw):
+    """Return the path named by a file header, without its a/ or b/ prefix."""
+    path = raw.split("\t")[0]  # a timestamp or a bare tab may follow the path
+    if path.startswith('"'):
+        # Git C-quotes such paths and writes non-ASCII bytes as octal escapes.
+        unescaped = path.strip('"').encode().decode("unicode_escape")
+        path = unescaped.encode("latin-1").decode("utf-8", errors="replace")
+    return re.sub(r"^[ab]/", "", path)
+
+
 def parse_hunks(diff_text):
     """Parse a unified diff into per-file hunks."""
     files = []
-    current_file = None
-    current_lines = []
+    in_git_header = False
+    old_left = new_left = 0
 
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git"):
-            if current_file:
-                files.append({"file": current_file, "lines": current_lines})
-            # Extract filename: diff --git a/path b/path
-            parts = line.split(" b/")
-            current_file = parts[-1] if len(parts) > 1 else "unknown"
-            current_lines = []
-        elif line.startswith("+++ ") or line.startswith("--- "):
-            continue
-        elif line.startswith("@@"):
-            current_lines.append({"type": "hunk_header", "text": line})
-        elif line.startswith("+") or line.startswith("-"):
-            current_lines.append({"type": "change", "text": line})
+    # Not splitlines(): it also splits on form feeds inside a changed line.
+    lines = diff_text.split("\n")
+    for line, next_line in zip(lines, [*lines[1:], ""], strict=True):
+        if line.startswith("diff --git "):
+            # Binary, rename and mode changes have no ---/+++ headers to name them.
+            m = re.search(r' ("b/.*"|b/.*)$', line)
+            name = _header_path(m.group(1)) if m else "unknown"
+            files.append({"file": name, "lines": []})
+            in_git_header = True
+            old_left = new_left = 0
+        elif old_left > 0 or new_left > 0:
+            # Count lines: a changed "++ x" or "-- x" looks like a file header.
+            marker = line[:1]
+            if marker in ("+", "-"):
+                files[-1]["lines"].append({"type": "change", "text": line})
+            elif marker not in (" ", ""):
+                continue
+            old_left -= marker != "+"
+            new_left -= marker != "-"
+        elif line.startswith("--- ") and next_line.startswith("+++ "):
+            if not in_git_header:
+                files.append({"file": "unknown", "lines": []})
+            in_git_header = False
+            old, new = _header_path(line[4:]), _header_path(next_line[4:])
+            files[-1]["file"] = old if new == "/dev/null" else new
+        elif files and (m := HUNK_HEADER.match(line)):
+            files[-1]["lines"].append({"type": "hunk_header", "text": line})
+            old_left, new_left = (int(n) if n else 1 for n in m.groups())
 
-    if current_file:
-        files.append({"file": current_file, "lines": current_lines})
     return files
 
 
