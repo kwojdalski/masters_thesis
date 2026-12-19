@@ -419,6 +419,11 @@ def cross_validate_nlv(
         recomputed[t + 2] = recomputed[t + 1] * (1.0 + float(actions[t]) * price_return)
 
     actual = np.asarray(broker_nlv[: n + 1], dtype=float)
+    if actual.size != recomputed.size:
+        # A one-element path would broadcast and could report zero error.
+        raise ValueError(
+            f"broker NLV path has {actual.size} values, expected {recomputed.size}"
+        )
     max_err = float(np.max(np.abs(actual - recomputed)))
     return max_err, recomputed
 

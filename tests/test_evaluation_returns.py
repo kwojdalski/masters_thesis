@@ -379,3 +379,9 @@ def test_first_traded_row_reads_a_property_2090() -> None:
 
     assert first_traded_row(SimpleNamespace(_env=Inner())) == 7
     assert first_traded_row(SimpleNamespace(_env=SimpleNamespace())) == 0
+
+
+def test_cross_validate_nlv_rejects_a_short_broker_path_2152() -> None:
+    rollout = {"action": torch.zeros(3)}
+    with pytest.raises(ValueError, match="1 values, expected 4"):
+        cross_validate_nlv(rollout, np.array([100.0]), np.full(4, 100.0))
