@@ -86,6 +86,9 @@ class ReturnSeries:
         """Convert to cumulative log returns."""
         if self.kind == ReturnKind.CUMULATIVE_LOG:
             cumulative = self.values
+            if self.includes_initial and cumulative.size:
+                # Returns are measured from the baseline, which may be nonzero.
+                cumulative = cumulative - cumulative[0]
             if include_initial and not self.includes_initial:
                 cumulative = np.r_[0.0, cumulative]
             elif not include_initial and self.includes_initial:

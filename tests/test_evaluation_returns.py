@@ -343,3 +343,17 @@ def test_reward_series_books_nonlegacy_ruin_reward_as_total_loss_1469() -> None:
     simple = rewards.to_return_series().to_simple()
 
     np.testing.assert_allclose(simple.values, np.array([0.0, -0.5, -1.0]))
+
+
+def test_cumulative_log_is_rebased_to_its_baseline_2062() -> None:
+    series = ReturnSeries(
+        np.array([2.0, 2.1]), ReturnKind.CUMULATIVE_LOG, includes_initial=True
+    )
+
+    np.testing.assert_allclose(series.to_cumulative_log().values, [0.1])
+    np.testing.assert_allclose(
+        series.to_cumulative_log(include_initial=True).values, [0.0, 0.1]
+    )
+    np.testing.assert_allclose(
+        series.to_equity(100.0).values, [100.0, 100.0 * np.exp(0.1)]
+    )
