@@ -254,3 +254,15 @@ def test_empty_strategy_is_not_significant_against_random():
         random_baseline_trials=[np.zeros(50) for _ in range(2)],
     )
     assert out["baselines"][0]["error"] == "no finite strategy returns"
+
+
+def test_all_nan_random_trials_are_not_tested_2042():
+    out = run_all_statistical_tests(
+        strategy_returns=np.array([0.01, -0.02, 0.03]),
+        benchmarks=[],
+        max_steps=3,
+        config=_config(["t_test"]),
+        random_baseline_trials=[np.full(3, np.nan) for _ in range(2)],
+    )
+    assert out["baselines"][0]["error"] == "no finite baseline returns"
+    assert "t_test" not in out["baselines"][0]

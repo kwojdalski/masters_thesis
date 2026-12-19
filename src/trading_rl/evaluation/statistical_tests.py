@@ -212,11 +212,16 @@ def run_all_statistical_tests(
                     BenchmarkName.RANDOM_ACTIONS,
                     n_dropped,
                 )
-            if int(strategy_finite_mask.sum()) < 2:
+            n_finite = {
+                "strategy": int(strategy_finite_mask.sum()),
+                "baseline": int(baseline_finite_mask.sum()),
+            }
+            empty = next((side for side, n in n_finite.items() if n < 2), None)
+            if empty is not None:
                 all_results["baselines"].append(
                     {
                         "baseline": BenchmarkName.RANDOM_ACTIONS,
-                        "error": "no finite strategy returns",
+                        "error": f"no finite {empty} returns",
                     }
                 )
                 _status(f"  [{idx}/{n_baselines}] random skipped (no data)")
