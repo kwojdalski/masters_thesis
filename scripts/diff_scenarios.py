@@ -75,16 +75,25 @@ def load_scenario(scenario_dir: Path, filename: str | None) -> dict[str, Any]:
         return _flatten(_load(scenario_dir, filename))
     flat: dict[str, Any] = {}
     for path in sorted(scenario_dir.glob("*.yaml")):
-        flat.update(_flatten(_load(scenario_dir, path.name), path.stem))
+        # An empty file sets nothing, so it must not show up as a "{}" setting.
+        if config := _load(scenario_dir, path.name):
+            flat.update(_flatten(config, _key_part(path.stem)))
     return flat
+
+
+def _key_part(key: Any) -> str:
+    """Quote a key containing a dot or quote, so "a.b" differs from a: {b: ...}."""
+    text = str(key)
+    return repr(text) if any(c in text for c in ".'\"") else text
 
 
 def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
     """Recursively flatten a nested dict to dotted keys."""
     out: dict[str, Any] = {}
-    if isinstance(obj, dict):
+    # An empty mapping is a leaf: recursing into it would drop the key.
+    if isinstance(obj, dict) and (obj or not prefix):
         for k, v in obj.items():
-            full_key = f"{prefix}.{k}" if prefix else k
+            full_key = f"{prefix}.{_key_part(k)}" if prefix else _key_part(k)
             out.update(_flatten(v, full_key))
     elif isinstance(obj, list) and prefix.split(".")[-1] in _SUMMARISE_LISTS:
         # The hash keeps lists of equal length but different files distinct

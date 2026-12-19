@@ -89,3 +89,13 @@ def test_omitted_key_differs_from_explicit_null(
     assert "train.env.obs_clip" in out
     assert "(unset)" in out
     assert "null" in out
+
+
+def test_flattened_keys_keep_dotted_keys_and_empty_mappings(tmp_path: Path) -> None:
+    """Literal "a.b" and nested a: {b: ...} are two settings (#2084)."""
+    flat = diff_scenarios._flatten({"a.b": 1, "a": {"b": 2}, "c": {}})
+    assert flat == {"'a.b'": 1, "a.b": 2, "c": {}}
+
+    # A file that sets nothing adds no key (#2145).
+    (tmp_path / "evaluate.yaml").write_text("# nothing\n")
+    assert diff_scenarios.load_scenario(tmp_path, None) == {}
