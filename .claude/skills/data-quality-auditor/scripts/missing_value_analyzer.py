@@ -39,7 +39,8 @@ def compute_null_mask(headers: list[str], rows: list[dict]) -> dict[str, list[bo
 def null_stats(mask: list[bool]) -> dict:
     total = len(mask)
     count = sum(mask)
-    return {"count": count, "pct": round(count / total * 100, 2) if total else 0}
+    # Unrounded: one null in 30000 must not classify as 0%.
+    return {"count": count, "pct": count / total * 100 if total else 0}
 
 
 def classify_mechanism(
@@ -179,7 +180,7 @@ def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: f
             {
                 "column": col,
                 "null_count": stats["count"],
-                "null_pct": stats["pct"],
+                "null_pct": round(stats["pct"], 2),
                 "col_type": col_type,
                 "mechanism": mechanism,
                 "strategy": strategy,

@@ -107,3 +107,9 @@ def test_constant_check_does_not_lower_severity(tmp_path: Path, monkeypatch, cap
     csv_file.write_text("a,b\n" + "x,1\n" + ",2\n" * 9)
     out = _run(profiler, monkeypatch, capsys, csv_file)
     assert "\N{LARGE RED CIRCLE} a" in out
+
+
+def test_rare_null_still_needs_action():
+    """Issue #2054: one null in 30000 rounded to 0% and "No action needed"."""
+    stats = missing.null_stats([True] + [False] * 29999)
+    assert missing.recommend_strategy(stats["pct"], "int").startswith("Drop rows")
