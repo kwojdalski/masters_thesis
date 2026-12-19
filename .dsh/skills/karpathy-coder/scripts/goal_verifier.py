@@ -143,7 +143,11 @@ def analyze_plan(text, source):
             "verdict": "NO_PLAN",
             "score": 0,
             "max_score": 0,
+            "percentage": 0,
             "step_results": [],
+            "recommendations": [
+                "No numbered/bulleted plan steps found. Is this a plan?"
+            ],
         }
 
     step_results = []

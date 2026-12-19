@@ -81,6 +81,13 @@ def _run(script: str, *args: str, cwd: Path) -> subprocess.CompletedProcess:
     )
 
 
+def test_text_report_handles_a_file_without_steps(tmp_path):
+    (tmp_path / "notes.md").write_text("just some prose\n")
+    result = _run("goal_verifier.py", "notes.md", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "NO_PLAN" in result.stdout
+
+
 def test_failed_git_diff_is_an_error_not_clean(tmp_path):
     result = _run("diff_surgeon.py", "--diff", "no-such-rev", cwd=tmp_path)
     assert result.returncode == 1
