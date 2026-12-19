@@ -58,3 +58,11 @@ def test_strong_advice_requires_strong_verdict():
     strong = goal_verifier.analyze_plan("1. Final pytest run\n", "t")
     assert strong["verdict"] == "STRONG"
     assert "strong" in strong["recommendations"][0]
+
+
+def test_title_and_body_are_both_searched():
+    result = goal_verifier.analyze_plan(
+        "1. Ship. Verify: pytest\n2. Final\nchecks", "t"
+    )
+    assert [s["has_verify_label"] for s in result["step_results"]] == [True, False]
+    assert result["has_final_verification"]

@@ -158,14 +158,16 @@ def analyze_plan(text, source):
                 "title": step["title"][:120],
                 "score": pts,
                 "level": level,
-                "has_verify_label": bool(VERIFY_LABEL.search(step["body"])),
+                "has_verify_label": bool(
+                    VERIFY_LABEL.search(step["title"] + "\n" + step["body"])
+                ),
             }
         )
 
     # Check for final verification
     has_final = False
     if steps:
-        last_full = steps[-1]["title"] + steps[-1]["body"]
+        last_full = steps[-1]["title"] + "\n" + steps[-1]["body"]
         if re.search(
             r"\b(?:final|end-to-end|full.*test|regression|all.*pass)\b", last_full, re.I
         ):
