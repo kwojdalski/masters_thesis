@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
@@ -242,6 +243,41 @@ def _resolve_url(cli_url: str | None) -> str:
     return url
 
 
+def _download_files(service, files: list[dict], destination: Path) -> int:
+    """Download *files* under *destination* and return the exit status."""
+    # Drive allows equal names in one folder; locally the last one would win.
+    # Case is ignored because macOS and Windows do so by default.
+    paths = [os.path.normpath(f["name"]).casefold() for f in files]
+    counts = Counter(paths)
+    clashing = [
+        f"{f['name']} (id {f['id']})"
+        for f, path in zip(files, paths, strict=True)
+        if counts[path] > 1
+    ]
+    if clashing:
+        logger.error(
+            "Nothing downloaded, these files share a destination: {}. Rename "
+            "them in Drive, or pick one of each with --interactive.",
+            ", ".join(clashing),
+        )
+        return 2
+
+    logger.info("Downloading {} file(s) into: {}", len(files), destination)
+    downloaded = 0
+    for f in files:
+        logger.info("Downloading {}...", f["name"])
+        try:
+            out_path = _destination_path(destination, f["name"])
+            download_file_via_api(service, f["id"], out_path)
+            downloaded += 1
+            logger.info("OK: {}", f["name"])
+        except Exception as exc:
+            logger.error("FAIL: {} — {}", f["name"], exc)
+
+    logger.info("Download complete. Successful: {}/{}", downloaded, len(files))
+    return 0 if downloaded == len(files) else 1
+
+
 def main() -> int:
     args = parse_args()
 
@@ -276,20 +312,7 @@ def main() -> int:
             logger.info("No files selected. Exiting.")
             return 0
 
-        logger.info("Downloading {} file(s) into: {}", len(selected), destination)
-        downloaded = 0
-        for f in selected:
-            logger.info("Downloading {}...", f["name"])
-            try:
-                out_path = _destination_path(destination, f["name"])
-                download_file_via_api(service, f["id"], out_path)
-                downloaded += 1
-                logger.info("OK: {}", f["name"])
-            except Exception as exc:
-                logger.error("FAIL: {} — {}", f["name"], exc)
-
-        logger.info("Download complete. Successful: {}/{}", downloaded, len(selected))
-        return 0 if downloaded == len(selected) else 1
+        return _download_files(service, selected, destination)
 
     # Use Drive API (authenticated) if credentials are available, otherwise fall
     # back to gdown which requires the folder to be publicly shared.
@@ -311,22 +334,7 @@ def main() -> int:
             logger.warning("No files found in the Drive folder.")
             return 1
 
-        logger.info("Downloading {} file(s) into: {}", len(remote_files), destination)
-        downloaded = 0
-        for f in remote_files:
-            logger.info("Downloading {}...", f["name"])
-            try:
-                out_path = _destination_path(destination, f["name"])
-                download_file_via_api(service, f["id"], out_path)
-                downloaded += 1
-                logger.info("OK: {}", f["name"])
-            except Exception as exc:
-                logger.error("FAIL: {} — {}", f["name"], exc)
-
-        logger.info(
-            "Download complete. Successful: {}/{}", downloaded, len(remote_files)
-        )
-        return 0 if downloaded == len(remote_files) else 1
+        return _download_files(service, remote_files, destination)
 
     try:
         import gdown

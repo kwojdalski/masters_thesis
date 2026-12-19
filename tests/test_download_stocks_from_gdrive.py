@@ -58,3 +58,23 @@ def test_fzf_error_is_a_failure(monkeypatch, tmp_path: Path):
     """Issue #2122: exit 2 looked like an empty selection and exited 0."""
     _fake_fzf(monkeypatch, [], 2)
     assert _main(monkeypatch, tmp_path, ["a"], "--interactive") == 2
+
+
+@pytest.mark.parametrize("second", ["prices", "Prices", "./prices"])
+def test_files_sharing_a_destination_are_refused(
+    monkeypatch, tmp_path: Path, second: str
+):
+    """Issue #2032: the second file replaced the first and both counted."""
+    assert _main(monkeypatch, tmp_path, ["prices", second, "other"]) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_one_of_two_equal_names_can_be_downloaded(monkeypatch, tmp_path: Path):
+    _fake_fzf(monkeypatch, [1])
+    assert _main(monkeypatch, tmp_path, ["prices", "prices"], "--interactive") == 0
+    assert (tmp_path / "prices").read_text() == "id1"
+
+
+def test_equal_names_in_different_folders_are_downloaded(monkeypatch, tmp_path: Path):
+    assert _main(monkeypatch, tmp_path, ["a/prices", "b/prices"]) == 0
+    assert (tmp_path / "b/prices").read_text() == "id1"
