@@ -262,10 +262,8 @@ def analyze_file(path, thresholds):
 def collect_files(target, extensions):
     target = Path(target)
     if target.is_file():
-        return [target]
-    files = []
-    for ext in extensions:
-        files.extend(target.rglob(f"*.{ext}"))
+        return [target] if any(target.match(f"*.{e}") for e in extensions) else []
+    files = {f for ext in extensions for f in target.rglob(f"*.{ext}")}
     # Exclude common non-source dirs
     skip = {"node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "build"}
     return [f for f in files if not any(p in skip for p in f.parts)]

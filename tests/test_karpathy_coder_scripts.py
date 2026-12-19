@@ -8,6 +8,7 @@ SCRIPTS = Path(__file__).parent.parent / ".claude/skills/karpathy-coder/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import assumption_linter  # noqa: E402
+import complexity_checker  # noqa: E402
 import diff_surgeon  # noqa: E402
 import goal_verifier  # noqa: E402
 import pytest  # noqa: E402
@@ -160,3 +161,11 @@ def test_star_lines_are_comments_only_inside_block_comments(body, expected):
 )
 def test_style_findings_need_a_matching_counterpart(body, expected):
     assert _categories(*body) == expected
+
+
+def test_collect_files_filters_single_file_and_deduplicates(tmp_path):
+    path = tmp_path / "a.py"
+    path.touch()
+    assert not list(complexity_checker.collect_files(path, ["js"]))
+    assert list(complexity_checker.collect_files(path, ["py"])) == [path]
+    assert list(complexity_checker.collect_files(tmp_path, ["py", "py"])) == [path]
