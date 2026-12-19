@@ -83,6 +83,17 @@ def render(name: str, description: str, body: str, provenance: str) -> str:
     return header + note + body.strip() + "\n"
 
 
+def _add(
+    skills: dict[str, tuple[str, str, Path | None]],
+    name: str,
+    entry: tuple[str, str, Path | None],
+) -> None:
+    """Insert a skill; two sources with one name would overwrite each other."""
+    if name in skills:
+        sys.exit(f"error: {name!r} is defined by both {skills[name][1]} and {entry[1]}")
+    skills[name] = entry
+
+
 def collect() -> dict[str, tuple[str, str, Path | None]]:
     """Map destination skill name -> (rendered content, provenance, source dir).
 
@@ -105,10 +116,15 @@ def collect() -> dict[str, tuple[str, str, Path | None]]:
         description = frontmatter.get("description") or ""
         if not description:
             sys.exit(f"error: missing description in {path}")
-        skills[name] = (
-            render(name, description, body, f".claude/skills/{name}"),
-            f".claude/skills/{name}",
-            path.parent,
+        provenance = f".claude/skills/{path.parent.name}"
+        _add(
+            skills,
+            name,
+            (
+                render(name, description, body, provenance),
+                provenance,
+                path.parent,
+            ),
         )
 
     for path in sorted(SOURCE_AGENTS.glob("*.md")):
@@ -120,10 +136,11 @@ def collect() -> dict[str, tuple[str, str, Path | None]]:
             frontmatter.get("description")
             or f"Specialist agent for {path.stem.replace('-', ' ')} in this repository."
         )
-        skills[name] = (
-            render(name, description, body, f".claude/agents/{path.name}"),
-            f".claude/agents/{path.name}",
-            None,
+        provenance = f".claude/agents/{path.name}"
+        _add(
+            skills,
+            name,
+            (render(name, description, body, provenance), provenance, None),
         )
 
     return skills

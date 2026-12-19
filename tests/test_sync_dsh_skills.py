@@ -61,3 +61,19 @@ def test_support_files_are_copied_and_checked(dirs):
 
     (copied / "run.py").unlink()
     assert sync_dsh_skills.sync(check_only=True) == 1
+
+
+def test_skill_and_agent_with_one_name_are_rejected(dirs):
+    """Issue #2036: the agent silently replaced the skill and its files."""
+    _skill(dirs["skills"] / "same" / "SKILL.md", "same")
+    _skill(dirs["agents"] / "same.md", "same")
+    with pytest.raises(SystemExit, match="defined by both"):
+        sync_dsh_skills.collect()
+
+
+def test_provenance_names_the_source_directory(dirs):
+    """Issue #2174: provenance used the metadata name, a path that may not exist."""
+    _skill(dirs["skills"] / "old" / "SKILL.md", "new")
+    content, provenance, _ = sync_dsh_skills.collect()["new"]
+    assert provenance == ".claude/skills/old"
+    assert "from .claude/skills/old." in content
