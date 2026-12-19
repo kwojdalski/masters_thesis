@@ -367,3 +367,15 @@ def test_fractional_action_indices_are_not_mapped_2089() -> None:
     np.testing.assert_array_equal(
         discrete_indices_to_positions([2.0, 0.0], [-1, 0, 1]), [1.0, -1.0]
     )
+
+
+def test_first_traded_row_reads_a_property_2090() -> None:
+    from trading_rl.evaluation.returns import first_traded_row
+
+    class Inner:
+        @property
+        def _start_tick(self) -> int:
+            return 7
+
+    assert first_traded_row(SimpleNamespace(_env=Inner())) == 7
+    assert first_traded_row(SimpleNamespace(_env=SimpleNamespace())) == 0

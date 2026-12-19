@@ -200,31 +200,18 @@ def discrete_indices_to_positions(
     return None
 
 
-def _find_attribute(env: Any, name: str, max_depth: int = 12) -> Any | None:
-    """First non-None attribute *name* down a TorchRL/gymnasium wrapper stack."""
-    for _ in range(max_depth):
-        value = vars(env).get(name) if hasattr(env, "__dict__") else None
-        if value is not None:
-            return value
-        inner = getattr(env, "_env", None) or getattr(env, "env", None)
-        if inner is None or inner is env:
-            return None
-        env = inner
-    return None
-
-
 def first_traded_row(env: Any) -> int:
     """Rows an environment consumes as its first observation before trading.
 
     gym_anytrading starts after one observation window. Benchmarks have to start
     there too, or they describe other prices than the agent's.
     """
-    return int(_find_attribute(env, "_start_tick") or 0)
+    return int(_find_env_attr(env, "_start_tick") or 0)
 
 
 def extract_anytrading_return_series(env: Any, n_steps: int) -> ReturnSeries | None:
     """Portfolio value path tracked by AnyTradingLogReturnWrapper."""
-    values = _find_attribute(env, "portfolio_values")
+    values = _find_env_attr(env, "portfolio_values")
     if values is None or len(values) < 2:
         return None
     return ReturnSeries(
@@ -305,7 +292,7 @@ def _find_broker(env, max_depth: int = 8):
     return None
 
 
-def _find_env_attr(env, name: str, max_depth: int = 8):
+def _find_env_attr(env, name: str, max_depth: int = 12):
     """Like ``_find_broker`` but for an arbitrary attribute on the env stack."""
     obj = env
     for _ in range(max_depth):
