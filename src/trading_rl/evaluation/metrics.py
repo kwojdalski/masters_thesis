@@ -582,8 +582,16 @@ def build_metric_report(
     # the ddof=1 sigma above shrank skew by ((n-1)/n)^1.5 and kurtosis by
     # ((n-1)/n)^2 before the -3.
     sigma_pop = float(np.std(r)) if r.size > 1 else 0.0
-    skew = float(np.mean(((r - mu) / sigma_pop) ** 3)) if sigma_pop > 0 and not _flat else np.nan
-    kurt = float(np.mean(((r - mu) / sigma_pop) ** 4) - 3) if sigma_pop > 0 and not _flat else np.nan
+    skew = (
+        float(np.mean(((r - mu) / sigma_pop) ** 3))
+        if sigma_pop > 0 and not _flat
+        else np.nan
+    )
+    kurt = (
+        float(np.mean(((r - mu) / sigma_pop) ** 4) - 3)
+        if sigma_pop > 0 and not _flat
+        else np.nan
+    )
 
     # Trade statistics on the raw per-step series (_r_finite), not the compounded
     # reporting bars: at bar resolution a mildly-drifting session makes every bar
@@ -633,8 +641,15 @@ def build_metric_report(
 
     if actions is not None and len(actions) > 0:
         actions_arr = np.asarray(actions, dtype=float)
-        if actions_arr.size == _r_orig.size:
-            actions_arr = actions_arr[np.isfinite(_r_orig)]
+        # The broker books the move after the last action one return later, so a
+        # ruined tradingenv path ends in a -100% return without its own action.
+        ruin_tail = len(actions_arr) == _r_orig.size - 1 and _r_orig[-1] == -1.0
+        if len(actions_arr) != _r_orig.size and not ruin_tail:
+            raise ValueError(
+                f"{len(actions_arr)} actions for {_r_orig.size} returns; position "
+                "and return metrics would cover different horizons"
+            )
+        actions_arr = actions_arr[np.isfinite(_r_orig[: len(actions_arr)])]
     elif benchmark_position_side is not None and _r_finite.size > 0:
         # One entry per raw step, as for an agent. Sizing this by reporting bars
         # gave buy-and-hold a holding period in bars beside the agent's in steps.

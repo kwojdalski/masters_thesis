@@ -252,3 +252,18 @@ class TestBuildMetricReportWithActions:
         report = build_metric_report(returns, None, None, periods_per_year=252)
         assert np.isnan(report["pct_long"])
         assert np.isnan(report["pct_short"])
+
+    def test_action_count_must_match_returns_2009(self):
+        with pytest.raises(ValueError, match="2 actions for 3 returns"):
+            build_metric_report(np.full(3, 0.01), None, [1.0, 1.0], 252)
+
+    def test_missing_return_drops_the_whole_action_row_2009(self):
+        returns = np.array([0.01, np.nan, 0.02])
+        actions = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
+        report = build_metric_report(returns, None, actions, 252)
+        assert report["average_holding_period"] == 2.0
+
+    def test_ruined_broker_path_has_one_return_more_2009(self):
+        report = build_metric_report([0.0, 0.01, -1.0], None, [1.0, 1.0], 252)
+        assert report["total_return"] == -1.0
+        assert report["pct_long"] == 1.0
