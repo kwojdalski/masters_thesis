@@ -54,12 +54,11 @@ def _forward_gap_weights(
     overnight gap is not credited to the single tick before it.
     """
     gaps = index.to_series().diff().dt.total_seconds().clip(lower=0.0).shift(-1)
+    if max_gap_seconds is not None:
+        gaps = gaps.where(gaps <= max_gap_seconds)
     positive = gaps[gaps > 0]
     median = float(positive.median()) if len(positive) else 1.0
-    gaps = gaps.fillna(median)
-    if max_gap_seconds is not None:
-        gaps = gaps.where(gaps <= max_gap_seconds, median)
-    return gaps.to_numpy(dtype=float)
+    return gaps.fillna(median).to_numpy(dtype=float)
 
 
 # Welford/parallel updates leave a constant series with variance of order
@@ -430,6 +429,10 @@ class TimeWeightedRunningMeanStd:
             raise ValueError(
                 f"Length mismatch: data ({len(x)}) and time_weights ({len(time_weights)})"
             )
+
+        time_weights = np.asarray(time_weights, dtype=float)
+        if not np.isfinite(time_weights).all() or (time_weights < 0).any():
+            raise ValueError("Time weights must be finite and nonnegative.")
 
         finite = np.isfinite(np.asarray(x, dtype=float))
         if not finite.all():

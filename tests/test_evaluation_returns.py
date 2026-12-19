@@ -40,6 +40,20 @@ def test_return_series_converts_equity_to_simple_returns() -> None:
     np.testing.assert_allclose(simple.values, np.array([0.10, -0.05]))
 
 
+@pytest.mark.parametrize("includes_initial", [True, False])
+def test_cumulative_log_conversion_preserves_large_negative_steps(includes_initial):
+    cumulative = [0.0, -50.0, -49.0] if includes_initial else [-50.0, -49.0]
+    series = ReturnSeries(
+        cumulative, ReturnKind.CUMULATIVE_LOG, "agent", includes_initial
+    )
+
+    result = series.to_log()
+
+    assert result.kind == ReturnKind.LOG
+    assert result.name == "agent"
+    np.testing.assert_array_equal(result.values, [-50.0, 1.0])
+
+
 def test_return_series_rejects_equity_returns_without_initial_value() -> None:
     series = ReturnSeries(
         np.array([110.0, 104.5]),

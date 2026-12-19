@@ -194,6 +194,15 @@ def test_time_weights_use_the_time_a_value_stood_not_the_gap_before_it():
     assert fixed.mean == pytest.approx(2.5)
 
 
+def test_forward_gap_weights_exclude_overnight_gaps_from_the_median():
+    from trading_rl.features.base import _forward_gap_weights
+
+    idx = pd.to_datetime([0, 1, 86401], unit="s")
+
+    assert _forward_gap_weights(idx, max_gap_seconds=3600) == pytest.approx([1, 1, 1])
+    assert _forward_gap_weights(idx[1:], max_gap_seconds=3600) == pytest.approx([1, 1])
+
+
 def test_online_time_weighted_update_is_one_step_late():
     idx = pd.DatetimeIndex(
         ["2024-01-02 09:30:00", "2024-01-02 09:30:10", "2024-01-02 09:30:11"]
