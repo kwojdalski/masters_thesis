@@ -23,15 +23,21 @@ class LogReturnFeature(Feature):
     @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         """Compute log returns."""
+        # The log of a negative ratio is NaN, which fillna would read as no move.
+        non_positive = df["close"] <= 0
+        if non_positive.any():
+            raise ValueError(
+                f"log_return: non-positive close at {list(df.index[non_positive][:5])}"
+            )
         ret = np.log(df["close"] / df["close"].shift(1))
-        # -inf/inf (close == 0 or a zero-to-nonzero jump) is a data anomaly,
+        # -inf/inf (an infinite close) is a data anomaly,
         # not a "no move": left unguarded, the normalization pipeline's
         # inf-replace silently turns the largest possible price move into a
         # z-score of exactly 0.0, indistinguishable from "at the mean."
         non_finite = ret.notna() & ~np.isfinite(ret)
         if non_finite.any():
             raise ValueError(
-                f"log_return: non-finite value(s) (close is 0 at the current "
+                f"log_return: non-finite value(s) (close is infinite at the current "
                 f"or previous row) at {list(ret.index[non_finite][:5])}"
             )
         return ret.fillna(0)
