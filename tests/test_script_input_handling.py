@@ -390,3 +390,89 @@ def test_fetch_stocks_raw_download_key_ignores_timeframe(tmp_path: Path):
 
     assert statuses == ["success", "skipped", "skipped"]
     assert calls == [None]
+
+
+def _trained_scenarios(log: Path) -> list[str]:
+    """Return the scenario argument of every ``train`` call to the fake ``uv``."""
+    args = log.read_text().splitlines()
+    return [args[i + 1] for i, a in enumerate(args) if a == "train"]
+
+
+def test_run_all_scenarios_covers_the_scenario_tree(tmp_path: Path):
+    """Issue #2124: a hand-written list ran 15 of 79 scenarios."""
+    env, log = _fake_uv(tmp_path)
+    result = _run_script("run_all_scenarios.sh", [], tmp_path, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    root = REPO_ROOT / "src/configs/scenarios"
+    expected = {p.parent.relative_to(root).as_posix() for p in root.rglob("train.yaml")}
+    trained = _trained_scenarios(log)
+    assert "pooled/td3_h5_events_k8_dsr" in trained
+    assert len(trained) == len(expected)
+    assert set(trained) == expected
+
+
+def test_run_all_scenarios_filter_may_start_with_a_dash(tmp_path: Path):
+    """Issue #2125: grep read a pattern such as -e as an option."""
+    env, _ = _fake_uv(tmp_path)
+    result = _run_script("run_all_scenarios.sh", ["--filter", "-e"], tmp_path, env)
+    assert result.returncode == 1
+    assert "No scenarios match filter pattern: '-e'" in result.stdout
+    assert "grep" not in result.stderr
+
+
+def _fake_command(tmp_path: Path, name: str, body: str) -> None:
+    command = tmp_path / "bin" / name
+    command.write_text(f"#!/bin/bash\n{body}\n")
+    command.chmod(0o755)
+
+
+def test_run_random_experiments_launches_do_not_share_a_directory(tmp_path: Path):
+    """Issue #2098: two launches in one second mixed their logs."""
+    env, _ = _fake_uv(tmp_path)
+    _fake_command(tmp_path, "date", "echo 20260101_000000")
+    _fake_command(tmp_path, "sleep", "exit 0")
+    for _ in range(2):
+        args = ["1", "pooled/x"]
+        result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+        assert result.returncode == 0, result.stdout + result.stderr
+    runs = list((tmp_path / "experiments").iterdir())
+    assert [len(list(run.glob("*.log"))) for run in runs] == [1, 1]
+
+
+def test_run_random_experiments_draws_distinct_seeds(tmp_path: Path):
+    """Issue #2105: seeds were drawn with replacement."""
+    script = (REPO_ROOT / "scripts/run_random_experiments.sh").read_text()
+    # Run only the draw, over a range small enough that a repeat is certain.
+    start = script.index("    # Redraw until")
+    draw = script[start : script.index('    echo "', start)]
+    draw = draw.replace("$RANDOM\n", "$((RANDOM % 20))\n")
+    loop = f'USED_SEEDS=" "\nfor i in {{1..20}}; do\n{draw}\necho $RANDOM_SEED\ndone\n'
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and repo script
+        ["/bin/bash", "-uc", loop], capture_output=True, text=True, timeout=60
+    )
+    assert sorted(map(int, result.stdout.split())) == list(range(20))
+
+
+@pytest.mark.parametrize("num_trials", ["32769", "99999999999999999999"])
+def test_run_random_experiments_rejects_more_trials_than_seeds(
+    tmp_path: Path, num_trials: str
+):
+    """Issue #2105: $RANDOM has only 32768 distinct values."""
+    env, log = _fake_uv(tmp_path)
+    args = [num_trials, "pooled/x"]
+    result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+    assert result.returncode == 1
+    assert "at most 32768" in result.stdout
+    assert not log.exists()
+
+
+def test_run_random_experiments_fails_a_trial_without_its_log(tmp_path: Path):
+    """Issue #2126: a failed tee still counted as a successful trial."""
+    env, _ = _fake_uv(tmp_path)
+    _fake_command(tmp_path, "tee", "cat; exit 3")
+    _fake_command(tmp_path, "sleep", "exit 0")
+    args = ["1", "pooled/x"]
+    result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+    assert result.returncode == 1
+    assert "training exit 0, log exit 3" in result.stdout

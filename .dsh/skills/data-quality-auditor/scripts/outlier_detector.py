@@ -29,8 +29,12 @@ NULL_STRINGS = {"", "null", "none", "n/a", "na", "nan", "nil", "undefined", "mis
 def load_csv(filepath: str) -> tuple[list[str], list[dict]]:
     with open(filepath, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        rows = list(reader)
         headers = reader.fieldnames or []
+        # DictReader keeps only the last of several same-named columns.
+        duplicates = sorted({h for h in headers if headers.count(h) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate column names: {', '.join(duplicates)}")
+        rows = list(reader)
     return headers, rows
 
 
@@ -128,11 +132,19 @@ def detect_modified_zscore(nums: list[float], threshold: float = 3.5) -> dict:
     """Iglewicz-Hoaglin modified Z-score using Median Absolute Deviation."""
     med = median(nums)
     mad = median([abs(x - med) for x in nums])
-    if mad == 0:
+    if mad == 0 and min(nums) == max(nums):
         return {
             "method": "Modified Z-score (MAD)",
             "outlier_count": 0,
             "outlier_pct": 0.0,
+            "note": "Zero variance — all values identical",
+        }
+    if mad == 0:
+        # Not zero outliers: the score is undefined, so nothing was checked.
+        return {
+            "method": "Modified Z-score (MAD)",
+            "outlier_count": None,
+            "outlier_pct": None,
             "note": "MAD is zero — consider Z-score instead",
         }
     mzscores = [(x, 0.6745 * abs(x - med) / mad) for x in nums]
@@ -161,12 +173,21 @@ def classify_outlier_risk(pct: float, col: str) -> str:
     return "Clean — no outliers detected"
 
 
-def analyze_column(col: str, nums: list[float], method: str, threshold: float) -> dict:
+def analyze_column(
+    col: str, values: list[float], method: str, threshold: float
+) -> dict:
+    # An infinity makes mean and deviation undefined, so it is reported, not scored.
+    nums = [x for x in values if math.isfinite(x)]
+    nonfinite_count = len(values) - len(nums)
     if len(nums) < 4:
-        return {"column": col, "status": "Skipped — fewer than 4 numeric values"}
+        return {
+            "column": col,
+            "status": "Skipped — fewer than 4 numeric values",
+            "nonfinite_count": nonfinite_count,
+        }
 
     if method == "iqr":
-        result = detect_iqr(nums, multiplier=threshold if threshold != 3.0 else 1.5)
+        result = detect_iqr(nums, multiplier=threshold)
     elif method == "zscore":
         result = detect_zscore(nums, threshold=threshold)
     elif method == "mzscore":
@@ -176,7 +197,13 @@ def analyze_column(col: str, nums: list[float], method: str, threshold: float) -
 
     result["column"] = col
     result["total_numeric"] = len(nums)
-    result["risk_assessment"] = classify_outlier_risk(result.get("outlier_pct", 0), col)
+    result["nonfinite_count"] = nonfinite_count
+    if result["outlier_pct"] is None:
+        result["risk_assessment"] = f"Indeterminate — {result['note']}"
+    elif nonfinite_count and not result["outlier_count"]:
+        result["risk_assessment"] = "Non-finite values present — fix them before use"
+    else:
+        result["risk_assessment"] = classify_outlier_risk(result["outlier_pct"], col)
     return result
 
 
@@ -185,13 +212,24 @@ def print_report(results: list[dict]):
     print("OUTLIER DETECTION REPORT")
     print("=" * 64)
 
-    clean = [r for r in results if r.get("outlier_count", 0) == 0 and "status" not in r]
-    flagged = [r for r in results if r.get("outlier_count", 0) > 0]
     skipped = [r for r in results if "status" in r]
+    analyzed = [r for r in results if "status" not in r]
+    indeterminate = [r for r in analyzed if r["outlier_count"] is None]
+    scored = [r for r in analyzed if r["outlier_count"] is not None]
+    flagged = [r for r in scored if r["outlier_count"] or r["nonfinite_count"]]
+    clean = [r for r in scored if r not in flagged]
+    # A skipped column is usually plain text, where unparsed values are expected.
+    excluded = [
+        r
+        for r in results
+        if r["nonfinite_count"] or (r["invalid_count"] and "status" not in r)
+    ]
 
     print(f"\nColumns analyzed: {len(results) - len(skipped)}")
     print(f"Clean:   {len(clean)}")
     print(f"Flagged: {len(flagged)}")
+    if indeterminate:
+        print(f"Indeterminate: {len(indeterminate)}")
     if skipped:
         print(f"Skipped: {len(skipped)} ({', '.join(r['column'] for r in skipped)})")
 
@@ -222,6 +260,23 @@ def print_report(results: list[dict]):
                 vals = ", ".join(str(v) for v in r["outlier_values"][:8])
                 print(f"     Sample outlier values: {vals}")
             print(f"     Assessment: {r['risk_assessment']}")
+
+    if indeterminate:
+        print("\n" + "-" * 64)
+        print("INDETERMINATE COLUMNS")
+        print("-" * 64)
+        for r in indeterminate:
+            print(f"  {r['column']} ({r['method']}): {r['note']}")
+
+    if excluded:
+        print("\n" + "-" * 64)
+        print("VALUES EXCLUDED FROM SCORING")
+        print("-" * 64)
+        for r in excluded:
+            print(
+                f"  {r['column']}: {r['invalid_count']} non-numeric, "
+                f"{r['nonfinite_count']} non-finite"
+            )
 
     if clean:
         cols = ", ".join(r["column"] for r in clean)
@@ -256,6 +311,8 @@ def main():
     # Set default thresholds per method
     if args.threshold is None:
         args.threshold = {"iqr": 1.5, "zscore": 3.0, "mzscore": 3.5}[args.method]
+    if not (math.isfinite(args.threshold) and args.threshold > 0):
+        parser.error("--threshold must be a finite positive number")
 
     try:
         headers, rows = load_csv(args.file)
@@ -278,9 +335,11 @@ def main():
 
     results = []
     for col in selected:
-        raw = [row.get(col, "") for row in rows]
-        nums = [n for v in raw if not is_null(v) and (n := to_float(v)) is not None]
-        results.append(analyze_column(col, nums, args.method, args.threshold))
+        parsed = [to_float(row[col]) for row in rows if not is_null(row[col])]
+        nums = [n for n in parsed if n is not None]
+        result = analyze_column(col, nums, args.method, args.threshold)
+        result["invalid_count"] = len(parsed) - len(nums)
+        results.append(result)
 
     if args.format == "json":
         print(json.dumps(results, indent=2))

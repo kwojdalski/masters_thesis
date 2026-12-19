@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import math
+import statistics
 import sys
 from collections import Counter
 
@@ -22,8 +23,12 @@ from collections import Counter
 def load_csv(filepath: str) -> tuple[list[str], list[dict]]:
     with open(filepath, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        rows = list(reader)
         headers = reader.fieldnames or []
+        # DictReader keeps only the last of several same-named columns.
+        duplicates = sorted({h for h in headers if headers.count(h) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate column names: {', '.join(duplicates)}")
+        rows = list(reader)
     return headers, rows
 
 
@@ -44,19 +49,26 @@ def infer_type(values: list[str]) -> str:
                     counts["float"] += 1
                 except ValueError:
                     counts["string"] += 1
+    if counts["float"]:
+        # One fractional value makes the whole numeric column fractional.
+        counts["float"] += counts["int"]
+        counts["int"] = 0
     dominant = max(counts, key=lambda k: counts[k])
     return dominant if counts[dominant] > 0 else "string"
 
 
-def safe_mean(nums: list[float]) -> float | None:
-    return sum(nums) / len(nums) if nums else None
-
-
-def safe_std(nums: list[float], mean: float) -> float | None:
-    if len(nums) < 2:
+def to_number(value: str) -> int | float | None:
+    """Parse one cell; None if it is not a finite number."""
+    try:
+        # float() would merge distinct integers above 2**53.
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        number = float(value)
+    except ValueError:
         return None
-    variance = sum((x - mean) ** 2 for x in nums) / (len(nums) - 1)
-    return math.sqrt(variance)
+    return number if math.isfinite(number) else None
 
 
 def profile_column(name: str, raw_values: list[str]) -> dict:
@@ -88,17 +100,14 @@ def profile_column(name: str, raw_values: list[str]) -> dict:
     }
 
     if col_type in ("int", "float"):
-        try:
-            nums = [float(v) for v in non_null]
-            mean = safe_mean(nums)
+        nums = [n for v in non_null if (n := to_number(v)) is not None]
+        profile["invalid_count"] = len(non_null) - len(nums)
+        if nums:
             profile["min"] = min(nums)
             profile["max"] = max(nums)
-            profile["mean"] = round(mean, 4) if mean is not None else None
-            profile["std"] = (
-                round(safe_std(nums, mean), 4) if mean is not None else None
-            )
-        except ValueError:
-            pass
+            # statistics works in exact fractions, so large integers keep their spread.
+            profile["mean"] = statistics.mean(nums)
+            profile["std"] = statistics.stdev(nums) if len(nums) > 1 else None
 
     return profile
 
@@ -159,6 +168,23 @@ def dqs_label(score: float) -> str:
         return "FAIL — Remediation required before use"
 
 
+def monitoring_thresholds(profiles: list[dict]) -> list[dict]:
+    """Alert bounds per column; every bound admits the value observed now."""
+    thresholds = []
+    for p in profiles:
+        bounds = {}
+        if p["null_count"] > 0:
+            bounds["null_pct_max"] = min(p["null_count"] / p["total_rows"] * 150, 100)
+        if "mean" in p:
+            mean, drift = p["mean"], (p["std"] or 0) * 2
+            # Subtracting a float rounds a large integer mean; keep it inside.
+            bounds["mean_min"] = min(mean, mean - drift)
+            bounds["mean_max"] = max(mean, mean + drift)
+        if bounds:
+            thresholds.append({"column": p["column"], **bounds})
+    return thresholds
+
+
 def print_report(
     headers: list[str], profiles: list[dict], dqs: dict, total_rows: int, monitor: bool
 ):
@@ -193,8 +219,16 @@ def print_report(
             col_issues.append(f"{p['null_pct']}% nulls — impute cautiously")
         elif p["null_pct"] > 1:
             col_issues.append(f"{p['null_pct']}% nulls — impute with indicator")
+        if p.get("invalid_count"):
+            if status == "🟢":
+                status = "🟡"
+            col_issues.append(
+                f"{p['invalid_count']} non-numeric or non-finite value(s) "
+                "excluded from the statistics"
+            )
         if p["is_constant"]:
-            status = "🟡"
+            if status == "🟢":
+                status = "🟡"
             col_issues.append("Constant column — zero variance, likely useless")
         if p["is_high_cardinality"] and p["inferred_type"] == "string":
             col_issues.append(
@@ -206,8 +240,9 @@ def print_report(
             f"     Type: {p['inferred_type']}  |  Nulls: {p['null_count']} ({p['null_pct']}%)  |  Unique: {p['unique_count']}"
         )
         if "min" in p:
+            std = "n/a" if p["std"] is None else f"{p['std']:.10g}"
             print(
-                f"     Min: {p['min']}  Max: {p['max']}  Mean: {p['mean']}  Std: {p['std']}"
+                f"     Min: {p['min']}  Max: {p['max']}  Mean: {p['mean']:.10g}  Std: {std}"
             )
         if p["top_values"]:
             top = ", ".join(f"{v}({c})" for v, c in p["top_values"][:3])
@@ -227,15 +262,12 @@ def print_report(
         print("\n" + "-" * 64)
         print("MONITORING THRESHOLDS (copy into alerting config)")
         print("-" * 64)
-        for p in profiles:
-            if p["null_pct"] > 0:
+        for t in monitoring_thresholds(profiles):
+            if "null_pct_max" in t:
+                print(f"  {t['column']}: null_pct <= {t['null_pct_max']:.4g}%")
+            if "mean_min" in t:
                 print(
-                    f"  {p['column']}: null_pct <= {min(p['null_pct'] * 1.5, 100):.1f}%"
-                )
-            if "mean" in p and p["mean"] is not None:
-                drift = abs(p.get("std", 0) or 0) * 2
-                print(
-                    f"  {p['column']}: mean within [{p['mean'] - drift:.2f}, {p['mean'] + drift:.2f}]"
+                    f"  {t['column']}: mean within [{t['mean_min']}, {t['mean_max']}]"
                 )
 
     print("\n" + "=" * 64)
@@ -280,11 +312,10 @@ def main():
     dqs = compute_dqs(profiles, len(rows))
 
     if args.format == "json":
-        print(
-            json.dumps(
-                {"total_rows": len(rows), "dqs": dqs, "columns": profiles}, indent=2
-            )
-        )
+        output = {"total_rows": len(rows), "dqs": dqs, "columns": profiles}
+        if args.monitor:
+            output["monitoring_thresholds"] = monitoring_thresholds(profiles)
+        print(json.dumps(output, indent=2))
     else:
         print_report(selected, profiles, dqs, len(rows), args.monitor)
 

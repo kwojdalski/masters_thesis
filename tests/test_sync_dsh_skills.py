@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts import sync_dsh_skills
 
@@ -61,3 +62,60 @@ def test_support_files_are_copied_and_checked(dirs):
 
     (copied / "run.py").unlink()
     assert sync_dsh_skills.sync(check_only=True) == 1
+
+
+def test_skill_and_agent_with_one_name_are_rejected(dirs):
+    """Issue #2036: the agent silently replaced the skill and its files."""
+    _skill(dirs["skills"] / "same" / "SKILL.md", "same")
+    _skill(dirs["agents"] / "same.md", "same")
+    with pytest.raises(SystemExit, match="defined by both"):
+        sync_dsh_skills.collect()
+
+
+def test_provenance_names_the_source_directory(dirs):
+    """Issue #2174: provenance used the metadata name, a path that may not exist."""
+    _skill(dirs["skills"] / "old" / "SKILL.md", "new")
+    content, provenance, _ = sync_dsh_skills.collect()["new"]
+    assert provenance == ".claude/skills/old"
+    assert "from .claude/skills/old." in content
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (">\n  folded\n  text", "folded text"),
+        (r"'a literal \n and \d'", r"a literal \n and \d"),
+        ('say "hi"', 'say "hi"'),
+        ("unquoted: colon", "unquoted: colon"),
+    ],
+)
+def test_description_survives_the_yaml_round_trip(dirs, source: str, expected: str):
+    """Issues #2086, #2087: block and backslash descriptions were corrupted."""
+    path = dirs["skills"] / "s" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"---\nname: s\ndescription: {source}\n---\nbody\n")
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    text = (dirs["dest"] / "s" / "SKILL.md").read_text()
+    assert yaml.safe_load(text.split("---\n")[1]) == {
+        "name": "s",
+        "description": expected,
+    }
+
+
+def test_check_compares_executable_bits(dirs):
+    """Issue #2147: a lost executable bit passed --check."""
+    _skill(dirs["skills"] / "tool" / "SKILL.md", "tool")
+    script = dirs["skills"] / "tool" / "run.sh"
+    script.write_text("true\n")
+    script.chmod(0o755)
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    assert sync_dsh_skills.sync(check_only=True) == 0
+    (dirs["dest"] / "tool" / "run.sh").chmod(0o644)
+    assert sync_dsh_skills.sync(check_only=True) == 1
+
+
+def test_missing_skill_is_listed_once(dirs, capsys):
+    """Issue #2185: a missing destination was both missing and stale."""
+    _skill(dirs["skills"] / "absent" / "SKILL.md", "absent")
+    assert sync_dsh_skills.sync(check_only=True) == 1
+    assert capsys.readouterr().out.count("absent") == 1

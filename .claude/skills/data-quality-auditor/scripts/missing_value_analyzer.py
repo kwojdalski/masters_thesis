@@ -11,6 +11,7 @@ Usage:
 import argparse
 import csv
 import json
+import math
 import sys
 
 NULL_STRINGS = {"", "null", "none", "n/a", "na", "nan", "nil", "undefined", "missing"}
@@ -19,8 +20,12 @@ NULL_STRINGS = {"", "null", "none", "n/a", "na", "nan", "nil", "undefined", "mis
 def load_csv(filepath: str) -> tuple[list[str], list[dict]]:
     with open(filepath, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        rows = list(reader)
         headers = reader.fieldnames or []
+        # DictReader keeps only the last of several same-named columns.
+        duplicates = sorted({h for h in headers if headers.count(h) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate column names: {', '.join(duplicates)}")
+        rows = list(reader)
     return headers, rows
 
 
@@ -35,7 +40,22 @@ def compute_null_mask(headers: list[str], rows: list[dict]) -> dict[str, list[bo
 def null_stats(mask: list[bool]) -> dict:
     total = len(mask)
     count = sum(mask)
-    return {"count": count, "pct": round(count / total * 100, 2) if total else 0}
+    # Unrounded: one null in 30000 must not classify as 0%.
+    return {"count": count, "pct": count / total * 100 if total else 0}
+
+
+def has_few_runs(null_indices: set[int], n: int) -> bool:
+    """Whether nulls form significantly fewer runs than random placement would.
+
+    One-sided 5% normal test; under random placement the number of null runs is
+    hypergeometric.
+    """
+    k = len(null_indices)
+    runs = sum(1 for i in null_indices if i - 1 not in null_indices)
+    p_start = (n - k + 1) / n
+    expected = k * p_start
+    variance = k * p_start * (1 - p_start) * (n - k) / (n - 1)
+    return runs < expected - 1.645 * math.sqrt(variance)
 
 
 def classify_mechanism(
@@ -79,9 +99,11 @@ def classify_mechanism(
             for i in range(len(sorted_indices) - 1)
         ]
         avg_gap = sum(gaps) / len(gaps)
-        clustered = (
-            avg_gap < n / len(null_indices) * 0.5
-        )  # nulls appear closer together than random
+        # The average gap depends only on the first and last null, so a tight
+        # cluster plus one distant null needs the runs check as well.
+        clustered = avg_gap < n / len(null_indices) * 0.5 or has_few_runs(
+            null_indices, n
+        )
     else:
         clustered = False
 
@@ -130,6 +152,10 @@ def infer_type(values: list[str]) -> str:
                     counts["float"] += 1
                 except ValueError:
                     counts["string"] += 1
+    if counts["float"]:
+        # One fractional value makes the whole numeric column fractional.
+        counts["float"] += counts["int"]
+        counts["int"] = 0
     return max(counts, key=lambda k: counts[k]) if any(counts.values()) else "string"
 
 
@@ -150,18 +176,15 @@ def compute_cooccurrence(
     return pairs[:top_n]
 
 
-def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: float):
-    total = len(rows)
-    print("=" * 64)
-    print("MISSING VALUE ANALYSIS REPORT")
-    print("=" * 64)
-    print(f"Rows: {total}  |  Columns: {len(headers)}")
-
+def analyze_columns(
+    headers: list[str], rows: list[dict], masks: dict, threshold: float
+) -> list[dict]:
+    """Analyze the columns that have nulls at or above the threshold fraction."""
     results = []
     for col in headers:
         mask = masks[col]
         stats = null_stats(mask)
-        if stats["pct"] / 100 < threshold and stats["count"] > 0:
+        if stats["count"] == 0 or stats["pct"] / 100 < threshold:
             continue
         raw_vals = [row.get(col, "") for row in rows]
         col_type = infer_type(raw_vals)
@@ -171,13 +194,22 @@ def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: f
             {
                 "column": col,
                 "null_count": stats["count"],
-                "null_pct": stats["pct"],
+                "null_pct": round(stats["pct"], 2),
                 "col_type": col_type,
                 "mechanism": mechanism,
                 "strategy": strategy,
             }
         )
+    return results
 
+
+def print_report(headers: list[str], rows: list[dict], masks: dict, threshold: float):
+    print("=" * 64)
+    print("MISSING VALUE ANALYSIS REPORT")
+    print("=" * 64)
+    print(f"Rows: {len(rows)}  |  Columns: {len(headers)}")
+
+    results = analyze_columns(headers, rows, masks, threshold)
     fully_complete = [col for col in headers if null_stats(masks[col])["count"] == 0]
     print(f"\nFully complete columns: {len(fully_complete)}/{len(headers)}")
 
@@ -240,24 +272,7 @@ def main():
     masks = compute_null_mask(headers, rows)
 
     if args.format == "json":
-        output = []
-        for col in headers:
-            mask = masks[col]
-            stats = null_stats(mask)
-            raw_vals = [row.get(col, "") for row in rows]
-            col_type = infer_type(raw_vals)
-            mechanism = classify_mechanism(col, mask, masks)
-            strategy = recommend_strategy(stats["pct"], col_type)
-            output.append(
-                {
-                    "column": col,
-                    "null_count": stats["count"],
-                    "null_pct": stats["pct"],
-                    "col_type": col_type,
-                    "mechanism": mechanism,
-                    "strategy": strategy,
-                }
-            )
+        output = analyze_columns(headers, rows, masks, args.threshold)
         print(json.dumps({"total_rows": len(rows), "columns": output}, indent=2))
     else:
         print_report(headers, rows, masks, args.threshold)

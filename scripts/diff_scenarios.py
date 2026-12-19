@@ -48,12 +48,25 @@ _MISSING: Any = object()
 
 def _resolve(name: str) -> Path:
     p = Path(name)
-    if p.is_dir():
-        return p
     candidate = _SCENARIOS_ROOT / name
-    if candidate.is_dir():
-        return candidate
-    raise SystemExit(f"Scenario not found: {name!r}  (tried {p} and {candidate})")
+    # The scenario wins over a same-named directory in cwd; "./name" forces the
+    # latter. A directory without YAML files would compare as an empty config.
+    explicit = p.is_absolute() or name.startswith(".")
+    for path in (p,) if explicit else (candidate, p):
+        if any(path.glob("*.yaml")):
+            return path
+    raise SystemExit(f"Scenario not found: {name!r}  (tried {candidate} and {p})")
+
+
+def _labels(dirs: list[Path]) -> list[str]:
+    """Shortest trailing paths that tell the scenario directories apart."""
+    parts = [d.resolve().parts for d in dirs]
+    labels: list[str] = []
+    for n in range(1, max(map(len, parts)) + 1):
+        labels = ["/".join(p[-n:]) for p in parts]
+        if len(set(labels)) == len(set(parts)):
+            break
+    return labels
 
 
 def _load(scenario_dir: Path, filename: str) -> dict[str, Any]:
@@ -75,16 +88,25 @@ def load_scenario(scenario_dir: Path, filename: str | None) -> dict[str, Any]:
         return _flatten(_load(scenario_dir, filename))
     flat: dict[str, Any] = {}
     for path in sorted(scenario_dir.glob("*.yaml")):
-        flat.update(_flatten(_load(scenario_dir, path.name), path.stem))
+        # An empty file sets nothing, so it must not show up as a "{}" setting.
+        if config := _load(scenario_dir, path.name):
+            flat.update(_flatten(config, _key_part(path.stem)))
     return flat
+
+
+def _key_part(key: Any) -> str:
+    """Quote a key containing a dot or quote, so "a.b" differs from a: {b: ...}."""
+    text = str(key)
+    return repr(text) if any(c in text for c in ".'\"") else text
 
 
 def _flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
     """Recursively flatten a nested dict to dotted keys."""
     out: dict[str, Any] = {}
-    if isinstance(obj, dict):
+    # An empty mapping is a leaf: recursing into it would drop the key.
+    if isinstance(obj, dict) and (obj or not prefix):
         for k, v in obj.items():
-            full_key = f"{prefix}.{k}" if prefix else k
+            full_key = f"{prefix}.{_key_part(k)}" if prefix else _key_part(k)
             out.update(_flatten(v, full_key))
     elif isinstance(obj, list) and prefix.split(".")[-1] in _SUMMARISE_LISTS:
         # The hash keeps lists of equal length but different files distinct
@@ -115,6 +137,11 @@ def _str(v: Any) -> str:
     return str(v)
 
 
+def _typed(v: Any) -> str:
+    """Comparison form: `_str` with strings quoted, so "true" differs from true."""
+    return repr(v) if isinstance(v, str) else _str(v)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Show config differences across scenario directories.",
@@ -142,12 +169,16 @@ def main() -> None:
         sys.exit(1)
 
     dirs = [_resolve(s) for s in args.scenarios]
-    labels = [d.name for d in dirs]
+    labels = _labels(dirs)
 
     # A missing file loads as {}, so a mistyped --file (or "train" without
     # ".yaml") would otherwise certify every scenario as identical (#1710).
     if args.file is not None:
-        missing = [d.name for d in dirs if not (d / args.file).is_file()]
+        missing = [
+            label
+            for d, label in zip(dirs, labels, strict=True)
+            if not (d / args.file).is_file()
+        ]
         if len(missing) == len(dirs):
             console.print(f"[red]{args.file!r} not found in any scenario.[/red]")
             sys.exit(1)
@@ -165,7 +196,7 @@ def main() -> None:
         all_keys = [
             k
             for k in all_keys
-            if len({_str(cfg.get(k, _MISSING)) for cfg in configs}) > 1
+            if len({_typed(cfg.get(k, _MISSING)) for cfg in configs}) > 1
         ]
 
     if not all_keys:
@@ -175,10 +206,15 @@ def main() -> None:
     t = Table(show_header=True, header_style="bold", show_lines=False)
     t.add_column("Key", style="cyan", no_wrap=True)
     for label in labels:
-        t.add_column(label, justify="left")
+        # fold: an ellipsis could cut two headers down to the same text.
+        t.add_column(label, justify="left", overflow="fold")
 
     for key in all_keys:
         values = [_str(cfg.get(key, _MISSING)) for cfg in configs]
+        typed = [_typed(cfg.get(key, _MISSING)) for cfg in configs]
+        # Show the quotes when values of different types would print the same.
+        if len(set(values)) < len(set(typed)):
+            values = typed
         # Highlight cells that differ from the first column
         styled = []
         for i, v in enumerate(values):
