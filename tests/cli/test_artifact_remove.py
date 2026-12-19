@@ -164,3 +164,15 @@ def test_conflicting_experiment_filter_spares_the_run(tmp_path: Path) -> None:
     assert (tmp_path / "b.txt").exists()
     _remove("exp_a")
     assert not (tmp_path / "b.txt").exists()
+
+
+def test_removal_prunes_only_the_folders_it_emptied(tmp_path: Path) -> None:
+    """#2148: every empty folder of the artifact tree was removed."""
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "c.txt").write_text("x")
+    (tmp_path / "unrelated").mkdir()
+    command = ArtifactsCommand(Console(record=True))
+
+    assert command._delete_artifact_path(object(), "run1", "a/b/c.txt", str(tmp_path))
+
+    assert [p.name for p in tmp_path.rglob("*")] == ["unrelated"]

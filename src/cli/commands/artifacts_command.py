@@ -416,15 +416,16 @@ class ArtifactsCommand(BaseCommand):
         removed = 0
         for entry in entries:
             path = base_path / entry["path"]
-            if path.exists():
-                removed += 1
-            path.unlink(missing_ok=True)
-        for path in sorted(base_path.rglob("*"), reverse=True):
-            if path.is_dir():
+            if not path.exists():
+                continue
+            path.unlink()
+            removed += 1
+            # Only the folders this file sat in; other empty ones are not ours.
+            for parent in path.relative_to(base_path).parents[:-1]:
                 try:
-                    path.rmdir()
+                    (base_path / parent).rmdir()
                 except OSError:
-                    continue
+                    break
         return removed
 
     def _delete_artifact_path(
