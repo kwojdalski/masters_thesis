@@ -284,7 +284,9 @@ class ValidateDataCommand(BaseCommand):
             (
                 "close column",
                 "close column",
-                lambda: validator.check_close_column(dataset.train_df),
+                lambda: validator.check_close_column(
+                    dataset.train_df, dataset.val_df, dataset.test_df
+                ),
             ),
             (
                 "positive prices",

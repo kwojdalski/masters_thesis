@@ -90,13 +90,23 @@ class DataValidator:
                     "data.validation_size and data.test_size."
                 )
 
-    def check_close_column(self, train_df: pd.DataFrame) -> None:
-        """Raise ValueError if the 'close' column is missing from training data."""
-        if "close" not in train_df.columns:
-            raise ValueError(
-                f"Data must contain raw 'close' column for environment pricing. "
-                f"Found columns: {list(train_df.columns)}"
-            )
+    def check_close_column(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+    ) -> None:
+        """Raise ValueError if the 'close' column is missing from any split."""
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            if "close" not in split_df.columns:
+                raise ValueError(
+                    f"Data must contain raw 'close' column for environment pricing. "
+                    f"Found columns in {split_name} data: {list(split_df.columns)}"
+                )
 
     def check_positive_prices(
         self,
@@ -494,7 +504,7 @@ class DataValidator:
         """
         # Always-on structural checks
         self.check_empty_splits(train_df, val_df, test_df)
-        self.check_close_column(train_df)
+        self.check_close_column(train_df, val_df, test_df)
         self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
         self.check_quotes(train_df, val_df, test_df, *quote_columns(config))
         self.check_feature_columns(train_df)

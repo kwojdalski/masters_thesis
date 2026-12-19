@@ -152,3 +152,23 @@ def test_custom_quote_columns_are_checked() -> None:
     df["a"] = df["close"] - 0.01
     with pytest.raises(ValueError, match="b > a"):
         DataValidator().check_quotes(df, df, df, bid_column="b", ask_column="a")
+
+
+def _splits(**columns: float) -> dict[str, pd.DataFrame]:
+    return {
+        name: _frame(start, 5).assign(**columns)
+        for name, start in (
+            ("train", "2024-01-01"),
+            ("val", "2024-01-02"),
+            ("test", "2024-01-03"),
+        )
+    }
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_close_is_required_in_every_split_2030(split: str) -> None:
+    splits = _splits()
+    DataValidator().check_close_column(*splits.values())
+    splits[split] = splits[split].drop(columns="close")
+    with pytest.raises(ValueError, match=f"{split} data"):
+        DataValidator().check_close_column(*splits.values())
