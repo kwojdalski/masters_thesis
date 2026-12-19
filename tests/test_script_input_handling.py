@@ -465,3 +465,14 @@ def test_run_random_experiments_rejects_more_trials_than_seeds(
     assert result.returncode == 1
     assert "at most 32768" in result.stdout
     assert not log.exists()
+
+
+def test_run_random_experiments_fails_a_trial_without_its_log(tmp_path: Path):
+    """Issue #2126: a failed tee still counted as a successful trial."""
+    env, _ = _fake_uv(tmp_path)
+    _fake_command(tmp_path, "tee", "cat; exit 3")
+    _fake_command(tmp_path, "sleep", "exit 0")
+    args = ["1", "pooled/x"]
+    result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+    assert result.returncode == 1
+    assert "training exit 0, log exit 3" in result.stdout

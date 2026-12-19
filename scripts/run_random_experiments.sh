@@ -75,10 +75,10 @@ for i in $(seq 1 $NUM_TRIALS); do
         --config-override seed=$RANDOM_SEED \
         ${EXTRA_OVERRIDES[@]+"${EXTRA_OVERRIDES[@]}"} \
         2>&1 | tee "$OUTPUT_DIR/trial_${i}_seed_${RANDOM_SEED}.log"
-    # pipefail makes $? the training status, not tee's.
-    STATUS=${PIPESTATUS[0]}
-    if [ "$STATUS" -ne 0 ]; then
-        echo "   Trial $i FAILED (exit $STATUS)"
+    # Copied at once, because the next command resets PIPESTATUS.
+    STATUSES=("${PIPESTATUS[@]}")
+    if [ "${STATUSES[0]}" -ne 0 ] || [ "${STATUSES[1]}" -ne 0 ]; then
+        echo "   Trial $i FAILED (training exit ${STATUSES[0]}, log exit ${STATUSES[1]})"
         FAILED_TRIALS+=("$i:seed=$RANDOM_SEED")
     fi
 
