@@ -332,6 +332,16 @@ class StockDataFetcher(BaseMarketDataFetcher):
         schema: str,
         timeframe: str,
     ) -> pd.DataFrame:
+        if (
+            "symbol" not in df.columns
+            and "instrument_id" in df.columns
+            and df["instrument_id"].nunique() > 1
+        ):
+            raise ValueError(
+                "Cannot aggregate several instruments without a 'symbol' column: "
+                "their prices would mix in one bar"
+            )
+
         required_cols = {"open", "high", "low", "close", "volume"}
         if required_cols.issubset(df.columns):
             return self._resample_bars(

@@ -67,3 +67,20 @@ def test_tied_trades_keep_feed_order_when_sorted(as_column):
     normalized = StockDataFetcher._normalize_databento_frame(df, symbols=["AAPL"])
     assert normalized["price"].tolist() == expected
     assert StockDataFetcher._ensure_datetime_index(df)["price"].tolist() == expected
+
+
+def test_mixed_instruments_without_symbol_are_rejected(tmp_path):
+    """Issue #1996: two instruments were aggregated into one OHLC bar."""
+    fetcher = StockDataFetcher(output_dir=str(tmp_path))
+    df = pd.DataFrame(
+        {"price": [10.0, 500.0], "size": [1, 1], "instrument_id": [1, 2]},
+        index=pd.to_datetime(["2026-03-02 15:00", "2026-03-02 15:01"], utc=True),
+    )
+
+    with pytest.raises(ValueError, match="several instruments"):
+        fetcher._convert_to_ohlcv(df, schema="trades", timeframe="1h")
+    # One symbol can change instrument ID between days, so a label is enough.
+    bars = fetcher._convert_to_ohlcv(
+        df.assign(symbol="AAPL"), schema="trades", timeframe="1h"
+    )
+    assert len(bars) == 1
