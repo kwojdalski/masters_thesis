@@ -419,3 +419,22 @@ def test_run_all_scenarios_filter_may_start_with_a_dash(tmp_path: Path):
     assert result.returncode == 1
     assert "No scenarios match filter pattern: '-e'" in result.stdout
     assert "grep" not in result.stderr
+
+
+def _fake_command(tmp_path: Path, name: str, body: str) -> None:
+    command = tmp_path / "bin" / name
+    command.write_text(f"#!/bin/bash\n{body}\n")
+    command.chmod(0o755)
+
+
+def test_run_random_experiments_launches_do_not_share_a_directory(tmp_path: Path):
+    """Issue #2098: two launches in one second mixed their logs."""
+    env, _ = _fake_uv(tmp_path)
+    _fake_command(tmp_path, "date", "echo 20260101_000000")
+    _fake_command(tmp_path, "sleep", "exit 0")
+    for _ in range(2):
+        args = ["1", "pooled/x"]
+        result = _run_script("run_random_experiments.sh", args, tmp_path, env)
+        assert result.returncode == 0, result.stdout + result.stderr
+    runs = list((tmp_path / "experiments").iterdir())
+    assert [len(list(run.glob("*.log"))) for run in runs] == [1, 1]

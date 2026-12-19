@@ -38,8 +38,9 @@ echo "📊 Config: $CONFIG_NAME"
 echo ""
 
 # Create output directory
-OUTPUT_DIR="experiments/random_seeds_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$OUTPUT_DIR"
+mkdir -p experiments
+# mktemp: two launches in the same second must not share a directory.
+OUTPUT_DIR=$(mktemp -d "experiments/random_seeds_$(date +%Y%m%d_%H%M%S)_XXXXXX") || exit 1
 
 EXTRA_OVERRIDES=()
 for kv in $EXTRA_ARGS; do
