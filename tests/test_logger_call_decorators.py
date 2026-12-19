@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from loguru import logger as loguru_logger
 
@@ -26,3 +28,23 @@ def test_result_is_logged_at_the_requested_level(lines) -> None:
     assert logged_function(level="INFO", log_result=True)(lambda: 41)() == 41
 
     assert any(x.startswith("INFO") and x.endswith("returned: 41") for x in lines)
+
+
+def test_logged_async_function_completes_after_it_ran(lines) -> None:
+    """#2164: creating the coroutine was logged as completion."""
+
+    @logged_function()
+    async def work(fail: bool = False) -> int:
+        await asyncio.sleep(0)
+        lines.append("ran")
+        if fail:
+            raise ValueError("boom")
+        return 3
+
+    assert asyncio.run(work()) == 3
+    assert lines.index("ran") < next(
+        i for i, x in enumerate(lines) if "Performance" in x
+    )
+    with pytest.raises(ValueError, match="boom"):
+        asyncio.run(work(fail=True))
+    assert any(x.startswith("ERROR") and "boom" in x for x in lines)

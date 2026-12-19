@@ -6,8 +6,9 @@ and consistent across different components.
 """
 
 import functools
+import inspect
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -186,8 +187,9 @@ def logged_function(
     """Decorator to automatically log function calls and performance."""
 
     def decorator(func: Callable) -> Callable:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
+        @contextmanager
+        def logged(args: tuple, kwargs: dict[str, Any]) -> Iterator[list]:
+            """Log call and outcome; the caller appends its result to the list."""
             func_logger = logger or _loguru_logger
 
             if log_args:
@@ -197,7 +199,8 @@ def logged_function(
 
             start_time = time.time()
             try:
-                result = func(*args, **kwargs)
+                result: list[Any] = []
+                yield result
                 duration = time.time() - start_time
 
                 if log_performance:
@@ -206,7 +209,7 @@ def logged_function(
                     )
 
                 if log_result:
-                    result_str = str(result)
+                    result_str = str(result[0])
                     if len(result_str) > 100:
                         result_str = result_str[:100] + "..."
                     func_logger.log(
@@ -215,8 +218,6 @@ def logged_function(
                         func.__name__,
                         result_str,
                     )
-
-                return result
 
             except Exception as e:
                 duration = time.time() - start_time
@@ -227,6 +228,22 @@ def logged_function(
                     {"duration_seconds": duration, "function": func.__name__},
                 )
                 raise
+
+        if inspect.iscoroutinefunction(func):
+
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                with logged(args, kwargs) as result:
+                    result.append(await func(*args, **kwargs))
+                return result[0]
+
+            return async_wrapper
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with logged(args, kwargs) as result:
+                result.append(func(*args, **kwargs))
+            return result[0]
 
         return wrapper
 
