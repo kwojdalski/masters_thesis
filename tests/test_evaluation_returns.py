@@ -120,11 +120,12 @@ def test_return_series_simple_to_cumulative_log_can_include_initial_zero() -> No
     np.testing.assert_allclose(cumulative.values, expected)
 
 
-def test_return_series_rejects_non_positive_initial_equity() -> None:
+@pytest.mark.parametrize("initial", [0.0, float("nan"), float("inf")])
+def test_return_series_rejects_invalid_initial_equity(initial) -> None:
     series = ReturnSeries(np.array([0.10]), ReturnKind.SIMPLE)
 
     with pytest.raises(ValueError, match="initial_value"):
-        series.to_equity(initial_value=0.0)
+        series.to_equity(initial_value=initial)
 
 
 def test_reward_series_converts_log_rewards_to_simple_returns() -> None:

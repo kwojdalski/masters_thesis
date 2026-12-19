@@ -112,8 +112,10 @@ class ReturnSeries:
 
     def to_equity(self, initial_value: float = 1.0) -> ReturnSeries:
         """Convert to an equity/value path including the initial value."""
-        if initial_value <= 0:
-            raise ValueError(f"initial_value must be > 0, got {initial_value}")
+        if not (np.isfinite(initial_value) and initial_value > 0):
+            raise ValueError(
+                f"initial_value must be finite and > 0, got {initial_value}"
+            )
         if self.kind == ReturnKind.EQUITY:
             if self.includes_initial and self.values.size > 0 and self.values[0] != 0:
                 scale = initial_value / self.values[0]
