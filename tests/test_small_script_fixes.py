@@ -55,6 +55,45 @@ def test_downsample_keeps_the_last_whole_book_row(tmp_path: Path):
     assert np.isnan(out["bid_px_01"].iloc[0])
 
 
+def test_downsample_keeps_chronological_events_and_whole_trades(tmp_path: Path):
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    idx = pd.to_datetime(
+        [
+            "2026-03-02 14:30:00.9",
+            "2026-03-02 14:30:00.1",
+            "2026-03-02 14:30:00.1",
+            "2026-03-02 14:30:02.5",
+        ]
+    )
+    df = pd.DataFrame(
+        {
+            "bid_px_00": [None, 100.0, 100.0, 102.0],
+            "ask_px_00": [None, 101.0, 101.0, 103.0],
+            "action": ["R", "T", "T", "A"],
+            "side": [None, "B", None, "A"],
+            "size": [0, 4, 6, 3],
+            "price": [None, 100.0, 101.0, 103.0],
+        },
+        index=idx,
+    )
+    src, dst = tmp_path / "in.parquet", tmp_path / "out.parquet"
+    df.to_parquet(src)
+
+    downsample_to_1s._resample_file(src, dst, "1s")
+    out = pd.read_parquet(dst)
+
+    assert out.index.tolist() == idx[[0, 3]].floor("s").tolist()
+    first, second = out.iloc[0], out.iloc[1]
+    assert pd.isna(first["bid_px_00"]) and pd.isna(first["ask_px_00"])
+    assert pd.isna(first["side"])
+    assert (first["action"], first["size"], first["price"]) == ("T", 6, 101.0)
+    assert first["trade_volume"] == 10
+    assert (second["action"], second["side"], second["size"]) == ("A", "A", 3)
+
+
 def test_split_parquet_picks_widest_range_over_single_day(tmp_path: Path, monkeypatch):
     """X22: a single-day file's "raw" part was read as its end date."""
     from scripts import split_parquet_by_day
