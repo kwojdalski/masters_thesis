@@ -30,30 +30,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-ALL_SCENARIOS=(
-    # BTC
-    btc/td3_tradingenv
-    btc/td3_tradingenv_reduced_features
-    btc/ppo_tradingenv_all_features
-    btc/ppo_tradingenv_all_features_log_return
-
-    # Pooled HFT
-    pooled/td3_hft_lob_state_space_pooled_streaming_selected
-    pooled/ddpg_hft_lob_state_space_pooled_streaming
-    pooled/ppo_hft_lob_state_space_pooled_streaming
-
-    # Sine wave
-    sine_wave/td3_no_trend_tradingenv
-    sine_wave/td3_tradingenv_all_features
-    sine_wave/td3_tradingenv_ohlcv_price_action
-    sine_wave/ppo_no_trend_tradingenv
-    sine_wave/ppo_no_trend_continuous
-    sine_wave/ppo_tradingenv_ohlcv_only
-
-    # Synthetic
-    synthetic/upward_trend_td3_tradingenv
-    synthetic/upward_trend_ddpg_tradingenv
-)
+# Discovered, not listed, so a new scenario cannot be left out. A read loop
+# because macOS bash 3.2 has no mapfile.
+SCENARIOS_ROOT="$(cd "$(dirname "$0")/../src/configs/scenarios" && pwd)"
+ALL_SCENARIOS=()
+while IFS= read -r train_yaml; do
+    scenario="${train_yaml#"$SCENARIOS_ROOT"/}"
+    ALL_SCENARIOS+=("${scenario%/train.yaml}")
+done < <(find "$SCENARIOS_ROOT" -mindepth 2 -name train.yaml | LC_ALL=C sort)
 
 if [[ -n "$FILTER" ]]; then
     SCENARIOS=()

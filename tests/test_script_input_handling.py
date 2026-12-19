@@ -390,3 +390,23 @@ def test_fetch_stocks_raw_download_key_ignores_timeframe(tmp_path: Path):
 
     assert statuses == ["success", "skipped", "skipped"]
     assert calls == [None]
+
+
+def _trained_scenarios(log: Path) -> list[str]:
+    """Return the scenario argument of every ``train`` call to the fake ``uv``."""
+    args = log.read_text().splitlines()
+    return [args[i + 1] for i, a in enumerate(args) if a == "train"]
+
+
+def test_run_all_scenarios_covers_the_scenario_tree(tmp_path: Path):
+    """Issue #2124: a hand-written list ran 15 of 79 scenarios."""
+    env, log = _fake_uv(tmp_path)
+    result = _run_script("run_all_scenarios.sh", [], tmp_path, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    root = REPO_ROOT / "src/configs/scenarios"
+    expected = {p.parent.relative_to(root).as_posix() for p in root.rglob("train.yaml")}
+    trained = _trained_scenarios(log)
+    assert "pooled/td3_h5_events_k8_dsr" in trained
+    assert len(trained) == len(expected)
+    assert set(trained) == expected
