@@ -34,6 +34,8 @@ def test_clean_bar_is_valid(source: _Source) -> None:
         {"low": 0.0},
         {"volume": -5.0},
         {"volume": float("nan")},
+        {"high": float("inf")},
+        {"volume": float("inf")},
     ],
 )
 def test_bad_values_are_invalid(source: _Source, overrides: dict) -> None:
