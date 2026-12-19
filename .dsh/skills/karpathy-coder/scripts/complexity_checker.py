@@ -27,9 +27,12 @@ Thresholds:
 from __future__ import annotations
 
 import argparse
+import ast
+import io
 import json
 import re
 import sys
+import tokenize
 from pathlib import Path
 
 # --- Thresholds ---
@@ -63,16 +66,24 @@ THRESHOLDS = {
 
 # --- Analysis functions ---
 
-BRANCH_KEYWORDS_PY = re.compile(
-    r"^\s*(if |elif |for |while |except |with |and |or |case )", re.MULTILINE
+BRANCH_NODES_PY = (
+    ast.If,
+    ast.IfExp,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.ExceptHandler,
+    ast.match_case,
 )
 BRANCH_KEYWORDS_TS = re.compile(
-    r"^\s*(if\s*\(|else if|for\s*\(|while\s*\(|catch\s*\(|case |switch\s*\(|\?\?|&&|\|\|)",
+    r"^[ \t]*(if\s*\(|else if|for\s*\(|while\s*\(|catch\s*\(|case |switch\s*\(|\?\?|&&|\|\|)",
     re.MULTILINE,
 )
-FUNC_DEF_PY = re.compile(r"^\s*(?:async\s+)?def\s+(\w+)", re.MULTILINE)
+# shortcut: class methods are not detected, add them if TS classes need scoring.
 FUNC_DEF_TS = re.compile(
-    r"^\s*(?:export\s+)?(?:async\s+)?(?:function\s+(\w+)|(?:const|let)\s+(\w+)\s*=\s*(?:async\s+)?\()",
+    r"^[ \t]*(?:export\s+)?(?:async\s+)?(?:function\s+(\w+)|(?:const|let)\s+(\w+)\s*=\s*(?:async\s+)?"
+    # A parameter list (parentheses nest up to two deep), a return type, an arrow.
+    r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?::[^=\n]*)?=>)",
     re.MULTILINE,
 )
 CLASS_DEF_PY = re.compile(r"^\s*class\s+\w+", re.MULTILINE)
@@ -81,10 +92,9 @@ CLASS_DEF_TS = re.compile(
 )
 IMPORT_PY = re.compile(r"^(?:import |from \S+ import )", re.MULTILINE)
 IMPORT_TS = re.compile(r"^import\s+", re.MULTILINE)
-ABC_PATTERN = re.compile(
-    r"ABC|abstractmethod|Protocol|@abstract|Abstract\w+Base", re.MULTILINE
-)
-INDENT_RE = re.compile(r"^( *)\S", re.MULTILINE)
+ABSTRACT_NAME_PY = re.compile(r"ABC|ABCMeta|Protocol|abstractmethod|Abstract\w+Base")
+ABSTRACT_CLASS_TS = re.compile(r"^[ \t]*(?:export\s+)?abstract\s+class\s", re.MULTILINE)
+INDENT_TS = re.compile(r"^([ \t]*)\S", re.MULTILINE)
 
 
 def detect_lang(path):
@@ -96,63 +106,88 @@ def detect_lang(path):
     return None
 
 
-def count_branches(text, lang):
-    pat = BRANCH_KEYWORDS_PY if lang == "python" else BRANCH_KEYWORDS_TS
-    return len(pat.findall(text))
+def _is_abstract_marker(expr):
+    """Return whether a base class or decorator expression marks an abstraction."""
+    if isinstance(expr, ast.Subscript):  # Protocol[T]
+        expr = expr.value
+    name = getattr(expr, "attr", None) or getattr(expr, "id", "")
+    return bool(ABSTRACT_NAME_PY.fullmatch(name))
 
 
-def extract_functions(text, lang):
-    """Return list of (name, start_line, line_count)."""
-    pat = FUNC_DEF_PY if lang == "python" else FUNC_DEF_TS
+def inspect_python(text):
+    """Return (functions, branch line numbers, nesting depth, has abstraction)."""
+    funcs = []
+    branch_lines = []
+    markers = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            lines = node.end_lineno - node.lineno + 1
+            funcs.append({"name": node.name, "start_line": node.lineno, "lines": lines})
+            markers += node.decorator_list
+        elif isinstance(node, ast.ClassDef):
+            markers += node.bases + [k.value for k in node.keywords]
+        elif isinstance(node, BRANCH_NODES_PY):
+            # match_case has no position of its own.
+            branch_lines.append(getattr(node, "pattern", node).lineno)
+        elif isinstance(node, ast.BoolOp):
+            branch_lines += [node.lineno] * (len(node.values) - 1)
+    funcs.sort(key=lambda f: f["start_line"])
+
+    depth = deepest = 0
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        depth += (token.type == tokenize.INDENT) - (token.type == tokenize.DEDENT)
+        deepest = max(deepest, depth)
+    return funcs, branch_lines, deepest, any(map(_is_abstract_marker, markers))
+
+
+def inspect_typescript(text):
+    """Return the same tuple as inspect_python, estimated from the layout."""
     lines = text.splitlines()
     funcs = []
-    for m in pat.finditer(text):
-        name = m.group(1) or (
-            m.group(2) if m.lastindex and m.lastindex >= 2 else "anonymous"
-        )
+    for m in FUNC_DEF_TS.finditer(text):
         start = text[: m.start()].count("\n")
-        # Estimate function length: count indented lines until next same-level def or end
         indent = len(m.group(0)) - len(m.group(0).lstrip())
-        end = start + 1
-        for i in range(start + 1, len(lines)):
-            stripped = lines[i].rstrip()
-            if not stripped:
+        end = text[: m.end()].count("\n") + 1
+        for i in range(end, len(lines)):
+            stripped = lines[i].strip()
+            if not stripped or stripped.startswith(("//", "/*", "*")):
                 continue
-            line_indent = len(stripped) - len(stripped.lstrip())
-            if (
-                line_indent <= indent
-                and stripped.lstrip()
-                and not stripped.lstrip().startswith(("#", "//", "/*", "*"))
+            line_indent = len(lines[i]) - len(lines[i].lstrip())
+            # At the function's own level only a bracket can still belong to it.
+            if line_indent < indent or (
+                line_indent == indent and stripped[0] not in "{}()[]"
             ):
-                if lang == "python" and (
-                    stripped.lstrip().startswith("def ")
-                    or stripped.lstrip().startswith("class ")
-                    or stripped.lstrip().startswith("async def ")
-                ):
-                    break
-                if lang == "typescript" and pat.match(stripped):
-                    break
+                break
             end = i + 1
+        name = m.group(1) or m.group(2)
         funcs.append({"name": name, "start_line": start + 1, "lines": end - start})
-    return funcs
+
+    branch_lines = [
+        text[: m.start()].count("\n") + 1 for m in BRANCH_KEYWORDS_TS.finditer(text)
+    ]
+    # One indentation level is two spaces or one tab.
+    depths = [
+        len(m.group(1).replace("\t", "  ")) // 2 for m in INDENT_TS.finditer(text)
+    ]
+    abstract = bool(ABSTRACT_CLASS_TS.search(text))
+    return funcs, branch_lines, max(depths, default=0), abstract
 
 
-def max_nesting(text, lang):
-    """Return the maximum indentation depth in the file."""
-    if lang == "python":
-        unit = 4
-    else:
-        unit = 2
-    depths = []
-    for m in INDENT_RE.finditer(text):
-        spaces = len(m.group(1))
-        depths.append(spaces // unit if unit else 0)
-    return max(depths) if depths else 0
+def average_cyclomatic(funcs, branch_lines):
+    """Average 1 + branches per function, or score the module if it has none."""
+    if not funcs:
+        return 1 + len(branch_lines)
+    inside = 0
+    for line in branch_lines:
+        inside += any(
+            f["start_line"] <= line < f["start_line"] + f["lines"] for f in funcs
+        )
+    return 1 + inside / len(funcs)
 
 
 def analyze_file(path, thresholds):
     """Analyze a single file. Return dict with findings."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     lang = detect_lang(path)
     if not lang:
         return None
@@ -160,6 +195,19 @@ def analyze_file(path, thresholds):
     lines = text.splitlines()
     line_count = len(lines)
     findings = []
+
+    inspect = inspect_python if lang == "python" else inspect_typescript
+    try:
+        funcs, branch_lines, depth, has_abstraction = inspect(text)
+    except (SyntaxError, ValueError) as e:
+        funcs, branch_lines, depth, has_abstraction = [], [], 0, False
+        findings.append(
+            {
+                "rule": "syntax-error",
+                "severity": "warn",
+                "message": f"Cannot parse: {e}. Function and nesting checks skipped.",
+            }
+        )
 
     # File length
     if line_count > thresholds["max_file_lines"]:
@@ -198,7 +246,7 @@ def analyze_file(path, thresholds):
             )
 
     # Premature ABC/Protocol in small files
-    if class_count > 0 and line_count < 200 and ABC_PATTERN.search(text):
+    if has_abstraction and line_count < 200:
         findings.append(
             {
                 "rule": "premature-abstraction",
@@ -208,7 +256,6 @@ def analyze_file(path, thresholds):
         )
 
     # Nesting depth
-    depth = max_nesting(text, lang)
     if depth > thresholds["max_nesting"]:
         findings.append(
             {
@@ -218,11 +265,8 @@ def analyze_file(path, thresholds):
             }
         )
 
-    # Cyclomatic complexity (file-level)
-    branches = count_branches(text, lang)
-    funcs = extract_functions(text, lang)
-    func_count = max(len(funcs), 1)
-    avg_cyclomatic = branches / func_count
+    # Cyclomatic complexity (average over functions)
+    avg_cyclomatic = average_cyclomatic(funcs, branch_lines)
     if avg_cyclomatic > thresholds["max_cyclomatic"]:
         findings.append(
             {

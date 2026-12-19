@@ -169,3 +169,90 @@ def test_collect_files_filters_single_file_and_deduplicates(tmp_path):
     assert not list(complexity_checker.collect_files(path, ["js"]))
     assert list(complexity_checker.collect_files(path, ["py"])) == [path]
     assert list(complexity_checker.collect_files(tmp_path, ["py", "py"])) == [path]
+
+
+def _analyze(tmp_path: Path, text: str, name: str = "a.py", **limits) -> dict:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    thresholds = complexity_checker.THRESHOLDS["medium"] | limits
+    return complexity_checker.analyze_file(path, thresholds)
+
+
+def _rules(result: dict) -> list[str]:
+    return [f["rule"] for f in result["findings"]]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        ("a.py", "def f():\n    return 1\n", 1),
+        ("a.py", "if x:\n    pass\nif y:\n    pass\ndef f():\n    return 1\n", 1),
+        ("a.py", "def f(a, b):\n    if a and b:\n        pass\n", 3),
+        ("a.py", "def f(a):\n    match a:\n        case 1:\n            pass\n", 2),
+        ("a.py", "if x:\n    pass\n", 2),
+        ("a.ts", "if (x) {\n}\nfunction f() {\n  if (y) {\n  }\n}\n", 2),
+    ],
+)
+def test_cyclomatic_complexity_is_per_function(tmp_path, name, text, expected):
+    assert _analyze(tmp_path, text, name)["avg_cyclomatic"] == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "depth"),
+    [
+        ("a.py", "def f():\n\tif x:\n\t\treturn 1\n", 2),
+        ("a.py", "f(\n            1,\n)\n", 0),
+        ("a.ts", "function f() {\n\tif (x) {\n\t\ty()\n\t}\n}\n", 2),
+    ],
+)
+def test_nesting_counts_blocks_not_spaces(tmp_path, name, text, depth):
+    assert _analyze(tmp_path, text, name)["max_nesting"] == depth
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", "\n\ndef f():\n    a = 1\n    return a\n\n\nX = 1\nY = 2\n"),
+        ("a.ts", "\n\nfunction f() {\n  a()\n}\n\nconst X = 1\nconst Y = 2\n"),
+        ("a.ts", "\n\nconst f = ({\n  a,\n}) => a\nconst X = 1\nconst Y = 2\n"),
+    ],
+)
+def test_function_extent_excludes_surrounding_lines(tmp_path, name, text):
+    result = _analyze(tmp_path, text, name, max_function_lines=2)
+    (finding,) = result["findings"]
+    assert finding["line"] == 3
+    assert "is 3 lines" in finding["message"]
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("const x = (1 + 2)\n", 0),
+        ("const x = (1 + 2)\nconst f = (a) => a\n", 1),
+        ("const f = async (cb: (n: number) => void): Promise<void> => {\n}\n", 1),
+    ],
+)
+def test_typescript_function_needs_an_arrow(tmp_path, text, count):
+    assert _analyze(tmp_path, text, "a.ts")["functions"] == count
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "flagged"),
+    [
+        ("a.py", 'class A:\n    x = "ABC Protocol"\n', False),
+        ("a.py", "class A(abc.ABC):\n    pass\n", True),
+        ("a.py", "class A(Protocol[T]):\n    pass\n", True),
+        ("a.py", "class A:\n    @abstractmethod\n    def f(self): ...\n", True),
+        ("a.ts", 'class A {\n  x = "ABC"\n}\n', False),
+        ("a.ts", "export abstract class A {\n}\n", True),
+    ],
+)
+def test_premature_abstraction_inspects_declarations(tmp_path, name, text, flagged):
+    rules = _rules(_analyze(tmp_path, text, name, max_classes_per_100_lines=100))
+    assert rules == (["premature-abstraction"] if flagged else [])
+
+
+def test_unparsable_python_is_reported(tmp_path):
+    assert _rules(_analyze(tmp_path, "def f(:\n")) == ["syntax-error"]
+    # A byte order mark is valid in Python source.
+    assert _rules(_analyze(tmp_path, "\ufeffx = 1\n")) == []
