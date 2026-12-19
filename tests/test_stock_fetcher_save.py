@@ -84,3 +84,14 @@ def test_mixed_instruments_without_symbol_are_rejected(tmp_path):
         df.assign(symbol="AAPL"), schema="trades", timeframe="1h"
     )
     assert len(bars) == 1
+
+
+def test_zero_flat_fill_creates_no_bars():
+    """Issue #2108: an explicit zero fell back to the four-hour default."""
+    df = pd.DataFrame(
+        {"price": [10.0, 11.0]},
+        index=pd.to_datetime(["2026-03-02 15:00", "2026-03-02 17:00"], utc=True),
+    )
+
+    assert len(StockDataFetcher._resample_ohlcv(df, "1h", pd.Timedelta(0))) == 2
+    assert len(StockDataFetcher._resample_ohlcv(df, "1h")) == 3

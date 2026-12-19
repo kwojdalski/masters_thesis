@@ -586,7 +586,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
     def _resample_ohlcv_in_index_tz(
         df: pd.DataFrame, timeframe: str, max_flat_fill: pd.Timedelta | None = None
     ) -> pd.DataFrame:
-        max_flat_fill = max_flat_fill or StockDataFetcher._MAX_FLAT_FILL
+        if max_flat_fill is None:
+            max_flat_fill = StockDataFetcher._MAX_FLAT_FILL
         timeframe = StockDataFetcher._pandas_frequency(timeframe)
         resampler = df["price"].resample(timeframe)
         price_bars = resampler.ohlc()
