@@ -152,13 +152,17 @@ def _per_symbol_entries(
 ) -> list[tuple[str, dict[str, Any]]]:
     """``(symbol, entry)`` pairs of the ``<split>_<SYMBOL>`` entries with metrics."""
     prefix = f"{split}_"
-    return [
+    by_symbol: dict[str, dict[str, Any]] = {}
+    for key, entry in data.items():
+        if not key.startswith(prefix) or not _has_metrics(entry):
+            continue
         # Training writes "<split>__SYM", evaluate writes "<split>_SYM"; both
         # must name the same symbol or basis_warning flags comparable rows.
-        (key[len(prefix) :].lstrip("_"), entry)
-        for key, entry in data.items()
-        if key.startswith(prefix) and _has_metrics(entry)
-    ]
+        # When both exist evaluate wins, so no symbol is averaged twice (#2008).
+        symbol = key[len(prefix) :].lstrip("_")
+        if symbol not in by_symbol or key == f"{prefix}{symbol}":
+            by_symbol[symbol] = entry
+    return list(by_symbol.items())
 
 
 def raw_split_entries(

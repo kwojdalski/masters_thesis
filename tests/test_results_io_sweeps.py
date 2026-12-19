@@ -247,3 +247,27 @@ def test_seed_mean_drops_a_metric_missing_in_any_seed(tmp_path):
     assert entry.n_seeds == 3
     assert entry.entry["metrics"] == {"sharpe_ratio": 2.0}
     assert entry.entry["benchmarks"] == {"buy_and_hold": {"sharpe_ratio": 0.5}}
+
+
+@pytest.mark.parametrize("training_first", [True, False])
+def test_both_spellings_of_a_symbol_count_once_2008(tmp_path, training_first):
+    """Evaluate's test_A wins over training's test__A, in reports and export."""
+    from scripts.export_eval_to_thesis import _aggregate_split_metrics
+    from trading_rl.evaluation.results_io import load_split_entry
+
+    data = {
+        "test__A": {"metrics": {"x": 9.0}},
+        "test_A": {"metrics": {"x": 1.0}},
+        "test_B": {"metrics": {"x": 3.0}},
+    }
+    if not training_first:
+        data = dict(reversed(data.items()))
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(data))
+
+    entry = load_split_entry(path, "test")
+    assert entry.symbols == ["A", "B"]
+    assert entry.entry["metrics"]["x"] == 2.0
+    metrics, _, keys = _aggregate_split_metrics(data)
+    assert metrics["x"] == 2.0
+    assert keys == ["test_A", "test_B"]
