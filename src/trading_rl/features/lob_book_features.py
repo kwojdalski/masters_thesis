@@ -381,7 +381,7 @@ class PriceVampFeature(LOBFeature):
     half the mid.
     """
 
-    FORMULA_VERSION = 2  # 2: an empty side falls back to the other (#1163)
+    FORMULA_VERSION = 3  # Filled rows ignore deeper levels (#1991).
 
     def required_columns(self) -> list[str]:
         n = int(self._p("levels", 5))
@@ -420,9 +420,14 @@ class PriceVampFeature(LOBFeature):
 
         bid_not = pd.Series(bid_notional, index=df.index, dtype=float)
         ask_not = pd.Series(ask_notional, index=df.index, dtype=float)
-        p1 = impact_price_side(ask_px_cols, ask_sz_cols, df, ask_not)
-        p2 = impact_price_side(bid_px_cols, bid_sz_cols, df, bid_not)
-        if self._p("legacy_formula", False):
+        legacy = self._p("legacy_formula", False)
+        p1 = impact_price_side(
+            ask_px_cols, ask_sz_cols, df, ask_not, legacy_formula=legacy
+        )
+        p2 = impact_price_side(
+            bid_px_cols, bid_sz_cols, df, bid_not, legacy_formula=legacy
+        )
+        if legacy:
             return (p1 + p2) / 2.0
         # impact_price_side reports an empty side as 0.0, not a price.
         empty1 = _side_is_empty(df, ask_sz_cols)

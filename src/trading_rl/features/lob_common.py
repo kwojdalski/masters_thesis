@@ -114,6 +114,8 @@ def impact_price_side(
     sz_cols: list[str],
     df: pd.DataFrame,
     notional: pd.Series,
+    *,
+    legacy_formula: bool = False,
 ) -> pd.Series:
     """Walk one side of the order book for each row, consuming up to `notional`."""
     n_levels = len(px_cols)
@@ -130,9 +132,14 @@ def impact_price_side(
         clipped_sz = sz.copy()
         clipped_sz[mask] = remaining[mask] / px[mask]
 
-        wsum += px * clipped_sz
+        spent = px * clipped_sz
+        if not legacy_formula:
+            filled = remaining <= 1e-12
+            clipped_sz = clipped_sz.mask(filled, 0.0)
+            spent = spent.mask(filled, 0.0)
+        wsum += spent
         cumvol += clipped_sz
-        remaining -= px * clipped_sz
+        remaining -= spent
 
         if (remaining <= 1e-12).all():
             break

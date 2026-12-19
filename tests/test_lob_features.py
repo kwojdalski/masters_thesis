@@ -408,6 +408,28 @@ class TestOddLotImbalance:
 
 
 class TestPriceVamp:
+    def test_filled_row_ignores_missing_deeper_quotes(self):
+        df = pd.DataFrame(
+            {
+                "bid_px_00": [100.0, 100.0],
+                "bid_sz_00": [10.0, 1.0],
+                "ask_px_00": [102.0, 102.0],
+                "ask_sz_00": [10.0, 1.0],
+                "bid_px_01": [np.nan, 99.0],
+                "bid_sz_01": [0.0, 10.0],
+                "ask_px_01": [np.nan, 104.0],
+                "ask_sz_01": [0.0, 10.0],
+            }
+        )
+        vamp = _compute("price_vamp", df, notional=500, levels=2)
+
+        assert vamp.iloc[0] == pytest.approx(101.0)
+        assert vamp.iloc[1] == pytest.approx(
+            (500 / (1 + 400 / 99) + 500 / (1 + 398 / 104)) / 2
+        )
+        legacy = _compute("price_vamp", df, notional=500, levels=2, legacy_formula=True)
+        assert pd.isna(legacy.iloc[0])
+
     def test_close_to_mid_with_small_notional(self, lob_df):
         """Small notional should produce VAMP close to simple mid-price."""
         vamp = _compute("price_vamp", lob_df, notional=1.0, levels=5)
