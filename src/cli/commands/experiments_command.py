@@ -15,6 +15,7 @@ from ..services.mlflow_uri import (
     local_path,
     require_existing_store,
     resolve_tracking_uri,
+    search_all_experiments,
 )
 from .base_command import BaseCommand
 
@@ -58,7 +59,7 @@ class ExperimentsCommand(BaseCommand):
 
         uri = resolve_tracking_uri(params.tracking_uri)
         client = MlflowClient(tracking_uri=uri)
-        experiments_list = client.search_experiments()
+        experiments_list = search_all_experiments(client)
         pattern = re.compile(params.delete) if params.delete else None
         targets = [
             exp
@@ -101,9 +102,10 @@ class ExperimentsCommand(BaseCommand):
 
         # ALL, not the default ACTIVE_ONLY: trashed experiments are exactly what
         # `experiment prune` erases, so the list must show them (#1742).
-        experiments_list = MlflowClient(
-            tracking_uri=resolve_tracking_uri(tracking_uri)
-        ).search_experiments(view_type=ViewType.ALL)
+        experiments_list = search_all_experiments(
+            MlflowClient(tracking_uri=resolve_tracking_uri(tracking_uri)),
+            view_type=ViewType.ALL,
+        )
         if not experiments_list:
             self.console.print("[yellow]No experiments found.[/yellow]")
             return

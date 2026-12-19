@@ -14,6 +14,7 @@ from ..services.mlflow_uri import (
     local_path,
     require_existing_store,
     resolve_tracking_uri,
+    search_all_experiments,
 )
 from .base_command import BaseCommand
 
@@ -107,6 +108,8 @@ class ArtifactsCommand(BaseCommand):
     def _handle_all_experiments(
         self, client: Any | None, mlflow: Any, params: ArtifactsParams
     ) -> None:
+        from mlflow.utils import get_results_from_paginated_fn
+
         experiments_list, file_store_fallback, mlruns_dir = (
             self._safe_search_experiments(params.tracking_uri)
         )
@@ -169,14 +172,16 @@ class ArtifactsCommand(BaseCommand):
                                 table.add_row(entry["path"], size)
                             self.console.print(table)
             else:
-                runs = client.search_runs(
-                    experiment_ids=[exp["experiment_id"]],
-                    max_results=(
-                        50_000
-                        if params.max_runs is None
-                        else min(params.max_runs, 50_000)
+                # Every page: one search_runs call returns at most 50,000 runs.
+                runs = get_results_from_paginated_fn(
+                    lambda size, token, exp_id=exp["experiment_id"]: client.search_runs(
+                        experiment_ids=[exp_id],
+                        max_results=size,
+                        order_by=["start_time DESC"],
+                        page_token=token,
                     ),
-                    order_by=["start_time DESC"],
+                    1000,
+                    params.max_runs,
                 )
                 if not runs:
                     self.console.print(
@@ -283,7 +288,7 @@ class ArtifactsCommand(BaseCommand):
 
         uri = resolve_tracking_uri(tracking_uri)
         try:
-            experiments_list = MlflowClient(tracking_uri=uri).search_experiments()
+            experiments_list = search_all_experiments(MlflowClient(tracking_uri=uri))
             return (
                 [
                     {"experiment_id": exp.experiment_id, "name": exp.name}
