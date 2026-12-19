@@ -47,3 +47,14 @@ def test_repeated_column_names_show_their_own_values(capsys, transpose) -> None:
 
     out = capsys.readouterr().out
     assert out.count("11") == 1 and out.count("22") == 1
+
+
+@pytest.mark.parametrize("transpose", [True, False])
+def test_bracketed_text_is_not_markup(capsys, transpose) -> None:
+    """#2175: a cell holding ``[red]`` printed empty."""
+    df = pd.DataFrame({"a[blue]": ["[red]"]}, index=["[dim]"])
+
+    print_df_head(df, title="t", transpose=transpose)
+
+    out = capsys.readouterr().out
+    assert "[red]" in out and "a[blue]" in out and "[dim]" in out

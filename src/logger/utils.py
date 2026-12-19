@@ -15,6 +15,7 @@ import pandas as pd
 from loguru import logger as _loguru_logger
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from logger.core import is_level_enabled
 
@@ -236,12 +237,13 @@ def setup_component_specific_logger(
     return _loguru_logger
 
 
-def _fmt_cell(value: Any) -> str:
+def _fmt_cell(value: Any) -> Text:
+    # Text, not str: Rich would read "[red]" in the data as markup and drop it.
     if pd.isna(value):
-        return "NaN"
+        return Text("NaN")
     if isinstance(value, float):
-        return f"{value:.6f}"
-    return str(value)
+        return Text(f"{value:.6f}")
+    return Text(str(value))
 
 
 def print_df_head(
@@ -267,7 +269,7 @@ def print_df_head(
     head_df = df.head(n_rows)
     all_columns = list(head_df.columns)
     positions = range(len(all_columns))
-    index_labels = [str(i) for i in head_df.index]
+    index_labels = [Text(str(i)) for i in head_df.index]
 
     if transpose:
 
@@ -280,7 +282,7 @@ def print_df_head(
             # lookup return a Series (#1297), and column names may repeat.
             for c in col_chunk:
                 t.add_row(
-                    str(all_columns[c]),
+                    Text(str(all_columns[c])),
                     *[_fmt_cell(head_df.iloc[r, c]) for r in range(len(head_df))],
                 )
             return t
@@ -309,7 +311,7 @@ def print_df_head(
             t = Table(title=f"{title}{page_info}")
             t.add_column("index", style="cyan")
             for c in col_chunk:
-                t.add_column(str(all_columns[c]), justify="right")
+                t.add_column(Text(str(all_columns[c])), justify="right")
             # By position, not iterrows: iterrows upcasts an all-numeric row to
             # float64, which printed int64 columns as floats and lost digits
             # above 2**53 (#1445).
