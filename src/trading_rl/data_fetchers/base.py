@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -212,14 +213,15 @@ class BaseDataSource(ABC):
             self.logger.warning("validate ohlcv missing_columns={}", missing)
             return False
 
-        # Every comparison with NaN is False, so NaN and non-positive prices
-        # would otherwise pass the relationship checks below.
-        prices = df[["open", "high", "low", "close"]]
-        bad_values = prices.isna().any(axis=1) | (prices <= 0).any(axis=1)
-        bad_values |= df["volume"].isna() | (df["volume"] < 0)
+        # Every comparison with NaN is False and an infinite high tops any price,
+        # so these would otherwise pass the relationship checks below.
+        prices = df[["open", "high", "low", "close"]].astype(float)
+        volume = df["volume"].astype(float)
+        bad_values = ~np.isfinite(prices).all(axis=1) | (prices <= 0).any(axis=1)
+        bad_values |= ~np.isfinite(volume) | (volume < 0)
         if bad_values.any():
             self.logger.warning(
-                f"Found {bad_values.sum()} rows with NaN, non-positive price "
+                f"Found {bad_values.sum()} rows with non-finite values, non-positive price "
                 "or negative volume"
             )
             return False

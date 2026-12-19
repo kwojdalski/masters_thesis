@@ -136,7 +136,7 @@ def filter_valid_lob(
     Removes rows with:
     - Crossed book (bid >= ask)
     - Spread too tight or too wide
-    - Zero or negative sizes
+    - Non-positive or infinite prices and sizes at any checked level
     - Missing/NaN values
 
     Args:
@@ -148,7 +148,8 @@ def filter_valid_lob(
         ask_sz_prefix: Column prefix for ask sizes
         min_spread_bps: Minimum allowed spread in basis points (default: 0.1)
         max_spread_bps: Maximum allowed spread in basis points (default: 100.0)
-        min_size: Minimum allowed size (default: 0.0)
+        min_size: Smallest size kept, inclusive; sizes must be positive
+            whatever its value (default: 0.0)
 
     Returns:
         Filtered DataFrame with only valid LOB snapshots
@@ -156,6 +157,10 @@ def filter_valid_lob(
     Example:
         >>> df_valid = filter_valid_lob(df, levels=5, min_spread_bps=0.5)
     """
+    # levels=0 would check nothing and pass every row as valid (#2028).
+    if levels < 1:
+        raise ValueError(f"levels must be >= 1, got {levels}")
+
     if len(df) == 0:
         return df.copy()
 
@@ -186,9 +191,11 @@ def filter_valid_lob(
         valid_mask &= ~bid_sz.isna()
         valid_mask &= ~ask_sz.isna()
 
-        # 2. Positive sizes
-        valid_mask &= bid_sz > min_size
-        valid_mask &= ask_sz > min_size
+        # 2. Positive finite prices and sizes
+        for values in (bid_px, ask_px, bid_sz, ask_sz):
+            valid_mask &= (values > 0) & (values < float("inf"))
+        valid_mask &= bid_sz >= min_size
+        valid_mask &= ask_sz >= min_size
 
         # 3. Valid spread (for level 0 only)
         if i == 0:
@@ -340,7 +347,8 @@ def get_lob_change_stats(
         if col not in df.columns:
             continue
 
-        values = df[col]
+        # Differences of unsigned sizes wrap around instead of going negative.
+        values = df[col].astype(float)
         prev = values.shift(1)
         # NaN != NaN is True: an always-empty level would count as changing on
         # every row (#1663).

@@ -157,6 +157,12 @@ only)", the -0.2% to -0.4% range and the +292% figure for the 0 us arm.
 
 ## #1259: win/lose rates of Tables 4-8 under the current `_RETURN_EPS`
 
+**Done on 2026-12-19 without a re-evaluation.** The September runs saved every per-step return, so
+`scripts/recompute_win_loss_snapshots.py` recomputed the affected fields offline for the 13 snapshots
+of Tables 4-8. It first checked that each saved run reproduces its published values. The steps below
+are kept for reference and are no longer needed. The script leaves turnover and trade counts as
+published.
+
 The current definition: a step counts as a win if `r > _RETURN_EPS` and as a loss if `r <
 -_RETURN_EPS`, with `_RETURN_EPS = 1e-12` (`src/trading_rl/evaluation/metrics.py:135`, `:594-595`).
 Tables: 4 `tbl-h1-algo-comparison` (`06-00-results.qmd:100`), 5 `tbl-h1-per-symbol` (`:216`), 6
@@ -230,7 +236,7 @@ holds its own val split (`experiments.py:280-285`, default `--max-parallel 2`).
 | **Recommended Tier 1:** 10 x TD3 + 10 x Random | 30.0 M | 20 | 83 / 28 |
 | Tier 2 add-on: 5 x DDPG + 5 x PPO | +30.0 M | +10 | +83 / +28 |
 | #1390: H5 ladder, 5 arms x 500k | 2.5 M | 5 | 7 / 2.3 |
-| #1259: re-evaluation only | 0 | 4 full + 9 at 10% | 0 |
+| #1259: done offline, no runs needed | 0 | 0 | 0 |
 
 "AAPL only" does not buy what the issue hoped. Training cost is set by `max_steps`, not by the
 number of instruments, so dropping instruments saves only evaluation time. Training on AAPL alone
@@ -253,9 +259,8 @@ time allows) so that DDPG and PPO are not left single-seed beside a 10-seed TD3.
    training.max_steps=50000 --config-override logging.log_dir=output/calibration/td3
    --config-override training.skip_guardrail_prompts=true` (profiling level 2 prints stage wall
    times, `config.py:596-606`). Repeat for PPO. Fill T into the cost table.
-3. #1259 step 1: offline rollout check (minutes).
-4. #1259 steps 2-3: re-evaluate H1-H4 from existing checkpoints, export, fix `06-03:354` and `:405`,
-   commit. **This must come before step 6** because of the recursive checkpoint search.
+3. #1259: done (see above).
+4. No longer needed.
 5. #1390: `thesis-experiments h5` at 500k, inspect the `latency_ticks` and k=0 warnings, decide the
    10 us arm, export, rewrite `07-02:74-83`, commit.
 6. #859 Tier 1: TD3 and Random sweeps (seeds 42..51) and per-seed evaluation. These evaluations

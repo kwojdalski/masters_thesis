@@ -6,12 +6,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import typer
 from rich.table import Table
 
-from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
+from ..services.mlflow_uri import (
+    local_path,
+    require_existing_store,
+    resolve_tracking_uri,
+    search_all_experiments,
+)
 from .base_command import BaseCommand
 
 
@@ -65,6 +69,12 @@ class ArtifactsCommand(BaseCommand):
         run = client.get_run(params.run_id)
         experiment_obj = client.get_experiment(run.info.experiment_id)
         exp_name = experiment_obj.name if experiment_obj else run.info.experiment_id
+        if params.experiment and not re.search(params.experiment, exp_name):
+            self.console.print(
+                f"[yellow]Run {params.run_id} is in experiment {exp_name}, which does "
+                "not match the experiment filter.[/yellow]"
+            )
+            raise typer.Exit(0)
         artifacts_list = self._list_run_artifacts(client, params.run_id, params.prefix)
         if params.delete_all or params.delete:
             pattern = re.compile(params.delete) if params.delete else None
@@ -97,13 +107,16 @@ class ArtifactsCommand(BaseCommand):
                 )
                 for entry in targets
             )
-            self._report_deleted(deleted, len(targets))
+            if not self._report_deleted(deleted, len(targets)):
+                raise typer.Exit(1)
             return
         self._print_run_artifacts(exp_name, run, artifacts_list)
 
     def _handle_all_experiments(
         self, client: Any | None, mlflow: Any, params: ArtifactsParams
     ) -> None:
+        from mlflow.utils import get_results_from_paginated_fn
+
         experiments_list, file_store_fallback, mlruns_dir = (
             self._safe_search_experiments(params.tracking_uri)
         )
@@ -122,6 +135,7 @@ class ArtifactsCommand(BaseCommand):
             raise typer.Exit(0)
 
         delete_any = params.delete_all or params.delete
+        exit_code = 0
         for exp in sorted(targets, key=lambda e: e["name"]):
             delete_targets = []
             if file_store_fallback:
@@ -158,22 +172,20 @@ class ArtifactsCommand(BaseCommand):
                             for entry in sorted(
                                 artifacts_list, key=lambda e: e["path"]
                             ):
-                                size = (
-                                    f"{entry['file_size'] / 1024:.1f} KB"
-                                    if entry["file_size"]
-                                    else "-"
-                                )
+                                size = f"{entry['file_size'] / 1024:.1f} KB"
                                 table.add_row(entry["path"], size)
                             self.console.print(table)
             else:
-                runs = client.search_runs(
-                    experiment_ids=[exp["experiment_id"]],
-                    max_results=(
-                        50_000
-                        if params.max_runs is None
-                        else min(params.max_runs, 50_000)
+                # Every page: one search_runs call returns at most 50,000 runs.
+                runs = get_results_from_paginated_fn(
+                    lambda size, token, exp_id=exp["experiment_id"]: client.search_runs(
+                        experiment_ids=[exp_id],
+                        max_results=size,
+                        order_by=["start_time DESC"],
+                        page_token=token,
                     ),
-                    order_by=["start_time DESC"],
+                    1000,
+                    params.max_runs,
                 )
                 if not runs:
                     self.console.print(
@@ -214,7 +226,7 @@ class ArtifactsCommand(BaseCommand):
                     params.force,
                 ):
                     self.console.print("[yellow]Deletion cancelled.[/yellow]")
-                    raise typer.Exit(0)
+                    raise typer.Exit(exit_code)
                 deleted = 0
                 for run_id_val, artifact_uri, entry in delete_targets:
                     if not artifact_uri:
@@ -226,16 +238,21 @@ class ArtifactsCommand(BaseCommand):
                     deleted += self._delete_artifact_path(
                         client, run_id_val, entry_path, artifact_uri
                     )
-                self._report_deleted(deleted, len(delete_targets))
+                if not self._report_deleted(deleted, len(delete_targets)):
+                    exit_code = 1
+        if exit_code:
+            raise typer.Exit(exit_code)
 
-    def _report_deleted(self, deleted: int, requested: int) -> None:
+    def _report_deleted(self, deleted: int, requested: int) -> bool:
+        """Print the outcome; False when some artifacts are still there."""
         if deleted == requested:
             self.console.print(f"[green]Deleted {deleted} artifacts.[/green]")
-        else:
-            self.console.print(
-                f"[yellow]Deleted {deleted} of {requested} artifacts; the rest "
-                "could not be removed (unsupported backend or already gone).[/yellow]"
-            )
+            return True
+        self.console.print(
+            f"[yellow]Deleted {deleted} of {requested} artifacts; the rest "
+            "could not be removed (unsupported backend or already gone).[/yellow]"
+        )
+        return False
 
     def _print_run_artifacts(
         self, exp_name: str, run: Any, artifacts_list: list
@@ -253,7 +270,9 @@ class ArtifactsCommand(BaseCommand):
             )
             return
         for entry in sorted(artifacts_list, key=lambda e: e.path):
-            size = f"{entry.file_size / 1024:.1f} KB" if entry.file_size else "-"
+            size = (
+                "-" if entry.file_size is None else f"{entry.file_size / 1024:.1f} KB"
+            )
             table.add_row(entry.path, size)
         self.console.print(table)
 
@@ -280,7 +299,7 @@ class ArtifactsCommand(BaseCommand):
 
         uri = resolve_tracking_uri(tracking_uri)
         try:
-            experiments_list = MlflowClient(tracking_uri=uri).search_experiments()
+            experiments_list = search_all_experiments(MlflowClient(tracking_uri=uri))
             return (
                 [
                     {"experiment_id": exp.experiment_id, "name": exp.name}
@@ -295,10 +314,8 @@ class ArtifactsCommand(BaseCommand):
                 "Falling back to scanning the file store.[/yellow]"
             )
 
-        parsed = urlparse(uri)
-        if parsed.scheme in ("", "file"):
-            base_path = Path(parsed.path or uri)
-        else:
+        base_path = local_path(uri)
+        if base_path is None:
             self.console.print(
                 "[red]Unable to recover experiments from non-file tracking URI.[/red]"
             )
@@ -380,12 +397,9 @@ class ArtifactsCommand(BaseCommand):
     def _list_artifacts_file_store(
         self, artifact_uri: str | None, prefix: str | None
     ) -> list[dict[str, str | int]]:
-        if not artifact_uri:
+        artifact_root = local_path(artifact_uri)
+        if artifact_root is None:
             return []
-        parsed = urlparse(artifact_uri)
-        if parsed.scheme not in ("", "file"):
-            return []
-        artifact_root = Path(parsed.path or artifact_uri)
         scan_root = artifact_root / prefix if prefix else artifact_root
         if not scan_root.exists():
             return []
@@ -401,24 +415,22 @@ class ArtifactsCommand(BaseCommand):
         self, artifact_uri: str | None, entries: list[dict[str, str | int]]
     ) -> int:
         """Delete files under a local artifact root; returns how many were removed."""
-        if not artifact_uri:
+        base_path = local_path(artifact_uri)
+        if base_path is None:
             return 0
-        parsed = urlparse(artifact_uri)
-        if parsed.scheme not in ("", "file"):
-            return 0
-        base_path = Path(parsed.path or artifact_uri)
         removed = 0
         for entry in entries:
             path = base_path / entry["path"]
-            if path.exists():
-                removed += 1
-            path.unlink(missing_ok=True)
-        for path in sorted(base_path.rglob("*"), reverse=True):
-            if path.is_dir():
+            if not path.exists():
+                continue
+            path.unlink()
+            removed += 1
+            # Only the folders this file sat in; other empty ones are not ours.
+            for parent in path.relative_to(base_path).parents[:-1]:
                 try:
-                    path.rmdir()
+                    (base_path / parent).rmdir()
                 except OSError:
-                    continue
+                    break
         return removed
 
     def _delete_artifact_path(

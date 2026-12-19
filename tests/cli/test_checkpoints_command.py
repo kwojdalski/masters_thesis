@@ -102,3 +102,45 @@ def test_periodic_checkpoint_in_experiment_dir_is_not_loaded(
     CheckpointsCommand(console).execute(CheckpointsParams(log_dir=tmp_path))
 
     assert "Experiment: exp_a" in console.export_text()
+
+
+def test_failed_buffer_removal_is_reported_and_keeps_the_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2041: the error was swallowed and full success printed."""
+    import cli.commands.checkpoints_command as mod
+
+    for step in (100, 200):
+        (tmp_path / f"exp_checkpoint_step_{step}.pt").write_bytes(b"x")
+    (tmp_path / "exp_checkpoint_step_100_buffer").mkdir()
+
+    def _denied(path, ignore_errors=False):
+        if not ignore_errors:
+            raise PermissionError("denied")
+
+    monkeypatch.setattr(mod.shutil, "rmtree", _denied)
+    console = Console(record=True, width=200)
+    with pytest.raises(typer.Exit) as exc:
+        CheckpointsCommand(console).execute(
+            CheckpointsParams(log_dir=tmp_path, delete_all=True, force=True)
+        )
+
+    assert exc.value.exit_code == 1
+    assert "Deleted 1 of 2" in console.export_text()
+    # Kept, so a rerun still finds the buffer next to it.
+    assert [p.name for p in tmp_path.glob("*.pt")] == ["exp_checkpoint_step_100.pt"]
+
+
+@pytest.mark.parametrize("total", [0, None])
+def test_final_checkpoint_distinguishes_zero_steps_from_unknown(
+    tmp_path: Path, total: int | None
+) -> None:
+    """#2187"""
+    import torch
+
+    from cli.commands.checkpoints_command import _final_checkpoint_meta
+
+    path = tmp_path / "run_checkpoint.pt"
+    torch.save({"mlflow_experiment_name": "exp_a", "total_count": total}, path)
+
+    assert _final_checkpoint_meta(path) == ("exp_a", total)

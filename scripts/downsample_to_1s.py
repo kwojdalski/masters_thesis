@@ -47,12 +47,14 @@ symbol:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 from cli.legacy import rename_options
 
@@ -150,8 +152,14 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     # Before the empty-input branch too: a symbol whose first file is empty
     # (e.g. a holiday filtered to nothing) has no output directory yet.
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if not df.index.is_monotonic_increasing:
+        df = df.sort_index(kind="stable")
+
+    # pandas stores attrs in the parquet metadata; _stale_reason reads them back.
+    attrs = {"resample_freq": freq, "source_rows": len(df)}
 
     if df.empty:
+        df.attrs = attrs
         df.to_parquet(dst)
         return {
             "input_rows": 0,
@@ -203,18 +211,10 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     if trade_mask is not None:
         attr_cols = [c for c in _TRADE_ATTR_COLS if c in df.columns]
         if attr_cols and bool(trade_mask.any()):
-            # .resample().any() is unavailable on this resampler; max() over a
-            # boolean series is the equivalent reduction.
-            had_trade = (
-                trade_mask.astype("int8")
-                .resample(freq)
-                .max()
-                .reindex(out.index, fill_value=0)
-                .astype(bool)
-            )
-            last_trade = (
-                df.loc[trade_mask, attr_cols].resample(freq).last().reindex(out.index)
-            )
+            trade_pos = row_pos[trade_mask].resample(freq).max().dropna()
+            last_trade = df[attr_cols].iloc[trade_pos.astype(int).to_numpy()]
+            last_trade = last_trade.set_axis(trade_pos.index)
+            had_trade = out.index.isin(trade_pos.index)
             for col in attr_cols:
                 out[col] = out[col].where(~had_trade, last_trade[col])
     for col, series in sum_cols.items():
@@ -222,18 +222,38 @@ def _resample_file(src: Path, dst: Path, freq: str) -> dict:
     if trade_vol_series is not None:
         out["trade_volume"] = trade_vol_series
 
-    # Drop bars where the LOB top-of-book is entirely NaN (no events in that second)
-    lob_anchor = [c for c in ("bid_px_00", "ask_px_00") if c in out.columns]
-    if lob_anchor:
-        out = out.dropna(subset=lob_anchor, how="all")
+    # A book clear can leave both quotes missing even though the bin has events.
+    out = out.loc[present]
 
     # Keep all numeric columns as float64. resample().last() already produces
     # float64 for integer-origin columns; converting to pandas Int64 (nullable)
     # would break numpy ufuncs (isinf, isfinite) used in the feature pipeline.
 
+    out.attrs = attrs
     out.to_parquet(dst)
     elapsed = time.perf_counter() - t0
     return {"input_rows": len(df), "output_rows": len(out), "elapsed_s": elapsed}
+
+
+def _stale_reason(src: Path, dst: Path, freq: str) -> str | None:
+    """Why existing bars in *dst* do not match this request, or None."""
+    to_offset = pd.tseries.frequencies.to_offset
+    metadata = pq.read_schema(dst).metadata or {}
+    attrs = json.loads(metadata.get(b"PANDAS_ATTRS", b"{}"))
+    if "resample_freq" in attrs:
+        written = attrs["resample_freq"]
+        source_rows = pq.read_metadata(src).num_rows
+        if attrs["source_rows"] != source_rows:
+            return f"source had {attrs['source_rows']} rows, now {source_rows}"
+    else:
+        # Files from before the attrs: the closest two bars give the frequency.
+        gaps = pd.read_parquet(dst, columns=[]).index.to_series().diff()
+        if gaps.count() == 0:
+            return None
+        written = gaps.min()
+    if to_offset(written) != to_offset(freq):
+        return f"has {written} bars, not {freq}"
+    return None
 
 
 def main() -> None:
@@ -267,6 +287,22 @@ def main() -> None:
     if not files:
         print(f"No parquet files found under {src_root}")
         return
+
+    # Checked up front: skipping would mix frequencies in one tree, and replacing
+    # files without --overwrite could destroy bars other configs read.
+    if not args.overwrite:
+        stale = []
+        for src_path in files:
+            dst_path = dst_root / src_path.relative_to(src_root)
+            if dst_path.exists() and (
+                reason := _stale_reason(src_path, dst_path, freq)
+            ):
+                stale.append(f"  {dst_path}: {reason}")
+        if stale:
+            sys.exit(
+                "Existing output does not match this request. Use another --output "
+                "or --overwrite:\n" + "\n".join(stale)
+            )
 
     print(f"Resampling {len(files)} files  {src_root} -> {dst_root}  freq={freq}")
     total_in = total_out = 0

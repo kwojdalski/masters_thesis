@@ -55,6 +55,45 @@ def test_downsample_keeps_the_last_whole_book_row(tmp_path: Path):
     assert np.isnan(out["bid_px_01"].iloc[0])
 
 
+def test_downsample_keeps_chronological_events_and_whole_trades(tmp_path: Path):
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    idx = pd.to_datetime(
+        [
+            "2026-03-02 14:30:00.9",
+            "2026-03-02 14:30:00.1",
+            "2026-03-02 14:30:00.1",
+            "2026-03-02 14:30:02.5",
+        ]
+    )
+    df = pd.DataFrame(
+        {
+            "bid_px_00": [None, 100.0, 100.0, 102.0],
+            "ask_px_00": [None, 101.0, 101.0, 103.0],
+            "action": ["R", "T", "T", "A"],
+            "side": [None, "B", None, "A"],
+            "size": [0, 4, 6, 3],
+            "price": [None, 100.0, 101.0, 103.0],
+        },
+        index=idx,
+    )
+    src, dst = tmp_path / "in.parquet", tmp_path / "out.parquet"
+    df.to_parquet(src)
+
+    downsample_to_1s._resample_file(src, dst, "1s")
+    out = pd.read_parquet(dst)
+
+    assert out.index.tolist() == idx[[0, 3]].floor("s").tolist()
+    first, second = out.iloc[0], out.iloc[1]
+    assert pd.isna(first["bid_px_00"]) and pd.isna(first["ask_px_00"])
+    assert pd.isna(first["side"])
+    assert (first["action"], first["size"], first["price"]) == ("T", 6, 101.0)
+    assert first["trade_volume"] == 10
+    assert (second["action"], second["side"], second["size"]) == ("A", "A", 3)
+
+
 def test_split_parquet_picks_widest_range_over_single_day(tmp_path: Path, monkeypatch):
     """X22: a single-day file's "raw" part was read as its end date."""
     from scripts import split_parquet_by_day
@@ -665,3 +704,175 @@ def test_validate_per_symbol_analyses_top_of_book_prices(capsys):
     assert "COLUMN: bid_px_00" in out
     assert "COLUMN: ask_px_00" in out
     assert "$2600.00" in out
+
+
+def _equity_dir(root: Path, name: str, runs: dict[str, dict[int, float]]) -> str:
+    """Write one val_META equity CSV from ``{run: {step: value}}``."""
+    import pandas as pd
+
+    (root / name).mkdir()
+    pd.DataFrame(
+        [
+            {"Steps": step, "Run": run, "Portfolio_Value": value}
+            for run, path in runs.items()
+            for step, value in path.items()
+        ]
+    ).to_csv(root / name / "val_META_portfolio_value_plot.csv", index=False)
+    return str(root / name)
+
+
+def test_compare_equity_curves_keeps_each_runs_last_step_2043(tmp_path: Path):
+    agent = dict.fromkeys(range(10), 1.0)
+    bench = dict.fromkeys(range(11), 1.0)
+    log_dir = _equity_dir(tmp_path, "a", {"Deterministic": agent, "TWAP": bench})
+    merged = compare_equity_curves.build_merged_df([(log_dir, "TD3")], "META", "val", 5)
+    assert sorted(merged.loc[merged["Run"] == "TD3", "Steps"]) == [0, 5, 9]
+    assert sorted(merged.loc[merged["Run"] == "TWAP", "Steps"]) == [0, 5, 10]
+
+
+def test_compare_equity_curves_adds_benchmarks_from_later_files_2097(tmp_path: Path):
+    path = {0: 1.0, 1: 2.0}
+    first = _equity_dir(tmp_path, "a", {"Deterministic": path})
+    second = _equity_dir(tmp_path, "b", {"Deterministic": path, "TWAP": path})
+    third = _equity_dir(tmp_path, "c", {"Deterministic": path, "TWAP": path})
+    merged = compare_equity_curves.build_merged_df(
+        [(first, "A"), (second, "B"), (third, "C")], "META", "val", 1
+    )
+    assert merged["Run"].value_counts().to_dict() == dict.fromkeys(
+        ["A", "B", "C", "TWAP"], 2
+    )
+
+
+def test_compare_equity_curves_warns_on_mismatched_data(tmp_path: Path, capsys):
+    """#2070 unsorted steps, #2156 NaN benchmark, #2157 equal step counts."""
+    bah = "Buy-and-Hold"
+
+    def scenario(name: str, bench: dict[int, float]) -> tuple[str, str]:
+        runs = {"Deterministic": dict.fromkeys(bench, 1.0), bah: bench}
+        return _equity_dir(tmp_path, name, runs), name
+
+    def warnings(*scenarios: tuple[str, str]) -> str:
+        compare_equity_curves.build_merged_df(list(scenarios), "META", "val", 1)
+        return capsys.readouterr().out
+
+    nan = scenario("nan", {1: 5.0, 2: float("nan")})
+    unsorted = scenario("unsorted", {2: 20.0, 1: 10.0})
+    in_order = scenario("in_order", {1: 10.0, 2: 20.0})
+    other = scenario("other", {1: 10.0, 2: 30.0})
+    shifted = scenario("shifted", {5: 10.0, 6: 20.0})
+
+    assert warnings(unsorted, in_order) == ""
+    assert "'other' Buy-and-Hold final=30.00" in warnings(unsorted, other)
+    out = warnings(nan, in_order, other)
+    assert "'nan' Buy-and-Hold final is nan" in out
+    assert "'other' Buy-and-Hold final=30.00" in out
+    assert "on another grid" in warnings(in_order, shifted)
+
+
+def test_compare_equity_curves_rejects_unusable_scenarios(tmp_path: Path):
+    """#2115 no agent at all, #2158 ambiguous labels."""
+    import pytest
+
+    path = {0: 1.0, 1: 2.0}
+    bench_only = _equity_dir(tmp_path, "a", {"TWAP": path})
+    full = _equity_dir(tmp_path, "b", {"Deterministic": path, "TWAP": path})
+    for scenarios, message in (
+        ([(bench_only, "A")], "No agent data"),
+        ([(full, "A"), (full, "A")], "must be unique"),
+        ([(full, "TWAP")], "clash"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            compare_equity_curves.build_merged_df(scenarios, "META", "val", 1)
+
+
+def test_filter_us_hours_keeps_exchange_trading_days_only():
+    """Issue #2106: noon ET on a closed day passed as regular session."""
+    import pandas as pd
+
+    from scripts.filter_us_hours import filter_us_trading_hours
+
+    closed = [
+        "2026-03-07",  # Saturday
+        "2026-03-08",  # Sunday
+        "2026-04-03",  # Good Friday
+        "2026-07-03",  # Independence Day observed
+        "2023-01-02",  # New Year's Day observed
+        "2025-01-09",  # day of mourning
+    ]
+    # Columbus Day, Veterans Day, and the Friday before a Saturday New Year's Day.
+    trading = ["2026-10-12", "2026-11-11", "2021-12-31", "2026-03-02"]
+    days = pd.DatetimeIndex([f"{d} 12:00" for d in closed + trading])
+    index = days.tz_localize("America/New_York").tz_convert("UTC")
+
+    out = filter_us_trading_hours(pd.DataFrame({"x": 1}, index=index))
+
+    assert list(out.index) == list(index[len(closed) :])
+
+
+def test_validate_per_symbol_counts_outliers_among_observed_values():
+    """Issue #2049: nulls in the denominator hid the outlier rate."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    values = [1.0, 1.0, 1.0, 1.0, 100.0] + [None] * 95
+    df = pd.DataFrame({"symbol": "A", "size": values})
+
+    result = vps.analyze_column_by_symbol(df, "size")
+
+    assert result["symbols"]["A"]["outliers"]["percentage"] == 20.0
+
+
+def test_validate_per_symbol_shows_rows_without_a_symbol(capsys):
+    """Issue #2116: NaN never equals itself, so these rows formed an empty group."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame({"symbol": ["A", None, None], "size": [1.0, 2.0, 3.0]})
+    df.index = [0, 0, 0]  # pooled frames repeat timestamps
+
+    symbols = vps.analyze_column_by_symbol(df, "size")["symbols"]
+    assert {name: data["count"] for name, data in symbols.items()} == {
+        "A": 1,
+        vps.MISSING_SYMBOL: 2,
+    }
+    vps.validate_split_per_symbol(df, "val", ["size"])
+    assert "2 rows have no symbol" in capsys.readouterr().out
+
+
+def test_validate_per_symbol_analyses_nullable_integers():
+    """Issue #2117: Int64 columns had no statistics."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame(
+        {"symbol": ["A", "A", "B"], "size": pd.array([1, None, 5], dtype="Int64")}
+    )
+
+    symbols = vps.analyze_column_by_symbol(df, "size")["symbols"]
+
+    assert symbols["A"]["mean"] == 1.0
+    assert symbols["B"]["max"] == 5.0
+    assert symbols["A"]["dtype"] == "Int64"
+
+
+def test_validate_per_symbol_reports_the_pooled_outlier_rate():
+    """Issue #2159: a fixed 16-17% was claimed whatever the data held."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    def compare(narrow: list[float], wide: list[float]) -> str:
+        df = pd.DataFrame(
+            {
+                "symbol": ["A"] * len(narrow) + ["B"] * len(wide),
+                "size": narrow + wide,
+            }
+        )
+        return vps.compare_symbol_ranges(vps.analyze_column_by_symbol(df, "size"))
+
+    spread = [float(x) for x in range(-90, 91)]
+    assert "flags 10.0% of values" in compare([0.0, 1.0] * 45, [100.0, 110.0] * 5)
+    assert "OUTLIER EXPLANATION" not in compare([0.0, 1.0], spread)

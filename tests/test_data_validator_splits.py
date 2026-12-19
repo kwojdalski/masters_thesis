@@ -152,3 +152,48 @@ def test_custom_quote_columns_are_checked() -> None:
     df["a"] = df["close"] - 0.01
     with pytest.raises(ValueError, match="b > a"):
         DataValidator().check_quotes(df, df, df, bid_column="b", ask_column="a")
+
+
+def _splits(**columns: float) -> dict[str, pd.DataFrame]:
+    return {
+        name: _frame(start, 5).assign(**columns)
+        for name, start in (
+            ("train", "2024-01-01"),
+            ("val", "2024-01-02"),
+            ("test", "2024-01-03"),
+        )
+    }
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_close_is_required_in_every_split_2030(split: str) -> None:
+    splits = _splits()
+    DataValidator().check_close_column(*splits.values())
+    splits[split] = splits[split].drop(columns="close")
+    with pytest.raises(ValueError, match=f"{split} data"):
+        DataValidator().check_close_column(*splits.values())
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_selected_features_are_required_in_every_split_2031(split: str) -> None:
+    splits = _splits(feature_x=1.0, feature_y=1.0)
+    selected = ["feature_y", "feature_position"]  # position is added by the env
+    DataValidator().check_feature_columns(*splits.values(), selected)
+    splits[split] = splits[split].drop(columns="feature_y")
+    with pytest.raises(ValueError, match=rf"{split} data lacks .*\['feature_y'\]"):
+        DataValidator().check_feature_columns(*splits.values(), selected)
+
+
+@pytest.mark.parametrize(
+    ("plain", "earlier", "later"),
+    [("test", "train", "val"), ("train", "val", "test"), ("val", "train", "test")],
+)
+def test_a_split_without_dates_does_not_hide_reversed_ones_2121(
+    plain: str, earlier: str, later: str
+) -> None:
+    splits = _splits()
+    splits[plain] = splits[plain].reset_index(drop=True)
+    DataValidator().check_temporal_ordering(*splits.values())
+    splits[earlier], splits[later] = splits[later], splits[earlier]
+    with pytest.raises(ValueError, match=f"{earlier} ends at .* {later} starts"):
+        DataValidator().check_temporal_ordering(*splits.values())

@@ -30,7 +30,10 @@ def _data_path_candidates(config: dict) -> list[str]:
     if single:
         candidates.append(str(single))
     for key in ("data_paths", "val_data_paths"):
-        candidates.extend(str(p) for p in (data_cfg.get(key) or []))
+        paths = data_cfg.get(key) or []
+        if not isinstance(paths, list):
+            raise ValueError(f"data.{key} must be a list, got {paths!r}")
+        candidates.extend(str(p) for p in paths)
     return candidates
 
 
@@ -54,7 +57,11 @@ def check_consistency(config_dir: Path | None = None) -> bool:
             issues.append(f"{yaml_file}: unparseable YAML ({exc})")
             continue
 
-        candidates = _data_path_candidates(config)
+        try:
+            candidates = _data_path_candidates(config)
+        except ValueError as exc:
+            issues.append(f"{yaml_file.relative_to(config_dir)}: {exc}")
+            continue
         if not candidates:
             continue
 
@@ -65,8 +72,11 @@ def check_consistency(config_dir: Path | None = None) -> bool:
             resolved = Path(path)
             if not resolved.is_absolute():
                 resolved = root / resolved
-            if not resolved.exists():
+            if not resolved.is_file():
                 issues.append(f"{rel}: missing {path}")
+
+    if not issues and not n_paths:
+        issues.append(f"no data paths found under {config_dir}")
 
     if issues:
         print(f"Checked {n_checked} config(s), {n_paths} data path(s).")

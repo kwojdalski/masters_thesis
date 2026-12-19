@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
-from gym_trading_env.downloader import download
 from plotnine import aes, facet_wrap, geom_line, ggplot
 from tensordict.nn import InteractionType, TensorDictModule, set_composite_lp_aggregate
 from torch import distributions as d
@@ -21,7 +20,7 @@ from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
 from torchrl.envs.utils import set_exploration_type
 from torchrl.modules import MLP, ProbabilisticActor, ValueOperator
-from torchrl.objectives import DDPGLoss, SoftUpdate
+from torchrl.objectives import DiscreteSACLoss, SoftUpdate
 
 from logger import (
     LogContext,
@@ -31,6 +30,7 @@ from logger import (
     log_processing_step,
     setup_logging,
 )
+from trading_rl.data.loading import download_trading_data, load_trading_data
 from trading_rl.evaluation.plots import compare_rollouts
 
 # %%
@@ -55,18 +55,20 @@ set_composite_lp_aggregate(True).set()
 # Getting data
 log_processing_step(logger, "Data Loading", "Loading BTC/USDT historical data")
 
+data_path = "./data/raw/binance/binance-BTCUSDT-1h.parquet"
 download_data = False
 if download_data:
     logger.info("Downloading fresh data from Binance")
-    download(
+    download_trading_data(
         exchange_names=["binance"],
         symbols=["BTC/USDT"],
         timeframe="1s",
-        dir="data",
+        data_dir="data",
         since=datetime.datetime(year=2025, month=4, day=27, tzinfo=datetime.UTC),
     )
+    data_path = "data/binance-BTCUSDT-1s.pkl"  # the name the downloader writes
 
-df = pd.read_parquet("./data/raw/binance/binance-BTCUSDT-1h.parquet")
+df = load_trading_data(data_path)
 log_dataframe_info(logger, df, "BTC/USDT Market Data", level="INFO")
 
 
@@ -89,25 +91,20 @@ log_processing_step(
     extra_data={"features": ["log_return", "pct_change", "high_ratio", "low_ratio"]},
 )
 
+
+def lagged_zscore(values: pd.Series) -> pd.Series:
+    """Z-score each row with the rows before it, so no later row leaks in."""
+    prior = values.expanding(min_periods=10)
+    mean, std = prior.mean().shift(1), prior.std().shift(1)
+    return ((values - mean) / std.where(std > 0)).fillna(0.0)
+
+
 # Features must have features in their name, crazy ikr
 # Log return: close/close.shift(1) - 1 duplicated feature_pct_chng exactly (#1704).
-df["feature"] = np.log(df["close"] / df["close"].shift(1)).fillna(0)
-df["feature"] = (df["feature"] - df["feature"].mean()) / df["feature"].std()
-
-df["feature_pct_chng"] = df["close"].pct_change().fillna(0)
-df["feature_pct_chng"] = (df["feature_pct_chng"] - df["feature_pct_chng"].mean()) / df[
-    "feature_pct_chng"
-].std()
-
-df["feature_high"] = (df["high"] / df["close"] - 1).fillna(0)
-df["feature_high"] = (df["feature_high"] - df["feature_high"].mean()) / df[
-    "feature_high"
-].std()
-
-df["feature_low"] = (df["low"] / df["close"] - 1).fillna(0)
-df["feature_low"] = (df["feature_low"] - df["feature_low"].mean()) / df[
-    "feature_low"
-].std()
+df["feature"] = lagged_zscore(np.log(df["close"] / df["close"].shift(1)).fillna(0))
+df["feature_pct_chng"] = lagged_zscore(df["close"].pct_change().fillna(0))
+df["feature_high"] = lagged_zscore((df["high"] / df["close"] - 1).fillna(0))
+df["feature_low"] = lagged_zscore((df["low"] / df["close"] - 1).fillna(0))
 
 # Drop NaN values
 rows_before = len(df)
@@ -225,29 +222,32 @@ actor = ProbabilisticActor(
 logger.info("Actor network initialized")
 
 # %%
-# Value network
+# Value network: one value per action, so the critic can be trained on the action
+# that was executed rather than on the policy's probabilities.
 value_net = ValueOperator(
     MLP(
-        in_features=n_obs + n_act,
-        out_features=1,
+        in_features=n_obs,
+        out_features=n_act,
         num_cells=[64, 32, 16],  # Larger network
     ),
-    in_keys=["observation", "probs"],
-    out_keys=["state_action_value"],
+    in_keys=["observation"],
+    out_keys=["action_value"],
 )
 logger.info("Value network initialized")
 
 # %%
 # Loss and target network updater
-# Initialize DDPG loss with actor and value networks
-# Uses L2 loss for value function approximation
+# Discrete SAC: DDPG differentiates the critic through a continuous action,
+# which a sampled one-hot action does not allow.
 
-ddpg_loss = DDPGLoss(
+loss_module = DiscreteSACLoss(
     actor_network=actor,  # Policy network for action selection
-    value_network=value_net,  # Value network for state-value estimation
+    qvalue_network=value_net,  # Value of each action in a state
+    action_space=env.action_spec,
+    num_actions=n_act,
     loss_function="l2",  # L2 loss for stable value function learning
 )
-updater = SoftUpdate(ddpg_loss, tau=0.001)  # Slower target network updates
+updater = SoftUpdate(loss_module, tau=0.001)  # Slower target network updates
 
 
 # %%
@@ -265,23 +265,19 @@ reward_plot, action_plot = compare_rollouts([rollout], n_obs=3000)
 _ = reward_plot  # Display plot in notebook
 _ = action_plot  # Display plot in notebook
 # %%
-loss_vals = ddpg_loss(rollout)
-loss_vals["loss_value"].backward()
-loss_vals["loss_actor"].backward()
+loss_vals = loss_module(rollout)
+(loss_vals["loss_actor"] + loss_vals["loss_qvalue"]).backward()
 # The demo gradients must not leak into the first optimizer step, which
 # should use only the first replay sample (#1703).
-ddpg_loss.zero_grad(set_to_none=True)
+loss_module.zero_grad(set_to_none=True)
 
 
-# Adam optimizer with learning rate 1e-4 for gradient-based optimization
-# of the DDPG loss parameters, combining benefits of RMSprop and momentum
-
-
-optimizer_actor = Adam(ddpg_loss.actor_network_params.values(True, True), lr=1e-4)
+# Adam optimizers for the policy, the critic and the entropy temperature
+optimizer_actor = Adam(loss_module.actor_network_params.values(True, True), lr=1e-4)
 optimizer_value = Adam(
-    ddpg_loss.value_network_params.values(True, True), lr=1e-3, weight_decay=1e-2
+    loss_module.qvalue_network_params.values(True, True), lr=1e-3, weight_decay=1e-2
 )
-optim = Adam(ddpg_loss.parameters(), lr=1e-4)
+optimizer_alpha = Adam([loss_module.log_alpha], lr=1e-3)
 
 # %%
 # Creates a synchronous data collector that:
@@ -304,8 +300,8 @@ total_episodes = 0  # Total number of completed episodes
 max_steps = 5_000_000  # Maximum number of training steps
 
 # Training hyperparameters
-init_rand_steps = 50  # More exploration
 frames_per_batch = 200  # Keep same
+init_rand_steps = frames_per_batch  # Random actions; a multiple of the batch size
 optim_steps = 50  # Much fewer optimization steps per batch
 sample_size = 50
 
@@ -315,6 +311,7 @@ collector = Collector(
     policy=actor,
     frames_per_batch=frames_per_batch,
     total_frames=max_steps,  # Set maximum total frames
+    init_random_frames=init_rand_steps,
 )
 
 # %%
@@ -322,7 +319,7 @@ collector = Collector(
 log_processing_step(
     logger,
     "Training Start",
-    "Beginning DDPG training loop",
+    "Beginning discrete SAC training loop",
     extra_data={
         "max_steps": max_steps,
         "frames_per_batch": frames_per_batch,
@@ -345,56 +342,54 @@ with LogContext(logger, "Training Loop"):
         rb.extend(data)
         # Get the maximum number of steps taken in any episode in the replay buffer
         max_length = rb[:]["next", "step_count"].max()
-        if len(rb) > init_rand_steps:
+        if len(rb) >= init_rand_steps:
             # Optim loop
             for j, _ in enumerate(range(optim_steps)):
                 if j % 10000 == 0:
                     logger.info(f"Optim step {j}")
-                    for named_param in ddpg_loss.named_parameters():
+                    for named_param in loss_module.named_parameters():
                         logger.debug(f"{named_param}")
 
                 sample = rb.sample(sample_size)
-                loss_vals = ddpg_loss(sample)
+                loss_vals = loss_module(sample)
                 # optimize
-                loss_vals["loss_actor"].backward()
-                optimizer_actor.step()
-                optimizer_actor.zero_grad()
-
-                loss_vals["loss_value"].backward()
-                optimizer_value.step()
-                optimizer_value.zero_grad()
-
-                # optim.step()
-                # optim.zero_grad()
+                (
+                    loss_vals["loss_actor"]
+                    + loss_vals["loss_qvalue"]
+                    + loss_vals["loss_alpha"]
+                ).backward()
+                for optimizer in (optimizer_actor, optimizer_value, optimizer_alpha):
+                    optimizer.step()
+                    optimizer.zero_grad()
                 updater.step()
 
                 # Store loss values
 
-                logs["loss_value"].append(loss_vals["loss_value"].item())
+                logs["loss_value"].append(loss_vals["loss_qvalue"].item())
                 logs["loss_actor"].append(loss_vals["loss_actor"].item())
 
                 # Track parameter changes
                 if j % 1000 == 0:
                     logger.info(f"Max num steps: {max_length}, rb length {len(rb)}")
                     # Track changes in loss values since last logging
-                    if not hasattr(ddpg_loss, "prev_loss_value"):
-                        ddpg_loss.prev_loss_value = loss_vals["loss_value"].item()
-                        ddpg_loss.prev_loss_actor = loss_vals["loss_actor"].item()
+                    if not hasattr(loss_module, "prev_loss_value"):
+                        loss_module.prev_loss_value = loss_vals["loss_qvalue"].item()
+                        loss_module.prev_loss_actor = loss_vals["loss_actor"].item()
 
-                    curr_loss_value = loss_vals["loss_value"].item()
+                    curr_loss_value = loss_vals["loss_qvalue"].item()
                     curr_loss_actor = loss_vals["loss_actor"].item()
 
                     logger.info(
                         f"Loss value: {curr_loss_value} "
-                        f"(change: {curr_loss_value - ddpg_loss.prev_loss_value:+.4f})"
+                        f"(change: {curr_loss_value - loss_module.prev_loss_value:+.4f})"
                     )
                     logger.info(
                         f"Loss actor: {curr_loss_actor} "
-                        f"(change: {curr_loss_actor - ddpg_loss.prev_loss_actor:+.4f})"
+                        f"(change: {curr_loss_actor - loss_module.prev_loss_actor:+.4f})"
                     )
 
-                    ddpg_loss.prev_loss_value = curr_loss_value
-                    ddpg_loss.prev_loss_actor = curr_loss_actor
+                    loss_module.prev_loss_value = curr_loss_value
+                    loss_module.prev_loss_actor = curr_loss_actor
 
             # We evaluate the policy once every 10 batches of data, on its own
             # env so the collector's trajectory stays continuous (#1702).
@@ -417,7 +412,7 @@ with LogContext(logger, "Training Loop"):
                         eval_rollout["next", "reward"].sum().item()
                     )
                     logs["eval step_count"].append(
-                        eval_rollout["step_count"].max().item()
+                        eval_rollout["next", "step_count"].max().item()
                     )
                     eval_str = (
                         f"eval cumulative reward: {logs['eval reward (sum)'][-1]: 4.4f} "
@@ -442,7 +437,7 @@ t1 = time.time()
 training_duration = t1 - t0
 log_performance_metrics(
     logger,
-    "DDPG Training",
+    "Discrete SAC Training",
     training_duration,
     extra_metrics={
         "total_steps": int(total_count),

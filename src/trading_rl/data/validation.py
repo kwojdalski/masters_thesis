@@ -90,13 +90,23 @@ class DataValidator:
                     "data.validation_size and data.test_size."
                 )
 
-    def check_close_column(self, train_df: pd.DataFrame) -> None:
-        """Raise ValueError if the 'close' column is missing from training data."""
-        if "close" not in train_df.columns:
-            raise ValueError(
-                f"Data must contain raw 'close' column for environment pricing. "
-                f"Found columns: {list(train_df.columns)}"
-            )
+    def check_close_column(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+    ) -> None:
+        """Raise ValueError if the 'close' column is missing from any split."""
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            if "close" not in split_df.columns:
+                raise ValueError(
+                    f"Data must contain raw 'close' column for environment pricing. "
+                    f"Found columns in {split_name} data: {list(split_df.columns)}"
+                )
 
     def check_positive_prices(
         self,
@@ -167,8 +177,18 @@ class DataValidator:
         ):
             check_quotes_not_crossed(split_df, split_name, bid_column, ask_column)
 
-    def check_feature_columns(self, train_df: pd.DataFrame) -> None:
-        """Raise ValueError if no feature_* columns are present."""
+    def check_feature_columns(
+        self,
+        train_df: pd.DataFrame,
+        val_df: pd.DataFrame,
+        test_df: pd.DataFrame,
+        selected_columns: list[str] | None = None,
+    ) -> None:
+        """Raise ValueError if feature columns are absent.
+
+        Training data needs at least one feature_* column, and every split
+        needs each of ``selected_columns`` (``env.feature_columns``).
+        """
         feature_cols = [
             col for col in train_df.columns if str(col).startswith("feature_")
         ]
@@ -177,6 +197,22 @@ class DataValidator:
                 "No feature_* columns found in prepared data. "
                 "Define features in data.feature_config."
             )
+        for split_name, split_df in (
+            ("train", train_df),
+            ("val", val_df),
+            ("test", test_df),
+        ):
+            # feature_position is added by the env at run time, not prepared.
+            missing = [
+                col
+                for col in selected_columns or []
+                if col not in split_df.columns and col != "feature_position"
+            ]
+            if missing:
+                raise ValueError(
+                    f"{split_name} data lacks columns selected in "
+                    f"env.feature_columns: {missing}"
+                )
 
     def check_env_feature_columns_prefix(
         self,
@@ -316,7 +352,8 @@ class DataValidator:
         Checks that each split's DatetimeIndex is non-decreasing (duplicates
         are left to ``check_duplicate_index``) and then train < val < test using
         the min/max of each split's index. Comparing only min/max let rows out
-        of order inside a split pass (#1858).
+        of order inside a split pass (#1858). Splits without a DatetimeIndex
+        are skipped; the others are still compared with each other (#2121).
 
         Args:
             train_df: Training split.
@@ -340,22 +377,20 @@ class DataValidator:
                     f"row {pos} ({index[pos]}) comes before row {pos - 1} "
                     f"({index[pos - 1]}). Sort the data by timestamp."
                 )
-        if not all(isinstance(df.index, pd.DatetimeIndex) for df in frames.values()):
-            return
-        train_max = train_df.index.max()
-        val_min = val_df.index.min()
-        val_max = val_df.index.max()
-        test_min = test_df.index.min()
-        if train_max >= val_min:
-            raise ValueError(
-                f"Temporal ordering violated: train ends at {train_max} but val "
-                f"starts at {val_min}. Val data must come after train data."
-            )
-        if val_max >= test_min:
-            raise ValueError(
-                f"Temporal ordering violated: val ends at {val_max} but test "
-                f"starts at {test_min}. Test data must come after val data."
-            )
+        for earlier, later in (("train", "val"), ("val", "test"), ("train", "test")):
+            earlier_index, later_index = frames[earlier].index, frames[later].index
+            if not (
+                isinstance(earlier_index, pd.DatetimeIndex)
+                and isinstance(later_index, pd.DatetimeIndex)
+            ):
+                continue
+            end, start = earlier_index.max(), later_index.min()
+            if end >= start:
+                raise ValueError(
+                    f"Temporal ordering violated: {earlier} ends at {end} but "
+                    f"{later} starts at {start}. {later.capitalize()} data must "
+                    f"come after {earlier} data."
+                )
 
     def check_no_index_overlap(
         self,
@@ -492,12 +527,15 @@ class DataValidator:
             test_df: Test split DataFrame.
             config: Config object exposing at least ``config.env.feature_columns``.
         """
+        selected_columns = getattr(
+            getattr(config, "env", None), "feature_columns", None
+        )
         # Always-on structural checks
         self.check_empty_splits(train_df, val_df, test_df)
-        self.check_close_column(train_df)
+        self.check_close_column(train_df, val_df, test_df)
         self.check_positive_prices(train_df, val_df, test_df, price_columns(config))
         self.check_quotes(train_df, val_df, test_df, *quote_columns(config))
-        self.check_feature_columns(train_df)
+        self.check_feature_columns(train_df, val_df, test_df, selected_columns)
         self.check_env_feature_columns_prefix(config)
 
         # Optionally-disabled data quality checks
@@ -508,9 +546,6 @@ class DataValidator:
         if self.check_duplicates:
             self.check_duplicate_index(train_df, val_df, test_df)
         if self.check_zero_variance:
-            selected_columns = getattr(
-                getattr(config, "env", None), "feature_columns", None
-            )
             self.check_zero_variance_features(
                 train_df, val_df, test_df, selected_columns
             )

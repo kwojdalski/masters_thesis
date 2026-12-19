@@ -128,6 +128,11 @@ def _split_entries(results: dict, prefix: str) -> tuple[dict, dict]:
             pooled[key] = entry
         elif key.startswith(f"{prefix}_"):
             per_symbol[key] = entry
+    # Both spellings of one symbol: evaluate's wins, as in results_io (#2008).
+    for key in list(per_symbol):
+        symbol = key[len(prefix) :].lstrip("_")
+        if key != f"{prefix}_{symbol}" and f"{prefix}_{symbol}" in per_symbol:
+            del per_symbol[key]
     return pooled, per_symbol
 
 

@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
@@ -197,28 +198,40 @@ def _destination_path(destination: Path, relative_name: str) -> Path:
 
 
 def pick_files_with_fzf(files: list[dict]) -> list[dict]:
+    """Let the user pick files; empty if they cancel, RuntimeError if fzf fails."""
     fzf_path = shutil.which("fzf")
     if not fzf_path:
         raise RuntimeError("fzf not found. Install with: brew install fzf")
 
-    entries = "\n".join(f["name"] for f in files)
+    # Drive allows equal names and any character in them, so selections come
+    # back by position (hidden from the list), in NUL-separated records.
+    entries = "\0".join(f"{i}\t{f['name']}" for i, f in enumerate(files))
     result = subprocess.run(  # noqa: S603 -- fzf_path is resolved via shutil.which, not user input
         [
             fzf_path,
             "--multi",
+            "--read0",
+            "--print0",
+            "--delimiter=\t",
+            "--with-nth=2..",
             "--prompt=Select files to download (TAB=multi-select, ENTER=confirm)> ",
         ],
         input=entries,
         capture_output=True,
         text=True,
     )
-    if result.returncode != 0:
+    if result.returncode in (1, 130):  # no match, or cancelled with Esc/Ctrl-C
         return []
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"fzf failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
 
-    selected_names = {
-        line.strip() for line in result.stdout.splitlines() if line.strip()
-    }
-    return [f for f in files if f["name"] in selected_names]
+    return [
+        files[int(record.split("\t", 1)[0])]
+        for record in result.stdout.split("\0")
+        if record
+    ]
 
 
 def _resolve_url(cli_url: str | None) -> str:
@@ -228,6 +241,41 @@ def _resolve_url(cli_url: str | None) -> str:
             "Missing Google Drive URL. Set GDRIVE_STOCKS_URL or pass --url."
         )
     return url
+
+
+def _download_files(service, files: list[dict], destination: Path) -> int:
+    """Download *files* under *destination* and return the exit status."""
+    # Drive allows equal names in one folder; locally the last one would win.
+    # Case is ignored because macOS and Windows do so by default.
+    paths = [os.path.normpath(f["name"]).casefold() for f in files]
+    counts = Counter(paths)
+    clashing = [
+        f"{f['name']} (id {f['id']})"
+        for f, path in zip(files, paths, strict=True)
+        if counts[path] > 1
+    ]
+    if clashing:
+        logger.error(
+            "Nothing downloaded, these files share a destination: {}. Rename "
+            "them in Drive, or pick one of each with --interactive.",
+            ", ".join(clashing),
+        )
+        return 2
+
+    logger.info("Downloading {} file(s) into: {}", len(files), destination)
+    downloaded = 0
+    for f in files:
+        logger.info("Downloading {}...", f["name"])
+        try:
+            out_path = _destination_path(destination, f["name"])
+            download_file_via_api(service, f["id"], out_path)
+            downloaded += 1
+            logger.info("OK: {}", f["name"])
+        except Exception as exc:
+            logger.error("FAIL: {} — {}", f["name"], exc)
+
+    logger.info("Download complete. Successful: {}/{}", downloaded, len(files))
+    return 0 if downloaded == len(files) else 1
 
 
 def main() -> int:
@@ -255,25 +303,16 @@ def main() -> int:
             logger.warning("No files found in the Drive folder.")
             return 1
 
-        selected = pick_files_with_fzf(remote_files)
+        try:
+            selected = pick_files_with_fzf(remote_files)
+        except RuntimeError as exc:
+            logger.error(exc)
+            return 2
         if not selected:
             logger.info("No files selected. Exiting.")
             return 0
 
-        logger.info("Downloading {} file(s) into: {}", len(selected), destination)
-        downloaded = 0
-        for f in selected:
-            logger.info("Downloading {}...", f["name"])
-            try:
-                out_path = _destination_path(destination, f["name"])
-                download_file_via_api(service, f["id"], out_path)
-                downloaded += 1
-                logger.info("OK: {}", f["name"])
-            except Exception as exc:
-                logger.error("FAIL: {} — {}", f["name"], exc)
-
-        logger.info("Download complete. Successful: {}/{}", downloaded, len(selected))
-        return 0 if downloaded == len(selected) else 1
+        return _download_files(service, selected, destination)
 
     # Use Drive API (authenticated) if credentials are available, otherwise fall
     # back to gdown which requires the folder to be publicly shared.
@@ -295,22 +334,7 @@ def main() -> int:
             logger.warning("No files found in the Drive folder.")
             return 1
 
-        logger.info("Downloading {} file(s) into: {}", len(remote_files), destination)
-        downloaded = 0
-        for f in remote_files:
-            logger.info("Downloading {}...", f["name"])
-            try:
-                out_path = _destination_path(destination, f["name"])
-                download_file_via_api(service, f["id"], out_path)
-                downloaded += 1
-                logger.info("OK: {}", f["name"])
-            except Exception as exc:
-                logger.error("FAIL: {} — {}", f["name"], exc)
-
-        logger.info(
-            "Download complete. Successful: {}/{}", downloaded, len(remote_files)
-        )
-        return 0 if downloaded == len(remote_files) else 1
+        return _download_files(service, remote_files, destination)
 
     try:
         import gdown

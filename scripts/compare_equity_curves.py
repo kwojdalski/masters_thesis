@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -104,7 +105,9 @@ def _load_csv(log_dir: str | Path, split: str, symbol: str) -> pd.DataFrame:
 
 def _bah_final(df: pd.DataFrame) -> float | None:
     bah = df[df["Run"] == "Buy-and-Hold"]
-    return float(bah["Portfolio_Value"].iloc[-1]) if not bah.empty else None
+    if bah.empty:
+        return None
+    return float(bah.sort_values("Steps")["Portfolio_Value"].iloc[-1])
 
 
 def _policy_run(df: pd.DataFrame) -> str | None:
@@ -124,10 +127,14 @@ def build_merged_df(
     stride: int,
 ) -> pd.DataFrame:
     """Load and merge equity data, emitting warnings when data may differ."""
+    labels = [label for _, label in scenarios]
+    if len(set(labels)) != len(labels):
+        raise SystemExit(f"Scenario labels must be unique, got {labels}")
     frames: list[pd.DataFrame] = []
     reference_bah: float | None = None
-    reference_steps: int | None = None
-    benchmarks_added = False
+    reference_steps: list | None = None
+    benchmarks_added: set[str] = set()
+    n_agents = 0
 
     for log_dir, label in scenarios:
         try:
@@ -140,21 +147,28 @@ def build_merged_df(
         if not all_steps:
             print(f"WARNING: no rows in equity CSV for '{label}' — skipping")
             continue
-        n_steps = len(all_steps)
 
-        # Apples-to-apples: step count check
+        # Apples-to-apples: step grid check
         if reference_steps is None:
-            reference_steps = n_steps
-        elif n_steps != reference_steps:
+            reference_steps = all_steps
+        elif all_steps != reference_steps:
             print(
-                f"WARNING: '{label}' has {n_steps} steps but reference has "
-                f"{reference_steps} — may not be the same evaluation data"
+                f"WARNING: '{label}' has {len(all_steps)} steps "
+                f"({all_steps[0]}..{all_steps[-1]}) but reference has "
+                f"{len(reference_steps)} ({reference_steps[0]}.."
+                f"{reference_steps[-1]}) on another grid — may not be the same "
+                "evaluation data"
             )
 
         # Apples-to-apples: Buy-and-Hold final value check
         bah = _bah_final(raw)
         if bah is not None:
-            if reference_bah is None:
+            if not math.isfinite(bah):
+                print(
+                    f"WARNING: '{label}' Buy-and-Hold final is {bah} — cannot "
+                    "check that scenarios use the same data"
+                )
+            elif reference_bah is None:
                 reference_bah = bah
             elif abs(bah - reference_bah) > 0.01:
                 print(
@@ -162,35 +176,40 @@ def build_merged_df(
                     f"reference={reference_bah:.2f} — scenarios may use different data"
                 )
 
-        # Always keep the final step: all_steps[::stride] drops it unless the
-        # length is a multiple of the stride, which cut off the end of every
-        # equity curve, the value the comparison is mostly read for.
-        keep_steps = set(all_steps[::stride]) | {all_steps[-1]}
+        # Always keep each run's final step: all_steps[::stride] drops it unless
+        # the length is a multiple of the stride, which cut off the end of every
+        # equity curve, the value the comparison is mostly read for. Runs can end
+        # at different steps (#2043).
+        last_steps = raw.groupby("Run")["Steps"].transform("max")
+        thinned = raw[
+            raw["Steps"].isin(all_steps[::stride]) | (raw["Steps"] == last_steps)
+        ]
 
         policy_run = _policy_run(raw)
 
-        # Add benchmarks once (they are identical across scenarios on the same data)
-        if not benchmarks_added:
-            bench = raw[
-                (raw["Run"] != policy_run) & raw["Steps"].isin(keep_steps)
-            ].copy()
-            if not bench.empty:
-                frames.append(bench)
-            benchmarks_added = True
+        # Add each benchmark once (identical across scenarios on the same data)
+        bench = thinned[
+            (thinned["Run"] != policy_run) & ~thinned["Run"].isin(benchmarks_added)
+        ]
+        if not bench.empty:
+            frames.append(bench)
+            benchmarks_added |= set(bench["Run"])
 
         # Add agent line with scenario label
         if policy_run is None:
             print(f"WARNING: no policy run {_POLICY_RUNS} in '{label}' — skipping")
             continue
-        agent = raw[raw["Run"] == policy_run].copy()
-        agent = agent[agent["Steps"].isin(keep_steps)].copy()
+        agent = thinned[thinned["Run"] == policy_run].copy()
         agent["Run"] = label
         frames.append(agent)
+        n_agents += 1
 
-    if not frames:
+    if not n_agents:
         raise SystemExit(
-            "No data loaded — check SCENARIOS paths and --symbol / --split args"
+            "No agent data loaded — check SCENARIOS paths and --symbol / --split args"
         )
+    if clash := benchmarks_added & set(labels):
+        raise SystemExit(f"Scenario labels clash with benchmark names: {clash}")
 
     return pd.concat(frames, ignore_index=True)
 

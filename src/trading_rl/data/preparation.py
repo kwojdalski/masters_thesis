@@ -538,12 +538,14 @@ def _per_symbol_worker(
 
     from trading_rl.data.validation import DataValidator as _DataValidator
 
-    def _check_prices(df: _pd.DataFrame, path: str) -> None:
+    def _check_prices(
+        df: _pd.DataFrame, path: str, columns: tuple[str, ...] = args.price_columns
+    ) -> None:
         # validate_prepared_data sees one sample day only, so every other day
         # would reach the env unchecked (#1957).
         empty = df.iloc[:0]
         try:
-            _DataValidator().check_positive_prices(df, empty, empty, args.price_columns)
+            _DataValidator().check_positive_prices(df, empty, empty, columns)
         except ValueError as exc:
             raise ValueError(f"{path}: {exc}") from exc
 
@@ -558,6 +560,8 @@ def _per_symbol_worker(
             df = filter_unchanged_lob(
                 df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
             )
+        # Before the features, whose own price error does not name the file.
+        _check_prices(df, path, ("close",))
         return df
 
     def _feat_cache_path(path: str, val_file: bool = False) -> _Path | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -11,7 +12,6 @@ import pandas as pd
 
 from logger import get_logger
 from trading_rl.constants import EnvBackend, RewardType
-from trading_rl.rewards import _INVALID_VALUATION_PENALTY
 
 logger = get_logger(__name__)
 
@@ -53,12 +53,7 @@ class ReturnSeries:
         if self.kind == ReturnKind.LOG:
             return ReturnSeries(np.expm1(self.values), ReturnKind.SIMPLE, self.name)
         if self.kind == ReturnKind.CUMULATIVE_LOG:
-            step_log = (
-                np.diff(self.values)
-                if self.includes_initial
-                else np.diff(np.r_[0.0, self.values])
-            )
-            return ReturnSeries(np.expm1(step_log), ReturnKind.SIMPLE, self.name)
+            return self.to_log().to_simple()
         if self.kind == ReturnKind.EQUITY:
             if self.values.size < 2:
                 return ReturnSeries(
@@ -79,6 +74,11 @@ class ReturnSeries:
         """Convert to per-step log returns."""
         if self.kind == ReturnKind.LOG:
             return self
+        if self.kind == ReturnKind.CUMULATIVE_LOG:
+            cumulative = (
+                self.values if self.includes_initial else np.r_[0.0, self.values]
+            )
+            return ReturnSeries(np.diff(cumulative), ReturnKind.LOG, self.name)
         simple = self.to_simple().values
         return ReturnSeries(np.log1p(simple), ReturnKind.LOG, self.name)
 
@@ -86,6 +86,9 @@ class ReturnSeries:
         """Convert to cumulative log returns."""
         if self.kind == ReturnKind.CUMULATIVE_LOG:
             cumulative = self.values
+            if self.includes_initial and cumulative.size:
+                # Returns are measured from the baseline, which may be nonzero.
+                cumulative = cumulative - cumulative[0]
             if include_initial and not self.includes_initial:
                 cumulative = np.r_[0.0, cumulative]
             elif not include_initial and self.includes_initial:
@@ -109,8 +112,10 @@ class ReturnSeries:
 
     def to_equity(self, initial_value: float = 1.0) -> ReturnSeries:
         """Convert to an equity/value path including the initial value."""
-        if initial_value <= 0:
-            raise ValueError(f"initial_value must be > 0, got {initial_value}")
+        if not (np.isfinite(initial_value) and initial_value > 0):
+            raise ValueError(
+                f"initial_value must be finite and > 0, got {initial_value}"
+            )
         if self.kind == ReturnKind.EQUITY:
             if self.includes_initial and self.values.size > 0 and self.values[0] != 0:
                 scale = initial_value / self.values[0]
@@ -137,10 +142,10 @@ class RewardSeries:
     values: np.ndarray
     reward_type: str
     name: str = "strategy"
-    # Reward the env paid on a ruined step. Defaults to the gym_trading_env
-    # penalty; pass trading_rl.rewards.ruin_reward(...) for envs whose ruin
-    # reward is configured (the non-legacy value is scale-dependent, #1469).
-    ruin_value: float = _INVALID_VALUATION_PENALTY
+    # Per-step bankruptcy flags. Every env here terminates only on ruin, so pass
+    # the rollout's ("next", "terminated"). The reward alone cannot tell: the
+    # gym_trading_env penalty of -1 is also a valid log return (#1989).
+    ruined: Sequence[bool] | np.ndarray | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -154,14 +159,13 @@ class RewardSeries:
             raise ValueError(
                 f"reward_type={self.reward_type!r} is a shaped reward, not a return"
             )
-        ruin = np.isclose(self.values, self.ruin_value, rtol=1e-12, atol=0.0)
-        if ruin.any():
+        if self.ruined is not None and np.any(self.ruined):
             # BankruptcyPenaltyWrapper writes the ruin penalty into the reward
             # stream of a gym_trading_env step whose portfolio fell to zero or
             # below. Read as a log return it is only -63%; a ruined account
             # lost everything, so count that step as -100% (#1346).
             simple = np.expm1(self.values)
-            simple[ruin] = -1.0
+            simple[np.asarray(self.ruined, dtype=bool).reshape(-1)] = -1.0
             return ReturnSeries(simple, ReturnKind.SIMPLE, self.name)
         return ReturnSeries(self.values, ReturnKind.LOG, self.name)
 
@@ -185,7 +189,7 @@ def discrete_indices_to_positions(
     """
     idx_f = np.asarray(indices, dtype=float).reshape(-1)
     idx = idx_f.astype(int)
-    if idx_f.size == 0 or not np.allclose(idx_f, idx):
+    if idx_f.size == 0 or not np.array_equal(idx_f, idx):
         return None
     if is_anytrading_backend(backend):
         if np.all((idx == 0) | (idx == 1)):
@@ -196,31 +200,18 @@ def discrete_indices_to_positions(
     return None
 
 
-def _find_attribute(env: Any, name: str, max_depth: int = 12) -> Any | None:
-    """First non-None attribute *name* down a TorchRL/gymnasium wrapper stack."""
-    for _ in range(max_depth):
-        value = vars(env).get(name) if hasattr(env, "__dict__") else None
-        if value is not None:
-            return value
-        inner = getattr(env, "_env", None) or getattr(env, "env", None)
-        if inner is None or inner is env:
-            return None
-        env = inner
-    return None
-
-
 def first_traded_row(env: Any) -> int:
     """Rows an environment consumes as its first observation before trading.
 
     gym_anytrading starts after one observation window. Benchmarks have to start
     there too, or they describe other prices than the agent's.
     """
-    return int(_find_attribute(env, "_start_tick") or 0)
+    return int(_find_env_attr(env, "_start_tick") or 0)
 
 
 def extract_anytrading_return_series(env: Any, n_steps: int) -> ReturnSeries | None:
     """Portfolio value path tracked by AnyTradingLogReturnWrapper."""
-    values = _find_attribute(env, "portfolio_values")
+    values = _find_env_attr(env, "portfolio_values")
     if values is None or len(values) < 2:
         return None
     return ReturnSeries(
@@ -301,7 +292,7 @@ def _find_broker(env, max_depth: int = 8):
     return None
 
 
-def _find_env_attr(env, name: str, max_depth: int = 8):
+def _find_env_attr(env, name: str, max_depth: int = 12):
     """Like ``_find_broker`` but for an arbitrary attribute on the env stack."""
     obj = env
     for _ in range(max_depth):
@@ -428,6 +419,11 @@ def cross_validate_nlv(
         recomputed[t + 2] = recomputed[t + 1] * (1.0 + float(actions[t]) * price_return)
 
     actual = np.asarray(broker_nlv[: n + 1], dtype=float)
+    if actual.size != recomputed.size:
+        # A one-element path would broadcast and could report zero error.
+        raise ValueError(
+            f"broker NLV path has {actual.size} values, expected {recomputed.size}"
+        )
     max_err = float(np.max(np.abs(actual - recomputed)))
     return max_err, recomputed
 

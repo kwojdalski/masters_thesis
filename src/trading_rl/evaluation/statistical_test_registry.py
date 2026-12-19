@@ -33,6 +33,11 @@ _BOOTSTRAP_DEGENERATE_SIGNIFICANCE_LIMIT = 0.05
 _PERMUTATION_TIE_RTOL = 1e-12
 
 
+def _alpha(confidence_level: float) -> float:
+    """Significance level without the round-off of ``1 - 0.95`` (> 0.05)."""
+    return round(1 - confidence_level, 12)
+
+
 def _two_sided_bootstrap_p_value(samples: np.ndarray) -> float:
     """Return the two-sided bootstrap probability of crossing zero.
 
@@ -170,12 +175,12 @@ class BootstrapTest(StatisticalTest, ABC):
         # material so the CI and p-value can be read for what they are.
         # See issue #669.
         n_requested = int(n_bootstrap)
-        n_valid = int(np.sum(~np.isnan(diff_metrics)))
+        n_valid = int(np.sum(np.isfinite(diff_metrics)))
         degenerate_fraction = 1.0 - n_valid / n_requested if n_requested else 0.0
 
-        strategy_metrics = strategy_metrics[~np.isnan(strategy_metrics)]
-        baseline_metrics = baseline_metrics[~np.isnan(baseline_metrics)]
-        diff_metrics = diff_metrics[~np.isnan(diff_metrics)]
+        strategy_metrics = strategy_metrics[np.isfinite(strategy_metrics)]
+        baseline_metrics = baseline_metrics[np.isfinite(baseline_metrics)]
+        diff_metrics = diff_metrics[np.isfinite(diff_metrics)]
 
         if degenerate_fraction > 0:
             emit = logger.warning if degenerate_fraction > 0.01 else logger.debug
@@ -332,7 +337,7 @@ class PermutationTest(StatisticalTest, ABC):
             "p_value": float(p_value),
             "n_permutations": n_permutations,
             "paired": paired,
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 
@@ -395,7 +400,7 @@ class TTest(StatisticalTest):
             "paired": paired,
             "strategy_mean": float(np.mean(strategy_returns)),
             "baseline_mean": float(np.mean(baseline_returns)),
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 
@@ -423,7 +428,7 @@ class MannWhitneyTest(StatisticalTest):
                 baseline_returns, float
             )
             if np.all(diff == 0):
-                u_stat, p_value = 0.0, 1.0
+                statistic, p_value = 0.0, 1.0
             else:
                 # Tick data has exact-zero differences on most steps (no price
                 # move). zsplit keeps the full n(n+1)(2n+1)/24 null variance
@@ -431,23 +436,24 @@ class MannWhitneyTest(StatisticalTest):
                 # large: 0.3% size and 30% power in a 2000-step simulation.
                 # Dropping zeros ("wilcox") gave 5.5% size and 88% power, and
                 # beat "pratt" (6.5% size, 74% power), see #1832.
-                u_stat, p_value = stats.wilcoxon(
+                statistic, p_value = stats.wilcoxon(
                     diff, zero_method="wilcox", alternative="two-sided"
                 )
         else:
-            u_stat, p_value = stats.mannwhitneyu(
+            statistic, p_value = stats.mannwhitneyu(
                 strategy_returns,
                 baseline_returns,
                 alternative="two-sided",
             )
         return {
-            "test_name": self.name,
-            "u_statistic": float(u_stat),
+            # The registry key stays "mann_whitney"; name the test that ran.
+            "test_name": "wilcoxon_signed_rank" if paired else self.name,
+            "w_statistic" if paired else "u_statistic": float(statistic),
             "p_value": float(p_value),
             "paired": paired,
             "strategy_median": float(np.median(strategy_returns)),
             "baseline_median": float(np.median(baseline_returns)),
-            "significant": bool(p_value < (1 - confidence_level)),
+            "significant": bool(p_value < _alpha(confidence_level)),
         }
 
 

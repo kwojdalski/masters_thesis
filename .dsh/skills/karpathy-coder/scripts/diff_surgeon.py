@@ -36,7 +36,10 @@ from pathlib import Path
 
 # --- Noise detectors ---
 
-COMMENT_ONLY = re.compile(r"^[+-]\s*(?:#|//|/\*|\*|<!--)")
+COMMENT_ONLY = re.compile(r"^[+-]\s*(?:#|//|/\*|<!--)")
+STAR_LINE = re.compile(r"^[+-]\s*\*")
+BLOCK_OPEN = re.compile(r"^.\s*/\*")
+BLOCK_CLOSE = re.compile(r"^.\s*\*(?:.*\*)?/\s*$")
 WHITESPACE_ONLY = re.compile(r"^[+-]\s*$")
 QUOTE_CHANGE = re.compile(r'^[+-]\s*.*["\'].*["\']')
 DOCSTRING_ADD = re.compile(r'^[+]\s*"""')
@@ -44,8 +47,8 @@ IMPORT_LINE = re.compile(r"^[+]\s*(?:import |from \S+ import |const .* = require
 TYPE_ANNOTATION = re.compile(
     r"^[+-].*:\s*(?:str|int|float|bool|list|dict|Optional|Union|Any|string|number|boolean)\b"
 )
-SEMICOLON_CHANGE = re.compile(r"^[+-].*;\s*$")
 TRAILING_COMMA = re.compile(r"^[+-].*,\s*$")
+HUNK_HEADER = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
 def get_diff(args):
@@ -62,93 +65,135 @@ def get_diff(args):
         result = subprocess.run(  # noqa: S603 — cmd built internally from fixed args + diff_range, not external input
             cmd, capture_output=True, text=True, timeout=30
         )
-        return result.stdout
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
         print(f"[error] git diff failed: {e}", file=sys.stderr)
         sys.exit(1)
+    if result.returncode != 0:
+        print(f"[error] git diff failed: {result.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+    return result.stdout
+
+
+def _header_path(raw):
+    """Return the path named by a file header, without its a/ or b/ prefix."""
+    path = raw.split("\t")[0]  # a timestamp or a bare tab may follow the path
+    if path.startswith('"'):
+        # Git C-quotes such paths and writes non-ASCII bytes as octal escapes.
+        unescaped = path.strip('"').encode().decode("unicode_escape")
+        path = unescaped.encode("latin-1").decode("utf-8", errors="replace")
+    return re.sub(r"^[ab]/", "", path)
 
 
 def parse_hunks(diff_text):
     """Parse a unified diff into per-file hunks."""
     files = []
-    current_file = None
-    current_lines = []
+    in_git_header = False
+    old_left = new_left = 0
 
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git"):
-            if current_file:
-                files.append({"file": current_file, "lines": current_lines})
-            # Extract filename: diff --git a/path b/path
-            parts = line.split(" b/")
-            current_file = parts[-1] if len(parts) > 1 else "unknown"
-            current_lines = []
-        elif line.startswith("+++ ") or line.startswith("--- "):
-            continue
-        elif line.startswith("@@"):
-            current_lines.append({"type": "hunk_header", "text": line})
-        elif line.startswith("+") or line.startswith("-"):
-            current_lines.append({"type": "change", "text": line})
+    # Not splitlines(): it also splits on form feeds inside a changed line.
+    lines = diff_text.split("\n")
+    for line, next_line in zip(lines, [*lines[1:], ""], strict=True):
+        if line.startswith("diff --git "):
+            # Binary, rename and mode changes have no ---/+++ headers to name them.
+            m = re.search(r' ("b/.*"|b/.*)$', line)
+            name = _header_path(m.group(1)) if m else "unknown"
+            files.append({"file": name, "lines": []})
+            in_git_header = True
+            old_left = new_left = 0
+        elif old_left > 0 or new_left > 0:
+            # Count lines: a changed "++ x" or "-- x" looks like a file header.
+            marker = line[:1]
+            if marker in ("+", "-"):
+                files[-1]["lines"].append({"type": "change", "text": line})
+            elif marker in (" ", ""):
+                files[-1]["lines"].append({"type": "context", "text": line})
+            else:
+                continue
+            old_left -= marker != "+"
+            new_left -= marker != "-"
+        elif line.startswith("--- ") and next_line.startswith("+++ "):
+            if not in_git_header:
+                files.append({"file": "unknown", "lines": []})
+            in_git_header = False
+            old, new = _header_path(line[4:]), _header_path(next_line[4:])
+            files[-1]["file"] = old if new == "/dev/null" else new
+        elif files and (m := HUNK_HEADER.match(line)):
+            files[-1]["lines"].append({"type": "hunk_header", "text": line})
+            old_left, new_left = (int(n) if n else 1 for n in m.groups())
 
-    if current_file:
-        files.append({"file": current_file, "lines": current_lines})
     return files
 
 
-def classify_line(line_text):
+def block_comment_lines(lines):
+    """Return indexes of lines inside a /* */ block, as far as the hunks show it."""
+    inside = set()
+    start, opened = 0, False
+    for i, ln in enumerate([*lines, {"type": "hunk_header", "text": ""}]):
+        text = ln["text"]
+        if ln["type"] == "hunk_header":
+            if opened:
+                inside.update(range(start, i))
+            start, opened = i + 1, False
+            continue
+        if not opened and BLOCK_OPEN.match(text):
+            start, opened = i, True
+        # A close without an open means that the hunk began inside the comment.
+        if "*/" in text if opened else BLOCK_CLOSE.match(text):
+            inside.update(range(start, i + 1))
+            start, opened = i + 1, False
+    return inside
+
+
+def classify_line(line_text, in_block_comment=False):
     """Classify a changed line. Returns a noise category or None if intentional."""
     if WHITESPACE_ONLY.match(line_text):
         return "whitespace"
-    if COMMENT_ONLY.match(line_text):
+    if COMMENT_ONLY.match(line_text) or (
+        in_block_comment and STAR_LINE.match(line_text)
+    ):
         return "comment-only"
     if DOCSTRING_ADD.match(line_text):
         return "docstring-addition"
-    if SEMICOLON_CHANGE.match(line_text):
-        # Check if ONLY change is semicolon
-        stripped = line_text[1:].rstrip(";").rstrip()
-        if not stripped.strip():
-            return None
-        return "semicolon-style"
     return None
 
 
+def style_swaps(lines):
+    """Map indexes of paired -/+ lines that differ only in style to a category."""
+    swaps = {}
+    deleted = {}
+    for wanted in "-+":
+        hunk = 0
+        for i, ln in enumerate(lines):
+            hunk += ln["type"] == "hunk_header"
+            if ln["type"] != "change" or ln["text"][0] != wanted:
+                continue
+            text = ln["text"][1:].strip()
+            bare = text.rstrip("; \t")
+            candidates = deleted.setdefault((hunk, bare.replace('"', "'")), [])
+            if wanted == "-":
+                candidates.append((i, text, bare))
+            elif candidates:
+                match = next((c for c in candidates if c[1] == text), candidates[0])
+                candidates.remove(match)
+                if match[1] != text:
+                    same_quotes = match[2] == bare
+                    category = "semicolon-style" if same_quotes else "quote-style-swap"
+                    swaps[match[0]] = swaps[i] = category
+    return swaps
+
+
 def analyze_file_diff(file_data):
-    """Analyze a single file's diff for noise."""
+    """Analyze a single file's diff for noise, with at most one finding per line."""
     findings = []
-    change_lines = [ln for ln in file_data["lines"] if ln["type"] == "change"]
-    total_changes = len(change_lines)
-
-    if total_changes == 0:
-        return findings
-
-    # Detect paired +/- that are only whitespace/style changes
-    additions = [ln["text"] for ln in change_lines if ln["text"].startswith("+")]
-    deletions = [ln["text"] for ln in change_lines if ln["text"].startswith("-")]
-
-    noise_count = 0
-    for line_data in change_lines:
-        category = classify_line(line_data["text"])
+    lines = file_data["lines"]
+    in_comment = block_comment_lines(lines)
+    swaps = style_swaps(lines)
+    for i, line_data in enumerate(lines):
+        if line_data["type"] != "change":
+            continue
+        category = classify_line(line_data["text"], i in in_comment) or swaps.get(i)
         if category:
-            noise_count += 1
-            findings.append(
-                {
-                    "category": category,
-                    "line": line_data["text"][:120],
-                }
-            )
-
-    # Detect quote-style swaps (paired changes where only quotes differ)
-    for a, d in zip(sorted(additions), sorted(deletions), strict=False):
-        a_norm = a[1:].replace('"', "'").strip()
-        d_norm = d[1:].replace('"', "'").strip()
-        if a_norm == d_norm and a[1:].strip() != d[1:].strip():
-            findings.append(
-                {
-                    "category": "quote-style-swap",
-                    "line": f"{d[:60]} → {a[:60]}",
-                }
-            )
-
-    noise_count / total_changes if total_changes > 0 else 0
+            findings.append({"category": category, "line": line_data["text"][:120]})
     return findings
 
 

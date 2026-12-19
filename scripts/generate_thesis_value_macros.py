@@ -62,6 +62,7 @@ _H1_AGENTS = [
 _METRICS = [
     ("total_return", "Return", "pct1"),
     ("profit_factor", "ProfitFactor", ".2f"),
+    ("win_rate", "WinRate", "pct1"),
     ("sharpe_ratio", "Sharpe", ".2f"),
     ("turnover", "Turnover", ".2f"),
     ("pct_long", "PctLong", "pct1"),

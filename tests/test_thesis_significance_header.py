@@ -47,3 +47,23 @@ def test_significance_summary_keeps_symbols_apart() -> None:
     }
     frame = format_statistical_significance_summary(payload)
     assert list(frame["Symbol"]) == ["AAPL", "TSLA"]
+
+
+def test_significance_summary_names_the_executed_test_2155() -> None:
+    sys.path.insert(0, str(SRC))
+    try:
+        from thesis_mlflow_results import format_statistical_significance_summary
+    finally:
+        sys.path.remove(str(SRC))
+
+    result = {"p_value": 0.4, "significant": False}
+    payload = {
+        "baselines": [
+            {
+                "baseline": "twap",
+                "mann_whitney": {**result, "test_name": "wilcoxon_signed_rank"},
+            }
+        ]
+    }
+    frame = format_statistical_significance_summary(payload)
+    assert list(frame["Test"]) == ["Wilcoxon Signed Rank"]

@@ -205,3 +205,37 @@ def test_attach_params_reject_non_positive_interval(interval):
     """#1652: time.sleep(-1) crashed the watch loop; 0 busy-polled the trainer."""
     with pytest.raises(ValueError, match="interval"):
         AttachParams(run_id="x", watch=True, interval=interval)
+
+
+@pytest.mark.parametrize(
+    ("error", "exit_code", "message"),
+    [
+        (PermissionError("denied"), 1, "attach failed"),
+        (RuntimeError("bad getter"), 1, "attach failed"),
+        (ConnectionRefusedError(), None, "Process exited"),
+        (EOFError(), None, "Process exited"),
+    ],
+)
+def test_watch_separates_failures_from_an_exit(monkeypatch, error, exit_code, message):
+    """#2134, #2135: every refresh error read as a clean exit."""
+
+    class _Client:
+        calls = 0
+
+        def status(self):
+            self.calls += 1
+            if self.calls > 1:
+                raise error
+            return {"step": 1}
+
+    console = _console()
+    cmd = AttachCommand(console)
+    monkeypatch.setattr(cmd, "_resolve_client", lambda run_id: _Client())
+    params = AttachParams(run_id="x", watch=True, interval=0.001)
+    if exit_code is None:
+        cmd.execute(params)
+    else:
+        with pytest.raises(typer.Exit) as exc_info:
+            cmd.execute(params)
+        assert exc_info.value.exit_code == exit_code
+    assert message in console.export_text()

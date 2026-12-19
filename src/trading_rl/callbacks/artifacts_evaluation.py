@@ -444,7 +444,7 @@ def log_statistical_tests(
                     continue
                 finding: dict[str, Any] = {
                     "baseline": baseline_name,
-                    "test": test_name,
+                    "test": test_data.get("test_name", test_name),
                     "p_value": test_data.get("p_value"),
                     "significant": bool(test_data.get("significant", False)),
                 }

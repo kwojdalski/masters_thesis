@@ -32,6 +32,8 @@ def _hour_fraction(df: pd.DataFrame, params: dict | None) -> np.ndarray:
     """
     params = params or {}
     index = _exchange_index(df, params)
+    if index.tz is not None and not params.get("exchange_tz"):
+        index = index.tz_convert("UTC")
     hour = np.asarray(index.hour, dtype=float)
     if params.get("fractional_hours", False):
         hour = hour + np.asarray(index.minute, dtype=float) / 60.0
@@ -50,6 +52,8 @@ class HourSinFeature(Feature):
 
     This ensures hour 23 is close to hour 0 in feature space.
     """
+
+    FORMULA_VERSION = 2  # 2: a non-UTC aware index is read in UTC (#2069)
 
     def __init__(self, config):
         # Temporal features use cyclical encoding, not z-score normalization
@@ -83,6 +87,8 @@ class HourCosFeature(Feature):
     The hour is converted to a fraction of the day [0, 1) and then:
     cos(2π × hour_fraction)
     """
+
+    FORMULA_VERSION = 2  # 2: a non-UTC aware index is read in UTC (#2069)
 
     def __init__(self, config):
         # Temporal features use cyclical encoding, not z-score normalization

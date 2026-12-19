@@ -7,7 +7,8 @@ stderr. Every rename is data, so dropping support means deleting table entries.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Final
+from itertools import takewhile
+from typing import Final, NoReturn
 
 import click
 from typer.core import TyperCommand, TyperGroup
@@ -30,6 +31,13 @@ OVERRIDE: Final[Renames] = {"-o": "--config-override"}
 def warn_deprecated(old: str, new: str) -> None:
     """Tell the user which name replaced the one they typed."""
     click.secho(f"Warning: {old} is deprecated, use {new}.", fg="yellow", err=True)
+
+
+def _usage_error(message: str) -> NoReturn:
+    # Not click.UsageError: argparse scripts call rename_options too and would
+    # show it as a traceback.
+    click.secho(f"Error: {message}", fg="red", err=True)
+    raise SystemExit(2)
 
 
 def rename_options(
@@ -57,9 +65,16 @@ def rename_options(
             shown = new if isinstance(new, str) else " ".join(new)
             warn_deprecated(name, shown or "the command without it")
         if new is POSITIONAL:
+            if not has_value:
+                value = next(queue, "")
+                # Completion (warn=False) parses unfinished lines; never exit there.
+                if warn and (not value or (value[0] == "-" and value != "-")):
+                    _usage_error(f"Option '{name}' requires an argument.")
             # In front, where no option taking several values can swallow it.
-            positional.append(value if has_value else next(queue, ""))
+            positional.append(value)
         elif isinstance(new, tuple):
+            if has_value and warn:
+                _usage_error(f"Option '{name}' does not take a value.")
             rest += new
         else:
             rest.append(f"{new}={value}" if has_value else new)
@@ -100,7 +115,9 @@ _COLLECTIONS: Final = {
 
 
 def _has(args: Sequence[str], *options: str) -> bool:
-    return any(token.partition("=")[0] in options for token in args)
+    # A standalone "--" ends the options; what follows is positional.
+    before_end = takewhile(lambda t: t != "--", args)
+    return any(token.partition("=")[0] in options for token in before_end)
 
 
 def rename_command(args: Sequence[str], *, warn: bool = True) -> list[str]:

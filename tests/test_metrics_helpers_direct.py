@@ -252,3 +252,42 @@ class TestBuildMetricReportWithActions:
         report = build_metric_report(returns, None, None, periods_per_year=252)
         assert np.isnan(report["pct_long"])
         assert np.isnan(report["pct_short"])
+
+    def test_action_count_must_match_returns_2009(self):
+        with pytest.raises(ValueError, match="2 actions for 3 returns"):
+            build_metric_report(np.full(3, 0.01), None, [1.0, 1.0], 252)
+
+    def test_missing_return_drops_the_whole_action_row_2009(self):
+        returns = np.array([0.01, np.nan, 0.02])
+        actions = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
+        report = build_metric_report(returns, None, actions, 252)
+        assert report["average_holding_period"] == 2.0
+
+    def test_ruined_broker_path_has_one_return_more_2009(self):
+        report = build_metric_report([0.0, 0.01, -1.0], None, [1.0, 1.0], 252)
+        assert report["total_return"] == -1.0
+        assert report["pct_long"] == 1.0
+
+    def test_vector_positions_have_no_direction_shares_2044(self):
+        one_hot_short = np.tile([1.0, 0.0, 0.0], (5, 1))
+        report = build_metric_report(np.full(5, 0.01), None, one_hot_short, 252)
+        assert np.isnan(
+            [report[f"pct_{s}"] for s in ("long", "short", "neutral")]
+        ).all()
+        column = build_metric_report(np.full(5, 0.01), None, -np.ones((5, 1)), 252)
+        assert column["pct_short"] == 1.0
+
+    def test_missing_actions_are_excluded_from_shares_2168(self):
+        actions = [1.0, np.nan, -1.0, 0.0]
+        report = build_metric_report(np.full(4, 0.01), None, actions, 252)
+        shares = [report[f"pct_{s}"] for s in ("long", "short", "neutral")]
+        assert shares == pytest.approx([1 / 3] * 3)
+        unknown = build_metric_report(np.full(2, 0.01), None, [np.nan] * 2, 252)
+        assert np.isnan(unknown["pct_long"]) and np.isnan(unknown["n_trades"])
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_one_percent_moves_are_never_trades_2063(self, dtype):
+        for start in np.arange(-100, 100) / 100:
+            path = np.array([start, start + 0.01], dtype=dtype)
+            assert _holding_period(path) == 2.0
+            assert _holding_period(path + np.array([0, 0.001], dtype=dtype)) == 1.0

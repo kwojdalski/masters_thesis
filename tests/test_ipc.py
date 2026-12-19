@@ -342,3 +342,41 @@ class TestIpcServerStartStopViaConfig:
         # slate regardless.
         time.sleep(0.05)
         assert list_registered() == []
+
+
+def test_second_server_with_a_live_run_id_is_refused():
+    """#2013: it unlinked the first server's socket and took its clients."""
+    first = IpcServer(SimpleNamespace(total_count=1), run_id="samerun001")
+    second = IpcServer(SimpleNamespace(total_count=2), run_id="samerun001")
+    first.start()
+    try:
+        with pytest.raises(OSError, match="already being served"):
+            second.start()
+        second.stop()  # as TrainerRuntimeHooks does after a failed start
+        assert IpcClient(first.sock_path).status()["step"] == 1
+        assert [e["run_id"] for e in list_registered()] == ["samerun001"]
+    finally:
+        first.stop()
+
+
+def test_dead_socket_with_a_reused_pid_is_not_listed():
+    """#2100: a live pid plus a leftover socket file read as a live run."""
+    import socket
+
+    ipc_module.IPC_DIR.mkdir(parents=True, exist_ok=True)
+    sock_path = ipc_module.IPC_DIR / "reused0001.sock"
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(sock_path))
+    sock_path.with_suffix(".json").write_text(
+        json.dumps({"run_id": "reused0001", "pid": os.getpid()})
+    )
+
+    assert list_registered() == []
+
+    # A crashed run's leftovers do not block a restart under the same id.
+    server = IpcServer(SimpleNamespace(), run_id="reused0001")
+    server.start()
+    try:
+        assert [e["run_id"] for e in list_registered()] == ["reused0001"]
+    finally:
+        server.stop()

@@ -80,7 +80,12 @@ delay instead saturated at a fully long position with zero position changes
 and a return between $-0.2\%$ and $-0.4\%$ (the 10-microsecond arm was scored
 on AAPL only). That is the training failure described under Training Workflow
 below, not a measured response to latency, so the sensitivity of the result to
-latency remains unmeasured.
+latency remains unmeasured. The microsecond arms also ran under an earlier
+rule that filled each order at the first event after its arrival. The current
+rule fills against the last event at or before arrival. A 10-microsecond delay
+is then shorter than the typical gap between events and almost always resolves
+to no delay at all, so that arm cannot serve as a smallest non-zero delay. A
+repeated sweep should use a delay of one event for that purpose.
 
 The second is the absence of any effect of the agent's own trading on the
 book. @sec-simulation-assumptions defends this on position-size grounds: at

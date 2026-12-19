@@ -251,3 +251,34 @@ def _old_options(command: click.Command) -> list[str]:
     closure = type(command).parse_args.__closure__ or ()
     tables = [c.cell_contents for c in closure if isinstance(c.cell_contents, dict)]
     return [old for table in tables for old in table]
+
+
+def test_option_terminator_ends_verb_detection() -> None:
+    """#2000: ``experiments -- --delete`` was routed to remove."""
+    assert rename_command(["experiments", "--", "--delete"]) == [
+        "experiment",
+        "list",
+        "--",
+        "--delete",
+    ]
+
+
+@pytest.mark.parametrize("args", [["--config", "--help"], ["--config"]])
+def test_renamed_option_without_a_value_is_an_error(args, capsys) -> None:
+    """#2075: the next flag became the positional value."""
+    with pytest.raises(SystemExit) as exc:
+        rename_options(args, {"--config": POSITIONAL})
+
+    assert exc.value.code == 2
+    assert "'--config' requires an argument" in capsys.readouterr().err
+    # Shell completion parses unfinished lines and must not exit.
+    rename_options(args, {"--config": POSITIONAL}, warn=False)
+
+
+def test_old_flag_rejects_an_attached_value(capsys) -> None:
+    """#2127: --list=false asked for the listing."""
+    with pytest.raises(SystemExit) as exc:
+        rename_options(["--list=false"], {"--list": ()})
+
+    assert exc.value.code == 2
+    assert "'--list' does not take a value" in capsys.readouterr().err

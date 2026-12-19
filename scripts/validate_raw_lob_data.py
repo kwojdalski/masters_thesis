@@ -12,7 +12,6 @@ Example:
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 # Percent of null cells above which the null rate is reported as an issue.
@@ -21,6 +20,13 @@ import pandas as pd
 # (#1664).
 # Matches the threshold in validate_all_raw_lob.py.
 HIGH_NULL_PCT = 1.0
+
+
+def _is_numeric(series: pd.Series) -> bool:
+    """Numeric including pandas nullable dtypes, which np.issubdtype rejects."""
+    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(
+        series
+    )
 
 
 def analyze_lob_data(df: pd.DataFrame) -> dict:
@@ -71,6 +77,14 @@ def analyze_lob_data(df: pd.DataFrame) -> dict:
             result["last_timestamp"] = str(last)
 
     # Check for LOB-specific issues
+    missing = [
+        col
+        for col in ("bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00")
+        if col not in df.columns
+    ]
+    if missing:
+        result["issues"].append(f"Missing top-of-book columns: {', '.join(missing)}")
+
     lob_columns = [
         col
         for col in df.columns
@@ -90,12 +104,9 @@ def analyze_lob_data(df: pd.DataFrame) -> dict:
             result["issues"].append(f"Column '{col}' has no valid data")
             continue
 
-        try:
-            is_numeric = np.issubdtype(series.dtype, np.number)
-        except (TypeError, AttributeError):
-            is_numeric = False
-
-        if is_numeric:
+        if _is_numeric(series):
+            # Nullable statistics can be pd.NA, which breaks the comparisons.
+            series = pd.Series(series.to_numpy())
             # Check for negative prices
             if "px" in col.lower() or "price" in col.lower():
                 negative_prices = (series < 0).sum()
@@ -222,12 +233,8 @@ def analyze_specific_columns(df: pd.DataFrame, columns: list[str]) -> None:
             print(f"\n🚨 Column '{col}': NO VALID DATA")
             continue
 
-        try:
-            is_numeric = np.issubdtype(series.dtype, np.number)
-        except (TypeError, AttributeError):
-            is_numeric = False
-
-        if is_numeric:
+        if _is_numeric(series):
+            series = pd.Series(series.to_numpy())
             print(f"\n📊 COLUMN: {col}")
             print(f"  Type: {series.dtype}")
             print(

@@ -33,13 +33,21 @@ if ! [[ "$NUM_TRIALS" =~ ^[1-9][0-9]*$ ]]; then
     exit 1
 fi
 
+# $RANDOM has 32768 values and every trial needs its own. The length check comes
+# first because -gt cannot compare numbers beyond 64 bits.
+if [ "${#NUM_TRIALS}" -gt 5 ] || [ "$NUM_TRIALS" -gt 32768 ]; then
+    echo "num_trials must be at most 32768 (the number of distinct seeds), got '$NUM_TRIALS'"
+    exit 1
+fi
+
 echo "🎲 Running $NUM_TRIALS experiments with different random seeds..."
 echo "📊 Config: $CONFIG_NAME"
 echo ""
 
 # Create output directory
-OUTPUT_DIR="experiments/random_seeds_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$OUTPUT_DIR"
+mkdir -p experiments
+# mktemp: two launches in the same second must not share a directory.
+OUTPUT_DIR=$(mktemp -d "experiments/random_seeds_$(date +%Y%m%d_%H%M%S)_XXXXXX") || exit 1
 
 EXTRA_OVERRIDES=()
 for kv in $EXTRA_ARGS; do
@@ -48,9 +56,14 @@ done
 
 # Run experiments with different seeds
 FAILED_TRIALS=()
+USED_SEEDS=" "
 for i in $(seq 1 $NUM_TRIALS); do
-    # Generate random seed
+    # Redraw until the seed is new: a repeated seed only repeats a trial
     RANDOM_SEED=$RANDOM
+    while [[ "$USED_SEEDS" == *" $RANDOM_SEED "* ]]; do
+        RANDOM_SEED=$RANDOM
+    done
+    USED_SEEDS+="$RANDOM_SEED "
 
     echo "🚀 Trial $i/$NUM_TRIALS with seed=$RANDOM_SEED"
     echo "   Started: $(date)"
@@ -62,10 +75,10 @@ for i in $(seq 1 $NUM_TRIALS); do
         --config-override seed=$RANDOM_SEED \
         ${EXTRA_OVERRIDES[@]+"${EXTRA_OVERRIDES[@]}"} \
         2>&1 | tee "$OUTPUT_DIR/trial_${i}_seed_${RANDOM_SEED}.log"
-    # pipefail makes $? the training status, not tee's.
-    STATUS=${PIPESTATUS[0]}
-    if [ "$STATUS" -ne 0 ]; then
-        echo "   Trial $i FAILED (exit $STATUS)"
+    # Copied at once, because the next command resets PIPESTATUS.
+    STATUSES=("${PIPESTATUS[@]}")
+    if [ "${STATUSES[0]}" -ne 0 ] || [ "${STATUSES[1]}" -ne 0 ]; then
+        echo "   Trial $i FAILED (training exit ${STATUSES[0]}, log exit ${STATUSES[1]})"
         FAILED_TRIALS+=("$i:seed=$RANDOM_SEED")
     fi
 

@@ -83,5 +83,16 @@
       "final_reward": -3621.0361328125,
       "n_steps": 839106
     }
+  },
+  "recomputed_fields": {
+    "fields": [
+      "average_drawdown",
+      "lose_rate",
+      "payoff_ratio",
+      "win_rate"
+    ],
+    "return_tolerance": 1e-12,
+    "generator": "scripts/recompute_win_loss_snapshots.py",
+    "issue": 1259
   }
 }

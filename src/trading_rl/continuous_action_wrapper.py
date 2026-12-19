@@ -117,6 +117,9 @@ class ContinuousToDiscreteAction(Transform):
             continuous_action = torch.tensor(continuous_action, device=self.device)
 
         values = continuous_action.reshape(-1).float()
+        # Every comparison with NaN is False, which would read as a valid position.
+        if not torch.isfinite(values).all():
+            raise ValueError("continuous action contains NaN or infinite values")
 
         if len(self.thresholds) == 2 and len(self.discrete_actions) == 3:
             indices = torch.ones(values.shape, dtype=torch.long, device=self.device)

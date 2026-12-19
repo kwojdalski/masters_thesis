@@ -88,6 +88,7 @@ def _batch(rewards: list[float], done: list[bool], actions: list[float]) -> Tens
                 {
                     "reward": torch.tensor(rewards, dtype=torch.float32).reshape(n, 1),
                     "done": torch.tensor(done, dtype=torch.bool).reshape(n, 1),
+                    "terminated": torch.zeros(n, 1, dtype=torch.bool),
                 },
                 batch_size=[n],
             ),
@@ -107,6 +108,7 @@ def _vector_batch(
                 {
                     "reward": torch.tensor(rewards, dtype=torch.float32).reshape(n, 1),
                     "done": torch.tensor(done, dtype=torch.bool).reshape(n, 1),
+                    "terminated": torch.zeros(n, 1, dtype=torch.bool),
                 },
                 batch_size=[n],
             ),
@@ -313,11 +315,29 @@ def test_log_return_bankrupt_episode_is_logged_at_zero_1870() -> None:
     callback = _Callback()
     trainer.episode_stats._log_completed_episode(
         episode_rewards=[-0.01005, -0.01015, -1.58924, -1.0],
+        ruined=[False, False, False, True],
         actions=[0, 0, 0, 0],
         callback=callback,
     )
 
     assert callback.calls[0]["portfolio_valuation"] == 0.0
+
+
+def test_ruin_flag_is_carried_across_batches_1989() -> None:
+    """Only the terminated step is ruin; a -1 log return before it is not."""
+    trainer = _trainer()
+    callback = _Callback()
+    trainer._log_episode_stats(_batch([-1.0], [False], [0.0]), callback)
+    last = _batch([-1.0], [True], [0.0])
+    trainer._log_episode_stats(last, callback)
+    assert callback.calls[0]["portfolio_valuation"] == pytest.approx(
+        DEFAULT_INITIAL_PORTFOLIO_VALUE * np.exp(-2.0)
+    )
+
+    trainer._log_episode_stats(_batch([0.0], [False], [0.0]), callback)
+    last["next", "terminated"] = torch.ones(1, 1, dtype=torch.bool)
+    trainer._log_episode_stats(last, callback)
+    assert callback.calls[1]["portfolio_valuation"] == 0.0
 
 
 class _FakeEnvWithContextQueue:

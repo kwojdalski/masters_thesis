@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 # Add src directory to Python path for imports
 # This ensures tests work both from command line and VS Code test runner
@@ -46,6 +47,17 @@ def _close_mlflow_runs():
     mlflow = sys.modules.get("mlflow")
     while mlflow is not None and mlflow.active_run() is not None:
         mlflow.end_run()
+
+
+@pytest.fixture(autouse=True)
+def _reset_log_patcher():
+    """Drop the "[worker i/n]" tag a data worker adds to every later log line.
+
+    Production workers own their process; tests call them in this one.
+    """
+    yield
+    # configure(patcher=None) leaves the old patcher in place.
+    logger.configure(patcher=lambda record: None)
 
 
 @pytest.fixture(scope="session")

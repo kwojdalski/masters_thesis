@@ -166,3 +166,41 @@ def test_prune_missing_store_errors_without_creating_it(tmp_path, dry_run):
             )
         )
     assert not db.exists()
+
+
+def test_resolve_sqlite_path_drops_query_options(tmp_path):
+    """#2005: ?timeout=30 became part of the file name."""
+    db = tmp_path / "mlflow.db"
+    db.touch()
+    cmd = ExperimentsCommand(Console())
+    assert cmd._resolve_sqlite_path(f"sqlite:///{db}?timeout=30") == str(db)
+
+
+def test_purge_removes_logged_models_of_that_experiment_only(tmp_path):
+    """#2014: logged_models rows outlived their experiment."""
+    import sqlite3
+
+    from mlflow.entities import LoggedModelOutput
+
+    db = tmp_path / "mlflow.db"
+    uri = f"sqlite:///{db}"
+    client = mlflow.MlflowClient(uri)
+    for name in ("gone", "kept"):
+        exp = client.create_experiment(name, artifact_location=str(tmp_path / name))
+        run = client.create_run(exp)
+        model = client.create_logged_model(
+            exp, name="m", source_run_id=run.info.run_id, tags={"k": "v"}
+        )
+        client.log_outputs(run.info.run_id, [LoggedModelOutput(model.model_id, 0)])
+    client.delete_experiment(client.get_experiment_by_name("gone").experiment_id)
+
+    ExperimentsCommand(Console()).execute(
+        ExperimentsParams(tracking_uri=uri, delete="gone", purge=True, force=True)
+    )
+
+    con = sqlite3.connect(db)
+    for table in ("logged_models", "logged_model_tags", "inputs", "runs"):
+        n = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+        assert n == 1, table
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    con.close()

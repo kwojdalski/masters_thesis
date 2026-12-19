@@ -119,8 +119,13 @@ class InterEventTimeFeature(LOBFeature):
         return []
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
+        if not isinstance(df.index, pd.DatetimeIndex):
+            raise ValueError("inter_event_time requires DataFrame with DatetimeIndex")
+        # NaT is the minimum int64, so its difference overflows to a huge gap.
+        if df.index.hasnans:
+            raise ValueError("inter_event_time: index contains missing timestamps")
         # astype(int64) counts in the index's own unit; force nanoseconds.
-        index_ns = np.asarray(pd.DatetimeIndex(df.index).as_unit("ns").astype(np.int64))
+        index_ns = np.asarray(df.index.as_unit("ns").astype(np.int64))
         if len(index_ns) == 0:
             return pd.Series(index=df.index, dtype=float)
         if self._p("legacy_formula", False):

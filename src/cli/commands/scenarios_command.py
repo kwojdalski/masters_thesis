@@ -20,14 +20,21 @@ class ScenariosParams:
     dry_run: bool = False
 
 
+# The files ExperimentConfig.load reads from a scenario directory.
+_COMPONENT_STEMS = {"train", "evaluate", "experiment", "observation"}
+
+
 def _scenario_name(path: Path, root: Path) -> str:
     """Name a config by its scenario: ``btc/td3`` for ``btc/td3/train.yaml``.
 
     Every scenario uses the same file names, so matching on those deleted the
-    ``train.yaml`` of all scenarios or of none.
+    ``train.yaml`` of all scenarios or of none. Any other file is a scenario of
+    its own: ``btc/flat`` for ``btc/flat.yaml``.
     """
     relative = path.relative_to(root)
-    return str(relative.parent if relative.parent != Path() else relative.stem)
+    if relative.parent != Path() and path.stem in _COMPONENT_STEMS:
+        return str(relative.parent)
+    return str(relative.with_suffix(""))
 
 
 def _scenario_pattern(config: dict[str, Any], config_file: Path) -> str:
@@ -108,7 +115,8 @@ class ScenariosCommand(BaseCommand):
                 raise typer.Exit(0)
             for path in targets:
                 path.unlink(missing_ok=True)
-            self.console.print(f"[green]Deleted {len(targets)} scenarios.[/green]")
+            names = {_scenario_name(f, config_dir) for f in targets}
+            self.console.print(f"[green]Deleted {len(names)} scenarios.[/green]")
             raise typer.Exit(0)
 
         self.console.print(

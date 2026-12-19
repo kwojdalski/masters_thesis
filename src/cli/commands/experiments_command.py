@@ -8,12 +8,15 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import typer
 
-from ..services.mlflow_uri import require_existing_store, resolve_tracking_uri
+from ..services.mlflow_uri import (
+    local_path,
+    require_existing_store,
+    resolve_tracking_uri,
+    search_all_experiments,
+)
 from .base_command import BaseCommand
 
 if TYPE_CHECKING:
@@ -56,7 +59,7 @@ class ExperimentsCommand(BaseCommand):
 
         uri = resolve_tracking_uri(params.tracking_uri)
         client = MlflowClient(tracking_uri=uri)
-        experiments_list = client.search_experiments()
+        experiments_list = search_all_experiments(client)
         pattern = re.compile(params.delete) if params.delete else None
         targets = [
             exp
@@ -99,9 +102,10 @@ class ExperimentsCommand(BaseCommand):
 
         # ALL, not the default ACTIVE_ONLY: trashed experiments are exactly what
         # `experiment prune` erases, so the list must show them (#1742).
-        experiments_list = MlflowClient(
-            tracking_uri=resolve_tracking_uri(tracking_uri)
-        ).search_experiments(view_type=ViewType.ALL)
+        experiments_list = search_all_experiments(
+            MlflowClient(tracking_uri=resolve_tracking_uri(tracking_uri)),
+            view_type=ViewType.ALL,
+        )
         if not experiments_list:
             self.console.print("[yellow]No experiments found.[/yellow]")
             return
@@ -118,7 +122,7 @@ class ExperimentsCommand(BaseCommand):
         # store that was trashed and never mlflow's mutable global URI.
         uri = resolve_tracking_uri(tracking_uri)
         if uri.startswith("sqlite:///"):
-            db_path = uri[len("sqlite:///") :]
+            db_path = uri[len("sqlite:///") :].split("?", 1)[0]
             # sqlite3.connect would create an empty file for a mistyped path,
             # which later commands then take for the store (#1933).
             if not Path(db_path).is_file():
@@ -140,6 +144,9 @@ class ExperimentsCommand(BaseCommand):
         import sqlite3
 
         con = sqlite3.connect(db_path)
+        # Off by default in SQLite. On, the schema's own cascades remove logged
+        # models and traces, and a row still referenced elsewhere aborts the purge.
+        con.execute("PRAGMA foreign_keys = ON")
         rows = con.execute(
             "SELECT experiment_id, name FROM experiments WHERE lifecycle_stage = 'deleted'"
         ).fetchall()
@@ -219,20 +226,20 @@ class ExperimentsCommand(BaseCommand):
             for run_uuid, _uri in runs:
                 for tbl in ("params", "metrics", "latest_metrics", "tags"):
                     _delete(tbl, "run_uuid = ?", (run_uuid,))
-                # inputs link a run (destination) to a dataset; they have no
-                # run_uuid column, and input_tags hang off input_uuid.
+                # inputs link a run to a dataset (as destination) or to a logged
+                # model (as source); they have no run_uuid column, and input_tags
+                # hang off input_uuid.
                 if "inputs" in existing:
+                    links = (
+                        "(destination_type = 'RUN' AND destination_id = ?) OR "
+                        "(source_type IN ('RUN_INPUT', 'RUN_OUTPUT') AND source_id = ?)"
+                    )
                     _delete(
                         "input_tags",
-                        "input_uuid IN (SELECT input_uuid FROM inputs "
-                        "WHERE destination_type = 'RUN' AND destination_id = ?)",
-                        (run_uuid,),
+                        f"input_uuid IN (SELECT input_uuid FROM inputs WHERE {links})",  # noqa: S608
+                        (run_uuid, run_uuid),
                     )
-                    _delete(
-                        "inputs",
-                        "destination_type = 'RUN' AND destination_id = ?",
-                        (run_uuid,),
-                    )
+                    _delete("inputs", links, (run_uuid, run_uuid))
                 _delete("runs", "run_uuid = ?", (run_uuid,))
             # Experiment ids are reused by SQLite, so a new experiment would
             # inherit leftover tags and datasets.
@@ -258,18 +265,6 @@ class ExperimentsCommand(BaseCommand):
         return typer.confirm("Proceed with deletion?", default=False)
 
 
-def _local_path(uri: str | None) -> Path | None:
-    """Filesystem path of a ``file:`` or plain-path URI, else None."""
-    if not uri:
-        return None
-    parsed = urlparse(uri)
-    if parsed.scheme == "file":
-        return Path(url2pathname(parsed.path))
-    if parsed.scheme == "" or len(parsed.scheme) == 1:  # plain or Windows drive
-        return Path(uri)
-    return None
-
-
 def _remove_artifact_dirs(
     run_artifacts: list[tuple[str, str | None]], exp_locations: list[str | None]
 ) -> int:
@@ -289,7 +284,7 @@ def _remove_artifact_dirs(
     """
     removed = 0
     for run_uuid, uri in run_artifacts:
-        path = _local_path(uri)
+        path = local_path(uri)
         if path is None or path.name != "artifacts" or path.parent.name != run_uuid:
             continue
         if path.is_dir():
@@ -299,7 +294,7 @@ def _remove_artifact_dirs(
         with contextlib.suppress(OSError):
             path.parent.rmdir()
     for location in exp_locations:
-        path = _local_path(location)
+        path = local_path(location)
         if path is not None:
             with contextlib.suppress(OSError):
                 path.rmdir()
