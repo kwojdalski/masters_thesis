@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from multiprocessing.connection import Client
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -92,6 +93,18 @@ class TestAttachResolveClient:
             client = AttachCommand(_console())._resolve_client("prefix")
             assert client.status()["pid"] is not None
         finally:
+            server.stop()
+
+    def test_waiting_clients_are_not_refused(self):
+        server = _running_server("queued0001")
+        waiting = []
+        try:
+            # Idle clients keep the server from accepting the next one.
+            for _ in range(5):
+                waiting.append(Client(str(server.sock_path), family="AF_UNIX"))
+        finally:
+            for conn in waiting:
+                conn.close()
             server.stop()
 
     def test_resolves_by_label_substring_case_insensitive(self):

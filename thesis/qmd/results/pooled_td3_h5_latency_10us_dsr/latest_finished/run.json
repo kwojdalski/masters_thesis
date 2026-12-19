@@ -3,40 +3,56 @@
   "run_name": "pooled_td3_h5_latency_10us_dsr",
   "status": "EXPORTED",
   "start_time": null,
-  "end_time": "2026-09-02T01:46:17.198031+00:00",
+  "end_time": "2026-12-19T18:39:03.749186+00:00",
   "artifact_uri": null,
   "experiment_name": "pooled_td3_h5_latency_10us_dsr",
   "experiment_id": null,
   "source": {
     "type": "evaluate_cli",
-    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/td3_h5_latency_10us_dsr",
-    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/td3_h5_latency_10us_dsr/results.json",
-    "results_file_mtime_utc": "2026-09-02T01:46:17.198031+00:00",
-    "exported_at_utc": "2026-09-02T15:38:04.955237+00:00"
+    "results_generator": "cli/commands/evaluate_command.py",
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_10us_dsr",
+    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_10us_dsr/results.json",
+    "results_file_mtime_utc": "2026-12-19T18:39:03.749186+00:00",
+    "exported_at_utc": "2026-12-19T20:26:33.607132+00:00"
   },
   "files": {
     "params": "params.json",
     "latest_metrics": "latest_metrics.json",
     "evaluation_report": "evaluation_report.json",
-    "statistical_tests": "statistical_tests.json",
+    "statistical_tests": null,
     "hyperparams": "hyperparams.json"
   },
   "evaluation_plots": {},
   "per_symbol_results": {
-    "train": {
-      "split": "train",
-      "final_reward": 1.9377365112304688,
-      "n_steps": 49999
-    },
-    "val": {
-      "split": "val",
-      "final_reward": 588.5131225585938,
+    "test_AAPL": {
+      "split": "test_AAPL",
+      "final_reward": 44.93296813964844,
       "n_steps": 969218
     },
-    "test": {
-      "split": "test",
-      "final_reward": 301.92108154296875,
-      "n_steps": 969218
+    "test_AMZN": {
+      "split": "test_AMZN",
+      "final_reward": 589.275390625,
+      "n_steps": 1128425
+    },
+    "test_AVGO": {
+      "split": "test_AVGO",
+      "final_reward": -264.863037109375,
+      "n_steps": 219691
+    },
+    "test_META": {
+      "split": "test_META",
+      "final_reward": -452.3275146484375,
+      "n_steps": 136676
+    },
+    "test_MSFT": {
+      "split": "test_MSFT",
+      "final_reward": -1041.8486328125,
+      "n_steps": 380317
+    },
+    "test_TSLA": {
+      "split": "test_TSLA",
+      "final_reward": -3377.5205078125,
+      "n_steps": 839106
     }
   }
 }

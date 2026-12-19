@@ -11,6 +11,7 @@ import gymnasium as gym
 import numpy as np
 import pandas as pd
 from torchrl.envs import GymWrapper, TransformedEnv
+from torchrl.envs.libs import utils as torchrl_libs_utils
 from torchrl.envs.transforms import RenameTransform, Transform
 from tradingenv import TradingEnv
 from tradingenv.broker.broker import EndOfEpisodeError
@@ -38,6 +39,12 @@ from trading_rl.envs.trading_envs import BaseTradingEnvironmentFactory
 from trading_rl.rewards import DifferentialSharpeRatio, ruin_reward
 
 logger = get_logger(__name__)
+
+# TorchRL imports this module while building the first env and keeps the error of
+# a missing optional package forever. Its traceback then pinned that env with its
+# whole trade history (about 5 KB per step) until the process ended.
+if (_error := getattr(torchrl_libs_utils, "IMPORT_ERROR", None)) is not None:
+    _error.__traceback__ = None
 
 RUNTIME_POSITION_FEATURE = "feature_position"
 

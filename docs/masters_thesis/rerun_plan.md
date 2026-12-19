@@ -120,6 +120,10 @@ Table 5 (`:216`) still shows the reference seed. Update the single-run disclaime
 
 ## #1390: H5 10 us and 5 ms arms under the current latency rule
 
+**Done on 2026-12-19.** All five arms were retrained and evaluated on the full test window at
+500,000 steps, and the snapshots and `07-02` were updated. No arm saturated. The steps below are
+kept for reference.
+
 Scenarios: `pooled/td3_h5_latency_10us_dsr` (`exec_latency_us: 10.0`) and
 `pooled/td3_h5_latency_5ms_dsr` (`5000.0`), each at `train.yaml:60`. Code side: 03e76782 logs
 `latency_ticks=<k>` per training episode (`src/trading_rl/trainers/episode_stats.py:381-389`). It

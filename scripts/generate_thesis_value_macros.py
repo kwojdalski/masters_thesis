@@ -55,6 +55,15 @@ _H1_AGENTS = [
     ("pooled_random_hft_lob_state_space_pooled_streaming_selected_dsr", "Random"),
 ]
 
+# Execution-latency arms, quoted only in the limitations chapter.
+_LATENCY_ARMS = [
+    ("pooled_td3_h5_latency_0_dsr", "LatencyZero"),
+    ("pooled_td3_h5_latency_10us_dsr", "LatencyTenUs"),
+    ("pooled_td3_h5_latency_100us_dsr", "LatencyHundredUs"),
+    ("pooled_td3_h5_latency_1ms_dsr", "LatencyOneMs"),
+    ("pooled_td3_h5_latency_5ms_dsr", "LatencyFiveMs"),
+]
+
 # (metrics key, macro suffix, format spec). The format spec must reproduce
 # the digits the prose already prints -- this file replaces the mechanism
 # behind a number, never the number's appearance. A percentage renders
@@ -67,6 +76,10 @@ _METRICS = [
     ("turnover", "Turnover", ".2f"),
     ("pct_long", "PctLong", "pct1"),
     ("max_drawdown", "MaxDrawdown", "pct2"),
+]
+_LATENCY_METRICS = [
+    ("total_return", "Return", "pct0"),
+    ("turnover", "Turnover", ".2f"),
 ]
 
 # Hyperparameters of the main TD3 run, quoted throughout the design chapter.
@@ -123,6 +136,8 @@ def _render(value: object, spec: str) -> str | None:
         return None
     if value != value or value in (float("inf"), float("-inf")):  # NaN / inf
         return None
+    if spec == "pct0":
+        return f"{value:.0%}".replace("%", r"\%")
     if spec == "pct1":
         return f"{value:.1%}".replace("%", r"\%")
     if spec == "pct2":
@@ -139,9 +154,11 @@ def build_definitions() -> tuple[list[str], list[str]]:
     lines: list[str] = []
     missing: list[str] = []
 
-    for scenario, infix in _H1_AGENTS:
+    wanted = [(*agent, _METRICS) for agent in _H1_AGENTS]
+    wanted += [(*arm, _LATENCY_METRICS) for arm in _LATENCY_ARMS]
+    for scenario, infix, metric_specs in wanted:
         metrics = load_scenario_metrics(scenario)
-        for key, suffix, spec in _METRICS:
+        for key, suffix, spec in metric_specs:
             name = f"val{infix}{suffix}"
             # The seed mean for a multi-seed snapshot, whose top-level fields
             # hold only the reference seed: the prose must quote the figure
