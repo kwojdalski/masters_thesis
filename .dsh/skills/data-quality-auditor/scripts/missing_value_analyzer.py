@@ -11,6 +11,7 @@ Usage:
 import argparse
 import csv
 import json
+import math
 import sys
 
 NULL_STRINGS = {"", "null", "none", "n/a", "na", "nan", "nil", "undefined", "missing"}
@@ -41,6 +42,20 @@ def null_stats(mask: list[bool]) -> dict:
     count = sum(mask)
     # Unrounded: one null in 30000 must not classify as 0%.
     return {"count": count, "pct": count / total * 100 if total else 0}
+
+
+def has_few_runs(null_indices: set[int], n: int) -> bool:
+    """Whether nulls form significantly fewer runs than random placement would.
+
+    One-sided 5% normal test; under random placement the number of null runs is
+    hypergeometric.
+    """
+    k = len(null_indices)
+    runs = sum(1 for i in null_indices if i - 1 not in null_indices)
+    p_start = (n - k + 1) / n
+    expected = k * p_start
+    variance = k * p_start * (1 - p_start) * (n - k) / (n - 1)
+    return runs < expected - 1.645 * math.sqrt(variance)
 
 
 def classify_mechanism(
@@ -84,9 +99,11 @@ def classify_mechanism(
             for i in range(len(sorted_indices) - 1)
         ]
         avg_gap = sum(gaps) / len(gaps)
-        clustered = (
-            avg_gap < n / len(null_indices) * 0.5
-        )  # nulls appear closer together than random
+        # The average gap depends only on the first and last null, so a tight
+        # cluster plus one distant null needs the runs check as well.
+        clustered = avg_gap < n / len(null_indices) * 0.5 or has_few_runs(
+            null_indices, n
+        )
     else:
         clustered = False
 

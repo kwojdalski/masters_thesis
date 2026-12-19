@@ -113,3 +113,17 @@ def test_rare_null_still_needs_action():
     """Issue #2054: one null in 30000 rounded to 0% and "No action needed"."""
     stats = missing.null_stats([True] + [False] * 29999)
     assert missing.recommend_strategy(stats["pct"], "int").startswith("Drop rows")
+
+
+@pytest.mark.parametrize(
+    ("nulls", "expected"),
+    [
+        ([10, 11, 12, 90], "MNAR"),
+        ([10, 12, 14, 16], "MNAR"),
+        ([10, 36, 63, 90], "MCAR"),
+    ],
+)
+def test_clustered_nulls_differ_from_spaced_ones(nulls: list[int], expected: str):
+    """Issue #2055: the average gap ignored where the nulls in between sit."""
+    mask = [i in nulls for i in range(100)]
+    assert missing.classify_mechanism("a", mask, {"a": mask}).startswith(expected)
