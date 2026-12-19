@@ -179,3 +179,20 @@ def test_damaged_history_is_kept_as_a_backup(tmp_path) -> None:
 
     assert _cached_symbols(tmp_path) == {"AAPL"}
     assert (tmp_path / "download_history.corrupt").read_text() == '{"old": '
+
+
+def test_empty_output_file_does_not_suppress_a_download(tmp_path) -> None:
+    """A zero-byte file, recorded or in another output directory, is no data (#2026)."""
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+    good, empty = tmp_path / "good.parquet", tmp_path / "empty.parquet"
+    good.write_bytes(b"data")
+    empty.touch()
+
+    tracker.record_download(output_files=[str(good)], **_request("AAPL"))
+    should = tracker.should_download(
+        **_request("AAPL"), expected_output_files=[str(empty)]
+    )
+    assert should[0] is True
+
+    tracker.record_download(output_files=[str(empty)], **_request("MSFT"))
+    assert tracker.should_download(**_request("MSFT"))[0] is True

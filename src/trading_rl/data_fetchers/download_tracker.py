@@ -120,6 +120,15 @@ class DownloadTracker:
         return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
     @staticmethod
+    def _has_data(path: str) -> bool:
+        """Whether *path* is a regular file with content.
+
+        An interrupted write leaves zero bytes, which must not count as output.
+        """
+        file = Path(path)
+        return file.is_file() and file.stat().st_size > 0
+
+    @staticmethod
     def _file_changed(entry: dict[str, Any]) -> bool:
         """Whether a recorded output file differs from what is on disk now."""
         if not entry.get("exists", True):
@@ -183,13 +192,15 @@ class DownloadTracker:
         missing = [
             entry["path"]
             for entry in download_info.get("output_files", [])
-            if not Path(entry["path"]).exists()
+            if not self._has_data(entry["path"])
         ]
         missing += [
-            str(path) for path in expected_output_files or [] if not Path(path).exists()
+            str(path)
+            for path in expected_output_files or []
+            if not self._has_data(path)
         ]
         if missing:
-            return True, f"Output file missing: {', '.join(missing)}"
+            return True, f"Output file missing or empty: {', '.join(missing)}"
 
         # File names do not encode dataset/schema, so another request can have
         # overwritten the file this entry recorded; serving it as SKIPPED would
