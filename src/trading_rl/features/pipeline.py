@@ -389,7 +389,8 @@ class FeaturePipeline:
                 continue
             if scaler is not None and hasattr(scaler, "load_state_dict"):
                 scaler.load_state_dict(feature_state)
-                restored += 1
+                # A state with no observations leaves the scaler unfitted.
+                restored += int(scaler._fitted)
         self._is_fitted = True
         return restored
 

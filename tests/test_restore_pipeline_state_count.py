@@ -1,6 +1,10 @@
 """Restoring saved feature scaler state (#973)."""
 
-from trading_rl.data.loading import build_feature_pipeline_with_state
+import pytest
+
+from trading_rl.data.loading import (
+    build_feature_pipeline_with_state,
+)
 from trading_rl.features import create_default_pipeline
 
 
@@ -33,4 +37,58 @@ def test_pipeline_without_fitted_statistics_is_ready_without_state() -> None:
     # A pipeline with fitted scalers still needs saved state.
     assert not build_feature_pipeline_with_state(
         create_default_pipeline(), feature_pipeline_state=None
+    ).restored
+
+
+def _two_scaler_pipeline(**options):
+    from trading_rl.features import FeaturePipeline
+    from trading_rl.features.base import FeatureConfig
+
+    return FeaturePipeline(
+        [
+            FeatureConfig(name=name, feature_type=name, **options)
+            for name in ("high", "low")
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "saved"),
+    [
+        ({"normalization_method": "global"}, {"mean": 0.0, "scale": 1.0}),
+        ({"reset_on_session_break": False}, {"mean": 0.0, "var": 1.0, "count": 5}),
+    ],
+)
+def test_partial_state_is_not_reported_as_restored(options, saved) -> None:
+    """#2017: one of two needed scalers is missing."""
+    result = build_feature_pipeline_with_state(
+        _two_scaler_pipeline(**options), feature_pipeline_state={"feature_high": saved}
+    )
+    assert not result.restored
+    assert not result.pipeline.is_fitted
+
+    full = {"feature_high": saved, "feature_low": saved}
+    assert build_feature_pipeline_with_state(
+        _two_scaler_pipeline(**options), feature_pipeline_state=full
+    ).restored
+
+
+def test_feature_added_later_does_not_refuse_a_session_reset_pipeline() -> None:
+    """#1973: session-reset scalers never read the saved statistics."""
+    state = {"feature_high": {"mean": 0.0, "var": 1.0, "count": 5}}
+    assert build_feature_pipeline_with_state(
+        _two_scaler_pipeline(), feature_pipeline_state=state
+    ).restored
+
+
+def test_count_zero_state_is_not_counted_as_restored() -> None:
+    """#2020."""
+    empty = {"mean": 0.0, "var": 1.0, "count": 0}
+    fitted = {"mean": 0.0, "var": 1.0, "count": 5}
+    pipeline = _two_scaler_pipeline(reset_on_session_break=False)
+    state = {"feature_high": fitted, "feature_low": empty}
+    assert pipeline.load_state(state) == 1
+    assert not build_feature_pipeline_with_state(
+        _two_scaler_pipeline(reset_on_session_break=False),
+        feature_pipeline_state=state,
     ).restored

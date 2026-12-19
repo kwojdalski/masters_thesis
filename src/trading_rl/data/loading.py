@@ -301,6 +301,30 @@ def feature_definition_mismatches(
     return problems
 
 
+def _unrestored_features(pipeline: Any, state: dict[str, Any]) -> list[str]:
+    """Features whose transform needs saved statistics that were not restored.
+
+    A running scaler that resets per session is left out: its transform never
+    reads the saved statistics, and refusing it would reject a checkpoint over
+    a feature added later that the policy does not observe (#1973).
+    """
+    stateful = _stateful_feature_names(pipeline)
+    missing = []
+    for feature in pipeline.features:
+        name, scaler = feature.get_output_name(), feature.scaler
+        if name not in stateful:
+            continue
+        if isinstance(scaler, StandardScaler):
+            ready = True
+        elif feature.config.reset_on_session_break:
+            continue
+        else:
+            ready = scaler._fitted
+        if not ready or not state.get(name):
+            missing.append(name)
+    return missing
+
+
 def build_feature_pipeline_with_state(
     feature_config: Any,
     *,
@@ -347,11 +371,17 @@ def build_feature_pipeline_with_state(
     if state:
         state = state.get(_SYMBOL_STATES, {}).get(symbol) or state
         count = restore_pipeline_state(pipeline, state)
-        # A state keyed by other feature names restores nothing; reporting it as
-        # restored would let callers normalise with fresh statistics.
+        # A state that misses a needed scaler must not be reported as restored:
+        # callers would normalise with fresh statistics or fail in transform.
+        missing = _unrestored_features(pipeline, state)
+        restored = count > 0 and not missing
+        if not restored:
+            logger.warning("feature pipeline state incomplete missing={}", missing)
+            # A caller that fits next must not add to the part that was loaded.
+            pipeline.reset()
         return FeaturePipelineRestoreResult(
             pipeline=pipeline,
-            restored=count > 0,
+            restored=restored,
             state_size=count,
             source=state_source,
         )
