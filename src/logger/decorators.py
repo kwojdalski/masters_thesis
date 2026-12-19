@@ -5,9 +5,11 @@ Provides decorators for tracing function execution during debugging.
 
 import functools
 import inspect
+import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from loguru import logger
@@ -26,6 +28,10 @@ def _get_call_depth() -> int:
 
 def _set_call_depth(depth: int) -> None:
     _call_depth.depth = depth
+
+
+def _is_debug() -> bool:
+    return is_level_enabled("DEBUG") or os.getenv("LOG_LEVEL", "").upper() == "DEBUG"
 
 
 def trace_calls(show_return: bool = False) -> Callable:
@@ -56,16 +62,9 @@ def trace_calls(show_return: bool = False) -> Callable:
     """
 
     def decorator(func: Callable) -> Callable:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            import os
-
-            env_log_level = os.getenv("LOG_LEVEL", "").upper()
-            is_debug = is_level_enabled("DEBUG") or env_log_level == "DEBUG"
-
-            if not is_debug:
-                return func(*args, **kwargs)
-
+        @contextmanager
+        def traced(args: tuple, kwargs: dict[str, Any], nest: bool) -> Iterator[list]:
+            """Log entry and outcome; the caller appends its result to the list."""
             depth = _get_call_depth()
             indent = "  " * depth
             arrow_in = "→" if depth == 0 else "↳"
@@ -104,10 +103,12 @@ def trace_calls(show_return: bool = False) -> Callable:
                 args_str,
             )
 
-            _set_call_depth(depth + 1)
+            if nest:
+                _set_call_depth(depth + 1)
             start_time = time.time()
             try:
-                result = func(*args, **kwargs)
+                result: list[Any] = []
+                yield result
                 execution_time = time.time() - start_time
 
                 if show_return:
@@ -117,7 +118,7 @@ def trace_calls(show_return: bool = False) -> Callable:
                         arrow_out,
                         module_name,
                         func_name,
-                        _format_arg_value(result),
+                        _format_arg_value(result[0]),
                         execution_time,
                     )
                 else:
@@ -129,8 +130,6 @@ def trace_calls(show_return: bool = False) -> Callable:
                         func_name,
                         execution_time,
                     )
-
-                return result
 
             except Exception as e:
                 execution_time = time.time() - start_time
@@ -147,7 +146,29 @@ def trace_calls(show_return: bool = False) -> Callable:
                 raise
 
             finally:
-                _set_call_depth(depth)
+                if nest:
+                    _set_call_depth(depth)
+
+        if inspect.isgeneratorfunction(func):
+
+            @functools.wraps(func)
+            def generator_wrapper(*args: Any, **kwargs: Any) -> Any:
+                if not _is_debug():
+                    return (yield from func(*args, **kwargs))
+                # nest=False: the caller runs between yields, at its own depth.
+                with traced(args, kwargs, nest=False) as result:
+                    result.append((yield from func(*args, **kwargs)))
+                return result[0]
+
+            return generator_wrapper
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            if not _is_debug():
+                return func(*args, **kwargs)
+            with traced(args, kwargs, nest=True) as result:
+                result.append(func(*args, **kwargs))
+            return result[0]
 
         return wrapper
 
