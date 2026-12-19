@@ -170,7 +170,7 @@ def analyze_column(col: str, nums: list[float], method: str, threshold: float) -
         return {"column": col, "status": "Skipped — fewer than 4 numeric values"}
 
     if method == "iqr":
-        result = detect_iqr(nums, multiplier=threshold if threshold != 3.0 else 1.5)
+        result = detect_iqr(nums, multiplier=threshold)
     elif method == "zscore":
         result = detect_zscore(nums, threshold=threshold)
     elif method == "mzscore":

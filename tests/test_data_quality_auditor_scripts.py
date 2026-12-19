@@ -142,3 +142,9 @@ def test_threshold_applies_to_text_and_json(tmp_path: Path, monkeypatch, capsys)
     args = ("--threshold", "0.5", "--format", "json")
     report = json.loads(_run(missing, monkeypatch, capsys, csv_file, *args))
     assert [c["column"] for c in report["columns"]] == ["sparse"]
+
+
+def test_explicit_iqr_multiplier_is_used():
+    """Issue #2002: a multiplier of 3 was replaced by 1.5."""
+    result = outliers.analyze_column("a", [1, 2, 3, 4], "iqr", 3.0)
+    assert (result["lower_bound"], result["upper_bound"]) == (-2.75, 7.75)
