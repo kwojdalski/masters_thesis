@@ -148,7 +148,9 @@ class IpcServer:
             if _accepts_connections(self.sock_path):
                 raise OSError(f"ipc run_id {self.run_id!r} is already being served")
             self.sock_path.unlink()
-        self._listener = Listener(str(self.sock_path), family="AF_UNIX")
+        # The default queue of one refuses a client whenever another is waiting,
+        # which made a live run on a busy machine look dead.
+        self._listener = Listener(str(self.sock_path), family="AF_UNIX", backlog=16)
         self.meta_path.write_text(
             json.dumps(
                 {
