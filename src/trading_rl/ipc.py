@@ -283,6 +283,10 @@ def list_registered() -> list[dict[str, Any]]:
             meta_path.unlink(missing_ok=True)
             sock_path.unlink(missing_ok=True)
             continue
+        if not _accepts_connections(sock_path):
+            # A reused pid, or a live server with a full backlog: not listed, but
+            # the files stay, since deleting them would cut off the latter.
+            continue
         meta["alive"] = alive
         meta["sock_path"] = str(sock_path)
         entries.append(meta)
