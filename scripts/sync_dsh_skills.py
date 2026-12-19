@@ -159,12 +159,16 @@ def collect() -> dict[str, tuple[str, str, Path | None]]:
     return skills
 
 
+def _is_executable(path: Path) -> bool:
+    """Whether the owner may execute *path*, the only mode bit git tracks."""
+    return bool(path.stat().st_mode & 0o100)
+
+
 def sync(check_only: bool) -> int:
     skills = collect()
 
     stale: list[str] = []
     present = {p.name for p in DEST.iterdir() if p.is_dir()} if DEST.exists() else set()
-    missing = set(skills) - present
     # A write rmtree's DEST, so dirs with no source would vanish; --check must
     # agree with the write about what "in sync" means.
     orphaned = present - set(skills)
@@ -177,17 +181,18 @@ def sync(check_only: bool) -> int:
         expected = support_files(src_dir)
         actual = support_files(DEST / name)
         if expected.keys() != actual.keys() or any(
-            expected[rel].read_bytes() != actual[rel].read_bytes() for rel in expected
+            expected[rel].read_bytes() != actual[rel].read_bytes()
+            or _is_executable(expected[rel]) != _is_executable(actual[rel])
+            for rel in expected
         ):
             stale.append(name)
 
     if check_only:
-        problems = stale + sorted(missing)
-        if problems or orphaned:
-            if problems:
+        if stale or orphaned:
+            if stale:
                 print(
                     "stale skills (run scripts/sync_dsh_skills.py): "
-                    + ", ".join(problems)
+                    + ", ".join(sorted(stale))
                 )
             if orphaned:
                 print(

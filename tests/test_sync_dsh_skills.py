@@ -100,3 +100,22 @@ def test_description_survives_the_yaml_round_trip(dirs, source: str, expected: s
         "name": "s",
         "description": expected,
     }
+
+
+def test_check_compares_executable_bits(dirs):
+    """Issue #2147: a lost executable bit passed --check."""
+    _skill(dirs["skills"] / "tool" / "SKILL.md", "tool")
+    script = dirs["skills"] / "tool" / "run.sh"
+    script.write_text("true\n")
+    script.chmod(0o755)
+    assert sync_dsh_skills.sync(check_only=False) == 0
+    assert sync_dsh_skills.sync(check_only=True) == 0
+    (dirs["dest"] / "tool" / "run.sh").chmod(0o644)
+    assert sync_dsh_skills.sync(check_only=True) == 1
+
+
+def test_missing_skill_is_listed_once(dirs, capsys):
+    """Issue #2185: a missing destination was both missing and stale."""
+    _skill(dirs["skills"] / "absent" / "SKILL.md", "absent")
+    assert sync_dsh_skills.sync(check_only=True) == 1
+    assert capsys.readouterr().out.count("absent") == 1
