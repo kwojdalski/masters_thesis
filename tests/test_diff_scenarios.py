@@ -114,3 +114,23 @@ def test_boolean_differs_from_the_same_looking_string(
     out = capsys.readouterr().out
     assert "train.flag" in out
     assert "'true'" in out
+
+
+def test_scenario_name_wins_over_a_directory_in_cwd(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A same-named directory in cwd shadowed the scenario (#2085)."""
+    import pytest
+
+    scenario = tmp_path / "src/configs/scenarios/g/s"
+    local = tmp_path / "g/s"
+    for d in (scenario, local):
+        d.mkdir(parents=True)
+        (d / "train.yaml").write_text("seed: 1\n")
+    (tmp_path / "empty").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    assert diff_scenarios._resolve("g/s").resolve() == scenario.resolve()
+    assert diff_scenarios._resolve("./g/s").resolve() == local.resolve()
+    with pytest.raises(SystemExit, match="not found"):
+        diff_scenarios._resolve("empty")

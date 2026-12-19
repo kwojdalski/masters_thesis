@@ -48,12 +48,14 @@ _MISSING: Any = object()
 
 def _resolve(name: str) -> Path:
     p = Path(name)
-    if p.is_dir():
-        return p
     candidate = _SCENARIOS_ROOT / name
-    if candidate.is_dir():
-        return candidate
-    raise SystemExit(f"Scenario not found: {name!r}  (tried {p} and {candidate})")
+    # The scenario wins over a same-named directory in cwd; "./name" forces the
+    # latter. A directory without YAML files would compare as an empty config.
+    explicit = p.is_absolute() or name.startswith(".")
+    for path in (p,) if explicit else (candidate, p):
+        if any(path.glob("*.yaml")):
+            return path
+    raise SystemExit(f"Scenario not found: {name!r}  (tried {candidate} and {p})")
 
 
 def _load(scenario_dir: Path, filename: str) -> dict[str, Any]:
