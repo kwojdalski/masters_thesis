@@ -414,7 +414,7 @@ with LogContext(logger, "Training Loop"):
                         eval_rollout["next", "reward"].sum().item()
                     )
                     logs["eval step_count"].append(
-                        eval_rollout["step_count"].max().item()
+                        eval_rollout["next", "step_count"].max().item()
                     )
                     eval_str = (
                         f"eval cumulative reward: {logs['eval reward (sum)'][-1]: 4.4f} "

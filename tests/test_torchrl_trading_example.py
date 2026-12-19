@@ -34,3 +34,8 @@ def test_downloaded_file_is_the_one_loaded():
     """#2072."""
     assert 'data_path = "data/binance-BTCUSDT-1s.pkl"' in _SOURCE
     assert "df = load_trading_data(data_path)" in _SOURCE
+
+
+def test_eval_step_count_includes_the_last_step():
+    """#2162."""
+    assert "eval_rollout['next', 'step_count'].max()" in ast.unparse(_TREE)
