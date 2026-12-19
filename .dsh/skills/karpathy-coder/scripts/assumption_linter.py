@@ -141,7 +141,10 @@ def lint_text(text, source_name="stdin"):
                 )
 
     # Check if any "plan" or numbered-list block lacks verification
-    plan_blocks = re.findall(r"(?:^|\n)((?:\d+\.\s+.+\n?)+)", text)
+    # An item owns its indented continuation lines, even after a blank line.
+    plan_blocks = re.findall(
+        r"(?:^|\n)((?:\d+\.\s+.+\n?(?:(?:[ \t]*\n)*[ \t]+\S.*\n?)*)+)", text
+    )
     for block in plan_blocks:
         has_verify = bool(
             re.search(
