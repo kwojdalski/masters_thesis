@@ -33,8 +33,12 @@ FETCH_SCHEMA = "mbo"
 
 
 def default_data_path(base_dir: str) -> str:
-    """Cache path named after FETCH_DATASET, FETCH_START and FETCH_SCHEMA."""
+    """Cache path named after every FETCH_* value the request depends on."""
     day = FETCH_START[:10].replace("-", "")
+    window = "-".join(
+        t.replace("-", "").replace(":", "") for t in (FETCH_START, FETCH_END)
+    )
+    symbols = "-".join(sorted(FETCH_SYMBOLS))
     dataset = FETCH_DATASET.lower().replace(".", "-")
     return os.path.join(
         base_dir,
@@ -42,7 +46,7 @@ def default_data_path(base_dir: str) -> str:
         "raw",
         "databento",
         day,
-        f"{dataset}-{day}.{FETCH_SCHEMA}.dbn",
+        f"{dataset}-{window}-{symbols}.{FETCH_SCHEMA}.dbn",
     )
 
 
