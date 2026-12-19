@@ -358,3 +358,12 @@ def test_cumulative_log_is_rebased_to_its_baseline_2062() -> None:
     np.testing.assert_allclose(
         series.to_equity(100.0).values, [100.0, 100.0 * np.exp(0.1)]
     )
+
+
+def test_fractional_action_indices_are_not_mapped_2089() -> None:
+    from trading_rl.evaluation.returns import discrete_indices_to_positions
+
+    assert discrete_indices_to_positions([1.000001], [-1, 0, 1]) is None
+    np.testing.assert_array_equal(
+        discrete_indices_to_positions([2.0, 0.0], [-1, 0, 1]), [1.0, -1.0]
+    )

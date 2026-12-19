@@ -189,7 +189,7 @@ def discrete_indices_to_positions(
     """
     idx_f = np.asarray(indices, dtype=float).reshape(-1)
     idx = idx_f.astype(int)
-    if idx_f.size == 0 or not np.allclose(idx_f, idx):
+    if idx_f.size == 0 or not np.array_equal(idx_f, idx):
         return None
     if is_anytrading_backend(backend):
         if np.all((idx == 0) | (idx == 1)):
