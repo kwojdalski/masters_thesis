@@ -52,3 +52,28 @@ def test_time_range_uses_min_and_max_for_out_of_order_index_1665() -> None:
     assert result["first_timestamp"] == str(true_first)
     assert result["last_timestamp"] == str(true_last)
     assert result["time_span"] == str(true_last - true_first)
+
+
+def test_nullable_sizes_are_checked_2109(capsys) -> None:
+    df = _mbp_frame()
+    sizes = df["bid_sz_00"].astype("Int64")
+    sizes.iloc[:3] = -1
+    sizes.iloc[3] = pd.NA
+    df["bid_sz_00"] = sizes
+
+    assert "Negative sizes in 'bid_sz_00': 3" in vrl.analyze_lob_data(df)["issues"]
+    # One observed value: the nullable standard deviation is NA.
+    vrl.analyze_lob_data(df.iloc[:1])
+    vrl.analyze_specific_columns(df.iloc[:1], ["bid_sz_00"])
+    assert "COLUMN: bid_sz_00" in capsys.readouterr().out
+
+
+def test_missing_top_of_book_is_an_issue_2110() -> None:
+    df = _mbp_frame()
+    only_bids = df.drop(columns=["ask_px_00", "ask_sz_00"])
+
+    assert (
+        "Missing top-of-book columns: ask_px_00, ask_sz_00"
+        in vrl.analyze_lob_data(only_bids)["issues"]
+    )
+    assert not any("Missing" in i for i in vrl.analyze_lob_data(df)["issues"])
