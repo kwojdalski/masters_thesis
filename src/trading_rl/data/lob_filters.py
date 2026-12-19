@@ -347,7 +347,8 @@ def get_lob_change_stats(
         if col not in df.columns:
             continue
 
-        values = df[col]
+        # Differences of unsigned sizes wrap around instead of going negative.
+        values = df[col].astype(float)
         prev = values.shift(1)
         # NaN != NaN is True: an always-empty level would count as changing on
         # every row (#1663).

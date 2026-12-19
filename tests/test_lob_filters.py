@@ -238,3 +238,10 @@ def test_filter_valid_lob_min_size_is_inclusive_2050() -> None:
     options = {"levels": 1, "max_spread_bps": 500.0}
     assert len(filter_valid_lob(df, min_size=10, **options)) == 1
     assert filter_valid_lob(df, min_size=10.5, **options).empty
+
+
+def test_get_lob_change_stats_unsigned_sizes_do_not_wrap_2051() -> None:
+    df = _lob_frame().iloc[:2].copy()
+    df["bid_sz_00"] = pd.array([10, 8], dtype="UInt32")
+    stats = get_lob_change_stats(df, levels=1).set_index("column")
+    assert stats.loc["bid_sz_00", "mean_abs_change"] == 2
