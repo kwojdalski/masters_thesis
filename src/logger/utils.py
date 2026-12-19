@@ -266,21 +266,21 @@ def print_df_head(
     console = console or Console()
     head_df = df.head(n_rows)
     all_columns = list(head_df.columns)
+    positions = range(len(all_columns))
     index_labels = [str(i) for i in head_df.index]
 
     if transpose:
 
-        def _build_transposed_table(col_chunk: list[str], page_info: str) -> Table:
+        def _build_transposed_table(col_chunk: range, page_info: str) -> Table:
             t = Table(title=f"{title}{page_info}")
             t.add_column("Column", style="cyan")
             for lbl in index_labels:
                 t.add_column(lbl, justify="right")
             # By position: two equal timestamps in the index make a label
-            # lookup return a Series (#1297).
-            for col in col_chunk:
-                c = all_columns.index(col)
+            # lookup return a Series (#1297), and column names may repeat.
+            for c in col_chunk:
                 t.add_row(
-                    str(col),
+                    str(all_columns[c]),
                     *[_fmt_cell(head_df.iloc[r, c]) for r in range(len(head_df))],
                 )
             return t
@@ -290,11 +290,11 @@ def print_df_head(
             for page, start in enumerate(
                 range(0, len(all_columns), columns_per_page), 1
             ):
-                chunk = all_columns[start : start + columns_per_page]
+                chunk = positions[start : start + columns_per_page]
                 info = f" — rows {start + 1}–{start + len(chunk)} of {len(all_columns)} (page {page}/{n_pages})"
                 console.print(_build_transposed_table(chunk, info))
         else:
-            visible = all_columns[:max_columns]
+            visible = positions[:max_columns]
             hidden = len(all_columns) - len(visible)
             console.print(_build_transposed_table(visible, ""))
             if hidden > 0:
@@ -305,19 +305,16 @@ def print_df_head(
 
     else:
 
-        def _build_table(col_chunk: list[str], page_info: str) -> Table:
+        def _build_table(col_chunk: range, page_info: str) -> Table:
             t = Table(title=f"{title}{page_info}")
             t.add_column("index", style="cyan")
-            for col in col_chunk:
-                t.add_column(str(col), justify="right")
+            for c in col_chunk:
+                t.add_column(str(all_columns[c]), justify="right")
             # By position, not iterrows: iterrows upcasts an all-numeric row to
             # float64, which printed int64 columns as floats and lost digits
             # above 2**53 (#1445).
-            col_positions = [all_columns.index(col) for col in col_chunk]
             for r, label in enumerate(index_labels):
-                t.add_row(
-                    label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_positions]
-                )
+                t.add_row(label, *[_fmt_cell(head_df.iloc[r, c]) for c in col_chunk])
             return t
 
         if paginate:
@@ -325,11 +322,11 @@ def print_df_head(
             for page, start in enumerate(
                 range(0, len(all_columns), columns_per_page), 1
             ):
-                chunk = all_columns[start : start + columns_per_page]
+                chunk = positions[start : start + columns_per_page]
                 info = f" — columns {start + 1}–{start + len(chunk)} of {len(all_columns)} (page {page}/{n_pages})"
                 console.print(_build_table(chunk, info))
         else:
-            visible = all_columns[:max_columns]
+            visible = positions[:max_columns]
             hidden = len(all_columns) - len(visible)
             console.print(_build_table(visible, ""))
             if hidden > 0:

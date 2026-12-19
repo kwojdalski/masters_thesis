@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from logger.utils import print_df_head
 
@@ -35,3 +36,14 @@ def test_non_transposed_keeps_integer_dtype(capsys) -> None:
     assert "1772029800123456789" in out and "1772029800123456790" in out
     assert "100.000000" not in out
     assert "1.500000" in out
+
+
+@pytest.mark.parametrize("transpose", [True, False])
+def test_repeated_column_names_show_their_own_values(capsys, transpose) -> None:
+    """#2073: both ``x`` columns printed the first one's value."""
+    df = pd.DataFrame([[11, 22]], columns=["x", "x"])
+
+    print_df_head(df, title="t", transpose=transpose)
+
+    out = capsys.readouterr().out
+    assert out.count("11") == 1 and out.count("22") == 1
