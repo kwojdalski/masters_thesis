@@ -53,12 +53,7 @@ class ReturnSeries:
         if self.kind == ReturnKind.LOG:
             return ReturnSeries(np.expm1(self.values), ReturnKind.SIMPLE, self.name)
         if self.kind == ReturnKind.CUMULATIVE_LOG:
-            step_log = (
-                np.diff(self.values)
-                if self.includes_initial
-                else np.diff(np.r_[0.0, self.values])
-            )
-            return ReturnSeries(np.expm1(step_log), ReturnKind.SIMPLE, self.name)
+            return self.to_log().to_simple()
         if self.kind == ReturnKind.EQUITY:
             if self.values.size < 2:
                 return ReturnSeries(
@@ -79,6 +74,11 @@ class ReturnSeries:
         """Convert to per-step log returns."""
         if self.kind == ReturnKind.LOG:
             return self
+        if self.kind == ReturnKind.CUMULATIVE_LOG:
+            cumulative = (
+                self.values if self.includes_initial else np.r_[0.0, self.values]
+            )
+            return ReturnSeries(np.diff(cumulative), ReturnKind.LOG, self.name)
         simple = self.to_simple().values
         return ReturnSeries(np.log1p(simple), ReturnKind.LOG, self.name)
 
