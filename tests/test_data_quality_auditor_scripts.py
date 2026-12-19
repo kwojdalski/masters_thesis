@@ -1,6 +1,7 @@
 """Regression tests for the data-quality-auditor skill scripts."""
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -67,3 +68,27 @@ def test_single_number_has_no_deviation(tmp_path: Path, monkeypatch, capsys):
     csv_file = tmp_path / "d.csv"
     csv_file.write_text("a\n5\n")
     assert "Std: n/a" in _run(profiler, monkeypatch, capsys, csv_file)
+
+
+@pytest.mark.parametrize("value", ["0.001", "0.00001", str(2**53 + 1)])
+def test_monitoring_interval_contains_the_observed_mean(value: str):
+    """Issue #2053: a constant 0.001 got the interval [0.00, 0.00]."""
+    profile = profiler.profile_column("a", [value] * 3)
+    (bounds,) = profiler.monitoring_thresholds([profile])
+    assert bounds["mean_min"] <= profiler.to_number(value) <= bounds["mean_max"]
+
+
+def test_monitor_thresholds_reach_both_formats(tmp_path: Path, monkeypatch, capsys):
+    """Issue #2177: --monitor was ignored with --format json."""
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a,b\n0.001,x\n0.001,\n")
+    text = _run(profiler, monkeypatch, capsys, csv_file, "--monitor")
+    assert "a: mean within [0.001, 0.001]" in text
+    assert "b: null_pct <= 75%" in text
+
+    args = ("--monitor", "--format", "json")
+    report = json.loads(_run(profiler, monkeypatch, capsys, csv_file, *args))
+    assert report["monitoring_thresholds"] == [
+        {"column": "a", "mean_min": 0.001, "mean_max": 0.001},
+        {"column": "b", "null_pct_max": 75.0},
+    ]

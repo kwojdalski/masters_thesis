@@ -164,6 +164,23 @@ def dqs_label(score: float) -> str:
         return "FAIL — Remediation required before use"
 
 
+def monitoring_thresholds(profiles: list[dict]) -> list[dict]:
+    """Alert bounds per column; every bound admits the value observed now."""
+    thresholds = []
+    for p in profiles:
+        bounds = {}
+        if p["null_count"] > 0:
+            bounds["null_pct_max"] = min(p["null_count"] / p["total_rows"] * 150, 100)
+        if "mean" in p:
+            mean, drift = p["mean"], (p["std"] or 0) * 2
+            # Subtracting a float rounds a large integer mean; keep it inside.
+            bounds["mean_min"] = min(mean, mean - drift)
+            bounds["mean_max"] = max(mean, mean + drift)
+        if bounds:
+            thresholds.append({"column": p["column"], **bounds})
+    return thresholds
+
+
 def print_report(
     headers: list[str], profiles: list[dict], dqs: dict, total_rows: int, monitor: bool
 ):
@@ -240,15 +257,12 @@ def print_report(
         print("\n" + "-" * 64)
         print("MONITORING THRESHOLDS (copy into alerting config)")
         print("-" * 64)
-        for p in profiles:
-            if p["null_pct"] > 0:
+        for t in monitoring_thresholds(profiles):
+            if "null_pct_max" in t:
+                print(f"  {t['column']}: null_pct <= {t['null_pct_max']:.4g}%")
+            if "mean_min" in t:
                 print(
-                    f"  {p['column']}: null_pct <= {min(p['null_pct'] * 1.5, 100):.1f}%"
-                )
-            if "mean" in p and p["mean"] is not None:
-                drift = abs(p.get("std", 0) or 0) * 2
-                print(
-                    f"  {p['column']}: mean within [{p['mean'] - drift:.2f}, {p['mean'] + drift:.2f}]"
+                    f"  {t['column']}: mean within [{t['mean_min']}, {t['mean_max']}]"
                 )
 
     print("\n" + "=" * 64)
@@ -293,11 +307,10 @@ def main():
     dqs = compute_dqs(profiles, len(rows))
 
     if args.format == "json":
-        print(
-            json.dumps(
-                {"total_rows": len(rows), "dqs": dqs, "columns": profiles}, indent=2
-            )
-        )
+        output = {"total_rows": len(rows), "dqs": dqs, "columns": profiles}
+        if args.monitor:
+            output["monitoring_thresholds"] = monitoring_thresholds(profiles)
+        print(json.dumps(output, indent=2))
     else:
         print_report(selected, profiles, dqs, len(rows), args.monitor)
 

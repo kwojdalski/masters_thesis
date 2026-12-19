@@ -45,7 +45,7 @@ Full dataset profile: shape, dtypes, null counts, cardinality, value distributio
 - Per-column null %, unique count, top values, min/max/mean/std
 - Detects constant columns, high-cardinality text fields, mixed types
 - Outputs a DQS (0–100) based on completeness + consistency signals
-- `--monitor` flag prints threshold-ready summary for alerting
+- `--monitor` flag prints threshold-ready summary for alerting (with `--format json`, under `monitoring_thresholds`)
 
 ```bash
 # Profile from CSV
