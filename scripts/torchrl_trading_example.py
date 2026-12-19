@@ -89,25 +89,20 @@ log_processing_step(
     extra_data={"features": ["log_return", "pct_change", "high_ratio", "low_ratio"]},
 )
 
+
+def lagged_zscore(values: pd.Series) -> pd.Series:
+    """Z-score each row with the rows before it, so no later row leaks in."""
+    prior = values.expanding(min_periods=10)
+    mean, std = prior.mean().shift(1), prior.std().shift(1)
+    return ((values - mean) / std.where(std > 0)).fillna(0.0)
+
+
 # Features must have features in their name, crazy ikr
 # Log return: close/close.shift(1) - 1 duplicated feature_pct_chng exactly (#1704).
-df["feature"] = np.log(df["close"] / df["close"].shift(1)).fillna(0)
-df["feature"] = (df["feature"] - df["feature"].mean()) / df["feature"].std()
-
-df["feature_pct_chng"] = df["close"].pct_change().fillna(0)
-df["feature_pct_chng"] = (df["feature_pct_chng"] - df["feature_pct_chng"].mean()) / df[
-    "feature_pct_chng"
-].std()
-
-df["feature_high"] = (df["high"] / df["close"] - 1).fillna(0)
-df["feature_high"] = (df["feature_high"] - df["feature_high"].mean()) / df[
-    "feature_high"
-].std()
-
-df["feature_low"] = (df["low"] / df["close"] - 1).fillna(0)
-df["feature_low"] = (df["feature_low"] - df["feature_low"].mean()) / df[
-    "feature_low"
-].std()
+df["feature"] = lagged_zscore(np.log(df["close"] / df["close"].shift(1)).fillna(0))
+df["feature_pct_chng"] = lagged_zscore(df["close"].pct_change().fillna(0))
+df["feature_high"] = lagged_zscore((df["high"] / df["close"] - 1).fillna(0))
+df["feature_low"] = lagged_zscore((df["low"] / df["close"] - 1).fillna(0))
 
 # Drop NaN values
 rows_before = len(df)
