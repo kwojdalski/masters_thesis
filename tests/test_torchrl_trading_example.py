@@ -28,3 +28,9 @@ def test_features_do_not_depend_on_later_rows():
     pd.testing.assert_series_equal(zscore(values)[:60], zscore(changed)[:60])
     assert zscore(values)[10:60].abs().min() > 0
     assert _SOURCE.count("= lagged_zscore(") == 4
+
+
+def test_downloaded_file_is_the_one_loaded():
+    """#2072."""
+    assert 'data_path = "data/binance-BTCUSDT-1s.pkl"' in _SOURCE
+    assert "df = load_trading_data(data_path)" in _SOURCE

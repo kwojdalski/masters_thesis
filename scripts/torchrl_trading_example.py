@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
-from gym_trading_env.downloader import download
 from plotnine import aes, facet_wrap, geom_line, ggplot
 from tensordict.nn import InteractionType, TensorDictModule, set_composite_lp_aggregate
 from torch import distributions as d
@@ -31,6 +30,7 @@ from logger import (
     log_processing_step,
     setup_logging,
 )
+from trading_rl.data.loading import download_trading_data, load_trading_data
 from trading_rl.evaluation.plots import compare_rollouts
 
 # %%
@@ -55,18 +55,20 @@ set_composite_lp_aggregate(True).set()
 # Getting data
 log_processing_step(logger, "Data Loading", "Loading BTC/USDT historical data")
 
+data_path = "./data/raw/binance/binance-BTCUSDT-1h.parquet"
 download_data = False
 if download_data:
     logger.info("Downloading fresh data from Binance")
-    download(
+    download_trading_data(
         exchange_names=["binance"],
         symbols=["BTC/USDT"],
         timeframe="1s",
-        dir="data",
+        data_dir="data",
         since=datetime.datetime(year=2025, month=4, day=27, tzinfo=datetime.UTC),
     )
+    data_path = "data/binance-BTCUSDT-1s.pkl"  # the name the downloader writes
 
-df = pd.read_parquet("./data/raw/binance/binance-BTCUSDT-1h.parquet")
+df = load_trading_data(data_path)
 log_dataframe_info(logger, df, "BTC/USDT Market Data", level="INFO")
 
 
