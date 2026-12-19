@@ -144,6 +144,9 @@ class ExperimentsCommand(BaseCommand):
         import sqlite3
 
         con = sqlite3.connect(db_path)
+        # Off by default in SQLite. On, the schema's own cascades remove logged
+        # models and traces, and a row still referenced elsewhere aborts the purge.
+        con.execute("PRAGMA foreign_keys = ON")
         rows = con.execute(
             "SELECT experiment_id, name FROM experiments WHERE lifecycle_stage = 'deleted'"
         ).fetchall()
@@ -223,20 +226,20 @@ class ExperimentsCommand(BaseCommand):
             for run_uuid, _uri in runs:
                 for tbl in ("params", "metrics", "latest_metrics", "tags"):
                     _delete(tbl, "run_uuid = ?", (run_uuid,))
-                # inputs link a run (destination) to a dataset; they have no
-                # run_uuid column, and input_tags hang off input_uuid.
+                # inputs link a run to a dataset (as destination) or to a logged
+                # model (as source); they have no run_uuid column, and input_tags
+                # hang off input_uuid.
                 if "inputs" in existing:
+                    links = (
+                        "(destination_type = 'RUN' AND destination_id = ?) OR "
+                        "(source_type IN ('RUN_INPUT', 'RUN_OUTPUT') AND source_id = ?)"
+                    )
                     _delete(
                         "input_tags",
-                        "input_uuid IN (SELECT input_uuid FROM inputs "
-                        "WHERE destination_type = 'RUN' AND destination_id = ?)",
-                        (run_uuid,),
+                        f"input_uuid IN (SELECT input_uuid FROM inputs WHERE {links})",  # noqa: S608
+                        (run_uuid, run_uuid),
                     )
-                    _delete(
-                        "inputs",
-                        "destination_type = 'RUN' AND destination_id = ?",
-                        (run_uuid,),
-                    )
+                    _delete("inputs", links, (run_uuid, run_uuid))
                 _delete("runs", "run_uuid = ?", (run_uuid,))
             # Experiment ids are reused by SQLite, so a new experiment would
             # inherit leftover tags and datasets.
