@@ -14,6 +14,7 @@ any feature key that differs from (or is absent in) train.yaml as an override.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import yaml
@@ -57,10 +58,13 @@ def strip_observation_from(config: dict) -> dict:
 
 def write_yaml(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    # Replace only once fully written, so a failure keeps the previous file.
+    staged = path.with_name(path.name + ".tmp")
+    with open(staged, "w") as f:
         yaml.dump(
             data, f, default_flow_style=False, allow_unicode=True, sort_keys=False
         )
+    staged.replace(path)
     print(f"  wrote {path}")
 
 
@@ -76,15 +80,19 @@ def migrate_flat_yaml(yaml_path: Path) -> None:
 
     scenario_dir.mkdir()
 
-    features = build_observation_yaml(config)
-    if features:
-        write_yaml(scenario_dir / "observation.yaml", features)
-
     # benchmarks/statistical_testing stay in train.yaml: training's final and
     # periodic evaluation reads them, and from_scenario("train") never merges
     # evaluate.yaml, so moving them silently reset them to defaults (#1712).
     # evaluate.yaml layers on train.yaml, so no copy is needed there.
-    write_yaml(scenario_dir / "train.yaml", strip_observation_from(config))
+    try:
+        features = build_observation_yaml(config)
+        if features:
+            write_yaml(scenario_dir / "observation.yaml", features)
+        write_yaml(scenario_dir / "train.yaml", strip_observation_from(config))
+    except BaseException:
+        # A leftover directory would make every rerun skip this scenario.
+        shutil.rmtree(scenario_dir)
+        raise
 
     yaml_path.unlink()
     print(f"  removed {yaml_path}")
@@ -118,18 +126,23 @@ def migrate_split_dir(scenario_dir: Path) -> None:
             train_section = features.get(section, {})
             if key not in train_section or train_section[key] != value:
                 kept_in_eval.setdefault(section, {})[key] = value
-    if features:
-        write_yaml(observation_path, features)
 
-    # Strip feature keys from train.yaml
-    stripped_train = strip_observation_from(train_config)
-    write_yaml(train_path, stripped_train)
-
+    # evaluate.yaml goes first and train.yaml last: until train.yaml is replaced
+    # a rerun can still rebuild every file from it.
     if evaluate_path.exists():
         stripped_eval = strip_observation_from(eval_config)
         for section, values in kept_in_eval.items():
             stripped_eval.setdefault(section, {}).update(values)
         write_yaml(evaluate_path, stripped_eval)
+
+    try:
+        if features:
+            write_yaml(observation_path, features)
+        write_yaml(train_path, strip_observation_from(train_config))
+    except BaseException:
+        # observation.yaml marks a finished migration, so a rerun would skip it.
+        observation_path.unlink(missing_ok=True)
+        raise
 
 
 def main() -> None:

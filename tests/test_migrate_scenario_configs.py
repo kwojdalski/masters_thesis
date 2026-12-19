@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts import migrate_scenario_configs as mig
@@ -70,3 +71,55 @@ def test_flat_migration_keeps_benchmarks_for_training(tmp_path: Path) -> None:
     after = ExperimentConfig.from_scenario(tmp_path / "scen", "train")
     assert after.benchmarks.enabled == before
     assert after.env.feature_columns == ["feature_a"]
+
+
+@pytest.mark.parametrize("failing", ["train.yaml", "evaluate.yaml"])
+def test_failed_split_migration_can_be_rerun(
+    tmp_path: Path, monkeypatch, failing: str
+) -> None:
+    """Issue #2101: a half-done migration was skipped by every rerun."""
+    (tmp_path / "train.yaml").write_text("env: {mode: x, fee: 1}\n")
+    (tmp_path / "evaluate.yaml").write_text("env: {mode: y}\n")
+    _fail_once_on(monkeypatch, failing)
+
+    with pytest.raises(OSError, match="disk full"):
+        mig.migrate_split_dir(tmp_path)
+    mig.migrate_split_dir(tmp_path)
+
+    result = {p.name: yaml.safe_load(p.read_text()) for p in tmp_path.glob("*.yaml")}
+    assert result == {
+        "observation.yaml": {"env": {"mode": "x"}},
+        "train.yaml": {"env": {"fee": 1}},
+        "evaluate.yaml": {"env": {"mode": "y"}},
+    }
+
+
+def test_failed_flat_migration_can_be_rerun(tmp_path: Path, monkeypatch) -> None:
+    """Issue #2101: the leftover directory made reruns skip the flat file."""
+    flat = tmp_path / "s.yaml"
+    flat.write_text("env: {mode: x, fee: 1}\n")
+    _fail_once_on(monkeypatch, "train.yaml")
+
+    with pytest.raises(OSError, match="disk full"):
+        mig.migrate_flat_yaml(flat)
+    assert flat.exists()
+    mig.migrate_flat_yaml(flat)
+
+    assert not flat.exists()
+    assert yaml.safe_load((tmp_path / "s/train.yaml").read_text()) == {
+        "env": {"fee": 1}
+    }
+
+
+def _fail_once_on(monkeypatch, name: str) -> None:
+    """Make the first write of *name* fail."""
+    real = mig.write_yaml
+    pending = [name]
+
+    def write(path: Path, data: dict) -> None:
+        if path.name in pending:
+            pending.clear()
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(mig, "write_yaml", write)
