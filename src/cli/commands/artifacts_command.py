@@ -69,6 +69,12 @@ class ArtifactsCommand(BaseCommand):
         run = client.get_run(params.run_id)
         experiment_obj = client.get_experiment(run.info.experiment_id)
         exp_name = experiment_obj.name if experiment_obj else run.info.experiment_id
+        if params.experiment and not re.search(params.experiment, exp_name):
+            self.console.print(
+                f"[yellow]Run {params.run_id} is in experiment {exp_name}, which does "
+                "not match the experiment filter.[/yellow]"
+            )
+            raise typer.Exit(0)
         artifacts_list = self._list_run_artifacts(client, params.run_id, params.prefix)
         if params.delete_all or params.delete:
             pattern = re.compile(params.delete) if params.delete else None

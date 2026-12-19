@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import runpy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import typer
 from rich.console import Console
 from typer.testing import CliRunner
 
 import cli.commands
-from cli.commands.artifacts_command import ArtifactsCommand
+from cli.commands.artifacts_command import ArtifactsCommand, ArtifactsParams
 
 _CLI_SCRIPT = Path(__file__).resolve().parents[2] / "src" / "cli.py"
 
@@ -68,8 +70,6 @@ def test_non_positive_limit_is_rejected(command: str, limit: str) -> None:
 
 
 def test_params_reject_non_positive_max_runs() -> None:
-    from cli.commands.artifacts_command import ArtifactsParams
-
     with pytest.raises(ValueError, match="max_runs"):
         ArtifactsParams(max_runs=0)
 
@@ -81,8 +81,6 @@ def test_file_store_list_reaches_fallback_newest_first(
     import time
 
     import mlflow
-
-    from cli.commands.artifacts_command import ArtifactsParams
 
     monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
     client = mlflow.MlflowClient((tmp_path / "mlruns").as_uri())
@@ -120,3 +118,49 @@ def test_file_uri_is_decoded_for_listing_and_removal(tmp_path: Path) -> None:
     assert [entry["path"] for entry in listed] == ["b.txt"]
     assert command._delete_artifact_path(object(), "run1", "b.txt", root.as_uri())
     assert not (root / "b.txt").exists()
+
+
+class _OneRunClient:
+    """One run in experiment ``exp_a`` holding a single artifact."""
+
+    def __init__(self, artifact_uri: str, entry: SimpleNamespace) -> None:
+        self._uri, self._entry = artifact_uri, entry
+
+    def get_run(self, run_id: str) -> SimpleNamespace:
+        info = SimpleNamespace(run_id=run_id, experiment_id="1", artifact_uri=self._uri)
+        return SimpleNamespace(info=info, data=SimpleNamespace(tags={}))
+
+    def get_experiment(self, _experiment_id: str) -> SimpleNamespace:
+        return SimpleNamespace(name="exp_a")
+
+    def search_runs(self, **_kwargs) -> list[SimpleNamespace]:
+        return [self.get_run("run1")]
+
+    def list_artifacts(self, _run_id: str, _path: str) -> list[SimpleNamespace]:
+        return [self._entry]
+
+
+def _entry(path: str, size: int | None = 1) -> SimpleNamespace:
+    return SimpleNamespace(path=path, file_size=size, is_dir=False)
+
+
+def test_conflicting_experiment_filter_spares_the_run(tmp_path: Path) -> None:
+    """#2003: --run-id ignored --experiment."""
+    (tmp_path / "b.txt").write_text("x")
+    command = ArtifactsCommand(Console(record=True, width=200))
+    client = _OneRunClient(str(tmp_path), _entry("b.txt"))
+
+    def _remove(experiment: str) -> None:
+        command._handle_single_run(
+            client,
+            None,
+            ArtifactsParams(
+                run_id="run1", experiment=experiment, delete_all=True, force=True
+            ),
+        )
+
+    with pytest.raises(typer.Exit):
+        _remove("exp_b")
+    assert (tmp_path / "b.txt").exists()
+    _remove("exp_a")
+    assert not (tmp_path / "b.txt").exists()
