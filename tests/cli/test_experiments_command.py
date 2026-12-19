@@ -166,3 +166,11 @@ def test_prune_missing_store_errors_without_creating_it(tmp_path, dry_run):
             )
         )
     assert not db.exists()
+
+
+def test_resolve_sqlite_path_drops_query_options(tmp_path):
+    """#2005: ?timeout=30 became part of the file name."""
+    db = tmp_path / "mlflow.db"
+    db.touch()
+    cmd = ExperimentsCommand(Console())
+    assert cmd._resolve_sqlite_path(f"sqlite:///{db}?timeout=30") == str(db)
