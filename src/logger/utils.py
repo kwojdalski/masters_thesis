@@ -209,8 +209,11 @@ def logged_function(
                     result_str = str(result)
                     if len(result_str) > 100:
                         result_str = result_str[:100] + "..."
-                    func_logger.debug(
-                        "Function {} returned: {}", func.__name__, result_str
+                    func_logger.log(
+                        level.upper(),
+                        "Function {} returned: {}",
+                        func.__name__,
+                        result_str,
                     )
 
                 return result
