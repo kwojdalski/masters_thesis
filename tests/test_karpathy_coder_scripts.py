@@ -1,5 +1,6 @@
 """Tests for the stdlib-only scripts shipped with the karpathy-coder skill."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -66,3 +67,20 @@ def test_title_and_body_are_both_searched():
     )
     assert [s["has_verify_label"] for s in result["step_results"]] == [True, False]
     assert result["has_final_verification"]
+
+
+def _run(script: str, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(  # noqa: S603 - runs a script of this repository
+        [sys.executable, str(SCRIPTS / script), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_failed_git_diff_is_an_error_not_clean(tmp_path):
+    result = _run("diff_surgeon.py", "--diff", "no-such-rev", cwd=tmp_path)
+    assert result.returncode == 1
+    assert "git diff failed" in result.stderr
+    assert "CLEAN" not in result.stdout + result.stderr

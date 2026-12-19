@@ -62,10 +62,13 @@ def get_diff(args):
         result = subprocess.run(  # noqa: S603 — cmd built internally from fixed args + diff_range, not external input
             cmd, capture_output=True, text=True, timeout=30
         )
-        return result.stdout
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
         print(f"[error] git diff failed: {e}", file=sys.stderr)
         sys.exit(1)
+    if result.returncode != 0:
+        print(f"[error] git diff failed: {result.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+    return result.stdout
 
 
 def parse_hunks(diff_text):
