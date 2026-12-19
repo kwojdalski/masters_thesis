@@ -337,7 +337,7 @@ class DownloadTracker:
                 recent.append(entry)
 
         # Sort by timestamp (newest first)
-        recent.sort(key=lambda x: x["timestamp"], reverse=True)
+        recent.sort(key=lambda x: self._parse_timestamp(x["timestamp"]), reverse=True)
         return recent
 
     def cleanup_old_entries(self, days: int = 30) -> int:

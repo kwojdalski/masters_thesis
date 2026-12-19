@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from trading_rl.data_fetchers.download_tracker import DownloadTracker
 
@@ -209,3 +209,18 @@ def test_relative_output_is_checked_after_a_chdir(tmp_path, monkeypatch) -> None
     monkeypatch.chdir(elsewhere)
 
     assert tracker.should_download(**_request("AAPL"))[0] is False
+
+
+def test_recent_downloads_sort_by_instant_not_text(tmp_path) -> None:
+    """10:00+02:00 is earlier than 09:00 UTC (#2180)."""
+    tracker = DownloadTracker(cache_dir=str(tmp_path))
+    later = datetime.now(UTC)
+    earlier = (later - timedelta(hours=1)).astimezone(timezone(timedelta(hours=2)))
+    tracker.cache = {
+        "earlier": {"timestamp": earlier.isoformat()},
+        "later": {"timestamp": later.isoformat()},
+    }
+
+    recent = tracker.get_recent_downloads()
+
+    assert [entry["param_hash"] for entry in recent] == ["later", "earlier"]
