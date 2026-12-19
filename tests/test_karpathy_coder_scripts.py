@@ -41,3 +41,11 @@ def test_extract_steps(text, titles):
 def test_fenced_command_still_counts_as_verification():
     (step,) = goal_verifier.extract_steps("1. Add cache\n```\npytest -q\n```\n")
     assert goal_verifier.score_step(step) == (3, "concrete")
+
+
+@pytest.mark.parametrize(
+    "target", ["latency < 10", "latency <10ms", "throughput >= 500"]
+)
+def test_numeric_performance_target_is_concrete(target):
+    step = {"title": f"1. Tune: {target}", "body": ""}
+    assert goal_verifier.score_step(step) == (3, "concrete")

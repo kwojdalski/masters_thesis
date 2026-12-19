@@ -36,7 +36,8 @@ CONCRETE_VERIFY = re.compile(
     r"\b(?:test\s+pass|assert|assertEqual|expect\(|\.toBe|\.toEqual|"
     r"exit\s+code\s*[=:]\s*0|status\s*[=:]\s*200|curl\s|"
     r"grep\s|diff\s|python.*test|npm\s+test|pytest|jest|"
-    r"measure|benchmark|metric|latency\s*<|throughput\s*>)\b",
+    r"measure|benchmark|metric)\b|"
+    r"\b(?:latency\s*<|throughput\s*>)=?\s*\.?\d",
     re.I,
 )
 REASONABLE_VERIFY = re.compile(
