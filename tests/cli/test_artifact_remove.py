@@ -198,3 +198,15 @@ def test_incomplete_removal_exits_nonzero(
 
     assert exc.value.exit_code == 1
     assert "Deleted 0 of 1" in command.console.export_text()
+
+
+@pytest.mark.parametrize(("size", "shown"), [(0, "0.0 KB"), (None, "-")])
+def test_zero_byte_artifact_has_a_known_size(size: int | None, shown: str) -> None:
+    """#2186"""
+    command = ArtifactsCommand(Console(record=True, width=200))
+    client = _OneRunClient("", _entry("b.txt", size))
+
+    command._handle_single_run(client, None, ArtifactsParams(run_id="run1"))
+
+    [row] = [x for x in command.console.export_text().splitlines() if "b.txt" in x]
+    assert shown in row

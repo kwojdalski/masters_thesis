@@ -172,11 +172,7 @@ class ArtifactsCommand(BaseCommand):
                             for entry in sorted(
                                 artifacts_list, key=lambda e: e["path"]
                             ):
-                                size = (
-                                    f"{entry['file_size'] / 1024:.1f} KB"
-                                    if entry["file_size"]
-                                    else "-"
-                                )
+                                size = f"{entry['file_size'] / 1024:.1f} KB"
                                 table.add_row(entry["path"], size)
                             self.console.print(table)
             else:
@@ -274,7 +270,9 @@ class ArtifactsCommand(BaseCommand):
             )
             return
         for entry in sorted(artifacts_list, key=lambda e: e.path):
-            size = f"{entry.file_size / 1024:.1f} KB" if entry.file_size else "-"
+            size = (
+                "-" if entry.file_size is None else f"{entry.file_size / 1024:.1f} KB"
+            )
             table.add_row(entry.path, size)
         self.console.print(table)
 
