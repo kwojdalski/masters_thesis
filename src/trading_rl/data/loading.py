@@ -117,9 +117,10 @@ def with_symbol_states(
     Each symbol is normalised with its own statistics. Saving only one symbol's
     meant that the others were evaluated with foreign ones.
     """
-    if not state:
+    saved = {k: v for k, v in by_symbol.items() if v}
+    if not state and not saved:
         return state
-    return {**state, _SYMBOL_STATES: {k: v for k, v in by_symbol.items() if v}}
+    return {**(state or {}), _SYMBOL_STATES: saved}
 
 
 def _observed_entries(

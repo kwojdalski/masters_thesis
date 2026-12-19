@@ -6,6 +6,7 @@ import pytest
 from trading_rl.data.loading import (
     build_feature_pipeline_with_state,
     dump_pipeline_state,
+    with_symbol_states,
 )
 from trading_rl.features import create_default_pipeline
 
@@ -107,3 +108,12 @@ def test_constant_input_variance_survives_a_round_trip() -> None:
     # A state saved by older code has no variance.
     fresh.load_state({"feature_high": {"mean": 0.0, "scale": 3.0}})
     assert fresh.features[0].scaler.var_[0] == 9.0
+
+
+def test_symbol_states_survive_a_missing_representative_state() -> None:
+    """#2016."""
+    other = {"feature_high": {"mean": 1.0, "scale": 1.0}}
+    assert with_symbol_states(None, {"AAPL": None, "MSFT": other}) == {
+        "__by_symbol__": {"MSFT": other}
+    }
+    assert with_symbol_states(None, {"AAPL": None}) is None
