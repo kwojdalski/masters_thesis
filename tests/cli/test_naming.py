@@ -261,3 +261,15 @@ def test_option_terminator_ends_verb_detection() -> None:
         "--",
         "--delete",
     ]
+
+
+@pytest.mark.parametrize("args", [["--config", "--help"], ["--config"]])
+def test_renamed_option_without_a_value_is_an_error(args, capsys) -> None:
+    """#2075: the next flag became the positional value."""
+    with pytest.raises(SystemExit) as exc:
+        rename_options(args, {"--config": POSITIONAL})
+
+    assert exc.value.code == 2
+    assert "'--config' requires an argument" in capsys.readouterr().err
+    # Shell completion parses unfinished lines and must not exit.
+    rename_options(args, {"--config": POSITIONAL}, warn=False)
