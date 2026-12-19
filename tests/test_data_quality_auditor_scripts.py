@@ -183,3 +183,15 @@ def test_excluded_values_are_reported(method: str, tmp_path: Path, monkeypatch, 
     assert (a["nonfinite_count"], a["outlier_count"]) == (1, 0)
     assert a["risk_assessment"].startswith("Non-finite")
     assert b["invalid_count"] == 2
+
+
+@pytest.mark.parametrize("threshold", ["-1", "0", "nan", "inf"])
+def test_threshold_must_be_finite_and_positive(
+    threshold: str, tmp_path: Path, monkeypatch, capsys
+):
+    """Issue #2132: a negative threshold flagged even a point at the mean."""
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a\n1\n2\n3\n4\n")
+    with pytest.raises(SystemExit) as exc:
+        _run(outliers, monkeypatch, capsys, csv_file, f"--threshold={threshold}")
+    assert exc.value.code == 2

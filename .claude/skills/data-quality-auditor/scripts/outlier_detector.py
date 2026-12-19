@@ -311,6 +311,8 @@ def main():
     # Set default thresholds per method
     if args.threshold is None:
         args.threshold = {"iqr": 1.5, "zscore": 3.0, "mzscore": 3.5}[args.method]
+    if not (math.isfinite(args.threshold) and args.threshold > 0):
+        parser.error("--threshold must be a finite positive number")
 
     try:
         headers, rows = load_csv(args.file)
