@@ -432,3 +432,19 @@ def test_downsample_refuses_to_reuse_bars_of_another_frequency(
     write_source(60)
     with pytest.raises(SystemExit, match="source had 40 rows, now 60"):
         run("--freq", "5s")
+
+
+def test_fetch_crypto_suggests_the_written_path(tmp_path: Path, monkeypatch):
+    """Issue #2170: an absolute --output became .//path in the suggested YAML."""
+    from typer.testing import CliRunner
+
+    from scripts import fetch_crypto
+
+    monkeypatch.setattr(fetch_crypto, "check_dependencies", lambda: lambda **_: None)
+    result = CliRunner().invoke(
+        fetch_crypto.app, ["download-crypto", "--output", str(tmp_path)]
+    )
+
+    assert result.exit_code == 0, result.output
+    expected = tmp_path / "bitfinex2-BTCUSDT-1h.pkl"
+    assert f"data_path: '{expected}'" in result.output

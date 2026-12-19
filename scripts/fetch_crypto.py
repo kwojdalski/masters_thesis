@@ -228,7 +228,7 @@ def download_crypto(
         typer.echo("\n2. Use in training:")
         typer.echo("   Update your scenario YAML config:")
         typer.echo("   data:")
-        typer.echo(f"     data_path: './{output_path}/{example_file}'")
+        typer.echo(f"     data_path: '{output_path / example_file}'")
         typer.echo("     download_data: false")
 
         typer.echo("\n3. Available columns:")
