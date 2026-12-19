@@ -61,6 +61,12 @@ class AttachParams:
     interval: float = 1.0
     path: str | None = None
 
+    def __post_init__(self) -> None:
+        # A negative sleep crashes the watch loop and 0 busy-polls the trainer's
+        # IPC thread inside the training process (#1652).
+        if self.interval <= 0:
+            raise ValueError(f"interval must be > 0, got {self.interval}")
+
 
 class AttachCommand(BaseCommand):
     """Print (or live-watch) one registered process's status/getter values."""

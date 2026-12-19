@@ -63,11 +63,11 @@ from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 from .jobs import JOBS
 from .support import new_capture_console, require_force_for_delete, run_command
 
-# Ensure matplotlib can cache fonts to a writable directory (mirrors cli.py).
+# One per-user font cache, not ./.cache/matplotlib in the cwd (mirrors
+# cli.py, #1954); matplotlib creates the directory on first use.
 if "MPLCONFIGDIR" not in os.environ:
-    mpl_cache_dir = Path(".cache/matplotlib")
-    mpl_cache_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["MPLCONFIGDIR"] = str(mpl_cache_dir.resolve())
+    _xdg_cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    os.environ["MPLCONFIGDIR"] = str(Path(_xdg_cache) / "masters_thesis" / "matplotlib")
 
 # Jobs run on worker threads, where interactive backends (macosx) cannot create
 # figures and plots are silently dropped; force a non-interactive backend (#1270).
@@ -143,10 +143,13 @@ def evaluate_start(
     save_rollout: bool = False,
     save_trades: bool = False,
     per_symbol: bool = False,
+    experiment_name: str | None = None,
 ) -> dict[str, Any]:
     """Start evaluating a trained checkpoint in the background; poll with job_status/job_logs.
 
     `config` accepts a scenario name (e.g. "sine_wave/ppo_no_trend") or a config file path.
+    `experiment_name` matches train_start's: without `checkpoint`, the latest
+    checkpoint of that experiment is evaluated instead of the scenario default's.
     """
     params = EvaluateParams(
         config_file=Path(config),
@@ -161,6 +164,7 @@ def evaluate_start(
         save_rollout=save_rollout,
         save_trades=save_trades,
         per_symbol=per_symbol,
+        experiment_name=experiment_name,
     )
     job_id = JOBS.start(
         "evaluate", lambda c, b: run_command(c, b, EvaluateCommand, params)
@@ -463,7 +467,30 @@ def generate_data(
     ``base_price`` sets the starting level for sine and upward-drift patterns
     (as ``--base-price`` does in the CLI); ``sine_base_price`` is kept as an
     alias that wins for the sine path.
+
+    At most one of ``copy``, ``list_files``, ``sine_wave`` and
+    ``upward_drift`` may be set, matching the CLI's separate commands and its
+    single ``--kind`` choice.
+
+    Raises
+    ------
+    ValueError
+        If more than one of those mode flags is set.
     """
+    # The command handles these as an elif chain, so a second mode was silently
+    # dropped and the call still reported ok (#1789).
+    modes = {
+        "copy": copy,
+        "list_files": list_files,
+        "sine_wave": sine_wave,
+        "upward_drift": upward_drift,
+    }
+    chosen = [name for name, on in modes.items() if on]
+    if len(chosen) > 1:
+        raise ValueError(
+            f"generate_data takes at most one of copy, list_files, sine_wave and "
+            f"upward_drift; got {', '.join(chosen)}."
+        )
     params = DataGenerationParams(
         scenario=scenario,
         source_dir=source_dir,
@@ -505,7 +532,12 @@ def main() -> None:
     )
     # Tell the training pipeline not to replace our sinks (#1300).
     os.environ["TRADING_RL_LOGGING_OWNED"] = "1"
-    mcp_server.run()
+    try:
+        mcp_server.run()
+    finally:
+        # run() returns when the client disconnects; stop running jobs
+        # cleanly instead of letting interpreter exit kill them (#1984).
+        JOBS.shutdown()
 
 
 if __name__ == "__main__":

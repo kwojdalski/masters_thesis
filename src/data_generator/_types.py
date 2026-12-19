@@ -46,5 +46,9 @@ def _parse_log_level(level: int | str | None) -> int:
     if isinstance(level, int):
         return level
     if isinstance(level, str):
+        # Env vars are strings, so DATA_GENERATOR_LOG_LEVEL=5 must mean the
+        # number 5, not an unknown name falling back to INFO (#1707).
+        if level.strip().isdigit():
+            return int(level)
         return level_map.get(level.upper(), 20)
     return 20

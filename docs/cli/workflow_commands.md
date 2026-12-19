@@ -257,7 +257,7 @@ uv run python src/cli.py data copy --input FILE [--output PATH]
 
 | Option | Short | Description |
 |---|---|---|
-| `SCENARIO` | | Scenario config name for default parameters |
+| `SCENARIO` | | Generator config, or training scenario whose `data.data_config` names one (output goes to its `data.data_path`) |
 | `--kind` | | Pattern to generate: `sine-wave` or `upward-drift` |
 | `--input` | | Parquet file to sample from |
 | `--output` | `-o` | File (`*.parquet`) or directory to write to |
@@ -288,8 +288,8 @@ uv run python src/cli.py data copy --input FILE [--output PATH]
 ### Examples
 
 ```bash
-# Use scenario for default parameters
-uv run python src/cli.py data generate sine_wave
+# Generate a training scenario's data from its data.data_config
+uv run python src/cli.py data generate sine_wave/td3_no_trend
 
 # Generate sine wave pattern
 uv run python src/cli.py data generate --kind sine-wave \

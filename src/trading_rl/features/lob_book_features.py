@@ -98,7 +98,7 @@ class DepthRatioFeature(LOBFeature):
     def required_columns(self) -> list[str]:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels_deep", 4))
+        n = self._levels("levels_deep", 4)
         cols = [f"{bp}00", f"{ap}00"]
         for i in range(1, n + 1):
             cols += [f"{bp}{i:02d}", f"{ap}{i:02d}"]
@@ -107,7 +107,7 @@ class DepthRatioFeature(LOBFeature):
     def compute(self, df: pd.DataFrame) -> pd.Series:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels_deep", 4))
+        n = self._levels("levels_deep", 4)
         l0_vol = df[f"{bp}00"].astype(float) + df[f"{ap}00"].astype(float)
         deep_vol = sum(
             df[f"{bp}{i:02d}"].astype(float) + df[f"{ap}{i:02d}"].astype(float)
@@ -132,7 +132,7 @@ class VWMPSkewFeature(LOBFeature):
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
         asp = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         return [
             col
             for i in range(n)
@@ -149,7 +149,7 @@ class VWMPSkewFeature(LOBFeature):
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
         asp = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
 
         total_vol = pd.Series(0.0, index=df.index)
         weighted_price = pd.Series(0.0, index=df.index)
@@ -183,7 +183,7 @@ class BidAskSlopeFeature(LOBFeature):
             )
         pp = self._p("price_prefix", f"{side}_px_")
         sp = self._p("size_prefix", f"{side}_sz_")
-        n = int(self._p("levels", 5))
+        n = self._levels("levels", 5, minimum=2)
         return side, pp, sp, n
 
     def required_columns(self) -> list[str]:
@@ -206,13 +206,13 @@ class OrderBookImbalanceFeature(LOBFeature):
     def required_columns(self) -> list[str]:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         return [col for i in range(n) for col in (f"{bp}{i:02d}", f"{ap}{i:02d}")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         bp = self._p("bid_size_prefix", "bid_sz_")
         ap = self._p("ask_size_prefix", "ask_sz_")
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         total_bid = sum(df[f"{bp}{i:02d}"].astype(float) for i in range(n))
         total_ask = sum(df[f"{ap}{i:02d}"].astype(float) for i in range(n))
         return safe_divide(total_bid - total_ask, total_bid + total_ask)
@@ -290,6 +290,7 @@ class SpreadRatioFeature(LOBFeature):
     """Spread-to-rolling-mean ratio with session boundary handling."""
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return [
             self._p("bid_price_col", "bid_px_00"),
             self._p("ask_price_col", "ask_px_00"),
@@ -300,7 +301,7 @@ class SpreadRatioFeature(LOBFeature):
 
         bid = df[self._p("bid_price_col", "bid_px_00")].astype(float)
         ask = df[self._p("ask_price_col", "ask_px_00")].astype(float)
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         threshold_hours = self._session_threshold_hours()
         mid = (bid + ask) / 2.0
         spread_bps = safe_divide((ask - bid) * 10_000.0, mid)
@@ -383,8 +384,39 @@ class PriceVampFeature(LOBFeature):
 
     FORMULA_VERSION = 2  # 2: an empty side falls back to the other (#1163)
 
+    def _side_notionals(self) -> tuple[float, float]:
+        """Resolve the (bid, ask) notionals, falling back to ``notional``.
+
+        A side notional of 0 (the default) means "use ``notional``". A
+        resolved notional <= 0 walks no book: 0 gave a zero price and a
+        negative one returned the level-0 price whatever its size (#1784).
+
+        Raises
+        ------
+        ValueError
+            If a side notional is negative or a resolved notional is <= 0.
+        """
+        notional = float(self._p("notional", 1000))
+        bid_notional = float(self._p("bid_notional", 0))
+        ask_notional = float(self._p("ask_notional", 0))
+        if bid_notional < 0 or ask_notional < 0:
+            raise ValueError(
+                "price_vamp: params.bid_notional/ask_notional must be >= 0, "
+                f"got {bid_notional}/{ask_notional}"
+            )
+        bid_notional = bid_notional if bid_notional > 0 else notional
+        ask_notional = ask_notional if ask_notional > 0 else notional
+        if bid_notional <= 0 or ask_notional <= 0:
+            raise ValueError(
+                "price_vamp: params.notional (or bid_notional/ask_notional) "
+                f"must be > 0, got bid {bid_notional}, ask {ask_notional}"
+            )
+        return bid_notional, ask_notional
+
     def required_columns(self) -> list[str]:
-        n = int(self._p("levels", 5))
+        n = self._levels("levels", 5)
+        # Validate here so a bad notional fails when the pipeline is built.
+        self._side_notionals()
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -401,12 +433,8 @@ class PriceVampFeature(LOBFeature):
         ]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        n = int(self._p("levels", 5))
-        notional = float(self._p("notional", 1000))
-        bid_notional = float(self._p("bid_notional", 0))
-        ask_notional = float(self._p("ask_notional", 0))
-        bid_notional = bid_notional if bid_notional > 0 else notional
-        ask_notional = ask_notional if ask_notional > 0 else notional
+        n = self._levels("levels", 5)
+        bid_notional, ask_notional = self._side_notionals()
 
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")

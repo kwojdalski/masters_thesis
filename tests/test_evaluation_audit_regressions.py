@@ -66,7 +66,9 @@ def test_evaluate_picks_the_most_trained_checkpoint(tmp_path: Path) -> None:
         logging=SimpleNamespace(log_dir=str(tmp_path)), experiment_name="run"
     )
 
-    chosen = command._resolve_checkpoint(config, SimpleNamespace(checkpoint=None))
+    chosen = command._resolve_checkpoint(
+        config, SimpleNamespace(checkpoint=None, config_overrides=None)
+    )
 
     assert chosen == final
 
@@ -125,6 +127,73 @@ def test_always_long_agent_has_unit_beta_against_buy_and_hold() -> None:
     relative = out["buy_and_hold"]["relative_metrics"]
     assert relative["beta"] == pytest.approx(1.0, abs=1e-3)
     assert relative["tracking_error"] == pytest.approx(0.0, abs=1e-3)
+
+
+def test_always_long_broker_agent_matches_buy_and_hold_rows() -> None:
+    """An agent identical to buy-and-hold must not trail its row (#1646)."""
+    from trading_rl.evaluation.statistical_tests import run_all_statistical_tests
+
+    rng = np.random.default_rng(4)
+    prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 80))))
+    spec = BenchmarkEngine.buy_and_hold(prices)
+    n = 60
+    b = spec.compute_returns(n)
+    # Broker timing: return 0 is the (fee-free) entry, return t holds move t-1.
+    agent = np.r_[0.0, np.asarray(b[: n - 1], dtype=float)]
+
+    bench = build_bench_out(agent, [spec], n, 252, broker_returns=True)
+    own = bench["buy_and_hold"]["benchmark_metrics"]
+    agent_report = build_metric_report(agent, None, np.ones(n), periods_per_year=252)
+    assert own["total_return"] == pytest.approx(agent_report.total_return)
+    assert own["max_drawdown"] == pytest.approx(agent_report.max_drawdown)
+    assert own["sharpe_ratio"] == pytest.approx(agent_report.sharpe_ratio)
+    assert own["pct_long"] == 1.0
+
+    out = run_all_statistical_tests(
+        agent,
+        [spec],
+        n,
+        StatisticalTestingConfig(
+            enabled=True, tests=["t_test"], n_bootstrap_samples=50, n_permutations=50
+        ),
+        broker_returns=True,
+    )
+    agent_row, bh_row = out["benchmark_comparison_table"]
+    for key in ("total_return", "sharpe_ratio", "sortino_ratio", "max_drawdown"):
+        assert bh_row[key] == pytest.approx(agent_row[key])
+
+
+def test_always_long_flat_start_agent_matches_buy_and_hold_rows() -> None:
+    """gym_anytrading starts flat: its benchmarks skip move 0 too (#1646)."""
+    from trading_rl.evaluation.statistical_tests import run_all_statistical_tests
+
+    rng = np.random.default_rng(5)
+    prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 80))))
+    spec = BenchmarkEngine.buy_and_hold(prices)
+    n = 60
+    b = np.asarray(spec.compute_returns(n)[:n], dtype=float)
+    # AnyTradingLogReturnWrapper: step 0 is flat, return t holds move t after it.
+    agent = np.r_[0.0, b[1:]]
+
+    bench = build_bench_out(agent, [spec], n, 252, flat_start=True)
+    own = bench["buy_and_hold"]["benchmark_metrics"]
+    agent_report = build_metric_report(agent, None, np.ones(n), periods_per_year=252)
+    assert own["total_return"] == pytest.approx(agent_report.total_return)
+    assert own["max_drawdown"] == pytest.approx(agent_report.max_drawdown)
+    assert own["sharpe_ratio"] == pytest.approx(agent_report.sharpe_ratio)
+
+    out = run_all_statistical_tests(
+        agent,
+        [spec],
+        n,
+        StatisticalTestingConfig(
+            enabled=True, tests=["t_test"], n_bootstrap_samples=50, n_permutations=50
+        ),
+        flat_start=True,
+    )
+    agent_row, bh_row = out["benchmark_comparison_table"]
+    for key in ("total_return", "sharpe_ratio", "sortino_ratio", "max_drawdown"):
+        assert bh_row[key] == pytest.approx(agent_row[key])
 
 
 def test_resampling_tests_reproduce() -> None:
@@ -211,8 +280,8 @@ def test_progression_total_return_is_simple_not_log() -> None:
     np.testing.assert_allclose(plot.data["Value"], [0.1, 0.1], atol=1e-9)
 
 
-def test_stat_test_table_keeps_benchmark_own_series_unshifted() -> None:
-    """Broker alignment is for pairing only; the table row is the benchmark itself (#1210)."""
+def test_stat_test_table_uses_the_broker_aligned_benchmark() -> None:
+    """The table row covers the agent's price moves, not one more (#1210, #1646)."""
     from trading_rl.evaluation.statistical_tests import run_all_statistical_tests
 
     rng = np.random.default_rng(3)
@@ -233,4 +302,5 @@ def test_stat_test_table_keeps_benchmark_own_series_unshifted() -> None:
         broker_returns=True,
     )
     row = next(r for r in out["benchmark_comparison_table"] if r["strategy"] != "agent")
-    assert row["total_return"] == pytest.approx(float(np.prod(1 + own[:n]) - 1))
+    # The broker books move t at step t + 1, so n steps hold moves 0..n-2.
+    assert row["total_return"] == pytest.approx(float(np.prod(1 + own[: n - 1]) - 1))

@@ -241,7 +241,14 @@ def filter_command(input_file: Path, output_file: Path) -> list[str]:
 def main(
     output_dir: Annotated[
         Path,
-        typer.Option("--output", "-o", help="Output directory for downloaded files."),
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Output directory for downloaded files. A relative path is "
+                "resolved against the repository root."
+            ),
+        ),
     ] = DEFAULT_OUTPUT_DIR,
     skip_existing: Annotated[
         bool,
@@ -278,6 +285,12 @@ def main(
     """Download Databento MBP-10 data for all thesis symbols and filter to US market hours."""
     if verbose:
         setup_logging(level="DEBUG")
+
+    # The steps run with cwd=REPO_ROOT, so a relative path must be resolved
+    # there too, or the existence checks below look in the caller's cwd and
+    # --skip-existing never skips (new paid requests).
+    if not output_dir.is_absolute():
+        output_dir = REPO_ROOT / output_dir
 
     if not dry_run and not os.getenv("DATABENTO_API_KEY"):
         logger.error("DATABENTO_API_KEY is not set")

@@ -46,7 +46,8 @@ class TestBankruptHandler:
         assert isinstance(obs, dict), "observation must be a dict for Dict space"
         assert "feat" in obs
         np.testing.assert_allclose(obs["feat"], np.zeros(3, dtype=np.float32))
-        assert reward == pytest.approx(-1.0)
+        # Non-legacy ruin is the log-return floor, below any surviving loss (#1469).
+        assert reward == pytest.approx(np.log(1e-12))
         assert terminated is True
         assert truncated is False
         assert info.get("bankrupt") is True
@@ -59,7 +60,8 @@ class TestBankruptHandler:
         assert isinstance(obs, np.ndarray)
         assert obs.shape == (4,)
         np.testing.assert_allclose(obs, np.zeros(4, dtype=np.float32))
-        assert reward == pytest.approx(-1.0)
+        # Non-legacy ruin is the log-return floor, below any surviving loss (#1469).
+        assert reward == pytest.approx(np.log(1e-12))
         assert terminated is True
         assert truncated is False
         assert info.get("bankrupt") is True
@@ -124,7 +126,7 @@ class TestBankruptcyRewardUnits:
 
     def test_scaled_by_default(self):
         reward = self._wrapper().step(np.array([0.0]))[1]
-        assert reward == pytest.approx(-1e4)
+        assert reward == pytest.approx(1e4 * np.log(1e-12))
 
     def test_legacy_flag_keeps_fixed_minus_one(self):
         reward = self._wrapper(legacy_bankruptcy_reward=True).step(np.array([0.0]))[1]

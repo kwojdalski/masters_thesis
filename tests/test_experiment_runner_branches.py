@@ -201,8 +201,58 @@ def test_execute_single_experiment_saves_partial_metrics_after_teardown_interrup
 
     assert result["interrupted"] is False
     assert result["final_metrics"]["interrupted"] is True
-    assert calls["checkpoints"] == []
+    # The final checkpoint is written before teardown (#1657).
+    assert len(calls["checkpoints"]) == 1
     assert calls["saved_json"] == 1
+
+
+def test_final_checkpoint_is_saved_before_hook_teardown(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Teardown drops the hook schedule state, so the final checkpoint must be
+    written while the hooks are still alive (#1657)."""
+    trainer = _Trainer()
+    order: list[str] = []
+    trainer.teardown_runtime_hooks = lambda: order.append("teardown")  # type: ignore[method-assign]
+    _patch_finalization(monkeypatch)
+    monkeypatch.setattr(
+        runner,
+        "save_final_checkpoint",
+        lambda **_kwargs: order.append("save") or Path("final.pt"),
+    )
+
+    runner.execute_single_experiment(
+        config=_config(tmp_path),
+        build_experiment_runtime_fn=lambda **_kwargs: _runtime(trainer),
+    )
+
+    assert order == ["save", "teardown"]
+
+
+def test_hooks_are_torn_down_when_final_checkpoint_save_fails(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    trainer = _Trainer()
+    order: list[str] = []
+    trainer.teardown_runtime_hooks = lambda: order.append("teardown")  # type: ignore[method-assign]
+    _patch_finalization(monkeypatch)
+
+    def _fail(**_kwargs: Any) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner, "save_final_checkpoint", _fail)
+
+    try:
+        runner.execute_single_experiment(
+            config=_config(tmp_path),
+            build_experiment_runtime_fn=lambda **_kwargs: _runtime(trainer),
+        )
+    except OSError:
+        pass
+
+    assert order == ["teardown"]
 
 
 def test_execute_single_experiment_resume_uses_checkpoint_callback_and_name(

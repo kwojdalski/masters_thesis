@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import signal
 from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any
@@ -376,3 +378,86 @@ def test_episode_stats_run_without_a_callback() -> None:
     assert all(
         hasattr(cb, "log_episode_stats") for cb in trainer.episode_stats_callbacks
     )
+
+
+@pytest.mark.parametrize("interrupt_in", ["hooks", "optimization"])
+def test_interrupt_mid_batch_logs_the_batch_before_saving(interrupt_in: str) -> None:
+    """#1658: a Ctrl-C during the periodic eval or the optimizer step must not
+    save total_episodes ahead of (or behind) the logged episodes."""
+    trainer = _trainer([_batch(3, done=[False, True, False])], max_steps=10)
+    state: dict[str, Any] = {}
+
+    def _interrupt(*_args: Any) -> None:
+        raise KeyboardInterrupt
+
+    if interrupt_in == "hooks":
+        trainer.runtime_hooks.maybe_run = _interrupt
+    else:
+        trainer._optimization_step = _interrupt
+
+    def _save(step: int, _fn: object) -> str:
+        state["episodes"] = trainer.total_episodes
+        state["logged"] = len(trainer.episode_stats_callbacks)
+        return "interrupt.pt"
+
+    trainer.checkpoint_manager.save_interrupt = _save
+
+    with pytest.raises(KeyboardInterrupt):
+        trainer._run_training_loop()
+
+    assert state == {"episodes": 1, "logged": 1}
+
+
+def test_ctrl_c_during_optimization_finishes_the_step_then_saves() -> None:
+    """#1848: a SIGINT inside the loss must not be raised mid-step, where
+    tensordict's cleanup replaces it with a RuntimeError and no interrupt
+    checkpoint is saved."""
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=10)
+    finished: list[int] = []
+
+    def _step(i: int, *_args: Any) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        finished.append(i)
+
+    trainer._optimization_step = _step
+
+    with pytest.raises(KeyboardInterrupt):
+        trainer._run_training_loop()
+
+    assert finished == [0]
+    assert trainer.checkpoint_manager.interrupt_saved is True
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_in_warmup_follows_the_collector_policy_not_the_loss_log() -> None:
+    """#1744: the last random batch is warm-up even after a gradient update."""
+    from trading_rl.trainers.warmup import WarmupController
+
+    trainer = _trainer([], use_replay_buffer=True)
+    trainer.warmup_controller = WarmupController(
+        collector=SimpleNamespace(), init_rand_steps=4, frames_per_batch=3
+    )
+    controller = trainer.warmup_controller
+    # Stands in for initialize(), which would build a RandomPolicy.
+    controller._exploration_policy = object()
+    trainer.logs["loss_value"].append(0.1)
+    assert trainer._in_warmup() is True
+
+    controller.maybe_switch(6)
+    assert trainer._in_warmup() is False
+
+
+def test_stop_request_ends_the_loop_with_an_interrupt_checkpoint() -> None:
+    """#1984: the MCP server cannot Ctrl-C a worker thread; it requests a stop."""
+    from trading_rl.signals import clear_stop, request_stop
+
+    trainer = _trainer([_batch(3), _batch(3)], max_steps=10)
+    request_stop()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            trainer._run_training_loop()
+    finally:
+        clear_stop()
+
+    assert trainer.total_count == 3
+    assert trainer.checkpoint_manager.interrupt_saved is True

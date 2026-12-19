@@ -27,12 +27,22 @@ def _safe_div(numerator: float, denominator: float) -> float:
 # interval falls. See issue #669.
 _BOOTSTRAP_DEGENERATE_SIGNIFICANCE_LIMIT = 0.05
 
+# Relative tolerance for counting permuted statistics as ties with the observed
+# one. Far above float round-off of a mean, far below any lattice spacing of
+# real return data. See issue #1830.
+_PERMUTATION_TIE_RTOL = 1e-12
+
 
 def _two_sided_bootstrap_p_value(samples: np.ndarray) -> float:
-    """Return the empirical two-sided probability of crossing zero."""
-    lower_tail = float(np.mean(samples <= 0))
-    upper_tail = float(np.mean(samples >= 0))
-    return min(1.0, 2.0 * min(lower_tail, upper_tail))
+    """Return the two-sided bootstrap probability of crossing zero.
+
+    Uses the (k + 1) / (B + 1) finite-simulation correction (Phipson and
+    Smyth 2010), as the permutation test does (#927): B draws cannot support
+    a p-value of exactly zero (#1831).
+    """
+    n_le = int(np.sum(samples <= 0))
+    n_ge = int(np.sum(samples >= 0))
+    return min(1.0, 2.0 * (min(n_le, n_ge) + 1) / (samples.size + 1))
 
 
 def _sharpe_ratio(returns: np.ndarray, risk_free_rate: float = 0.0) -> float:
@@ -304,9 +314,17 @@ class PermutationTest(StatisticalTest, ABC):
             perm_stats.append(self.compute_test_statistic(perm_strategy, perm_baseline))
 
         perm_stats = np.array(perm_stats)
+        # Tied return series put large atoms on the null distribution, and a
+        # permuted statistic equal to the observed one in exact arithmetic
+        # comes out an ulp smaller about half the time. Counting ties with a
+        # relative tolerance (as scipy.stats.permutation_test does) keeps them
+        # in the tail (#1830). The absolute part scales with the data, since
+        # an observed statistic of ~0 carries round-off of the data's size.
+        data_scale = float(np.max(np.abs(pooled))) if pooled.size else 0.0
+        tie_tol = _PERMUTATION_TIE_RTOL * max(abs(float(observed_stat)), data_scale)
         # Count the observed arrangement as one of the permutations (Phipson &
         # Smyth 2010): a Monte Carlo p-value can never be exactly zero.
-        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat)))
+        n_extreme = int(np.sum(np.abs(perm_stats) >= np.abs(observed_stat) - tie_tol))
         p_value = (n_extreme + 1) / (n_permutations + 1)
         return {
             "test_name": self.name,
@@ -407,8 +425,14 @@ class MannWhitneyTest(StatisticalTest):
             if np.all(diff == 0):
                 u_stat, p_value = 0.0, 1.0
             else:
+                # Tick data has exact-zero differences on most steps (no price
+                # move). zsplit keeps the full n(n+1)(2n+1)/24 null variance
+                # for those ranks, so with ~88% zeros its p-values were far too
+                # large: 0.3% size and 30% power in a 2000-step simulation.
+                # Dropping zeros ("wilcox") gave 5.5% size and 88% power, and
+                # beat "pratt" (6.5% size, 74% power), see #1832.
                 u_stat, p_value = stats.wilcoxon(
-                    diff, zero_method="zsplit", alternative="two-sided"
+                    diff, zero_method="wilcox", alternative="two-sided"
                 )
         else:
             u_stat, p_value = stats.mannwhitneyu(

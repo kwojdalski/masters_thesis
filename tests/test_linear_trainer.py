@@ -125,10 +125,11 @@ def test_registry_and_config_wiring() -> None:
     assert "LINEAR" in TrainerRegistry.list_algorithms()
     cfg = ExperimentConfig.from_dict(
         {
+            "env": {"backend": "tradingenv"},
             "training": {
                 "algorithm": "LINEAR",
                 "linear": {"ridge_alpha": 3.0, "horizon": 4},
-            }
+            },
         }
     )
     assert cfg.training.linear == LinearConfig(ridge_alpha=3.0, horizon=4)
@@ -136,8 +137,29 @@ def test_registry_and_config_wiring() -> None:
     for bad in ({"ridge_alpha": -1.0}, {"horizon": 0}):
         with pytest.raises(ValueError, match="linear"):
             ExperimentConfig.from_dict(
-                {"training": {"algorithm": "LINEAR", "linear": bad}}
+                {
+                    "env": {"backend": "tradingenv"},
+                    "training": {"algorithm": "LINEAR", "linear": bad},
+                }
             )
+
+
+@pytest.mark.parametrize(
+    "backend", ["gym_trading_env.discrete", "gym_trading_env.continuous"]
+)
+def test_linear_rejects_non_tradingenv_backend_1748(backend: str) -> None:
+    with pytest.raises(ValueError, match="LINEAR requires env"):
+        ExperimentConfig.from_dict(
+            {"env": {"backend": backend}, "training": {"algorithm": "LINEAR"}}
+        )
+
+
+def test_backend_policy_restricts_linear_to_tradingenv_1748() -> None:
+    from trading_rl.envs.builder import BackendResolutionPolicy
+
+    policy = BackendResolutionPolicy()
+    assert policy.allowed_backends["LINEAR"] == frozenset({"tradingenv"})
+    assert policy.algorithm_defaults["LINEAR"] == "tradingenv"
 
 
 def test_n_runtime_features() -> None:
@@ -244,14 +266,18 @@ def test_end_to_end_fit_save_load_and_target_matches_price(
     candidates = log_close[horizon:] - log_close[:-horizon]
     assert any(np.isclose(y[0], c, atol=1e-6) for c in candidates)
 
-    trainer.train()
+    logs = trainer.train()
     assert trainer.fit.n_samples > 0
+    # Recorded like TrainingLoop does for the RL trainers (#1642).
+    assert len(logs["training_duration_s"]) == 1
+    assert logs["training_duration_s"][0] > 0
     # Resume contract: a finished run trains nothing and keeps its counters.
     done_count, done_eps = trainer.total_count, trainer.total_episodes
     n_fit = trainer.fit.n_samples
     trainer.train()
     assert (trainer.total_count, trainer.total_episodes) == (done_count, done_eps)
     assert trainer.fit.n_samples == n_fit
+    assert len(trainer.logs["training_duration_s"]) == 1
     # A rollout is cut short by the wall-clock budget instead of ignoring it.
     trainer.config.max_train_seconds = 0
     with pytest.raises(RuntimeError, match=r"no .*pairs"):

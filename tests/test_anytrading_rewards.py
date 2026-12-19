@@ -56,10 +56,10 @@ def test_log_return_is_the_per_step_return_of_the_held_side(
     sides = [1, 1, 1, 0, 0, 1]
     rewards = _rollout(make(_config(backend), _df()), sides)
 
-    held = np.array([-1, 1, 1, 1, -1, -1])  # opens short; an action fills next
-    prices = _PRICES.astype(np.float32)[window : window + len(sides) + 1].astype(float)
+    held = np.array([0, 1, 1, 1, -1, -1])  # starts flat (#1468); an action fills next
+    prices = _PRICES[window : window + len(sides) + 1]
     expected = np.log1p(held * (prices[1:] / prices[:-1] - 1.0))
-    assert rewards == pytest.approx(expected, abs=1e-7)
+    assert rewards == pytest.approx(expected, abs=1e-7)  # rewards stored as float32
 
 
 def test_dsr_responds_while_the_position_is_unchanged() -> None:
@@ -85,3 +85,130 @@ def test_unsupported_reward_scale_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="reward_scale"):
         _builder_env(config, _df())
+
+
+def _anytrading_wrapper(fee: float):
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    frame = _df().rename(columns={"close": "Close"})
+    base = gym.make(
+        "forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame)
+    )
+    return AnyTradingLogReturnWrapper(base, trading_fees=fee)
+
+
+def test_first_entry_pays_one_fee_on_either_side_1468() -> None:
+    fee = 1e-3
+    first = {}
+    for side in (0, 1):
+        env = _anytrading_wrapper(fee)
+        env.reset()
+        _obs, reward, *_ = env.step(side)
+        first[side] = reward
+    # Flat start: no forced short exposure, one entry fee whichever side is chosen.
+    assert first[0] == pytest.approx(np.log(1.0 - fee))
+    assert first[1] == pytest.approx(np.log(1.0 - fee))
+
+
+def _ruin_wrapper(reward_type: str = "log_return"):
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import apply_anytrading_reward
+
+    prices = np.full(80, 100.0)
+    prices[40:] *= 2.3  # a short loses 130% on this move
+    frame = pd.DataFrame({"Close": prices})
+    base = gym.make(
+        "forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame)
+    )
+    return apply_anytrading_reward(base, reward_type, eta=0.01, scale=1.0)
+
+
+@pytest.mark.parametrize("reward_type", ["log_return", "differential_sharpe"])
+def test_ruin_ends_the_episode_at_zero_value_1852(reward_type: str) -> None:
+    from trading_rl.rewards import ruin_reward
+
+    env = _ruin_wrapper(reward_type)
+    env.reset()
+    for _ in range(200):
+        _obs, reward, terminated, truncated, info = env.step(0)  # always short
+        if terminated or truncated:
+            break
+
+    assert terminated and not truncated
+    assert info["bankrupt"] is True
+    assert reward == pytest.approx(ruin_reward(reward_type))
+    values = (env if reward_type == "log_return" else env.env).portfolio_values
+    assert values[-1] == 0.0
+    assert all(v > 0 for v in values[:-1])
+
+
+def test_returns_use_float64_prices_1854() -> None:
+    """A cent move at 60,000 must not be rounded to the float32 grid."""
+    import gymnasium as gym
+
+    from trading_rl.envs.trading_envs import anytrading_frame
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    prices = 60_123.45 + 0.01 * np.arange(60)
+    frame = pd.DataFrame({"Close": prices})
+    env = AnyTradingLogReturnWrapper(
+        gym.make("forex-v0", df=frame, frame_bound=anytrading_frame("forex-v0", frame))
+    )
+    env.reset()
+    start = env.unwrapped._current_tick
+    env.step(1)  # enter long; the first step is flat
+    _obs, reward, *_ = env.step(1)
+
+    expected = np.log(prices[start + 2] / prices[start + 1])
+    assert reward == pytest.approx(expected, rel=1e-9)
+
+
+def _log_return_wrapper(env):
+    from trading_rl.rewards.dsr_wrapper import AnyTradingLogReturnWrapper
+
+    node = env
+    while not isinstance(node, AnyTradingLogReturnWrapper):
+        node = getattr(node, "_env", None) or node.env
+    return node
+
+
+@pytest.mark.parametrize("make", [_builder_env, _factory_env])
+def test_dsr_episode_final_value_reaches_the_trainer_1873(make) -> None:
+    """The collector's auto-reset clears portfolio_values before the trainer
+    logs the episode, so the final value must be queued on reset."""
+    from types import SimpleNamespace
+
+    from trading_rl.trainers.base import BaseTrainer
+
+    config = _config("gym_anytrading.forex", "differential_sharpe")
+    config.env.initial_portfolio_value = 5_000.0
+    env = make(config, _df())
+    env.reset()  # a reset with no step must queue nothing
+    _rollout(env, [1, 1, 0, 0, 1])
+    wrapper = _log_return_wrapper(env)
+    final = wrapper.portfolio_values[-1]
+    env.reset()
+
+    trainer = SimpleNamespace(env=env)
+    value, steps = BaseTrainer._get_last_episode_final_nlv(trainer)
+    assert value == pytest.approx(5_000.0 * final)
+    assert value != pytest.approx(5_000.0)
+    assert steps == 5
+    assert BaseTrainer._get_last_episode_final_nlv(trainer) == (None, None)
+
+
+def test_ruined_episode_is_queued_at_zero_1873() -> None:
+    env = _ruin_wrapper("differential_sharpe")
+    env.reset()
+    for _ in range(200):
+        *_, terminated, truncated, _info = env.step(0)  # always short
+        if terminated or truncated:
+            break
+    env.reset()
+
+    assert env.env._episode_final_nlv_queue[-1][0] == 0.0

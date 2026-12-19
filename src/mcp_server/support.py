@@ -16,9 +16,23 @@ from typing import Any
 import typer
 from rich.console import Console
 
+# Rich cuts a table cell that cannot wrap (a path has no spaces) with an
+# ellipsis. At 100 columns every long checkpoint or artifact path collapsed to
+# the same prefix, and the rendered text is all an MCP client gets (#1982).
+# Tables do not expand by default, so a wide console only removes the cut.
+CAPTURE_WIDTH = 10_000
 
-def new_capture_console(width: int = 100) -> tuple[Console, io.StringIO]:
-    """Build a Console that renders to an in-memory buffer instead of a terminal."""
+
+def new_capture_console(width: int = CAPTURE_WIDTH) -> tuple[Console, io.StringIO]:
+    """Build a Console that renders to an in-memory buffer instead of a terminal.
+
+    Args:
+        width: Console width in columns. The default is wide enough that table
+            cells holding paths or numbers are never truncated.
+
+    Returns:
+        The console and the buffer it writes to.
+    """
     buffer = io.StringIO()
     console = Console(
         file=buffer, force_terminal=False, no_color=True, width=width, highlight=False
@@ -71,7 +85,13 @@ def require_force_for_delete(
 
     MCP tool calls run non-interactively, so without this guard a delete request
     made with `force=False` would block on stdin indefinitely.
+
+    Also rejects a pattern combined with ``delete_all``: the commands treat
+    ``delete_all`` as "match everything", so the pattern would be silently
+    ignored (the CLI refuses the same combination).
     """
+    if delete and delete_all:
+        raise ValueError("Give either delete=PATTERN or delete_all=True, not both.")
     if (delete or delete_all or purge) and not force and not dry_run:
         raise ValueError(
             "Deletion requires force=True in a non-interactive MCP session "

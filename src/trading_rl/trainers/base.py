@@ -19,11 +19,15 @@ from torchrl.data import LazyTensorStorage, ReplayBuffer
 from torchrl.envs.utils import set_exploration_type
 
 from logger import get_logger, is_level_enabled
-from trading_rl.config import EvaluationConfig, TrainingConfig
+from trading_rl.config import EvaluationConfig, TrainingConfig, absolute_tracking_uri
 from trading_rl.constants import BenchmarkName
 from trading_rl.evaluation.returns import ReturnKind, ReturnSeries
 from trading_rl.profiler import get_profiler
-from trading_rl.trainers.checkpointing import CheckpointManager, TrainingCheckpoint
+from trading_rl.trainers.checkpointing import (
+    FEATURE_COLUMNS_ORDER,
+    CheckpointManager,
+    TrainingCheckpoint,
+)
 from trading_rl.trainers.episode_stats import EpisodeStatsTracker
 from trading_rl.trainers.health_monitor import TrainingHealthMonitor
 from trading_rl.trainers.runtime_hooks import TrainerRuntimeHooks
@@ -92,6 +96,34 @@ class EvaluationOutput:
         yield self.last_positions
         yield self.equity_curve_plot
         yield self.merged_plot
+
+
+def _install_first_critic(qvalue_params: Any, module: torch.nn.Module) -> None:
+    """Point ``module`` at the first of a loss's stacked twin-critic parameters.
+
+    ``qvalue_params[0].to_module(module)`` installed the slices as ordinary
+    attributes, so ``module.parameters()`` and ``state_dict()`` came back empty
+    and every critic diagnostic read 0 (#1641). Each slice is then registered
+    as a parameter. It shares storage with the stacked tensor, so it tracks
+    the optimizer's in-place updates; gradients stay on the loss's parameters.
+
+    Args:
+        qvalue_params: Stacked critic parameters of a TorchRL loss, leading
+            dimension the critic index.
+        module: The critic module to expose critic 0 through.
+    """
+    critic0 = qvalue_params[0]
+    critic0.to_module(module)
+    for key, tensor in critic0.items(True, True):
+        owner = module.get_submodule(".".join(key[:-1]))
+        name = key[-1]
+        # to_module (and the loss's functional calls) leave a plain attribute
+        # in the slot, which would shadow the registered parameter.
+        owner.__dict__.pop(name, None)
+        owner._buffers.pop(name, None)
+        owner._parameters[name] = torch.nn.Parameter(
+            tensor.detach(), requires_grad=False
+        )
 
 
 def _log_network_stats(
@@ -167,7 +199,9 @@ def _collect_mlflow_meta() -> dict:
     try:
         import mlflow
 
-        meta: dict = {"tracking_uri": mlflow.get_tracking_uri()}
+        # Store an absolute URI: a relative sqlite path would be resolved
+        # against whatever cwd a later resume runs in (#1947).
+        meta: dict = {"tracking_uri": absolute_tracking_uri(mlflow.get_tracking_uri())}
         run = mlflow.active_run()
         if run is None:
             return meta
@@ -244,7 +278,11 @@ def _run_evaluation(
         StrategyEvaluator,
         StrategyEvaluatorConfig,
     )
-    from trading_rl.evaluation.returns import is_broker_backend
+    from trading_rl.evaluation.returns import (
+        holds_static_shares,
+        is_anytrading_backend,
+        is_broker_backend,
+    )
     from trading_rl.utils import create_equity_curve_plot, create_merged_comparison_plot
 
     env_to_use = eval_env or trainer.env
@@ -287,7 +325,11 @@ def _run_evaluation(
             ),
         }
 
-    eval_config = StrategyEvaluatorConfig(**eval_config_kwargs)
+    from trading_rl.evaluation.evaluator import policy_plot_identity
+
+    eval_config = StrategyEvaluatorConfig(
+        **eval_config_kwargs, **policy_plot_identity(algorithm)
+    )
     profiler = get_profiler()
 
     evaluator = StrategyEvaluator(
@@ -306,7 +348,17 @@ def _run_evaluation(
     action_plot = result.plots.get("action_plot") if result.plots else None
 
     equity_curve_plot = None
-    if "portfolio_value" in _enabled_plots:
+    # No strategy path (e.g. a non-positive broker NLV): an equity figure would
+    # show only the benchmarks under a broker-NLV caption, so skip it as the
+    # evaluator does (#1618).
+    has_strategy_series = (
+        result.return_series is not None or np.asarray(result.simple_returns).size > 0
+    )
+    if "portfolio_value" in _enabled_plots and not has_strategy_series:
+        logger.warning(
+            "No strategy return series available; skipping equity curve plot"
+        )
+    elif "portfolio_value" in _enabled_plots:
         with profiler.stage("plot_equity_curve", 2):
             _t = time.monotonic()
             logger.trace("create_equity_curve_plot start n_steps={}", max_steps)
@@ -320,6 +372,10 @@ def _run_evaluation(
                 # so the curves compare the same price moves as the metrics.
                 df_prices=latency_price_frame(df, params) if params else df,
                 broker_returns=bool(params) and is_broker_backend(params.backend),
+                flat_start=bool(params) and is_anytrading_backend(params.backend),
+                # Same Short-and-Hold as the benchmark table and the evaluator
+                # plot: a fixed share count on gym_trading_env (#1850, #1878).
+                static_short=bool(params) and holds_static_shares(params.backend),
                 env=env_to_use,
                 actual_returns_list=[plot_series],
                 initial_portfolio_value=(
@@ -450,6 +506,18 @@ class BaseTrainer(ABC):
         # Scaler state of the training features. Set before training so periodic
         # and interrupt checkpoints can be evaluated like the final one.
         self.feature_pipeline_state: dict[str, dict[str, float]] | None = None
+        # Experiment seed stored in checkpoints; it picks the rotated eval
+        # symbol and benchmark seeds when the checkpoint is evaluated (#1845).
+        self.seed: int | None = None
+        # Observed columns stored in checkpoints so evaluate/resume can refuse
+        # a reordered or swapped column list (#1882).
+        self.feature_columns: list[str] | None = None
+        # Action-to-position mapping stored so evaluate/resume can refuse an
+        # edited env.positions of the same length (#1972).
+        self.action_mapping: dict[str, list[float]] | None = None
+        # Feature definition fingerprints, checked where evaluation restores the
+        # scaler state by name instead of refitting it (#1974).
+        self.feature_definitions: dict[str, str] | None = None
 
         self.n_obs = n_obs
         self.n_act = n_act
@@ -495,6 +563,7 @@ class BaseTrainer(ABC):
             compute_exploration_ratio=self._compute_exploration_ratio,
             get_last_episode_final_nlv=self._get_last_episode_final_nlv,
             get_current_episode_context=self._get_current_episode_context,
+            get_episode_latency_ticks=self._get_episode_latency_ticks,
             health_monitor=self.health_monitor,
             policy_actions=self._deterministic_policy_actions,
             is_warmup=self._in_warmup,
@@ -524,18 +593,58 @@ class BaseTrainer(ABC):
         """Last fire steps of checkpoint/eval/explainability, for exact resumption."""
         state: dict = {}
         manager = self.__dict__.get("checkpoint_manager")
-        if manager is not None and hasattr(manager, "_last_checkpoint_step"):
+        # Only while periodic saving is on: a run that never saves records 0,
+        # which would make a resume that enables it save after one batch and
+        # anchor the cadence there; without the key resume anchors it at the
+        # resume step (#1966).
+        if (
+            manager is not None
+            and hasattr(manager, "_last_checkpoint_step")
+            and getattr(manager, "_interval", 1) > 0
+        ):
             state["checkpoint"] = int(manager._last_checkpoint_step)
         hooks = getattr(self, "runtime_hooks", None)
         if hooks is not None and hasattr(hooks, "schedule_state"):
             state.update(hooks.schedule_state())
         return state
 
+    def _find_env_attr(self, name: str) -> Any:
+        """Walk the TorchRL wrapper chain to the first env exposing *name*."""
+        obj = getattr(self, "env", None)
+        for _ in range(10):
+            if obj is None:
+                return None
+            attr = getattr(obj, name, None)
+            if attr is not None:
+                return attr
+            obj = (
+                getattr(obj, "base_env", None)
+                or getattr(obj, "_env", None)
+                or getattr(obj, "env", None)
+            )
+        return None
+
+    def _env_reward_state(self) -> dict | None:
+        """Cross-episode reward moments of the env, or None when it keeps none."""
+        getter = self._find_env_attr("dsr_state_dict")
+        return getter() if callable(getter) else None
+
     def _in_warmup(self) -> bool:
-        """Off-policy trainer that has not run its first gradient update yet."""
-        return bool(getattr(self, "_use_replay_buffer", False)) and not self.logs.get(
-            "loss_value"
-        )
+        """Off-policy trainer whose collector still runs the random policy.
+
+        Keyed to the warm-up controller rather than "no loss logged yet": the
+        controller switches policy at init_rand_steps rounded up to a batch
+        multiple, so episodes of the last random batch could otherwise be
+        scored after the first gradient update (#1744). Episode stats are
+        logged before ``on_batch_end`` switches the policy, so this reflects
+        the policy that collected the batch being logged.
+        """
+        if not getattr(self, "_use_replay_buffer", False):
+            return False
+        controller = getattr(self, "warmup_controller", None)
+        if controller is not None:
+            return controller.in_random_phase
+        return not self.logs.get("loss_value")
 
     @property
     def callback(self) -> TrainerCallback:
@@ -556,6 +665,32 @@ class BaseTrainer(ABC):
         step = offset + (batch_idx * steps_per_batch + inner_idx)
         self._last_optimization_step = step
         return step
+
+    def _log_periodic_eval_metrics(self, mean_reward: float, sum_reward: float) -> None:
+        """Send a periodic eval result to the tracking callback.
+
+        Without this the ``eval_interval`` rollouts reached only the console and
+        ``self.logs``, so no learning curve was recorded (#1924). The step is the
+        optimization step the evaluation ran at, the axis ``eval_interval``
+        counts in.
+
+        Parameters
+        ----------
+        mean_reward : float
+            Mean per-step reward of the eval rollout.
+        sum_reward : float
+            Summed reward of the eval rollout.
+        """
+        step = getattr(self, "_last_optimization_step", None)
+        if step is None:
+            return
+        # Callbacks are duck-typed; one without log_metric (e.g. the null
+        # callback or a test double) simply does not track these.
+        log_metric = getattr(self.callback, "log_metric", None)
+        if log_metric is None:
+            return
+        log_metric("eval_reward_mean", mean_reward, step=step)
+        log_metric("eval_reward_sum", sum_reward, step=step)
 
     def _should_log_step(self, step: int) -> bool:
         """Return True when progress logging should run at this optimization step."""
@@ -821,6 +956,7 @@ class BaseTrainer(ABC):
             self.logs["eval_reward_mean"].append(mean_reward)
             self.logs["eval_reward_sum"].append(sum_reward)
             self.logs["eval_step_count"].append(max_steps)
+            self._log_periodic_eval_metrics(mean_reward, sum_reward)
 
             self._post_eval_trace_hook(eval_rollout)
 
@@ -917,6 +1053,7 @@ class BaseTrainer(ABC):
             last_optimization_step=getattr(self, "_last_optimization_step", None),
             critic_updates=int(getattr(self, "_critic_updates", 0)),
             schedule_state=self._schedule_state(),
+            env_reward_state=self._env_reward_state(),
             health_monitor_state=(
                 monitor.state_dict()
                 if (monitor := getattr(self, "health_monitor", None)) is not None
@@ -935,6 +1072,13 @@ class BaseTrainer(ABC):
             mlflow_experiment_id=mlflow_meta.get("experiment_id"),
             mlflow_experiment_name=mlflow_meta.get("experiment_name"),
             feature_pipeline_state=feature_pipeline_state,
+            seed=getattr(self, "seed", None),
+            feature_columns=getattr(self, "feature_columns", None),
+            feature_columns_order=FEATURE_COLUMNS_ORDER
+            if getattr(self, "feature_columns", None) is not None
+            else None,
+            action_mapping=getattr(self, "action_mapping", None),
+            feature_definitions=getattr(self, "feature_definitions", None),
             network_state=self._get_checkpoint_network_state(),
         )
 
@@ -977,6 +1121,10 @@ class BaseTrainer(ABC):
         state = getattr(checkpoint, "health_monitor_state", None)
         if monitor is not None and state and hasattr(monitor, "load_state_dict"):
             monitor.load_state_dict(state)
+        env_state = getattr(checkpoint, "env_reward_state", None)
+        loader = self._find_env_attr("load_dsr_state_dict") if env_state else None
+        if callable(loader):
+            loader(env_state)
         schedule = getattr(checkpoint, "schedule_state", None) or {}
         self.checkpoint_manager._last_checkpoint_step = int(
             schedule.get("checkpoint", checkpoint.total_count)
@@ -987,6 +1135,7 @@ class BaseTrainer(ABC):
         # In place: the episode tracker holds a reference to this dict.
         self.logs.clear()
         self.logs.update(checkpoint.logs)
+        self._backfill_loss_steps(checkpoint.last_optimization_step)
         # Why the previous segment stopped is not why this one will.
         self.logs.pop("early_stop_reason", None)
         self.mlflow_run_id = checkpoint.mlflow_run_id
@@ -994,6 +1143,46 @@ class BaseTrainer(ABC):
         self.mlflow_tracking_uri = checkpoint.mlflow_tracking_uri
         self.mlflow_experiment_id = checkpoint.mlflow_experiment_id
         self.mlflow_experiment_name = checkpoint.mlflow_experiment_name
+
+    def _backfill_loss_steps(self, last_optimization_step: int | None) -> None:
+        """Reconstruct the loss step lists of a checkpoint written before #1104.
+
+        The resumed run appends steps only for its own updates, so the lists
+        stay shorter than the losses and the plot fell back to list positions
+        for the whole series (#1970). Critic updates are consecutive
+        optimization steps ending at ``last_optimization_step``; the actor
+        updated after every ``policy_delay``-th of them. Skipped batches are
+        not recoverable, so this is the best available reconstruction.
+        """
+        if not getattr(self, "_use_replay_buffer", False):
+            return  # only the off-policy loop records loss steps
+        values = self.logs.get("loss_value") or []
+        if not values or self.logs.get("loss_value_step"):
+            return
+        n = len(values)
+        end = last_optimization_step if last_optimization_step is not None else n - 1
+        start = max(end + 1 - n, 0)
+        critic_steps = list(range(start, start + n))
+        self.logs["loss_value_step"] = critic_steps
+        actor = self.logs.get("loss_actor") or []
+        if actor and not self.logs.get("loss_actor_step"):
+            delay = max(int(getattr(self, "policy_delay", 1) or 1), 1)
+            actor_steps = [
+                step for i, step in enumerate(critic_steps) if (i + 1) % delay == 0
+            ]
+            if len(actor_steps) == len(actor):
+                self.logs["loss_actor_step"] = actor_steps
+            else:
+                logger.debug(
+                    "actor loss steps not reconstructed losses={} steps={}",
+                    len(actor),
+                    len(actor_steps),
+                )
+        logger.info(
+            "reconstructed loss steps of an older checkpoint n_value={} n_actor={}",
+            n,
+            len(actor),
+        )
 
     def save_checkpoint(
         self,
@@ -1017,8 +1206,13 @@ class BaseTrainer(ABC):
                 logger.exception(
                     "failed to save replay buffer; checkpoint will not include buffer"
                 )
+                # A half-written buffer directory would make maybe_save treat
+                # this save as complete and drop the last good buffer (#1741).
+                import shutil
+
+                shutil.rmtree(buffer_dir, ignore_errors=True)
             else:
-                snapshot.replay_buffer_path = str(buffer_dir)
+                snapshot.replay_buffer_path = str(buffer_dir.resolve())
                 snapshot.buffer_metadata = {
                     "buffer_size": len(self.replay_buffer),
                     "max_size": self.replay_buffer._storage.max_size,
@@ -1051,7 +1245,15 @@ class BaseTrainer(ABC):
 
         replay_buffer = getattr(self, "replay_buffer", None)
         if replay_buffer is not None:
+            # Prefer the buffer next to the checkpoint actually loaded: the stored
+            # path may be relative to the cwd at save time (legacy files). Only
+            # when the checkpoint recorded a buffer, though: a sibling left by an
+            # earlier run under the same checkpoint name holds another run's
+            # transitions (#1661).
             buffer_path = checkpoint.replay_buffer_path
+            sibling = self.checkpoint_manager.buffer_dir(path)
+            if buffer_path and sibling.exists():
+                buffer_path = str(sibling)
             if buffer_path and Path(buffer_path).exists():
                 try:
                     replay_buffer.loads(buffer_path)
@@ -1060,6 +1262,14 @@ class BaseTrainer(ABC):
                         buffer_path,
                         len(replay_buffer),
                     )
+                    expected = (checkpoint.buffer_metadata or {}).get("buffer_size")
+                    if expected is not None and int(expected) != len(replay_buffer):
+                        logger.warning(
+                            "replay buffer size mismatch path={} expected={} loaded={}",
+                            buffer_path,
+                            expected,
+                            len(replay_buffer),
+                        )
                 except Exception:
                     logger.exception(
                         "Failed to load replay buffer from {}", buffer_path
@@ -1141,6 +1351,24 @@ class BaseTrainer(ABC):
             if obj is None:
                 break
         return None, None, None
+
+    def _get_episode_latency_ticks(self) -> int | None:
+        """Pop and return the resolved latency row offset of the next
+        unconsumed completed training episode, in completion order.
+
+        Popped in lockstep with _get_current_episode_context, for the same
+        reason: the live attribute already describes the next episode. Returns
+        None when the env does not record it (non-streaming backends).
+        """
+        obj = self.env
+        for _ in range(10):
+            queue = getattr(obj, "_episode_latency_queue", None)
+            if queue is not None:
+                return queue.pop(0) if queue else None
+            obj = getattr(obj, "_env", None) or getattr(obj, "env", None)
+            if obj is None:
+                break
+        return None
 
     def create_action_probabilities_plot(
         self,

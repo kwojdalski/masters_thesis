@@ -5,18 +5,23 @@ import warnings
 import gym_anytrading  # noqa: F401  # registers envs if available
 import gym_trading_env  # noqa: F401
 import gymnasium as gym
+import numpy as np
 import pandas as pd
+from gym_trading_env.utils.portfolio import Portfolio
 from torchrl.envs import GymWrapper, TransformedEnv
 from torchrl.envs.transforms import StepCounter
 
 from logger import get_logger
-from trading_rl.config import ExperimentConfig
+from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE, ExperimentConfig
 from trading_rl.constants import EnvBackend, RewardType
 from trading_rl.continuous_action_wrapper import ContinuousToDiscreteAction
 from trading_rl.envs.builder import (
     EnvBuildParams,
+    _clip_feature_columns,
+    _needs_flat_start,
     _neutral_position,
     _reject_unsupported_execution_params,
+    _restrict_to_feature_columns,
 )
 from trading_rl.rewards import _INVALID_VALUATION_PENALTY, reward_function
 
@@ -64,6 +69,28 @@ def validate_actions(backend: Backend, positions: list[int] | None) -> None:
         logger.debug("validate actions backend={} positions={}", backend, positions)
 
 
+class _AccruingPortfolio(Portfolio):
+    """gym_trading_env portfolio whose borrow interest accrues every step.
+
+    gym_trading_env 0.3.5 ``Portfolio.update_interest`` overwrites the owed
+    interest with a single step's worth on every step, so a short held for
+    any number of steps owed one step of interest in total (#1853).
+    """
+
+    def update_interest(self, borrow_interest_rate: float) -> None:
+        self.interest_asset += max(0, -self.asset) * borrow_interest_rate
+        self.interest_fiat += max(0, -self.fiat) * borrow_interest_rate
+
+    @classmethod
+    def from_portfolio(cls, portfolio: Portfolio) -> "_AccruingPortfolio":
+        return cls(
+            asset=portfolio.asset,
+            fiat=portfolio.fiat,
+            interest_asset=portfolio.interest_asset,
+            interest_fiat=portfolio.interest_fiat,
+        )
+
+
 class BankruptcyPenaltyWrapper(gym.Wrapper):
     """Give a ruined gym_trading_env step the invalid-valuation penalty.
 
@@ -71,13 +98,59 @@ class BankruptcyPenaltyWrapper(gym.Wrapper):
     then skips ``reward_function`` for that step, leaving the pre-filled reward
     of 0. Ruin therefore paid more than any losing step (log return < 0) and
     the penalty branch of ``reward_function`` was unreachable for it (#1063).
+
+    It also makes borrow interest accrue on every step a borrow is held,
+    which the library charges only once (#1853).
     """
+
+    def __init__(self, env: gym.Env, *, flat_start: bool = False) -> None:
+        """Wrap ``env``.
+
+        Parameters
+        ----------
+        env : gym.Env
+            A gym_trading_env ``TradingEnv`` (or subclass).
+        flat_start : bool
+            Replace the reset portfolio with a flat (position 0) one. Needed
+            when ``positions`` has no 0: the library requires
+            ``initial_position`` to be a member of ``positions`` and then
+            starts already holding it for free, so one side would enter
+            without a fee and the other would pay a double one (#1534).
+        """
+        super().__init__(env)
+        self._flat_start = flat_start
+
+    def _make_flat(self) -> np.ndarray:
+        """Reset the library state to a flat position and return its observation."""
+        from gym_trading_env.utils.portfolio import TargetPortfolio
+
+        u = self.env.unwrapped
+        u._position = 0
+        u._portfolio = TargetPortfolio(
+            position=0, value=u.portfolio_initial_value, price=u._get_price()
+        )
+        # The first observation reads the last history row, so it must say 0 too.
+        u.historical_info["position", -1] = 0
+        u.historical_info["real_position", -1] = 0
+        return u._get_obs()
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        if self._flat_start:
+            obs = self._make_flat()
+            info = self.env.unwrapped.historical_info[0]
+        # The library builds a fresh portfolio on every reset.
+        u = self.env.unwrapped
+        u._portfolio = _AccruingPortfolio.from_portfolio(u._portfolio)
+        # The library returns a view of its persistent obs array, which the next
+        # episode rewrites in place; stored transitions would change (#1535).
+        return np.array(obs, copy=True), info
 
     def step(self, action):
         obs, reward, terminated, truncated, info = self.env.step(action)
         if terminated and float(info.get("portfolio_valuation", 1.0)) <= 0:
             reward = _INVALID_VALUATION_PENALTY
-        return obs, reward, terminated, truncated, info
+        return np.array(obs, copy=True), reward, terminated, truncated, info
 
 
 class DiscreteActionWrapper(gym.ActionWrapper):
@@ -202,6 +275,12 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 "env.reward_scale is not supported for gym_trading_env backends. "
                 "Use the tradingenv backend to scale rewards."
             )
+        # gym_trading_env observes every 'feature*' column; honour the configured
+        # subset as the builder does (#1407, #1463).
+        df = _restrict_to_feature_columns(
+            df, getattr(config.env, "feature_columns", None)
+        )
+        df = _clip_feature_columns(df, getattr(config.env, "obs_clip", None))
         base_env = gym.make(
             "TradingEnv",
             name=config.env.name,
@@ -213,7 +292,13 @@ class CustomTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
             borrow_interest_rate=config.env.borrow_interest_rate,
             reward_function=reward_function,
         )
-        return BankruptcyPenaltyWrapper(base_env)
+        return BankruptcyPenaltyWrapper(
+            base_env,
+            flat_start=_needs_flat_start(
+                config.env.positions,
+                bool(getattr(config.env, "legacy_initial_position", False)),
+            ),
+        )
 
     def _build_env(
         self, df: pd.DataFrame, config: ExperimentConfig, *, continuous: bool
@@ -292,12 +377,17 @@ def apply_anytrading_features(
     The library builds ``signal_features`` once in ``_process_data`` from the
     price column only, so the engineered feature_* columns never reached the
     policy (#981). Returns the columns used, or an empty list (env untouched)
-    when the frame has none.
+    when the frame has none. Raises ``ValueError`` when a configured column is
+    absent from *df*.
     """
+    missing = [c for c in feature_columns or [] if c not in df.columns]
+    if missing:
+        # Dropping unknown names fell back to raw (Close, diff) windows without
+        # any error when every name was a typo (#1467).
+        raise ValueError(f"feature_columns missing from data: {missing}")
     columns = list(feature_columns or []) or [
         c for c in df.columns if str(c).startswith("feature_")
     ]
-    columns = [c for c in columns if c in df.columns]
     if not columns:
         return []
     env = base_env.unwrapped
@@ -334,6 +424,19 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
 
     def make(self, df: pd.DataFrame | None = None, **kwargs) -> TransformedEnv:
         """Create the gym-anytrading environment with optional DSR reward."""
+        if self.config is not None:
+            # Same guard as the builder: latency, throttling, the action penalty
+            # and the position feature are not implemented for anytrading, and
+            # were silently dropped on this entry point (#1462).
+            _reject_unsupported_execution_params(
+                EnvBuildParams.from_config(self.config), "gym_anytrading"
+            )
+            from trading_rl.envs.tradingenvxy_wrapper import reject_borrow_interest
+
+            # No borrow model on anytrading: a set rate would silently short free.
+            reject_borrow_interest(
+                getattr(self.config.env, "borrow_interest_rate", 0.0), "gym_anytrading"
+            )
         env_kwargs = kwargs.copy()
         if df is not None:
             # Map lowercase columns to Capitalised for gym-anytrading
@@ -370,6 +473,11 @@ class _AnyTradingEnvironmentFactory(BaseTradingEnvironmentFactory):
                 eta=getattr(env_config, "reward_eta", 0.01),
                 scale=getattr(env_config, "reward_scale", 1.0),
                 trading_fees=getattr(env_config, "trading_fees", 0.0),
+                initial_value=getattr(
+                    env_config,
+                    "initial_portfolio_value",
+                    DEFAULT_INITIAL_PORTFOLIO_VALUE,
+                ),
             )
 
         base_env = DiscreteActionWrapper(base_env)

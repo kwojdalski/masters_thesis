@@ -8,10 +8,35 @@ from typing import Any
 
 from logger import get_logger, is_level_enabled, log_banner
 from trading_rl.profiler import get_profiler
-from trading_rl.signals import sigint_as_keyboard_interrupt
+from trading_rl.signals import sigint_as_keyboard_interrupt, stop_requested
 from trading_rl.trainers.episode_stats import NullEpisodeStatsCallback
 
 logger = get_logger(__name__)
+
+
+def _finish_batch_bookkeeping(
+    trainer: Any, data: Any, callback: Any, *, episodes_counted: bool
+) -> None:
+    """Count and log the episodes of a batch interrupted before its logging.
+
+    Without this, the interrupt checkpoint holds a ``total_count`` (and, past
+    the episode count, a ``total_episodes``) that include the batch while
+    ``episode_log_count`` does not, so a resumed run logs every later episode
+    one step behind (#1364, #1658).
+
+    Args:
+        trainer: The trainer whose counters and logs are completed.
+        data: The interrupted collector batch.
+        callback: Episode-stats callback used by the loop.
+        episodes_counted: Whether ``total_episodes`` already includes the batch.
+    """
+    try:
+        if not episodes_counted:
+            trainer.total_episodes += int(data["next", "done"].sum().item())
+        trainer._log_episode_stats(data, callback)
+    except Exception:
+        # The interrupt checkpoint matters more than complete bookkeeping.
+        logger.exception("failed to finish interrupted batch bookkeeping")
 
 
 class TrainingLoop:
@@ -95,7 +120,12 @@ class TrainingLoop:
         )
 
         _profiler = get_profiler()
-        with sigint_as_keyboard_interrupt():
+        # Batch whose total_count was advanced but whose episodes were not yet
+        # counted and logged; an interrupt checkpoint must not freeze that
+        # half-done bookkeeping (#1658).
+        unfinished_batch: Any = None
+        episodes_counted = False
+        with sigint_as_keyboard_interrupt() as sigint:
             try:
                 for i, data in enumerate(() if already_complete else trainer.collector):
                     if on_batch_start is not None:
@@ -118,6 +148,8 @@ class TrainingLoop:
                             buffer_len = data.numel()
 
                     trainer.total_count += data.numel()
+                    unfinished_batch = data
+                    episodes_counted = False
                     if is_level_enabled("TRACE"):
                         logger.trace(
                             "batch collected batch={} n_frames={} total_count={} buffer_len={}",
@@ -137,6 +169,9 @@ class TrainingLoop:
                     # init_rand_steps is the random warmup of the off-policy
                     # trainers. On-policy PPO collects with its own policy from
                     # the start, so gating it threw away those rollouts.
+                    # Gated on the raw value, not the controller's batch-rounded
+                    # one: training on random-policy transitions is intended,
+                    # only their episode stats are excluded (#1744).
                     collected_steps = trainer.total_count - refill_from
                     warmup_steps = (
                         trainer.config.init_rand_steps
@@ -144,11 +179,15 @@ class TrainingLoop:
                         else 0
                     )
                     if collected_steps > warmup_steps:
-                        with _profiler.stage("optimization", 2):
+                        # A Ctrl-C inside the loss would surface as a
+                        # tensordict cleanup error and skip the interrupt
+                        # checkpoint (#1848), so it is raised after the step.
+                        with _profiler.stage("optimization", 2), sigint.deferred():
                             trainer._optimization_step(i, max_length, buffer_len)
 
                     episodes_in_batch = int(data["next", "done"].sum().item())
                     trainer.total_episodes += episodes_in_batch
+                    episodes_counted = True
                     if is_level_enabled("TRACE") and episodes_in_batch > 0:
                         logger.trace(
                             "episodes completed batch={} n_episodes={} total_episodes={}",
@@ -161,7 +200,9 @@ class TrainingLoop:
                         trainer.runtime_hooks.maybe_run(trainer.total_count)
 
                     # Always run: the health monitor is fed and the env's per-episode
-                    # queues are drained from here, callback or not.
+                    # queues are drained from here, callback or not. Cleared first:
+                    # an interrupt inside the logging must not log the batch twice.
+                    unfinished_batch = None
                     trainer._log_episode_stats(data, episode_stats_callback)
 
                     # After the episode stats: a checkpoint taken earlier would carry
@@ -189,6 +230,12 @@ class TrainingLoop:
                     if on_batch_end is not None:
                         on_batch_end(i, data)
 
+                    # A host shutting down (the MCP server) cannot send a
+                    # Ctrl-C to this worker thread; stopping here, with the
+                    # batch fully booked, saves the interrupt checkpoint (#1984).
+                    if stop_requested():
+                        raise KeyboardInterrupt()
+
                     if trainer.total_count >= trainer.config.max_steps:
                         logger.info(
                             "training stopped max_steps={}", trainer.config.max_steps
@@ -209,6 +256,13 @@ class TrainingLoop:
                         break
             except KeyboardInterrupt:
                 logger.warning("training interrupted by user saving checkpoint")
+                if unfinished_batch is not None:
+                    _finish_batch_bookkeeping(
+                        trainer,
+                        unfinished_batch,
+                        episode_stats_callback,
+                        episodes_counted=episodes_counted,
+                    )
                 checkpoint_path = trainer.checkpoint_manager.save_interrupt(
                     trainer.total_count, trainer.save_checkpoint
                 )

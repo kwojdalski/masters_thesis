@@ -12,7 +12,9 @@ import pandas as pd
 from logger import get_logger
 from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
 from trading_rl.constants import BenchmarkName
+from trading_rl.evaluation.returns import holds_static_shares
 from trading_rl.evaluation.statistical_benchmarks import (
+    _twap_time_weights,
     compute_buy_and_hold_returns,
     compute_short_and_hold_returns,
     compute_twap_positions,
@@ -108,11 +110,15 @@ class BenchmarkEngine:
         )
 
     @staticmethod
-    def short_and_hold(prices: pd.Series) -> BenchmarkSpec:
+    def short_and_hold(
+        prices: pd.Series, *, static_shares: bool = False
+    ) -> BenchmarkSpec:
         return BenchmarkSpec(
             name=BenchmarkName.SHORT_AND_HOLD,
             compute_returns=lambda steps: _benchmark_returns(
-                compute_short_and_hold_returns(prices, steps),
+                compute_short_and_hold_returns(
+                    prices, steps, static_shares=static_shares
+                ),
                 benchmark_position_side=-1.0,
             ),
         )
@@ -125,7 +131,7 @@ class BenchmarkEngine:
                 compute_twap_returns(prices, steps),
                 benchmark_position_side=None,
             ),
-            compute_positions=compute_twap_positions,
+            compute_positions=lambda n: compute_twap_positions(n, prices.index),
         )
 
     @staticmethod
@@ -167,6 +173,7 @@ class BenchmarkEngine:
         market_data: pd.DataFrame,
         config: Any,
         price_column: str = "close",
+        backend: str | None = None,
     ) -> tuple[list[BenchmarkSpec], dict[str, str]]:
         """Build all enabled benchmark specs from market data.
 
@@ -174,6 +181,8 @@ class BenchmarkEngine:
             market_data: Full split DataFrame (prices + optional volume columns).
             config: ``BenchmarksConfig`` controlling which benchmarks are on.
             price_column: Price column the agent trades; must exist in ``market_data``.
+            backend: Env backend; on gym_trading_env Short-and-Hold holds a
+                fixed share count, as an always-short agent there does (#1850).
 
         Returns:
             A ``(specs, metadata)`` tuple where ``metadata`` may contain
@@ -218,7 +227,11 @@ class BenchmarkEngine:
             specs.append(BenchmarkEngine.buy_and_hold(prices))
 
         if BenchmarkName.SHORT_AND_HOLD in enabled:
-            specs.append(BenchmarkEngine.short_and_hold(prices))
+            specs.append(
+                BenchmarkEngine.short_and_hold(
+                    prices, static_shares=holds_static_shares(backend)
+                )
+            )
 
         if BenchmarkName.TWAP in enabled:
             specs.append(BenchmarkEngine.twap(prices))
@@ -297,7 +310,8 @@ def calculate_benchmark_dsr(
                 f"DSR benchmark requires '{price_column}' or 'close' in df_prices columns."
             )
 
-    prices = df_prices[price_column].values
+    # float64: float32 memmap prices would round the returns (#1835).
+    prices = df_prices[price_column].to_numpy(dtype=np.float64)
     if max_steps is None:
         max_steps = len(prices) - 1
     else:
@@ -390,7 +404,8 @@ def calculate_twap_dsr(
                 f"TWAP DSR requires '{price_column}' or 'close' in df_prices columns."
             )
 
-    prices = df_prices[price_column].values
+    # float64: float32 memmap prices would round the returns (#1835).
+    prices = df_prices[price_column].to_numpy(dtype=np.float64)
     if max_steps is None:
         max_steps = len(prices) - 1
     else:
@@ -400,6 +415,10 @@ def calculate_twap_dsr(
     # Position during period t is (t / n_steps): 0 at step 0, (n-1)/n at step n-1
     n_steps = max_steps
     positions = np.arange(0, n_steps, dtype=float) / n_steps
+    # Event-time data must build up with clock time, not rows (#1675); a
+    # regular grid keeps the row-based positions above unchanged.
+    if _twap_time_weights(df_prices.index, n_steps) is not None:
+        positions = compute_twap_positions(n_steps, df_prices.index)
 
     price_returns = np.diff(prices[: n_steps + 1]) / prices[:n_steps]
 

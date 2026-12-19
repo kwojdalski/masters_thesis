@@ -30,6 +30,11 @@ from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.envs.trading_envs import EnvBackend
 from trading_rl.profiler import get_profiler
 from trading_rl.trainers.base import BaseTrainer
+from trading_rl.trainers.checkpointing import (
+    action_mapping,
+    observed_feature_columns,
+    observes_in_frame_order,
+)
 from trading_rl.trainers.registry import TrainerRegistry
 
 
@@ -63,13 +68,33 @@ class ExperimentEnvironment:
     effective_experiment_name: str
 
 
+# Loguru id of the per-run file sink added under an embedding host (#1986).
+_run_sink_id: int | None = None
+
+
+def release_run_log_sink() -> None:
+    """Remove the per-run file sink :func:`setup_logging` added, if any.
+
+    Only used when an embedding host owns the sinks (TRADING_RL_LOGGING_OWNED);
+    the host calls this when a job ends so the run's file stops collecting
+    unrelated output.
+    """
+    global _run_sink_id
+    if _run_sink_id is not None:
+        try:
+            logger.remove(_run_sink_id)
+        except ValueError:
+            pass  # already removed, e.g. by a later full reconfiguration
+        _run_sink_id = None
+
+
 def setup_logging(
     params: LoggingParams, experiment_name: str | None = None
 ) -> logging.Logger:
     """Setup logging configuration."""
+    global _run_sink_id
     log_level = os.getenv("LOG_LEVEL") or params.log_level
     Path(params.log_dir).mkdir(parents=True, exist_ok=True)
-    Path(params.tensorboard_dir).mkdir(parents=True, exist_ok=True)
     log_file_path = (
         str(Path(params.log_dir) / params.log_file) if params.log_to_file else None
     )
@@ -83,6 +108,21 @@ def setup_logging(
             console_output=True,
             colored_output=True,
         )
+    else:
+        # Keep the host's sinks but still honor the run's own log file and
+        # level; skipping them silently left no run log (#1986). A previous
+        # run's sink (an earlier trial) is replaced, not stacked.
+        release_run_log_sink()
+        if log_file_path is not None:
+            _run_sink_id = get_project_logger(__name__).add(
+                log_file_path, level=log_level.upper(), encoding="utf-8"
+            )
+        elif log_level.upper() != "INFO":
+            get_project_logger(__name__).warning(
+                "log_level={} applies only to the run log file under a host that "
+                "owns logging; set logging.log_to_file=true to keep that output",
+                log_level,
+            )
 
     import warnings
 
@@ -145,6 +185,22 @@ def _build_train_env(
     return env
 
 
+def config_feature_definitions(config: Any, logger: Any) -> dict[str, str] | None:
+    """Definition fingerprints of the features a config computes.
+
+    Stored in checkpoints so evaluate --input / --per-symbol, which restore the
+    scaler state by feature name, can refuse an edited feature (#1974).
+    """
+    if getattr(config, "data", None) is None:
+        return None
+    from trading_rl.data.loading import feature_definition_fingerprints
+    from trading_rl.data.preparation import resolve_feature_pipeline
+    from trading_rl.features import create_default_pipeline
+
+    pipeline = resolve_feature_pipeline(config, logger) or create_default_pipeline()
+    return feature_definition_fingerprints(pipeline) or None
+
+
 def _build_trainer(
     env: Any,
     config: ExperimentConfig,
@@ -154,6 +210,7 @@ def _build_trainer(
     *,
     eval_env: Any | None = None,
     eval_data_len: int | None = None,
+    frame_columns: Any | None = None,
 ) -> Any:
     import math
 
@@ -170,7 +227,7 @@ def _build_trainer(
         config, n_obs, n_act, effective_experiment_name
     )
     actor, value_net = trainer_cls.build_models(n_obs, n_act, config, env)
-    return trainer_cls(
+    trainer = trainer_cls(
         actor=actor,
         value_net=value_net,
         env=env,
@@ -185,6 +242,13 @@ def _build_trainer(
         checkpoint_dir=trainer_params.checkpoint_dir,
         checkpoint_prefix=trainer_params.checkpoint_prefix,
     )
+    trainer.seed = config.seed
+    # gym_trading_env observes the selection in frame order, so the stored list
+    # has to come from the frame the env was built from (#1967).
+    trainer.feature_columns = observed_feature_columns(config.env, frame_columns)
+    trainer.action_mapping = action_mapping(config.env)
+    trainer.feature_definitions = config_feature_definitions(config, logger)
+    return trainer
 
 
 def _build_mlflow_callback(
@@ -252,17 +316,26 @@ def _build_training_bundle(
         # periodic eval budget stopped deriving from it, this value is used
         # solely in a log line.
         eval_data_len=getattr(dataset.val_df, "n_rows", None) or len(dataset.val_df),
+        # Only read where the order matters: .columns loads a lazy split.
+        frame_columns=dataset.train_df.columns
+        if observes_in_frame_order(getattr(config, "env", None))
+        else None,
     )
 
     mlflow_callback = None
     if create_mlflow_callback:
-        mlflow_params = MLflowCallbackParams.from_config(config, dataset)
-        mlflow_callback = _build_mlflow_callback(
-            params=mlflow_params,
-            effective_experiment_name=effective_experiment_name,
-            progress_bar=progress_bar,
-            config_for_run_name=config,
-        )
+        try:
+            mlflow_params = MLflowCallbackParams.from_config(config, dataset)
+            mlflow_callback = _build_mlflow_callback(
+                params=mlflow_params,
+                effective_experiment_name=effective_experiment_name,
+                progress_bar=progress_bar,
+                config_for_run_name=config,
+            )
+        except BaseException:
+            # The trainer constructor already started its IPC server (#1683).
+            _teardown_after_failed_setup(trainer)
+            raise
 
     return TrainingBundle(
         train_env=train_env,
@@ -327,6 +400,30 @@ def setup_mlflow_experiment(
     return MLflowExperimentTracker().configure_experiment(experiment_name, tracking_uri)
 
 
+def _row_count(frame: Any) -> int:
+    """Row count that does not materialize a ``LazyDataFrame``."""
+    n = getattr(frame, "n_rows", None)
+    return int(n) if n is not None else len(frame)
+
+
+def _teardown_after_failed_setup(trainer: Any) -> None:
+    """Stop the trainer's IPC server and hook envs when setup fails after it.
+
+    The trainer constructor starts an IPC server (socket, sidecar file, accept
+    thread). Without this, a failure later in runtime setup leaves it running
+    and registered as a live trainer in a long-lived process (#1683). A
+    teardown error is logged rather than raised so it cannot mask the
+    original failure.
+    """
+    teardown = getattr(trainer, "teardown_runtime_hooks", None)
+    if teardown is None:
+        return
+    try:
+        teardown()
+    except Exception:
+        logger.opt(exception=True).warning("runtime hook teardown failed")
+
+
 def _log_data_diagnostics(
     prepared_dataset: PreparedDataset,
     logger: logging.Logger,
@@ -346,11 +443,17 @@ def _log_data_diagnostics(
             paginate=True,
         )
 
+    # Row counts only: ``.shape``/``len()`` on a LazyDataFrame val/test split
+    # loads and caches the whole split for the rest of training, undoing
+    # #514/#519 (#1681). ``n_rows`` reads the parquet footer instead.
+    val_rows = _row_count(val_df)
+    test_rows = _row_count(test_df)
+
     logger.debug(
-        "Data loaded - train: {}, val: {}, test: {}, columns: {}",
+        "Data loaded - train: {}, val rows: {}, test rows: {}, columns: {}",
         train_df.shape,
-        val_df.shape,
-        test_df.shape,
+        val_rows,
+        test_rows,
         list(train_df.columns),
     )
 
@@ -375,7 +478,7 @@ def _log_data_diagnostics(
     n_feat = len([c for c in train_df.columns if str(c).startswith("feature_")])
     log_banner(
         logger,
-        f"DATA PREPARATION END  train={prepared_dataset.train_rows:,}  val={val_df.shape[0]:,}  test={test_df.shape[0]:,}  features={n_feat}",
+        f"DATA PREPARATION END  train={prepared_dataset.train_rows:,}  val={val_rows:,}  test={test_rows:,}  features={n_feat}",
     )
 
 
@@ -452,7 +555,12 @@ def build_experiment_runtime(
             create_mlflow_callback=create_mlflow_callback,
         )
 
-    _log_mlflow_artifacts(config, prepared_dataset, training_bundle.mlflow_callback)
+    try:
+        _log_mlflow_artifacts(config, prepared_dataset, training_bundle.mlflow_callback)
+    except BaseException:
+        # The trainer constructor already started its IPC server (#1683).
+        _teardown_after_failed_setup(training_bundle.trainer)
+        raise
 
     return ExperimentRuntime(
         logger=logger,

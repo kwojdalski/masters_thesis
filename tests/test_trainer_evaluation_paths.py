@@ -190,6 +190,101 @@ def test_run_evaluation_returns_expected_plots_and_records_result(monkeypatch) -
     assert calls["merged_args"] == ("reward-plot", "action-plot", "equity-plot")
 
 
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [("gym_trading_env.discrete", True), ("tradingenv", False)],
+)
+def test_run_evaluation_equity_plot_holds_static_short_on_gym_trading_env(
+    monkeypatch, backend: str, expected: bool
+) -> None:
+    """#1878: the training-time equity plot drew Short-and-Hold at constant
+    exposure on gym_trading_env, unlike the benchmark table (#1850)."""
+    calls: dict[str, Any] = {}
+
+    class FakeEvaluator:
+        def __init__(self, env_factory, policy, config):
+            pass
+
+        def evaluate_split(self, split, df, env):
+            return SimpleNamespace(
+                plots={},
+                final_reward=0.0,
+                last_positions=[0.0],
+                simple_returns=np.array([0.01, -0.02]),
+                return_series=ReturnSeries(np.array([0.01, -0.02]), ReturnKind.SIMPLE),
+            )
+
+    def fake_equity_curve_plot(*args, **kwargs):
+        calls["equity_kwargs"] = kwargs
+        return "equity-plot"
+
+    import trading_rl.evaluation.evaluator as evaluator_module
+    import trading_rl.utils as utils_module
+
+    monkeypatch.setattr(evaluator_module, "StrategyEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        utils_module, "create_equity_curve_plot", fake_equity_curve_plot
+    )
+    config = _minimal_experiment_config()
+    config.env.backend = backend
+    trainer = SimpleNamespace(actor="actor", env="env", total_count=0, total_episodes=0)
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0, 104.0]})
+
+    _run_evaluation(
+        trainer, df, max_steps=4, config=config, algorithm="PPO", eval_env="env"
+    )
+
+    assert calls["equity_kwargs"]["static_short"] is expected
+
+
+def test_run_evaluation_skips_equity_plot_without_strategy_series(
+    monkeypatch,
+) -> None:
+    """An empty strategy series must not yield a benchmarks-only figure (#1618)."""
+    equity_calls: list[dict[str, Any]] = []
+
+    class FakeEvaluator:
+        def __init__(self, env_factory, policy, config):
+            pass
+
+        def evaluate_split(self, split, df, env):
+            # Mirrors evaluate_split when the broker NLV path is unusable.
+            return SimpleNamespace(
+                plots={"reward_plot": "reward-plot", "action_plot": "action-plot"},
+                final_reward=0.0,
+                last_positions=[],
+                simple_returns=np.array([]),
+                return_series=None,
+            )
+
+    import trading_rl.evaluation.evaluator as evaluator_module
+    import trading_rl.utils as utils_module
+
+    monkeypatch.setattr(evaluator_module, "StrategyEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        utils_module,
+        "create_equity_curve_plot",
+        lambda *a, **kw: equity_calls.append(kw) or "equity-plot",
+    )
+    monkeypatch.setattr(
+        utils_module, "create_merged_comparison_plot", lambda *a: "merged-plot"
+    )
+
+    trainer = SimpleNamespace(actor="actor", env="env", total_count=1, total_episodes=1)
+    df = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0, 104.0]})
+    result = _run_evaluation(
+        trainer,
+        df,
+        max_steps=4,
+        config=_minimal_experiment_config(),
+        algorithm="PPO",
+        eval_env="eval-env",
+    )
+
+    assert equity_calls == []
+    assert result.equity_curve_plot is None
+
+
 def test_ppo_evaluate_falls_back_after_mode_rollout_error() -> None:
     class FallbackEnv(_RolloutEnv):
         def rollout(self, n_eval: int, actor: Any) -> TensorDict:
@@ -266,3 +361,49 @@ def test_ddpg_evaluate_uses_dedicated_eval_env_and_logs_rollout_stats() -> None:
     assert trainer.logs["eval_reward_mean"] == pytest.approx([5.0 / 3.0])
     assert trainer.logs["eval_reward_sum"] == pytest.approx([5.0])
     assert trainer.logs["eval_step_count"] == [6]
+
+
+class _MetricRecorder:
+    def __init__(self) -> None:
+        self.metrics: list[tuple[str, float, int | None]] = []
+
+    def log_metric(self, key: str, value: float, *, step: int | None = None) -> None:
+        self.metrics.append((key, value, step))
+
+
+@pytest.mark.parametrize("trainer_cls", [TD3Trainer, PPOTrainer])
+def test_periodic_evaluate_logs_reward_metrics_at_optimization_step_1924(
+    trainer_cls: type,
+) -> None:
+    trainer = trainer_cls.__new__(trainer_cls)
+    trainer.eval_config = _EvalConfig(resolved_steps=3)
+    trainer._eval_data_len = 7
+    trainer._eval_env = _RolloutEnv([1.0, 2.0, 3.0], [1, 2, 3])
+    trainer.env = _RolloutEnv([9.0], [1])
+    trainer.actor = "actor"
+    trainer.logs = defaultdict(list)
+    recorder = _MetricRecorder()
+    trainer.callback = recorder
+    trainer._last_optimization_step = 4000
+
+    trainer_cls._evaluate(trainer)
+
+    assert recorder.metrics == [
+        ("eval_reward_mean", pytest.approx(2.0), 4000),
+        ("eval_reward_sum", pytest.approx(6.0), 4000),
+    ]
+
+
+def test_periodic_evaluate_tolerates_callback_without_log_metric_1924() -> None:
+    trainer = TD3Trainer.__new__(TD3Trainer)
+    trainer.eval_config = _EvalConfig(resolved_steps=3)
+    trainer._eval_data_len = 7
+    trainer._eval_env = _RolloutEnv([1.0], [1])
+    trainer.actor = "actor"
+    trainer.logs = defaultdict(list)
+    trainer.callback = None
+    trainer._last_optimization_step = 10
+
+    TD3Trainer._evaluate(trainer)
+
+    assert trainer.logs["eval_reward_mean"] == pytest.approx([1.0])

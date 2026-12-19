@@ -127,13 +127,47 @@ def _highlight_kv(msg: str) -> str:
     return _KV_VALUE_RE.sub(_replace, msg)
 
 
+# Loguru's own tag pattern (loguru._colorizer.AnsiParser._regex_tag): a maximal
+# run of backslashes followed by something shaped like a color tag. Only such
+# runs are interpreted by the colorizer; any other "<" or "\\" is printed as is.
+_MARKUP_TAG_RE = re.compile(r"(?<!\\)(\\*)(</?(?:[fb]g\s)?[^<>\s]*>)")
+_TRAILING_BACKSLASHES_RE = re.compile(r"(?<!\\)(\\+)\Z")
+
+
+def _escape_markup(msg: str, escape_trailing: bool = True) -> str:
+    """Escape ``msg`` so loguru's colorizer renders it verbatim.
+
+    Loguru reads backslashes only directly before a tag-shaped ``<...>``: an
+    odd run escapes the tag and each pair collapses to one literal backslash.
+    Tag-shaped text therefore gets its backslash run doubled plus one escaping
+    backslash. A trailing run is doubled only when the format puts a tag (e.g.
+    ``</level>``) right after the message: a message ending in a backslash
+    would otherwise escape that closing tag, and loguru raised instead of
+    printing the line. With no tag after it the run is printed as is, so
+    doubling it would print extra backslashes (#1629).
+
+    Args:
+        msg: Raw log message.
+        escape_trailing: Whether a tag directly follows the message in the
+            format, so a trailing backslash run must be doubled.
+
+    Returns:
+        The message with markup-significant backslashes and tags escaped.
+    """
+    escaped = _MARKUP_TAG_RE.sub(lambda m: m.group(1) * 2 + "\\" + m.group(2), msg)
+    if not escape_trailing:
+        return escaped
+    return _TRAILING_BACKSLASHES_RE.sub(lambda m: m.group(1) * 2, escaped)
+
+
 def _make_kv_format(fmt: str) -> Any:
     """Return a loguru format callable that highlights key=value pairs."""
+    # Only a tag directly after the message can be escaped by its trailing
+    # backslashes; formats ending in "{message}" have none (#1629).
+    tag_follows = re.search(r"\{message\}</?(?:[fb]g\s)?[^<>\s]*>", fmt) is not None
 
     def _format(record: dict) -> str:
-        # Escape bare < so loguru's colorizer does not treat them as color tags.
-        # In a format callable, loguru strips the leading \ and renders plain <.
-        raw = record["message"].replace("<", r"\<")
+        raw = _escape_markup(record["message"], escape_trailing=tag_follows)
         highlighted = _highlight_kv(raw)
         # Escape bare braces so format_map doesn't misinterpret message content.
         safe = highlighted.replace("{", "{{").replace("}", "}}")

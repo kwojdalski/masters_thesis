@@ -139,6 +139,27 @@ class TestHoldingPeriod:
     def test_single_action_returns_one(self):
         assert _holding_period(np.array([1.0])) == pytest.approx(1.0)
 
+    def test_slow_ramp_is_segmented_once_it_has_moved(self):
+        # 0.004 per step crosses 1% every third step; a per-step test said one
+        # position was held throughout (#1644).
+        actions = np.arange(31) * 0.004
+        assert _holding_period(actions) == pytest.approx(31 / 11)
+
+    def test_jitter_within_tolerance_is_one_holding(self):
+        actions = 0.5 + np.tile([0.004, -0.004], 20)
+        assert _holding_period(actions) == pytest.approx(40.0)
+
+
+class TestTradeCountOnGradualSchedules:
+    @pytest.mark.parametrize("n", [79, 99, 101, 247, 1000])
+    def test_twap_ramp_keeps_trading_past_100_steps(self, n):
+        # TWAP builds 0 -> ~1 in steps of 1/n; above n=100 it was 0 trades (#1644).
+        positions = (np.arange(n) + 1) / n
+        report = build_metric_report(np.zeros(n), None, positions, periods_per_year=252)
+        # A step of 1/n >= 0.001 crosses _TRADE_EPS within at most 11 steps.
+        assert report["n_trades"] >= n // 11
+        assert report["average_holding_period"] < n
+
 
 # ---------------------------------------------------------------------------
 # _drawdown_stats — recovery_time and avg_dd
@@ -216,6 +237,15 @@ class TestBuildMetricReportWithActions:
         report = build_metric_report(returns, None, actions, periods_per_year=252)
         assert report["pct_long"] == pytest.approx(0.70, rel=1e-9)
         assert report["pct_short"] == pytest.approx(0.30, rel=1e-9)
+
+    def test_dust_positions_count_as_neutral(self):
+        # Continuous policies never emit exactly 0; sub-1% exposure is flat (#1645).
+        returns = np.random.default_rng(3).normal(0, 0.01, 6)
+        actions = np.array([0.003, -0.004, 0.0, 0.5, -0.5, 0.01])
+        report = build_metric_report(returns, None, actions, periods_per_year=252)
+        assert report["pct_neutral"] == pytest.approx(4 / 6)
+        assert report["pct_long"] == pytest.approx(1 / 6)
+        assert report["pct_short"] == pytest.approx(1 / 6)
 
     def test_none_actions_pct_long_is_nan(self):
         returns = np.random.default_rng(5).normal(0, 0.01, 50)

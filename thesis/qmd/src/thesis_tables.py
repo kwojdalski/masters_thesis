@@ -6,6 +6,7 @@ only handle data loading and a single display() call.
 Sections
 --------
 Value formatters     fmt_val, fmt_delta, fmt_duration, fmt_scientific
+Seed distributions   seed_distribution, metric_value, fmt_metric, seed_count_label
 Hyperparameter fmts  fmt_network_dims, fmt_reward_type, fmt_loss_fn, wrap_html
 Display helpers      display_df, display_image_from_path, table_note
 Comparison tables    comparison_table_html, build_comparison_rows
@@ -83,6 +84,83 @@ def fmt_val(val: object, fmt: str) -> str:
         return f"{val:{fmt}}"
     except Exception:
         return str(val)
+
+
+# ---------------------------------------------------------------------------
+# Multi-seed snapshots
+# ---------------------------------------------------------------------------
+
+# Written by scripts/export_eval_to_thesis.py into evaluation_report.json when a
+# scenario was evaluated over several seeds. The snapshot's top-level metrics
+# stay the reference seed's, so a table that should report the seed mean has to
+# read this block explicitly.
+SEED_DISTRIBUTION_KEY = "__seed_distribution__"
+
+
+def seed_distribution(metrics: object) -> dict | None:
+    """Return the multi-seed block of a snapshot, or None for a single run."""
+    block = metrics.get(SEED_DISTRIBUTION_KEY) if isinstance(metrics, dict) else None
+    if (
+        isinstance(block, dict)
+        and isinstance(block.get("summary"), dict)
+        and isinstance(block.get("n_seeds"), int)
+        and block["n_seeds"] > 1
+    ):
+        return block
+    return None
+
+
+def metric_value(metrics: dict, key: str, require_all: bool = False) -> object:
+    """The value a results table reports: the seed mean when there is one.
+
+    Args:
+        metrics: Scenario snapshot, single-run or multi-seed.
+        key: Metric name.
+        require_all: Return None when the seed mean covers fewer seeds than
+            the sweep. Prose quotes a bare number with no ``[n=k]`` mark, so a
+            subset mean would pass for the full sweep's (#1877).
+
+    Returns:
+        The value, or None when absent.
+    """
+    block = seed_distribution(metrics)
+    if block is None:
+        return metrics.get(key)
+    stats = block["summary"].get(key) or {}
+    n = stats.get("n")
+    if require_all and isinstance(n, int) and n < block["n_seeds"]:
+        return None
+    return stats.get("mean")
+
+
+def fmt_metric(metrics: dict, key: str, fmt: str) -> str:
+    """Format one results-table cell.
+
+    A single run renders exactly as ``fmt_val(metrics[key], fmt)``. A
+    multi-seed snapshot renders ``mean (std)`` over its seeds; when fewer
+    seeds than the sweep's carry a finite value, ``[n=k]`` says how many the
+    figure covers rather than letting it pass for the full sweep.
+    """
+    block = seed_distribution(metrics)
+    if block is None:
+        return fmt_val(metrics.get(key), fmt)
+    stats = block["summary"].get(key) or {}
+    mean, std = stats.get("mean"), stats.get("std")
+    if mean is None:
+        return "—"
+    cell = fmt_val(mean, fmt)
+    if std is not None:
+        cell += f" ({fmt_val(std, fmt)})"
+    n = stats.get("n")
+    if isinstance(n, int) and n < block["n_seeds"]:
+        cell += f" [n={n}]"
+    return cell
+
+
+def seed_count_label(label: str, metrics: dict) -> str:
+    """Append the seed count to a row label for a multi-seed snapshot."""
+    block = seed_distribution(metrics)
+    return label if block is None else f"{label} ({block['n_seeds']} seeds)"
 
 
 def fmt_delta(
@@ -933,14 +1011,19 @@ def build_comparison_rows(
 
     rows = []
     for label, m, is_base in scenarios:
-        row: dict = {index_col: label}
+        row: dict = {index_col: seed_count_label(label, m)}
         for key, col, fmt in cols:
-            row[col] = fmt_val(m.get(key), fmt)
+            row[col] = fmt_metric(m, key, fmt)
             if is_base:
                 row[f"Δ {col}"] = "(baseline)"
             elif baseline_m:
+                # Seed means on both sides, so a multi-seed arm is not compared
+                # against one seed of the baseline.
                 row[f"Δ {col}"] = fmt_delta(
-                    m.get(key), baseline_m.get(key), fmt, hb.get(key, True)
+                    metric_value(m, key),
+                    metric_value(baseline_m, key),
+                    fmt,
+                    hb.get(key, True),
                 )
         rows.append(row)
     return rows

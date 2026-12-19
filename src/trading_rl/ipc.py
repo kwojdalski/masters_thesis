@@ -28,12 +28,21 @@ from logger import get_logger
 
 logger = get_logger(__name__)
 
+
 # AF_UNIX socket paths are capped at ~104 bytes on macOS (108 on Linux).
 # tempfile.gettempdir() resolves to a long per-user path on macOS
 # (/var/folders/.../T, already 40+ chars) that leaves no room for a
 # meaningful run_id, so this deliberately hardcodes /tmp rather than using
 # it — the same workaround other tools reach for with Unix sockets on macOS.
-IPC_DIR = Path("/tmp/thesis_rl_ipc")  # noqa: S108
+# Per user: a shared directory is owned by whoever trained first, and every
+# other user on the machine then fails to bind in it (#1838).
+def _default_ipc_dir() -> Path:
+    """Return this user's socket directory (no uid suffix where unsupported)."""
+    uid = os.getuid() if hasattr(os, "getuid") else ""
+    return Path(f"/tmp/thesis_rl_ipc_{uid}")  # noqa: S108
+
+
+IPC_DIR = _default_ipc_dir()
 
 
 def _to_picklable(value: Any, *, _depth: int = 0) -> Any:
@@ -130,10 +139,11 @@ class IpcServer:
         self.meta_path = IPC_DIR / f"{self.run_id}.json"
         self._listener: Listener | None = None
         self._thread: threading.Thread | None = None
+        self._stopping = False
         self._started_at = time.time()
 
     def start(self) -> None:
-        IPC_DIR.mkdir(parents=True, exist_ok=True)
+        IPC_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.sock_path.exists():
             self.sock_path.unlink()
         self._listener = Listener(str(self.sock_path), family="AF_UNIX")
@@ -165,6 +175,10 @@ class IpcServer:
                 conn = self._listener.accept()
             except OSError:
                 return  # listener closed by stop()
+            if self._stopping:
+                # The wake-up connection made by stop().
+                conn.close()
+                return
             try:
                 self._handle_one(conn)
             except Exception:
@@ -192,15 +206,35 @@ class IpcServer:
             )
 
     def stop(self) -> None:
+        """Stop the accept thread, close the socket and remove its files.
+
+        Closing the listener from another thread does not wake a thread
+        blocked in ``accept()`` on Linux, so the thread is woken by a
+        throwaway connection first. Otherwise it would live for the rest of
+        the process and keep the trainer (replay buffer, envs) reachable
+        across sequential trials (#1837).
+        """
+        self._stopping = True
+        thread, self._thread = self._thread, None
+        if thread is not None and thread.is_alive():
+            try:
+                Client(str(self.sock_path), family="AF_UNIX").close()
+            except OSError:
+                pass
+            thread.join(timeout=1.0)
         if self._listener is not None:
             try:
                 self._listener.close()
             except OSError:
                 pass
+            self._listener = None
+        # Safeguard: a thread that failed to exit must not pin the trainer.
+        self.trainer = None
         for path in (self.sock_path, self.meta_path):
             try:
                 path.unlink()
-            except FileNotFoundError:
+            except OSError:
+                # Missing, or left by another user after a failed start().
                 pass
         logger.debug("ipc server stopped run_id={}", self.run_id)
 

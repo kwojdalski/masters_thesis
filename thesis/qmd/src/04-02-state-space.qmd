@@ -245,22 +245,43 @@ $$
 {\operatorname{sd}\!\left(\operatorname{IC}_{i}^{(h,W)}\right)}.
 $$ {#eq-icir}
 
-For each feature, the implementation retains the horizon with the largest
-absolute ICIR. Features whose representative $|\operatorname{ICIR}|$ is below
-$0.02$ are dropped.
+The rolling windows overlap, so a file with only a few rows more than $W$
+yields a handful of near-identical ICs whose standard deviation is close to
+zero. When fewer than five non-overlapping windows ($5W$ rows) are available
+at any horizon, the feature is therefore scored at every horizon by its
+full-sample IC instead.
 
 In the pooled multi-symbol design, scoring is
 performed independently for each of the 18 training files (6 securities × 3
-trading days). The per-file scores are then averaged across files before the
-redundancy filter is applied, so the final ranking reflects cross-symbol, cross-day
-average predictive content rather than a single symbol's idiosyncratic regime.
+trading days). Within each file, the first 80 percent of rows form the
+training split on which ICs are scored, and the remaining 20 percent, the
+end of the session, form the validation split. The per-file ICIRs are averaged across files separately at each
+horizon, and only after averaging does the implementation retain, for each
+feature, the horizon with the largest absolute mean ICIR. The reported IC
+statistics all refer to that one horizon, and the final ranking reflects
+cross-symbol, cross-day average predictive content rather than a single
+symbol's idiosyncratic regime. Features whose representative
+$|\operatorname{ICIR}|$ is below $0.02$ are dropped before the redundancy
+filter is applied.
 Scoring and the conditional IC redundancy filter both operate exclusively on the
 training files so that the evaluation day (March 2, 2026) remains clean for model
 comparison. The validation IC is computed separately and reported as an
 out-of-sample stability check but plays no role in selection.
 Redundancy within the selected set is controlled via a conditional IC filter:
 after each feature is selected, its linear signal is regressed out of remaining
-candidates, and ICIR is recomputed on the residuals.
+candidates, and the IC of each candidate's residual is tested. To bound memory,
+each file contributes at most 50,000 training rows to this test, taken as
+$W$-row blocks spaced evenly across the whole trading session so that the
+test is not dominated by the opening minutes. Within each file
+its $t$-statistic is computed from non-overlapping $W$-row windows of the
+rolling IC, or from the full-sample IC when fewer than five such windows fit.
+The per-file statistics are pooled as $\sum_j t_j/\sqrt{J}$ over the $J$
+files, and the candidate must reach $|t| \geq 2$. A residual ICIR is not used
+for this test: for a residual with no signal its spread is about
+$\sqrt{W/n}$ on $n$ rows, far above the $0.02$ threshold. The selected feature
+set reported in this thesis was produced before this change, when the residual
+ICIR was compared with the $0.02$ threshold on the first 50,000 training rows of
+each file.
 A candidate is included only if it retains incremental predictive content beyond
 what the already-selected features collectively capture. The pipeline that
 operationalizes this procedure offline is described in Appendix [-@sec-appendix-feature-selection].

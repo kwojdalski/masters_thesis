@@ -9,6 +9,8 @@ data_generator:
   base_price: 50000.0
   volatility: 0.001
   start_date: "2024-01-01"
+  # Fixed seed: identical config must regenerate identical data (#1706).
+  seed: 42
 
   # Expected behavior:
   # - No consistent strategy should work

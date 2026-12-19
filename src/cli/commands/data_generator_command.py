@@ -7,6 +7,13 @@ from typing import Any
 import typer
 
 from data_generator import PatternType
+from data_generator._config import (
+    check_sine_wave_size,
+    default_output_name,
+    random_walk_kwargs,
+    sine_wave_kwargs,
+    upward_drift_kwargs,
+)
 
 from .base_command import BaseCommand
 
@@ -81,6 +88,25 @@ class DataGeneratorCommand(BaseCommand):
     ) -> None:
         """Execute data generation command."""
         try:
+            # Copying and listing read only the input/output locations. The MCP
+            # tool takes these modes next to the sampling options, which were
+            # then dropped silently, and a generator scenario even replaced the
+            # copy with generated data (#1981).
+            if params.copy or params.list_files:
+                unused = {
+                    "scenario": params.scenario,
+                    "start_date": start_date or params.start_date,
+                    "end_date": params.end_date,
+                    "sample_size": params.sample_size,
+                }
+                given = [name for name, value in unused.items() if value is not None]
+                if given:
+                    mode = "copy" if params.copy else "list"
+                    raise typer.BadParameter(
+                        f"{mode} takes only an input and an output location; "
+                        f"got {', '.join(given)}."
+                    )
+
             # Load scenario defaults
             defaults = self._load_scenario_defaults(params.scenario)
 
@@ -93,12 +119,15 @@ class DataGeneratorCommand(BaseCommand):
             generates_pattern = bool(
                 sine_wave.enabled or upward_drift.enabled or defaults.pattern_type
             )
-            if generates_pattern and (params.end_date or params.sample_size):
-                # Generators produce exactly the configured rows; these filters
-                # only apply when sampling existing data.
+            if generates_pattern and (
+                params.end_date or params.sample_size is not None or params.source_file
+            ):
+                # Generators produce exactly the configured rows and never read
+                # an input file; these options only apply when sampling existing
+                # data, so accepting them would silently ignore them (#1709).
                 raise typer.BadParameter(
-                    "--end-date and --sample-size only apply when sampling "
-                    "existing data, not with --kind or a generator config."
+                    "--input, --end-date and --sample-size only apply when "
+                    "sampling existing data, not with --kind or a generator config."
                 )
             if (
                 start
@@ -116,14 +145,31 @@ class DataGeneratorCommand(BaseCommand):
                     "generator configs; set start_date in the config."
                 )
 
+            if (
+                params.scenario
+                and not defaults.pattern_type
+                and (sine_wave.enabled or upward_drift.enabled)
+            ):
+                # Generating with --kind from a scenario that defines no
+                # generator would silently use unrelated CLI defaults (#1915).
+                raise typer.BadParameter(
+                    f"Scenario '{params.scenario}' defines no generator "
+                    "parameters (no data_generator section or data.data_config)."
+                )
+
             self._reject_unused_pattern_options(
                 sine_wave, upward_drift, defaults.pattern_type
             )
 
-            # A path in output_file names the directory as well.
+            # A path in output_file names the directory as well. A relative one
+            # is joined onto output_dir; replacing it dropped the sub-path, so
+            # "a" + "b/c.parquet" wrote a/c.parquet (#1919).
             if params.output_file and Path(params.output_file).parent != Path():
                 target = Path(params.output_file)
-                params.output_dir = params.output_dir or str(target.parent)
+                parent = target.parent
+                if params.output_dir:
+                    parent = Path(params.output_dir) / parent
+                params.output_dir = str(parent)
                 params.output_file = target.name
             # Only a generator config names its own output. The data_path of any
             # other scenario may be real data and must not be overwritten.
@@ -131,6 +177,10 @@ class DataGeneratorCommand(BaseCommand):
                 params.output_dir, params.output_file = self._resolve_output_targets(
                     params.output_dir, params.output_file, defaults.data
                 )
+                if params.output_file is None and defaults.path:
+                    # Named after the config, not the pattern, so configs of
+                    # one pattern do not overwrite each other (#1917).
+                    params.output_file = default_output_name(defaults.path)
 
             # Initialize generator
             generator = self._create_generator(params, defaults)
@@ -179,6 +229,20 @@ class DataGeneratorCommand(BaseCommand):
 
         pattern_defaults = scenario_config.get("data_generator") or {}
         data_defaults = scenario_config.get("data") or {}
+        if not pattern_defaults and data_defaults.get("data_config"):
+            # A training scenario names its generator config in
+            # data.data_config; reading only a top-level data_generator
+            # section fell back to unrelated CLI defaults (#1915). The
+            # scenario's own data_path stays the output target.
+            config_path = self._resolve_data_config_path(
+                str(data_defaults["data_config"]), config_path
+            )
+            self.logger.info("read generator config path={}", config_path)
+            pattern_defaults = self.load_config(config_path).get("data_generator") or {}
+            if not pattern_defaults:
+                raise typer.BadParameter(
+                    f"data_config {config_path} has no data_generator section"
+                )
         raw_pattern = pattern_defaults.get("pattern_type")
         pattern_type = str(raw_pattern).lower() if raw_pattern else None
 
@@ -208,6 +272,27 @@ class DataGeneratorCommand(BaseCommand):
 
         raise typer.BadParameter(
             f"Scenario '{scenario}' not found. Provide a valid path or name in src/configs/scenarios."
+        )
+
+    @staticmethod
+    def _resolve_data_config_path(data_config: str, scenario_path: Path) -> Path:
+        """Locate a scenario's ``data.data_config`` file.
+
+        Shipped scenarios give the path relative to the repository root (the
+        working directory); a path relative to the scenario file is also
+        accepted.
+
+        Raises
+        ------
+        typer.BadParameter
+            If the file exists in neither place.
+        """
+        candidate = Path(data_config)
+        for path in (candidate, scenario_path.parent / candidate):
+            if path.is_file():
+                return path.resolve()
+        raise typer.BadParameter(
+            f"data_config '{data_config}' of scenario {scenario_path} not found"
         )
 
     @staticmethod
@@ -251,10 +336,10 @@ class DataGeneratorCommand(BaseCommand):
                 "drift_volatility",
                 "drift_floor",
             }
-        elif pattern_type:
-            used = set()
         else:
-            return
+            # Other config patterns, and sampling or copying existing data,
+            # take none of these options (#1701).
+            used = set()
         unused = [
             flag
             for flag, (key, value) in given.items()
@@ -303,14 +388,22 @@ class DataGeneratorCommand(BaseCommand):
     ):
         """Create and configure data generator."""
         from data_generator import PriceDataGenerator
+        from trading_rl.config import REPO_ROOT
 
         source_dir = params.source_dir or "data/raw/binance"
+        if params.list_files and params.source_dir is None:
+            # Listing the default must not depend on the cwd (#1950).
+            source_dir = str(REPO_ROOT / "data" / "raw" / "binance")
         output_dir, _ = self._resolve_output_targets(
             params.output_dir, params.output_file, defaults.data
         )
         output_dir = output_dir or "data/raw/synthetic"
 
-        return PriceDataGenerator(source_dir=source_dir, output_dir=output_dir)
+        return PriceDataGenerator(
+            source_dir=source_dir,
+            output_dir=output_dir,
+            create_output_dir=not params.list_files,
+        )
 
     def _resolve_output_targets(
         self,
@@ -329,17 +422,15 @@ class DataGeneratorCommand(BaseCommand):
 
         return output_dir, output_file
 
-    def _coalesce(self, *values: Any) -> Any:
-        """Return the first value that is not None."""
-        for value in values:
-            if value is not None:
-                return value
-        return None
-
     def _list_files(self, generator) -> None:
         """List available source files."""
         # Console, not logger: the MCP tool returns the console buffer, and
         # `data list` must print regardless of LOG_LEVEL.
+        if not Path(generator.source_dir).is_dir():
+            # An empty listing with exit 0 hides a wrong --input or cwd (#1950).
+            raise FileNotFoundError(
+                f"source directory does not exist: {generator.source_dir}"
+            )
         source_files = generator.list_source_files()
         if not source_files:
             self.console.print("No parquet files found in source directory")
@@ -361,20 +452,17 @@ class DataGeneratorCommand(BaseCommand):
         sine_params = self._collect_sine_wave_params(
             sine_wave, defaults.pattern, start_date
         )
+        if sine_wave.n_periods is None and sine_wave.samples_per_period is None:
+            # A config's n_samples must agree with its own period settings, as
+            # in dispatch_from_config (#1310, #1632). Explicit CLI sizes win.
+            check_sine_wave_size(
+                defaults.pattern.get("n_samples"),
+                sine_params["n_periods"],
+                sine_params["samples_per_period"],
+            )
 
         df = generator.generate_sine_wave_pattern(
-            output_file=output_file_name,
-            n_periods=int(sine_params["n_periods"]),
-            samples_per_period=int(sine_params["samples_per_period"]),
-            base_price=float(sine_params["base_price"]),
-            amplitude=float(sine_params["amplitude"]),
-            trend_slope=float(sine_params["trend_slope"]),
-            volatility=float(sine_params["volatility"]),
-            start_date=str(sine_params["start_date"]),
-            freq=str(sine_params["freq"]),
-            seed=sine_params["seed"],
-            legacy_ohlc=sine_params["legacy_ohlc"],
-            legacy_smoothing=sine_params["legacy_smoothing"],
+            output_file=output_file_name, **sine_params
         )
         self.logger.info("generate sine wave pattern rows={}", len(df))
 
@@ -384,38 +472,28 @@ class DataGeneratorCommand(BaseCommand):
         pattern_defaults: dict[str, Any],
         start_date: str | None = None,
     ) -> dict[str, Any]:
-        """Build parameter dictionary for sine wave generation."""
+        """Build sine wave generator arguments: CLI options over the config.
+
+        Config values and defaults come from ``sine_wave_kwargs``, the same
+        reader ``generate_from_config`` uses (#1916).
+        """
+        return self._override(
+            sine_wave_kwargs(pattern_defaults),
+            n_periods=sine_wave.n_periods,
+            samples_per_period=sine_wave.samples_per_period,
+            base_price=sine_wave.base_price,
+            amplitude=sine_wave.amplitude,
+            trend_slope=sine_wave.trend_slope,
+            volatility=sine_wave.volatility,
+            start_date=start_date,
+        )
+
+    @staticmethod
+    def _override(kwargs: dict[str, Any], **cli_values: Any) -> dict[str, Any]:
+        """Return ``kwargs`` updated with the CLI values that were given."""
         return {
-            "n_periods": self._coalesce(
-                sine_wave.n_periods, pattern_defaults.get("n_periods"), 3
-            ),
-            "samples_per_period": self._coalesce(
-                sine_wave.samples_per_period,
-                pattern_defaults.get("samples_per_period"),
-                120,
-            ),
-            "base_price": self._coalesce(
-                sine_wave.base_price, pattern_defaults.get("base_price"), 50000.0
-            ),
-            "amplitude": self._coalesce(
-                sine_wave.amplitude, pattern_defaults.get("amplitude"), 5000.0
-            ),
-            "trend_slope": self._coalesce(
-                sine_wave.trend_slope, pattern_defaults.get("trend_slope"), 0.0
-            ),
-            "volatility": self._coalesce(
-                sine_wave.volatility, pattern_defaults.get("volatility"), 0.00001
-            ),
-            "start_date": self._coalesce(
-                start_date, pattern_defaults.get("start_date"), "2024-01-01"
-            ),
-            "freq": pattern_defaults.get("freq", "h"),
-            # None means "unseeded" (non-reproducible); only an explicit
-            # seed: in the scenario YAML makes generation deterministic.
-            "seed": pattern_defaults.get("seed"),
-            # The config pins keep regenerated data identical (#1309, #1377).
-            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
-            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
+            **kwargs,
+            **{key: value for key, value in cli_values.items() if value is not None},
         }
 
     def _generate_upward_drift(
@@ -433,16 +511,7 @@ class DataGeneratorCommand(BaseCommand):
         )
 
         df = generator.generate_upward_drift_pattern(
-            output_file=output_file_name,
-            n_samples=int(drift_params["n_samples"]),
-            base_price=float(drift_params["base_price"]),
-            drift_rate=float(drift_params["drift_rate"]),
-            volatility=float(drift_params["volatility"]),
-            pullback_floor=float(drift_params["pullback_floor"]),
-            start_date=str(drift_params["start_date"]),
-            seed=drift_params["seed"],
-            legacy_ohlc=drift_params["legacy_ohlc"],
-            legacy_smoothing=drift_params["legacy_smoothing"],
+            output_file=output_file_name, **drift_params
         )
         self.logger.info("generate upward drift pattern rows={}", len(df))
 
@@ -452,36 +521,16 @@ class DataGeneratorCommand(BaseCommand):
         pattern_defaults: dict[str, Any],
         start_date: str | None = None,
     ) -> dict[str, Any]:
-        """Build parameter dictionary for upward drift generation."""
-        return {
-            "n_samples": self._coalesce(
-                upward_drift.drift_samples, pattern_defaults.get("n_samples"), 500
-            ),
-            "base_price": self._coalesce(
-                upward_drift.base_price, pattern_defaults.get("base_price"), 50000.0
-            ),
-            "drift_rate": self._coalesce(
-                upward_drift.drift_rate, pattern_defaults.get("drift_rate"), 0.015
-            ),
-            "volatility": self._coalesce(
-                upward_drift.drift_volatility,
-                pattern_defaults.get("volatility"),
-                0.0005,
-            ),
-            "pullback_floor": self._coalesce(
-                upward_drift.drift_floor, pattern_defaults.get("pullback_floor"), 0.995
-            ),
-            "start_date": self._coalesce(
-                start_date, pattern_defaults.get("start_date"), "2024-01-01"
-            ),
-            # None means "unseeded" (non-reproducible); only an explicit
-            # seed: in the scenario YAML makes generation deterministic.
-            "seed": pattern_defaults.get("seed"),
-            # Pins the bars models were trained on; dropping it silently wrote
-            # the corrected OHLC (#1271).
-            "legacy_ohlc": bool(pattern_defaults.get("legacy_ohlc", False)),
-            "legacy_smoothing": bool(pattern_defaults.get("legacy_smoothing", False)),
-        }
+        """Build upward drift generator arguments: CLI options over the config."""
+        return self._override(
+            upward_drift_kwargs(pattern_defaults),
+            n_samples=upward_drift.drift_samples,
+            base_price=upward_drift.base_price,
+            drift_rate=upward_drift.drift_rate,
+            volatility=upward_drift.drift_volatility,
+            pullback_floor=upward_drift.drift_floor,
+            start_date=start_date,
+        )
 
     def _generate_random_walk(
         self,
@@ -494,23 +543,14 @@ class DataGeneratorCommand(BaseCommand):
     ) -> None:
         """Generate a driftless random walk (the white-noise negative control)."""
         output_file_name = output_file or "random_walk_pattern.parquet"
-        pattern_defaults = defaults.pattern or {}
-
+        kwargs = self._override(
+            random_walk_kwargs(defaults.pattern or {}),
+            base_price=base_price,
+            volatility=volatility,
+            start_date=start_date,
+        )
         df = generator.generate_random_walk_pattern(
-            output_file=output_file_name,
-            n_samples=int(self._coalesce(pattern_defaults.get("n_samples"), 500)),
-            base_price=float(
-                self._coalesce(base_price, pattern_defaults.get("base_price"), 50000.0)
-            ),
-            volatility=float(
-                self._coalesce(volatility, pattern_defaults.get("volatility"), 0.001)
-            ),
-            start_date=str(
-                self._coalesce(
-                    start_date, pattern_defaults.get("start_date"), "2024-01-01"
-                )
-            ),
-            seed=pattern_defaults.get("seed"),
+            output_file=output_file_name, **kwargs
         )
         self.logger.info("generate random walk pattern rows={}", len(df))
 

@@ -39,11 +39,12 @@ class RollingOFIFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(50)
         return list(self._best_cols().values())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         c = self._best_cols()
-        window = int(self._p("window", 50))
+        window = self._window_param(50)
         ofi = best_level_ofi(
             df,
             bid_price_col=c["bid_px"],
@@ -69,7 +70,14 @@ class QueueDepletionFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def _side(self) -> str:
-        return self._p("side", "bid").lower()
+        # A typo such as "asks" used to read the bid columns with the ask-side
+        # price rule, silently inverting the feature (#1720).
+        side = str(self._p("side", "bid")).strip().lower()
+        if side not in ("bid", "ask"):
+            raise ValueError(
+                f"queue_depletion requires side='bid' or 'ask', got {side!r}"
+            )
+        return side
 
     def _sz_col(self) -> str:
         if self._side() == "ask":
@@ -94,8 +102,9 @@ class QueueDepletionFeature(LOBFeature):
             return same_level
         px = df[self._px_col()].astype(float)
         move = px.diff()
-        moved_away = move < 0 if self._side() == "bid" else move > 0
-        improved = move > 0 if self._side() == "bid" else move < 0
+        is_ask = self._side() == "ask"
+        moved_away = move > 0 if is_ask else move < 0
+        improved = move < 0 if is_ask else move > 0
         return same_level.mask(moved_away, 1.0).mask(improved, 0.0)
 
 
@@ -146,11 +155,12 @@ class CancelToTradeRatioFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(200)
         return [self._p("action_col", "action")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
-        window = int(self._p("window", 200))
+        window = self._window_param(200)
         action = df[action_col].astype(str)
         cancels = (action == MBOAction.CANCEL).astype(float)
         trades = (action == MBOAction.TRADE).astype(float)
@@ -169,7 +179,7 @@ class MultiLevelOFIFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -186,7 +196,7 @@ class MultiLevelOFIFeature(LOBFeature):
         ]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
-        n = int(self._p("levels", 3))
+        n = self._levels("levels", 3)
         bpp = self._p("bid_price_prefix", "bid_px_")
         app = self._p("ask_price_prefix", "ask_px_")
         bsp = self._p("bid_size_prefix", "bid_sz_")
@@ -236,11 +246,12 @@ class TradeArrivalRateFeature(LOBFeature):
     SESSION_LOCAL = True
 
     def required_columns(self) -> list[str]:
+        self._window_param(100)
         return [self._p("action_col", "action")]
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         action_col = self._p("action_col", "action")
-        window = int(self._p("window", 100))
+        window = self._window_param(100)
         trades = (df[action_col].astype(str) == MBOAction.TRADE).astype(float)
         return trades.rolling(window=window, min_periods=1).sum()
 
@@ -249,20 +260,37 @@ class TradeArrivalRateFeature(LOBFeature):
 class OFIAutocorrelationFeature(LOBFeature):
     """Rolling autocorrelation of order flow imbalance.
 
-    Reads 0 until the window holds at least ``min(window, max(window // 2, 10))``
+    Reads 0 until the window holds at least ``max(window // 2, 10)``
     observations: a lag-1 correlation of two or three pairs is exactly +-1.
-    ``params.legacy_formula: true`` restores the 2-observation warm-up.
+    ``params.window`` must be at least 10 (#1721).
+    ``params.legacy_formula: true`` restores the 2-observation warm-up and
+    accepts any window.
     """
 
     FORMULA_VERSION = 3  # 3: no autocorrelation from a handful of pairs (#1162)
     SESSION_LOCAL = True
+    MIN_WINDOW = 10
+
+    def _window(self) -> int:
+        window = int(self._p("window", 50))
+        # A window of 2 has one pair (undefined, filled to 0) and a window of
+        # 3 has two (always +-1), so small windows yield a constant or a sign
+        # bit for every row, not only in the warm-up (#1721).
+        if window < self.MIN_WINDOW and not self._p("legacy_formula", False):
+            raise ValueError(
+                f"ofi_autocorrelation needs params.window >= {self.MIN_WINDOW}, "
+                f"got {window} (a lag-1 correlation of fewer pairs is +-1 or "
+                "undefined)"
+            )
+        return window
 
     def required_columns(self) -> list[str]:
+        self._window()
         return list(self._best_cols().values())
 
     def compute(self, df: pd.DataFrame) -> pd.Series:
         c = self._best_cols()
-        window = int(self._p("window", 50))
+        window = self._window()
         ofi = best_level_ofi(
             df,
             bid_price_col=c["bid_px"],
@@ -273,7 +301,7 @@ class OFIAutocorrelationFeature(LOBFeature):
         if self._p("legacy_formula", False):
             min_periods = 2
         else:
-            min_periods = min(window, max(window // 2, 10))
+            min_periods = max(window // 2, self.MIN_WINDOW)
         return (
             ofi.rolling(window=window, min_periods=min_periods)
             .apply(

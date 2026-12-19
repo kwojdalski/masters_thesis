@@ -233,10 +233,39 @@ class TestIpcServerClientRoundtrip:
         server.stop()
         server.stop()  # must not raise on a second call
 
+    def test_stop_ends_the_accept_thread_and_releases_the_trainer(self):
+        """Issue #1837: the accept thread must not outlive stop()."""
+        import gc
+        import time
+        import weakref
+
+        class _Trainer:
+            pass
+
+        trainer = _Trainer()
+        ref = weakref.ref(trainer)
+        server = self._start_server(trainer)
+        thread = server._thread
+        # Let the thread block in accept(), as it does long before teardown.
+        time.sleep(0.2)
+
+        server.stop()
+        del trainer, server
+        gc.collect()
+
+        assert not thread.is_alive()
+        assert ref() is None
+
     def test_run_id_defaults_to_a_short_opaque_hex(self):
         server = IpcServer(SimpleNamespace())
         assert len(server.run_id) == 10
         int(server.run_id, 16)  # is valid hex
+
+
+class TestIpcDir:
+    def test_default_dir_is_per_user(self):
+        """Issue #1838: one user's socket dir must not block another user."""
+        assert ipc_module._default_ipc_dir().name == f"thesis_rl_ipc_{os.getuid()}"
 
 
 class TestListRegistered:

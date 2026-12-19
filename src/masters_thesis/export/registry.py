@@ -29,12 +29,25 @@ module-level dict, a classmethod ``register`` decorator, and lookup helpers.
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def mlflow_store_path(repo_root: Path = _REPO_ROOT) -> Path:
+    """SQLite file of the MLflow store train/evaluate log to.
+
+    Honors ``MLFLOW_TRACKING_URI`` like train/evaluate (#1949), with a
+    relative path anchored at *repo_root*; ``<repo_root>/mlflow.db`` when the
+    variable is unset or does not name a sqlite store.
+    """
+    from trading_rl.config import sqlite_store_path
+
+    return sqlite_store_path(base=repo_root) or repo_root / "mlflow.db"
 
 
 class Requirement(Enum):
@@ -59,14 +72,20 @@ class Requirement(Enum):
     RAW_DATA = "raw-data"
     SNAPSHOT = "snapshot"
     # EXPERIMENT_OUTPUT_DIR holding at least one <scenario>/results.json from
-    # train/evaluate. The eval stage reads only these, never the MLflow store.
+    # train/evaluate, or <scenario>/seed_*/results.json from a seed sweep
+    # (which writes no top-level results.json). The eval stage reads only
+    # these, never the MLflow store.
     EXPERIMENT_OUTPUT = "experiment-output"
 
     def satisfied(self, repo_root: Path = _REPO_ROOT) -> bool:
         if self is Requirement.MLFLOW:
-            return (repo_root / "mlruns").is_dir() and (
-                repo_root / "mlflow.db"
-            ).exists()
+            db = mlflow_store_path(repo_root)
+            # Artifacts land in ./mlruns of the training cwd, normally the
+            # repo root; next to a store set via MLFLOW_TRACKING_URI also counts.
+            has_artifacts = (repo_root / "mlruns").is_dir() or (
+                db.parent / "mlruns"
+            ).is_dir()
+            return has_artifacts and db.exists()
         if self is Requirement.PREPARED_DATA:
             return (repo_root / "data" / "prepared").is_dir()
         if self is Requirement.PEEK_SCRATCH:
@@ -79,8 +98,31 @@ class Requirement(Enum):
             from trading_rl.config import EXPERIMENT_OUTPUT_DIR
 
             output_dir = repo_root / EXPERIMENT_OUTPUT_DIR
-            return next(output_dir.glob("*/results.json"), None) is not None
+            # A seed sweep writes only seed_<N>/results.json, which the eval
+            # exporter handles too; checking one level deep would skip eval
+            # on a machine whose runs are all sweeps (#1787).
+            return any(output_dir.glob("*/results.json")) or any(
+                output_dir.glob("*/seed_*/results.json")
+            )
         return (repo_root / "thesis" / "qmd" / "results").is_dir()
+
+
+def _mlflow_has_experiment(repo_root: Path, name: str) -> bool:
+    """Whether the MLflow store holds a non-deleted experiment called *name*."""
+    db = mlflow_store_path(repo_root)
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM experiments WHERE name = ? "
+                "AND lifecycle_stage = 'active'",
+                (name,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return row is not None
 
 
 @dataclass
@@ -113,12 +155,34 @@ class Stage:
     # Stages that consume the snapshot must follow those that write it.
     # Producers sit below 50, consumers above.
     order: int = 50
+    # reports/peek/ is shared by every scenario, so its existence says nothing
+    # about the one directory a peek stage copies from. Naming that directory
+    # lets a missing one skip the stage instead of failing the export (#1506).
+    peek_dir: str | None = None
+    # Same idea for the other gitignored trees: data/memmap/, data/raw/ and the
+    # MLflow store are shared by every scenario, so their existence does not
+    # mean the specific shards, files or experiment this stage reads exist
+    # (#1527). ``input_paths`` are repo-relative and must all exist for
+    # MEMMAP_DATA / RAW_DATA; ``mlflow_experiment`` must be in mlflow.db.
+    input_paths: tuple[str, ...] = ()
+    mlflow_experiment: str | None = None
+
+    def _requirement_met(self, req: Requirement, repo_root: Path) -> bool:
+        if req is Requirement.PEEK_SCRATCH and self.peek_dir is not None:
+            return (repo_root / "reports" / "peek" / self.peek_dir).is_dir()
+        if req in (Requirement.MEMMAP_DATA, Requirement.RAW_DATA) and self.input_paths:
+            return all((repo_root / p).exists() for p in self.input_paths)
+        if req is Requirement.MLFLOW and self.mlflow_experiment is not None:
+            return req.satisfied(repo_root) and _mlflow_has_experiment(
+                repo_root, self.mlflow_experiment
+            )
+        return req.satisfied(repo_root)
 
     def missing(self, repo_root: Path = _REPO_ROOT) -> list[Requirement]:
         return [
             r
             for r in sorted(self.requires, key=lambda x: x.value)
-            if not r.satisfied(repo_root)
+            if not self._requirement_met(r, repo_root)
         ]
 
     def run(
@@ -138,6 +202,9 @@ class Stage:
         )
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            # Interpreter warnings (e.g. an unclosed sqlite connection) are
+            # printed at exit, after the script's real error; skip them.
+            tail = [ln for ln in tail if "Warning" not in ln] or tail
             return StageResult(
                 self.name, "failed", tail[-1] if tail else f"exit {proc.returncode}"
             )

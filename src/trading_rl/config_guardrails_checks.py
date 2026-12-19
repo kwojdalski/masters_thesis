@@ -7,6 +7,7 @@ The interactive prompt/reporting layer lives in ``config_guardrails_runner.py``.
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from enum import StrEnum
@@ -76,7 +77,19 @@ def _uses_ppo_minibatching(algorithm: str) -> bool:
     return algorithm.upper() == "PPO"
 
 
-def _effective_eval_steps(config: ExperimentConfig) -> int | None:
+def _trains_neural_networks(algorithm: str) -> bool:
+    """Whether the algorithm fits Adam-optimized actor/value networks.
+
+    RANDOM does no training at all, and LINEAR is a closed-form ridge fit with
+    no hidden layers, optimiser or loss logging, so learning-rate, network
+    shape and log-cadence checks describe settings they never read (#1896).
+    """
+    return algorithm.upper() not in {"RANDOM", "LINEAR"}
+
+
+def _effective_eval_steps(
+    config: ExperimentConfig, *, cap_to_split: bool = True
+) -> int | None:
     """Return the eval step count actually used at runtime, or None if unknown.
 
     EvaluationConfig.resolve_eval_steps ignores the raw eval_steps field
@@ -86,10 +99,20 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
     configured (see #487). config.data.validation_size is used as the
     val_len proxy available at guardrail-check time; if it is unset (e.g.
     per-day/unbounded mode) the effective value cannot be resolved here.
+
+    Args:
+        config: The experiment configuration.
+        cap_to_split: Apply the evaluator's ``len(val) - 1`` cap
+            (``pipeline.evaluation``), as the runtime does (#1900). Pass False
+            to get the uncapped request, e.g. to report the shortfall itself.
+
+    Returns:
+        The eval step count, or None when it cannot be resolved from config.
     """
+    vs = config.data.validation_size
     if config.evaluation.eval_fraction is None:
-        return config.evaluation.eval_steps
-    if config.data.validation_size is None:
+        steps = config.evaluation.eval_steps
+    elif vs is None:
         # Under eval_fraction the true length is int(val_len * fraction), and
         # val_len is only knowable by loading the data -- which guardrails,
         # being config-only checks, must not do. Skipping is correct here;
@@ -99,7 +122,12 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
         # scenarios that leave validation_size unset; catching those needs a
         # data-aware check in the CLI validation service, not here.
         return None
-    return config.evaluation.resolve_eval_steps(config.data.validation_size)
+    else:
+        steps = config.evaluation.resolve_eval_steps(vs)
+    if cap_to_split and vs is not None:
+        # n rows give n - 1 transitions; the evaluator never runs more.
+        steps = min(steps, max(0, vs - 1))
+    return steps
 
 
 # ---------------------------------------------------------------------------
@@ -107,22 +135,39 @@ def _effective_eval_steps(config: ExperimentConfig) -> int | None:
 # ---------------------------------------------------------------------------
 
 
+def _buffer_fill_at_first_update(config: ExperimentConfig) -> int:
+    """Transitions in the replay buffer when the first gradient step runs.
+
+    The loop extends the buffer with the whole collected batch before it
+    optimizes, and optimizes only once the cumulative count exceeds
+    init_rand_steps, so the first update sees every frame up to the end of
+    batch ``_first_trained_batch``, capped by the buffer capacity.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    filled = (_first_trained_batch(config) + 1) * fpb
+    return min(config.training.buffer_size, filled)
+
+
 def _check_sample_size_vs_init_rand(config: ExperimentConfig) -> Finding | None:
-    """WARN (off-policy): sample_size > init_rand_steps → early batches repeat rows.
+    """WARN (off-policy): sample_size > buffer fill at the first update.
 
     The replay buffer samples with replacement, so an undersized buffer does not
-    crash; the first updates just reuse the same few transitions.
+    crash; the first updates just reuse the same few transitions. The fill is
+    measured at the first update, not as init_rand_steps: the whole batch that
+    crosses init_rand_steps is already in the buffer by then (#1899).
     """
     if not _is_off_policy(config.training.algorithm):
         return None
     s = config.training.sample_size
     r = config.training.init_rand_steps
-    if s > r:
+    first_fill = _buffer_fill_at_first_update(config)
+    if s > first_fill:
         return Finding(
             severity=Severity.WARN,
             parameter="training.sample_size / training.init_rand_steps",
             message=(
-                f"sample_size={s} > init_rand_steps={r}: the first updates may draw "
+                f"sample_size={s} > {first_fill:_} transitions in the buffer at the "
+                f"first update (init_rand_steps={r:_}): the first updates draw "
                 f"batches of {s} with replacement from fewer than {s} transitions, "
                 "so early gradients repeat the same few rows."
             ),
@@ -136,6 +181,9 @@ def _check_sample_size_vs_buffer(config: ExperimentConfig) -> Finding | None:
 
     Sampling is with replacement, so this trains, but each batch holds duplicates.
     """
+    # PPO and RECURRENT_PPO build no replay buffer, so buffer_size is unused.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     s = config.training.sample_size
     b = config.training.buffer_size
     if s > b:
@@ -207,37 +255,97 @@ _ORACLE_FEATURE_TYPES = frozenset({"mid_price_future_velocity"})
 _ORACLE_FEATURE_OUTPUTS = frozenset({"feature_future_close_vel"})
 
 
-def _configured_oracle_features(config: ExperimentConfig) -> list[str]:
-    """Return configured oracle feature names/types from env columns and YAML."""
-    found: set[str] = set()
+# Shipped scenarios name feature sets with repo-root-relative paths. The
+# guardrail CLI finds scenarios from any cwd (#1655), so these paths must be
+# anchored to the repo root too, or the checks silently see no features (#1897).
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
-    for column in getattr(config.env, "feature_columns", None) or []:
-        if str(column) in _ORACLE_FEATURE_OUTPUTS:
-            found.add(str(column))
+
+def _resolve_feature_file(path: str) -> Path | None:
+    """Locate a feature-set YAML, preferring the repo root over the cwd.
+
+    Args:
+        path: The ``data.feature_config`` / ``data.feature_groups`` value.
+
+    Returns:
+        The existing file, or None when it is found neither under the repo
+        root nor relative to the cwd.
+    """
+    candidate = Path(path).expanduser()
+    if candidate.is_absolute():
+        return candidate if candidate.exists() else None
+    for base in (_REPO_ROOT, Path.cwd()):
+        if (base / candidate).exists():
+            return base / candidate
+    return None
+
+
+def _pipeline_feature_specs(config: ExperimentConfig) -> list[tuple[str, str]] | None:
+    """(output_name, feature_type) for every feature the run's pipeline builds.
+
+    Mirrors ``data.preparation.resolve_feature_pipeline``: ``data.feature_groups``
+    wins when set and ``data.feature_config`` is only the fallback, so checks
+    that inspect the feature set must read the same source the run uses.
+
+    Returns:
+        The feature specs, ``[]`` when no feature set is configured, or None
+        when one is configured but its file cannot be found. Callers must not
+        treat None as "no features": the ``guardrail check`` CLI never prepares
+        data, so nothing else reports the missing file (#1897).
+    """
+    feature_groups = getattr(config.data, "feature_groups", None)
+    if feature_groups:
+        groups_path = _resolve_feature_file(feature_groups)
+        if groups_path is None:
+            logger.warning("feature groups file not found path={}", feature_groups)
+            return None
+        from trading_rl.features.groups import FeatureGroupResolver
+
+        resolver = FeatureGroupResolver.from_yaml(groups_path)
+        return [
+            (f.get_output_name(), str(f.feature_type))
+            for f in resolver.resolve(resolver.list_groups())
+        ]
 
     feature_config = getattr(config.data, "feature_config", None)
     if not feature_config:
-        return sorted(found)
-
-    path = Path(feature_config)
-    if not path.exists():
-        return sorted(found)
-
-    data = yaml.safe_load(path.read_text()) or {}
-    for feature in data.get("features", []) or []:
-        if not isinstance(feature, dict):
-            continue
-        feature_type = str(feature.get("feature_type", ""))
-        output_name = str(
-            feature.get("output_name") or f"feature_{feature.get('name', '')}"
+        return []
+    config_path = _resolve_feature_file(feature_config)
+    if config_path is None:
+        logger.warning("feature config file not found path={}", feature_config)
+        return None
+    data = yaml.safe_load(config_path.read_text()) or {}
+    return [
+        (
+            str(f.get("output_name") or f"feature_{f.get('name', '')}"),
+            str(f.get("feature_type", "")),
         )
-        if (
-            feature_type in _ORACLE_FEATURE_TYPES
-            or output_name in _ORACLE_FEATURE_OUTPUTS
-        ):
-            found.add(output_name if output_name else feature_type)
+        for f in data.get("features", []) or []
+        if isinstance(f, dict)
+    ]
 
-    return sorted(found)
+
+def _configured_oracle_features(config: ExperimentConfig) -> list[str]:
+    """Return the oracle feature names the agent actually observes.
+
+    Every backend builds the observation from ``env.feature_columns`` when it
+    is set and drops the other columns, so an oracle output that the feature
+    set builds but the column list leaves out never reaches the agent (#1901).
+    Only when ``feature_columns`` is null (observe every ``feature_*`` column)
+    do the pipeline outputs decide, as in ``_has_microstructure_feature``.
+    """
+    pipeline_oracles = {
+        output_name or feature_type
+        for output_name, feature_type in _pipeline_feature_specs(config) or []
+        if feature_type in _ORACLE_FEATURE_TYPES
+        or output_name in _ORACLE_FEATURE_OUTPUTS
+    }
+
+    columns = getattr(config.env, "feature_columns", None)
+    if columns:
+        oracle_names = pipeline_oracles | _ORACLE_FEATURE_OUTPUTS
+        return sorted({str(c) for c in columns if str(c) in oracle_names})
+    return sorted(pipeline_oracles)
 
 
 def _check_oracle_features_require_opt_in(config: ExperimentConfig) -> Finding | None:
@@ -247,11 +355,29 @@ def _check_oracle_features_require_opt_in(config: ExperimentConfig) -> Finding |
 
     oracle_features = _configured_oracle_features(config)
     if not oracle_features:
+        if _pipeline_feature_specs(config) is None:
+            # An unreadable feature set must not pass as "no oracle" (#1897).
+            return Finding(
+                severity=Severity.WARN,
+                parameter="data.feature_groups / data.feature_config",
+                message=(
+                    "The configured feature set file was not found (relative "
+                    "paths are resolved against the repo root, then the cwd), "
+                    "so the oracle-feature check could not run."
+                ),
+                suggestion=(
+                    "Point data.feature_groups / data.feature_config at an "
+                    "existing YAML file."
+                ),
+            )
         return None
 
     return Finding(
         severity=Severity.FATAL,
-        parameter="data.allow_oracle_features / data.feature_config / env.feature_columns",
+        parameter=(
+            "data.allow_oracle_features / data.feature_groups / "
+            "data.feature_config / env.feature_columns"
+        ),
         message=(
             "Oracle feature(s) configured without explicit opt-in: "
             f"{oracle_features}. These features encode future market movement and "
@@ -299,19 +425,24 @@ def _check_init_rand_too_small(config: ExperimentConfig) -> Finding | None:
     b = config.training.buffer_size
     # The sample_size case is _check_sample_size_vs_init_rand's (#1383).
     threshold = int(b * 0.05)
-    if r < threshold:
-        pct = r / b * 100
+    # The trainer rounds the random phase up to whole batches and first updates
+    # after the crossing batch is buffered, so the raw init_rand_steps
+    # understates the pool the first gradient step draws from (#1906).
+    fill = _buffer_fill_at_first_update(config)
+    if fill < threshold:
+        pct = fill / b * 100
         return Finding(
             severity=Severity.WARN,
             parameter="training.init_rand_steps / training.buffer_size",
             message=(
-                f"init_rand_steps={r:_} fills only {pct:.1f}% of buffer_size={b:_}. "
+                f"init_rand_steps={r:_} leaves {fill:_} transitions in the buffer at "
+                f"the first update, only {pct:.1f}% of buffer_size={b:_}. "
                 "Early gradient updates draw from a tiny, highly correlated pool of "
                 "random transitions, which can bias the critic and slow convergence."
             ),
             suggestion=(
                 f"Set init_rand_steps >= buffer_size * 0.05 = {int(b * 0.05):_}, "
-                f"or reduce buffer_size to {r * 10:_}."
+                f"or reduce buffer_size to {fill * 20:_}."
             ),
         )
     return None
@@ -342,6 +473,27 @@ def _check_frames_per_batch_vs_buffer(config: ExperimentConfig) -> Finding | Non
     return None
 
 
+def _n_collected_batches(config: ExperimentConfig) -> int:
+    """Batches the training loop collects: ceil(max_steps / frames_per_batch).
+
+    The collector is unbounded and the loop stops after the batch whose
+    cumulative frame count first reaches max_steps, so a partial last batch
+    is still collected (and trained on) in full.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    return -(-config.training.max_steps // fpb)
+
+
+def _first_trained_batch(config: ExperimentConfig) -> int:
+    """Index of the first off-policy batch that runs optimisation steps.
+
+    The loop optimises batch ``i`` once ``(i + 1) * frames_per_batch >
+    init_rand_steps``, i.e. from ``floor(init_rand_steps / frames_per_batch)``.
+    """
+    fpb = max(1, config.training.frames_per_batch)
+    return config.training.init_rand_steps // fpb
+
+
 def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
     """How often ``step % interval == 0`` fires over the run's optimisation steps.
 
@@ -353,10 +505,10 @@ def _interval_hits(config: ExperimentConfig, interval: int) -> int | None:
     t = config.training
     algo = t.algorithm.upper()
     fpb = max(1, t.frames_per_batch)
-    n_batches = t.max_steps // fpb
+    n_batches = _n_collected_batches(config)
     if _is_off_policy(algo):
         per_batch = t.optim_steps_per_batch
-        first_batch = -(-t.init_rand_steps // fpb)
+        first_batch = _first_trained_batch(config)
     elif algo == "PPO":
         per_batch = t.ppo.epochs * math.ceil(fpb / max(1, t.sample_size))
         first_batch = 0
@@ -486,6 +638,11 @@ def _check_ppo_updates_per_rollout(config: ExperimentConfig) -> Finding | None:
 
 def _check_warmup_rows(config: ExperimentConfig) -> Finding | None:
     """WARN: warmup_rows discards a large fraction of the training split."""
+    # Per-day mode strips warmup_rows from every day file before train_size
+    # truncates the train-eval sample, so train_size says nothing about how
+    # many post-warm-up rows each day keeps (same skip as the streaming checks).
+    if getattr(config.data, "val_data_paths", None):
+        return None
     w = config.data.warmup_rows
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
@@ -507,30 +664,92 @@ def _check_warmup_rows(config: ExperimentConfig) -> Finding | None:
     return None
 
 
+def _anytrading_window_size(backend: str) -> int:
+    """Observation window gym_anytrading skips at the start of every episode.
+
+    The builder relies on the registered default (24 for forex-v0, 30 for
+    stocks-v0), so read it from the gymnasium spec rather than hard-coding it.
+    Returns 0 for every other backend.
+    """
+    from trading_rl.envs.builder import AlgorithmicEnvironmentBuilder
+
+    env_id = AlgorithmicEnvironmentBuilder._ANYTRADING_ENV_IDS.get(backend)
+    if env_id is None:
+        return 0
+    import gym_anytrading  # noqa: F401 -- registers forex-v0 / stocks-v0
+    import gymnasium as gym
+
+    return int(gym.spec(env_id).kwargs["window_size"])
+
+
 def _check_frames_per_batch_vs_train_size(config: ExperimentConfig) -> Finding | None:
-    """WARN: frames_per_batch > train_size → env resets multiple times per batch."""
+    """WARN: frames_per_batch > episode length → env resets multiple times per batch.
+
+    The episode is measured in steps, the unit the collector counts. Its row
+    count is ``env.streaming_episode_length`` in streaming mode
+    (``data.memmap_dir``) and ``train_size - warmup_rows`` in memory, because
+    ``_finalize_splits`` drops the warm-up rows from the training split before
+    the env is built (in per-day mode it is ``train_size``). An n-row episode has n - 1 steps, and gym_anytrading
+    starts after its observation window, so it has ``window_size`` fewer (#1902).
+    """
     f = config.training.frames_per_batch
-    ts = config.data.train_size
-    if ts is None:  # train_size: null means "use every row" — no ratio to check
+    if getattr(config.data, "memmap_dir", None):
+        rows = config.env.streaming_episode_length
+        source = f"streaming_episode_length={rows:_}"
+        parameter = "training.frames_per_batch / env.streaming_episode_length"
+    else:
+        ts = config.data.train_size
+        if ts is None:  # train_size: null means "use every row" — no ratio to check
+            return None
+        w = getattr(config.data, "warmup_rows", 0) or 0
+        if getattr(config.data, "val_data_paths", None):
+            # Per-day mode strips warmup_rows from each day file before
+            # train_size caps the training frame, so the episode keeps all
+            # train_size rows (or the whole day, if shorter) (#1904).
+            rows = ts
+            source = f"train_size={ts:_} (per-day mode, warm-up already removed)"
+            parameter = "training.frames_per_batch / data.train_size"
+        else:
+            rows = ts - w
+            source = f"train_size - warmup_rows = {ts:_} - {w:_} = {rows:_}"
+            parameter = "training.frames_per_batch / data.train_size / data.warmup_rows"
+    if rows <= 0:
+        # An empty split is reported FATAL by _check_train_size_vs_warmup_rows.
         return None
-    if f > ts:
-        resets = math.ceil(f / ts)
+    window = _anytrading_window_size(str(config.env.backend))
+    ep = rows - 1 - window
+    if window:
+        source += f" rows, minus 1 and the window_size={window}"
+    else:
+        source += " rows, minus 1"
+    if ep <= 0:
+        return None
+    if f > ep:
+        resets = math.ceil(f / ep)
         return Finding(
             severity=Severity.WARN,
-            parameter="training.frames_per_batch / data.train_size",
+            parameter=parameter,
             message=(
-                f"frames_per_batch={f:_} > train_size={ts:_}: the collector will reset "
-                f"the environment ~{resets}× per batch. Each reset replays the same "
-                "data from the beginning, increasing temporal correlation within the "
-                "batch and reducing effective data diversity."
+                f"frames_per_batch={f:_} > episode length of {ep:_} steps "
+                f"({source}): the "
+                f"collector will reset the environment ~{resets}× per batch. Each "
+                "reset replays the same data from the beginning, increasing temporal "
+                "correlation within the batch and reducing effective data diversity."
             ),
-            suggestion=f"Set frames_per_batch <= train_size (e.g. {max(1, ts // 4):_}).",
+            suggestion=(
+                f"Set frames_per_batch <= the episode length (e.g. {max(1, ep // 4):_})."
+            ),
         )
     return None
 
 
 def _check_train_size_vs_warmup_rows(config: ExperimentConfig) -> Finding | None:
     """FATAL: train_size <= warmup_rows → zero effective training rows after warmup."""
+    # Per-day mode strips warmup_rows from every day file before train_size
+    # truncates the train-eval sample, so train_size says nothing about how
+    # many post-warm-up rows each day keeps (same skip as the streaming checks).
+    if getattr(config.data, "val_data_paths", None):
+        return None
     w = config.data.warmup_rows
     ts = config.data.train_size
     if ts is None:  # train_size: null means "use every row" — no ratio to check
@@ -718,24 +937,12 @@ def _check_trading_fees(config: ExperimentConfig) -> Finding | None:
 _MICROSTRUCTURE_FEATURE_HINTS = ("microprice", "ofi", "imbalance", "book_pressure")
 
 
-def _feature_config_outputs(config: ExperimentConfig) -> list[str]:
-    """Output names produced by data.feature_config (what feature_columns=None observes)."""
-    feature_config = getattr(config.data, "feature_config", None)
-    if not feature_config or not Path(feature_config).exists():
-        return []
-    data = yaml.safe_load(Path(feature_config).read_text()) or {}
-    return [
-        str(f.get("output_name") or f"feature_{f.get('name', '')}")
-        for f in data.get("features", []) or []
-        if isinstance(f, dict)
-    ]
-
-
 def _has_microstructure_feature(config: ExperimentConfig) -> bool:
     cols = getattr(config.env, "feature_columns", None)
     if not cols:
-        # None means the env observes every feature_* column (#1381).
-        cols = _feature_config_outputs(config)
+        # None means the env observes every feature_* column (#1381), i.e.
+        # every output of the pipeline the run actually builds.
+        cols = [name for name, _ in _pipeline_feature_specs(config) or []]
     return any(
         any(hint in str(col).lower() for hint in _MICROSTRUCTURE_FEATURE_HINTS)
         for col in cols
@@ -743,7 +950,7 @@ def _has_microstructure_feature(config: ExperimentConfig) -> bool:
 
 
 def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | None:
-    """WARN: zero fees + mid-price fills + zero latency on a microstructure
+    """WARN: zero fees + mid-price fills + zero total latency on a microstructure
     feature set. Each choice is defensible alone, but together the agent can
     harvest the bid-ask half-spread it is never charged — the predictive content
     of these features is bounded by the half-spread, so the reported edge is of
@@ -754,20 +961,33 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
     env = config.env
     if getattr(env, "allow_frictionless", False):
         return None
+    # Both env paths apply one combined shift of obs + exec latency between the
+    # feature row and the fill row, so any of the four creates the same delay.
+    zero_latency = all(
+        not getattr(env, key, 0)
+        for key in (
+            "obs_latency_ticks",
+            "exec_latency_ticks",
+            "obs_latency_us",
+            "exec_latency_us",
+        )
+    )
     frictionless = (
         env.trading_fees == 0
         and getattr(env, "execution_price", "mid") == "mid"
-        and getattr(env, "exec_latency_ticks", 0) == 0
-        and getattr(env, "exec_latency_us", 0.0) == 0
+        and zero_latency
     )
     if not frictionless or not _has_microstructure_feature(config):
         return None
     return Finding(
         severity=Severity.WARN,
-        parameter="env.trading_fees / env.execution_price / env.exec_latency_ticks",
+        parameter=(
+            "env.trading_fees / env.execution_price / "
+            "env.obs_latency_ticks / env.exec_latency_ticks"
+        ),
         message=(
             "Frictionless execution (trading_fees=0, execution_price='mid', "
-            "exec_latency_ticks=0) with order-book microstructure features "
+            "zero obs and exec latency) with order-book microstructure features "
             "(microprice / OFI / imbalance / book-pressure). Together on this "
             "feature set the agent can harvest the bid-ask half-spread it is "
             "never charged: the predictive content of these features is bounded "
@@ -777,7 +997,7 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
         ),
         suggestion=(
             "Set execution_price='bid_ask' with a realistic trading_fees and "
-            "exec_latency_ticks >= 1, or set env.allow_frictionless=true if this "
+            "obs/exec latency of at least one tick, or set env.allow_frictionless=true if this "
             "is a deliberate signal-ceiling ablation reported as such."
         ),
     )
@@ -785,6 +1005,8 @@ def _check_frictionless_microstructure(config: ExperimentConfig) -> Finding | No
 
 def _check_learning_rates(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr or value_lr > 1e-2 → likely to diverge with Adam."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     findings_parts = []
     if config.training.actor_lr > 1e-2:
         findings_parts.append(f"actor_lr={config.training.actor_lr:.2e}")
@@ -821,21 +1043,31 @@ def _check_seed_none(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_validation_size_vs_eval_steps(config: ExperimentConfig) -> Finding | None:
-    """WARN: validation_size < eval_steps → eval silently runs fewer steps than requested."""
+    """WARN: validation_size - 1 < eval_steps → eval runs fewer steps than requested.
+
+    n rows give n - 1 transitions, so the evaluator caps the rollout at
+    ``len(val) - 1`` steps; ``validation_size == eval_steps`` is already short.
+    Under ``eval_fraction`` the request is relative to the split (1.0 means
+    "the whole split"), so that one-step cap is what was asked for.
+    """
+    if config.evaluation.eval_fraction is not None:
+        return None
     vs = config.data.validation_size
-    es = _effective_eval_steps(config)
-    if vs is not None and es is not None and vs < es:
+    es = _effective_eval_steps(config, cap_to_split=False)
+    if vs is not None and es is not None and vs - 1 < es:
+        cap = max(0, vs - 1)
         return Finding(
             severity=Severity.WARN,
             parameter="data.validation_size / evaluation.eval_steps",
             message=(
-                f"validation_size={vs:_} < eval_steps={es:_}: the evaluator will run "
-                f"for at most {vs:_} steps (capped by available data) without raising "
-                "an error, so eval metrics represent a shorter horizon than intended."
+                f"validation_size={vs:_} rows give at most {cap:_} transitions, "
+                f"fewer than eval_steps={es:_}: the evaluator will run for at most "
+                f"{cap:_} steps (capped by available data) without raising an "
+                "error, so eval metrics represent a shorter horizon than intended."
             ),
             suggestion=(
-                f"Set eval_steps <= validation_size (e.g. {vs:_}), "
-                f"or increase validation_size to at least {es:_}."
+                f"Set eval_steps <= validation_size - 1 (e.g. {cap:_}), "
+                f"or increase validation_size to at least {es + 1:_}."
             ),
         )
     return None
@@ -846,8 +1078,9 @@ def _check_no_checkpoints_long_run(config: ExperimentConfig) -> Finding | None:
     if config.training.checkpoint_interval != 0:
         return None
     # LINEAR's train() is a rollout plus a closed-form fit and writes only the
-    # final checkpoint; periodic checkpoints do not apply to it.
-    if config.training.algorithm.upper() == "LINEAR":
+    # final checkpoint; RANDOM's train() returns at once. Neither has progress
+    # that periodic checkpoints could save.
+    if config.training.algorithm.upper() in {"LINEAR", "RANDOM"}:
         return None
     threshold = 100_000
     if config.training.max_steps > threshold:
@@ -870,6 +1103,8 @@ def _check_no_checkpoints_long_run(config: ExperimentConfig) -> Finding | None:
 
 def _check_log_interval_vs_eval_interval(config: ExperimentConfig) -> Finding | None:
     """WARN: log_interval > eval_interval → loss logs are coarser than eval cadence."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     li = config.training.log_interval
     ei = config.training.eval_interval
     if ei > 0 and li > ei:
@@ -902,30 +1137,6 @@ def _check_single_position(config: ExperimentConfig) -> Finding | None:
                 "the same outcome. No policy can be learned."
             ),
             suggestion="Add at least two distinct positions, e.g. positions=[-1, 1].",
-        )
-    return None
-
-
-def _check_streaming_episode_vs_warmup_rows(config: ExperimentConfig) -> Finding | None:
-    """WARN (streaming): episode_length <= warmup_rows → every episode starts with unconverged stats."""
-    if not getattr(config.data, "memmap_dir", None):
-        return None
-    ep = config.env.streaming_episode_length
-    w = config.data.warmup_rows
-    if w > 0 and ep <= w:
-        return Finding(
-            severity=Severity.WARN,
-            parameter="env.streaming_episode_length / data.warmup_rows",
-            message=(
-                f"streaming_episode_length={ep:_} <= warmup_rows={w:_}: every episode "
-                "is shorter than the running-normalizer warm-up window. The normalizer "
-                "never converges within an episode, so observations are perpetually "
-                "in the cold-start regime with high variance."
-            ),
-            suggestion=(
-                f"Set streaming_episode_length > warmup_rows "
-                f"(e.g. {w * 5:_}), or reduce warmup_rows."
-            ),
         )
     return None
 
@@ -998,7 +1209,10 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
     """WARN (off-policy): buffer_size > total transitions collected → buffer always partially empty."""
     if not _is_off_policy(config.training.algorithm):
         return None
-    total = config.training.max_steps
+    ms = config.training.max_steps
+    # Whole batches are collected until max_steps is reached, so the run
+    # stores ceil(max_steps / fpb) * fpb transitions, not max_steps (#1898).
+    total = _n_collected_batches(config) * max(1, config.training.frames_per_batch)
     b = config.training.buffer_size
     if b > total:
         fill_pct = total / b * 100
@@ -1006,13 +1220,14 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
             severity=Severity.WARN,
             parameter="training.buffer_size / training.max_steps",
             message=(
-                f"buffer_size={b:_} > max_steps={total:_}: the replay buffer can never "
+                f"buffer_size={b:_} > {total:_} transitions collected over "
+                f"max_steps={ms:_}: the replay buffer can never "
                 f"be filled — training ends with only {fill_pct:.0f}% utilisation. "
                 "Sampling from a partially filled buffer skews the replay distribution "
                 "toward earlier, less-trained transitions and wastes memory."
             ),
             suggestion=(
-                f"Reduce buffer_size to at most max_steps={total:_}, "
+                f"Reduce buffer_size to at most {total:_}, "
                 f"or increase max_steps to {b:_}."
             ),
         )
@@ -1021,6 +1236,8 @@ def _check_buffer_never_full(config: ExperimentConfig) -> Finding | None:
 
 def _check_grad_norm_too_tight(config: ExperimentConfig) -> Finding | None:
     """WARN: max_grad_norm enabled but < 0.01 → gradients nearly zeroed; network stalls."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     gn = getattr(config.training, "max_grad_norm", 0.0)
     if gn <= 0:
         return None
@@ -1067,6 +1284,8 @@ def _check_exploration_noise_too_large(config: ExperimentConfig) -> Finding | No
 
 def _check_actor_lr_dominates_value_lr(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr > value_lr × 10 → unusually large actor step relative to critic."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     alr = config.training.actor_lr
     vlr = config.training.value_lr
     if alr > vlr * 10:
@@ -1170,15 +1389,17 @@ def _check_effective_training_steps(config: ExperimentConfig) -> Finding | None:
     # (training_loop warmup_steps); PPO/RANDOM train on every collected step.
     if not _is_off_policy(config.training.algorithm):
         return None
-    effective = config.training.max_steps - config.training.init_rand_steps
+    # Count the whole batches the loop trains on (from the batch that crosses
+    # init_rand_steps to the one that reaches max_steps), not raw frames (#1898).
+    approx_updates = max(0, _n_collected_batches(config) - _first_trained_batch(config))
+    effective = approx_updates * max(1, config.training.frames_per_batch)
     if effective < 1000:
-        approx_updates = effective // config.training.frames_per_batch
         return Finding(
             severity=Severity.WARN,
             parameter="training.max_steps - training.init_rand_steps",
             message=(
                 f"After the random warm-up (init_rand_steps={config.training.init_rand_steps:_}), "
-                f"only {effective:_} steps remain for gradient training "
+                f"only {effective:_} collected steps are trained on "
                 f"(~{approx_updates} collection iterations). This is unlikely to be "
                 "sufficient for any meaningful policy learning."
             ),
@@ -1238,55 +1459,70 @@ def _check_log_interval_too_coarse(config: ExperimentConfig) -> Finding | None:
     return None
 
 
+def _uses_continuous_action_thresholds(config: ExperimentConfig) -> bool:
+    """Only gym_trading_env.continuous maps actor outputs through the thresholds."""
+    return str(config.env.backend) == "gym_trading_env.continuous"
+
+
 def _check_action_thresholds_invalid(config: ExperimentConfig) -> Finding | None:
-    """WARN: continuous_action_thresholds not ordered or outside tanh output range."""
-    thresholds = config.env.continuous_action_thresholds
-    if not thresholds or len(thresholds) < 2:
+    """WARN: continuous_action_thresholds unsorted, outside (-1, 1) or miscounted.
+
+    ``ContinuousToDiscreteAction`` needs ``len(positions) - 1`` thresholds, so
+    every entry is validated, not just the first two: a single threshold for
+    ``[-1, 1]`` or the last of three for four positions can be unreachable too.
+    """
+    if not _uses_continuous_action_thresholds(config):
         return None
-    lo, hi = thresholds[0], thresholds[1]
-    if lo >= hi:
+    thresholds = list(config.env.continuous_action_thresholds or [])
+    positions = list(config.env.positions or [])
+    if not thresholds:
+        return None
+    if positions and len(thresholds) != len(positions) - 1:
+        # The action wrapper raises on this at env build time; flag it before
+        # data preparation and training setup are spent on a doomed run.
         return Finding(
-            severity=Severity.WARN,
-            parameter="env.continuous_action_thresholds",
+            severity=Severity.FATAL,
+            parameter="env.continuous_action_thresholds / env.positions",
             message=(
-                f"continuous_action_thresholds=[{lo}, {hi}]: lower threshold >= upper "
-                f"threshold. The middle bucket (neutral position) has zero width or is "
-                "inverted, so the bucketing logic maps most or all actor outputs to the "
-                "same position regardless of what the network outputs."
+                f"continuous_action_thresholds={thresholds} has {len(thresholds)} "
+                f"entries but env.positions={positions} needs "
+                f"{len(positions) - 1}: one boundary between each pair of "
+                "adjacent positions. The continuous action wrapper rejects this."
             ),
             suggestion=(
-                "Thresholds must satisfy thresholds[0] < thresholds[1]. "
-                "Typical values: [-0.33, 0.33]."
+                f"Give exactly {len(positions) - 1} increasing thresholds in (-1, 1)."
             ),
         )
-    if hi >= 1.0:
+    unsorted = [(a, b) for a, b in itertools.pairwise(thresholds) if a >= b]
+    if unsorted:
+        a, b = unsorted[0]
         return Finding(
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds upper bound {hi} >= 1.0. The actor "
-                "output passes through tanh and is bounded to (-1, 1), so the upper "
-                "threshold is unreachable. The highest position bucket can never be "
-                "selected — the agent effectively has only two actions."
+                f"continuous_action_thresholds={thresholds} are not strictly "
+                f"increasing ({a} >= {b}). The bucket between those thresholds has "
+                "zero width or is inverted, so its position can never be selected "
+                "regardless of what the network outputs."
             ),
             suggestion=(
-                "Set upper threshold < 1.0 (e.g. 0.33). "
-                f"Current value {hi} is at or above the tanh ceiling."
+                "Thresholds must be strictly increasing. "
+                "Typical values for three positions: [-0.33, 0.33]."
             ),
         )
-    if lo <= -1.0:
+    unreachable = [t for t in thresholds if t <= -1.0 or t >= 1.0]
+    if unreachable:
         return Finding(
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds lower bound {lo} <= -1.0. The actor "
-                "output is bounded to (-1, 1) via tanh, so the lower threshold is "
-                "unreachable. The lowest position bucket can never be selected."
+                f"continuous_action_thresholds={thresholds} contain {unreachable}, "
+                "outside the open interval (-1, 1). The actor output passes through "
+                "tanh and is bounded to (-1, 1), so a threshold at or beyond +-1 is "
+                "never crossed and the outermost position bucket on that side can "
+                "never be selected."
             ),
-            suggestion=(
-                "Set lower threshold > -1.0 (e.g. -0.33). "
-                f"Current value {lo} is at or below the tanh floor."
-            ),
+            suggestion="Keep every threshold strictly inside (-1, 1), e.g. [-0.33, 0.33].",
         )
     return None
 
@@ -1347,6 +1583,8 @@ def _check_ppo_frames_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_actor_network_bottleneck(config: ExperimentConfig) -> Finding | None:
     """WARN: narrowest actor layer < 8 → almost certainly too small to learn non-trivial policies."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     min_dim = min(config.network.actor_hidden_dims)
     if min_dim < 8:
         return Finding(
@@ -1402,7 +1640,11 @@ def _check_temp_eval_shorter_than_final(config: ExperimentConfig) -> Finding | N
         return None
     temp_max = config.training.temp_eval.max_steps
     final_steps = _effective_eval_steps(config)
-    if final_steps is not None and temp_max < final_steps:
+    # Both evaluations are capped at len(val) - 1 steps, so a temp_eval cap
+    # above that runs exactly as long as the final evaluation (#1900).
+    vs = config.data.validation_size
+    temp_steps = temp_max if vs is None else min(temp_max, max(0, vs - 1))
+    if final_steps is not None and temp_steps < final_steps:
         return Finding(
             severity=Severity.WARN,
             parameter="training.temp_eval.max_steps / evaluation.eval_steps",
@@ -1507,11 +1749,33 @@ def _check_positions_high_leverage(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_es_stale_policy_config(config: ExperimentConfig) -> Finding | None:
-    """WARN: stale-policy early stopping enabled but window is too small to be reliable."""
+    """Stale-policy early stopping misconfigured.
+
+    FATAL when ``es_stale_policy_min_ratio > 1``: the position-change ratio is a
+    fraction in [0, 1], so the threshold can never be met and the run is stopped
+    as "stale" as soon as the first window fills. WARN when the window is too
+    small to be reliable.
+    """
     ratio = getattr(config.training, "es_stale_policy_min_ratio", 0.0)
     window = getattr(config.training, "es_stale_policy_window", 20)
     if ratio <= 0.0:
         return None
+    if ratio > 1.0:
+        return Finding(
+            severity=Severity.FATAL,
+            parameter="training.es_stale_policy_min_ratio",
+            message=(
+                f"es_stale_policy_min_ratio={ratio} > 1. The position-change ratio "
+                "is a fraction in [0, 1], so no policy can reach this threshold: "
+                "stale-policy early stopping would end the run as soon as the first "
+                f"{window}-episode window fills, even if the agent changes position "
+                "on every step."
+            ),
+            suggestion=(
+                f"Use a fraction in (0, 1] (did you mean {ratio / 100:g}?), "
+                "or 0 to disable stale-policy early stopping."
+            ),
+        )
     if window < 5:
         return Finding(
             severity=Severity.WARN,
@@ -1527,11 +1791,45 @@ def _check_es_stale_policy_config(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_es_saturation_config(config: ExperimentConfig) -> Finding | None:
-    """WARN: saturation early stopping enabled but window is too small or threshold implausible."""
+    """WARN: saturation early stopping enabled but window too small or threshold implausible.
+
+    A threshold of 1 or more can never be exceeded, so it disables the stop.
+    """
     rate = getattr(config.training, "es_saturation_max_rate", 0.0)
     window = getattr(config.training, "es_saturation_window", 20)
     if rate <= 0.0:
         return None
+    if str(config.env.backend).startswith("gym_anytrading"):
+        # Short/Long only: every step is at full exposure for any policy (#1660).
+        return Finding(
+            severity=Severity.WARN,
+            parameter="training.es_saturation_max_rate",
+            message=(
+                f"es_saturation_max_rate={rate} with backend={config.env.backend}: "
+                "gym_anytrading has no flat position, so every step counts as "
+                "full exposure and the saturation guardrail is skipped at runtime."
+            ),
+            suggestion="Set es_saturation_max_rate=0 for gym_anytrading backends.",
+        )
+    positions = getattr(config.env, "positions", None)
+    if (
+        str(config.env.backend).startswith("gym_trading_env")
+        and positions
+        and not any(float(p) == 0.0 for p in positions)
+    ):
+        # Executed positions come from env.positions: without a 0 every step
+        # is at full exposure for any policy (#1745).
+        return Finding(
+            severity=Severity.WARN,
+            parameter="training.es_saturation_max_rate",
+            message=(
+                f"es_saturation_max_rate={rate} with backend={config.env.backend} "
+                f"and env.positions={list(positions)}: there is no flat position, "
+                "so every step counts as full exposure and the saturation "
+                "guardrail is skipped at runtime."
+            ),
+            suggestion=("Set es_saturation_max_rate=0, or add 0 to env.positions."),
+        )
     if window < 5:
         return Finding(
             severity=Severity.WARN,
@@ -1542,6 +1840,23 @@ def _check_es_saturation_config(config: ExperimentConfig) -> Finding | None:
                 "may fire spuriously during warm-up."
             ),
             suggestion="Set es_saturation_window >= 10 for a stable signal.",
+        )
+    if rate >= 1.0:
+        # The monitor fires on mean_rate > max_rate and the rate is at most 1,
+        # so a threshold of 1 or more silently disables the stop.
+        return Finding(
+            severity=Severity.WARN,
+            parameter="training.es_saturation_max_rate",
+            message=(
+                f"es_saturation_max_rate={rate} >= 1. The saturation rate is the "
+                "fraction of steps at an extreme position, at most 1.0, and the "
+                "early stop fires only when it exceeds the threshold, so saturation "
+                "early stopping can never fire even though it is configured as on."
+            ),
+            suggestion=(
+                f"Use a fraction in (0, 1) (did you mean {rate / 100:g}?), "
+                "or 0 to disable saturation early stopping explicitly."
+            ),
         )
     if rate < 0.5:
         return Finding(
@@ -1565,7 +1880,7 @@ def _check_off_policy_too_few_total_updates(config: ExperimentConfig) -> Finding
     effective_steps = config.training.max_steps - config.training.init_rand_steps
     if effective_steps <= 0:
         return None
-    batches = effective_steps // max(config.training.frames_per_batch, 1)
+    batches = max(0, _n_collected_batches(config) - _first_trained_batch(config))
     total_updates = batches * config.training.optim_steps_per_batch
     if total_updates < 500:
         return Finding(
@@ -1650,7 +1965,7 @@ def _check_sac_target_entropy_implausible(config: ExperimentConfig) -> Finding |
     if not _is_sac(config.training.algorithm):
         return None
     target = config.training.sac.target_entropy
-    if target is None:
+    if target is None or target == "auto":
         return None  # Auto-set to -dim, which is correct
 
     # For continuous actions with TanhNormal, max entropy is -dim (uniform distribution)
@@ -1727,6 +2042,16 @@ def _check_td3_policy_delay_too_small(config: ExperimentConfig) -> Finding | Non
     if not _is_td3(config.training.algorithm):
         return None
     delay = config.training.td3.policy_delay
+    if delay < 1:
+        return Finding(
+            severity=Severity.FATAL,
+            parameter="training.td3.policy_delay",
+            message=(
+                f"policy_delay={delay}: the trainer computes step % policy_delay, "
+                "which raises ZeroDivisionError (or never updates the actor)."
+            ),
+            suggestion="Set policy_delay >= 1 (the TD3 paper uses 2).",
+        )
     if delay < 2:
         return Finding(
             severity=Severity.WARN,
@@ -1760,6 +2085,8 @@ def _check_td3_policy_delay_too_small(config: ExperimentConfig) -> Finding | Non
 
 def _check_actor_lr_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_lr < 1e-5 → policy essentially never updates."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     lr = config.training.actor_lr
     if lr < 1e-5:
         return Finding(
@@ -1778,6 +2105,8 @@ def _check_actor_lr_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_value_lr_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: value_lr < 1e-5 → critic essentially never learns."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     lr = config.training.value_lr
     if lr < 1e-5:
         return Finding(
@@ -1795,6 +2124,8 @@ def _check_value_lr_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_weight_decay_imbalance(config: ExperimentConfig) -> Finding | None:
     """WARN: actor_weight_decay and value_weight_decay differ by > 100×."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     awd = config.training.actor_weight_decay
     vwd = config.training.value_weight_decay
     if awd == 0 and vwd == 0:
@@ -1819,6 +2150,10 @@ def _check_weight_decay_imbalance(config: ExperimentConfig) -> Finding | None:
 
 def _check_sample_size_too_small(config: ExperimentConfig) -> Finding | None:
     """WARN: sample_size < 16 → gradient estimates are very noisy."""
+    # RECURRENT_PPO never reads sample_size; RANDOM/LINEAR take no gradient steps.
+    algo = config.training.algorithm
+    if not (_is_off_policy(algo) or _uses_ppo_minibatching(algo)):
+        return None
     s = config.training.sample_size
     if s < 16:
         return Finding(
@@ -1836,6 +2171,9 @@ def _check_sample_size_too_small(config: ExperimentConfig) -> Finding | None:
 
 def _check_optim_steps_excessive(config: ExperimentConfig) -> Finding | None:
     """WARN: optim_steps_per_batch > 100 → risk of overfitting to a single batch."""
+    # Only the off-policy loop reads optim_steps_per_batch.
+    if not _is_off_policy(config.training.algorithm):
+        return None
     steps = config.training.optim_steps_per_batch
     if steps > 100:
         return Finding(
@@ -1853,11 +2191,16 @@ def _check_optim_steps_excessive(config: ExperimentConfig) -> Finding | None:
 
 
 def _check_frames_per_batch_vs_max_steps(config: ExperimentConfig) -> Finding | None:
-    """WARN: frames_per_batch > max_steps // 2 → fewer than 2 gradient updates total."""
+    """WARN: fewer than 2 collection iterations before max_steps is reached.
+
+    The loop collects whole batches until the cumulative count reaches
+    max_steps, i.e. ceil(max_steps / frames_per_batch) of them, so
+    max_steps // frames_per_batch undercounts (#1898).
+    """
     f = config.training.frames_per_batch
     ms = config.training.max_steps
-    if f > ms // 2:
-        updates = ms // f
+    updates = _n_collected_batches(config)
+    if updates < 2:
         return Finding(
             severity=Severity.WARN,
             parameter="training.frames_per_batch / training.max_steps",
@@ -1893,6 +2236,8 @@ def _check_buffer_size_vs_sample_size(config: ExperimentConfig) -> Finding | Non
 
 def _check_first_layer_bottleneck(config: ExperimentConfig) -> Finding | None:
     """WARN: first hidden layer narrower than observation dim → input information bottleneck."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     if not config.network.actor_hidden_dims:
         return None
     first_layer = config.network.actor_hidden_dims[0]
@@ -1915,6 +2260,8 @@ def _check_first_layer_bottleneck(config: ExperimentConfig) -> Finding | None:
 
 def _check_network_depth_mismatch(config: ExperimentConfig) -> Finding | None:
     """WARN: actor and value networks have vastly different depths."""
+    if not _trains_neural_networks(config.training.algorithm):
+        return None
     actor_depth = len(config.network.actor_hidden_dims)
     value_depth = len(config.network.value_hidden_dims)
     if abs(actor_depth - value_depth) >= 3:
@@ -1936,22 +2283,30 @@ def _check_network_depth_mismatch(config: ExperimentConfig) -> Finding | None:
 def _check_action_bounds_asymmetry(config: ExperimentConfig) -> Finding | None:
     """WARN (continuous): action bounds highly asymmetric → bias toward one side of action space."""
     # This only applies to continuous action environments with custom bounds
-    thresholds = config.env.continuous_action_thresholds
-    if not thresholds or len(thresholds) < 2:
+    if not _uses_continuous_action_thresholds(config):
         return None
-    lo, hi = thresholds[0], thresholds[1]
+    thresholds = config.env.continuous_action_thresholds
+    if not thresholds:
+        return None
+    # The outermost thresholds bound the extreme buckets; inner ones (for four
+    # or more positions) do not decide how easy the extremes are to reach.
+    # With two positions the single threshold is both bounds (#1903).
+    lo, hi = thresholds[0], thresholds[-1]
     if abs(lo + hi) > 0.3:  # Not symmetric around 0
         mid = (lo + hi) / 2
         return Finding(
             severity=Severity.WARN,
             parameter="env.continuous_action_thresholds",
             message=(
-                f"continuous_action_thresholds=[{lo}, {hi}] are asymmetric around 0 "
+                f"continuous_action_thresholds={list(thresholds)} are asymmetric around 0 "
                 f"(midpoint={mid:.2f}). The tanh output is symmetric, so asymmetric "
                 "thresholds create a bias where one extreme position is easier to reach "
                 "than the other. The agent may learn to favor one side."
             ),
-            suggestion="Use symmetric thresholds around 0, e.g. [-0.33, 0.33].",
+            suggestion=(
+                "Use symmetric thresholds around 0, e.g. "
+                f"{'[0.0]' if len(thresholds) == 1 else '[-0.33, 0.33]'}."
+            ),
         )
     return None
 
@@ -1993,7 +2348,6 @@ _ALL_CHECKS = [
     _check_no_checkpoints_long_run,
     _check_log_interval_vs_eval_interval,
     _check_single_position,
-    _check_streaming_episode_vs_warmup_rows,
     _check_no_exploration,
     _check_seed_none,
     _check_buffer_never_full,
@@ -2042,11 +2396,31 @@ def check_config_guardrails(config: ExperimentConfig) -> list[Finding]:
     Checks listed in ``config.disabled_guardrails`` are skipped.  Each entry
     is matched against the check function name with or without the leading
     underscore, so both ``"_check_td3_policy_delay_too_small"`` and
-    ``"check_td3_policy_delay_too_small"`` are accepted.
+    ``"check_td3_policy_delay_too_small"`` are accepted. Entries that name no
+    check are reported as a WARN, so a typo cannot leave a check silently on.
     """
-    skip = {n.lstrip("_") for n in getattr(config, "disabled_guardrails", [])}
+    disabled = getattr(config, "disabled_guardrails", None) or []
+    if isinstance(disabled, str):  # list("_check_x") would split it into characters
+        disabled = [disabled]
+    skip = {str(n).lstrip("_") for n in disabled}
 
     findings: list[Finding] = []
+    unknown = sorted(skip - {check.__name__.lstrip("_") for check in _ALL_CHECKS})
+    if unknown:
+        findings.append(
+            Finding(
+                severity=Severity.WARN,
+                parameter="disabled_guardrails",
+                message=(
+                    f"disabled_guardrails entries {unknown} match no guardrail check, "
+                    "so they disable nothing."
+                ),
+                suggestion=(
+                    "Use check function names such as "
+                    "'check_td3_policy_delay_too_small' (leading underscore optional)."
+                ),
+            )
+        )
     for check in _ALL_CHECKS:
         if check.__name__.lstrip("_") in skip:
             continue

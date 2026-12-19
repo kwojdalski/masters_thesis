@@ -312,6 +312,15 @@ class TestQueueDepletion:
         result = _compute("queue_depletion", lob_df, side="bid")
         assert result.iloc[0] == 0.0
 
+    @pytest.mark.parametrize("side", ["asks", "b", "buy"])
+    def test_unknown_side_rejected(self, lob_df, side):
+        # #1720: a typo used to read bid columns with the ask price rule.
+        feat = FeatureRegistry.create(_make_config("queue_depletion", side=side))
+        with pytest.raises(ValueError, match="side='bid' or 'ask'"):
+            feat.required_columns()
+        with pytest.raises(ValueError, match="side='bid' or 'ask'"):
+            feat.compute(lob_df)
+
 
 class TestMidPriceFutureVelocity:
     def test_uses_next_mid_price_difference_shifted_back(self):
@@ -697,3 +706,100 @@ class TestOFIAutocorrelation:
         result = _compute("ofi_autocorrelation", df, window=10)
         # Constant OFI = 0 everywhere -> autocorrelation is undefined -> fillna(0)
         assert (result == 0.0).all()
+
+    @pytest.mark.parametrize("window", [2, 3, 9])
+    def test_small_window_rejected(self, lob_df, window):
+        # #1721: windows below 10 give a constant 0 or a saturated +-1.
+        feat = FeatureRegistry.create(
+            _make_config("ofi_autocorrelation", window=window)
+        )
+        with pytest.raises(ValueError, match="window >= 10"):
+            feat.required_columns()
+        with pytest.raises(ValueError, match="window >= 10"):
+            feat.compute(lob_df)
+
+    def test_small_window_allowed_with_legacy_formula(self, lob_df):
+        result = _compute("ofi_autocorrelation", lob_df, window=3, legacy_formula=True)
+        assert len(result) == len(lob_df)
+
+
+# ---------------------------------------------------------------------------
+# Level-count validation (#1722)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("feature_type", "params", "key"),
+    [
+        ("bid_ask_slope", {"side": "bid", "levels": 1}, "levels"),
+        ("bid_ask_slope", {"side": "ask", "levels": 0}, "levels"),
+        ("depth_ratio", {"levels_deep": 0}, "levels_deep"),
+        ("order_book_imbalance", {"levels": 0}, "levels"),
+        ("vwmp_skew", {"levels": 0}, "levels"),
+        ("ofi_multilevel", {"levels": 0}, "levels"),
+        ("price_vamp", {"levels": 0}, "levels"),
+    ],
+)
+def test_too_few_levels_rejected(lob_df, feature_type, params, key):
+    feat = FeatureRegistry.create(_make_config(feature_type, **params))
+    with pytest.raises(ValueError, match=rf"params\.{key} must be >="):
+        feat.required_columns()
+    with pytest.raises(ValueError, match=rf"params\.{key} must be >="):
+        feat.compute(lob_df)
+
+
+# ---------------------------------------------------------------------------
+# price_vamp notional validation (#1784)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"notional": 0},
+        {"notional": -1000},
+        {"notional": 0, "bid_notional": 1000},
+        {"notional": 1000, "ask_notional": -5},
+    ],
+)
+def test_price_vamp_rejects_non_positive_notional(lob_df, params):
+    feat = FeatureRegistry.create(_make_config("price_vamp", **params))
+    with pytest.raises(ValueError, match="price_vamp"):
+        feat.required_columns()
+    with pytest.raises(ValueError, match="price_vamp"):
+        feat.compute(lob_df)
+
+
+def test_price_vamp_accepts_side_notionals_with_default_notional(lob_df):
+    vamp = _compute("price_vamp", lob_df, bid_notional=500, ask_notional=2000)
+    mid = (lob_df["bid_px_00"] + lob_df["ask_px_00"]) / 2.0
+    assert (vamp - mid).abs().max() < 1.0
+
+
+# ---------------------------------------------------------------------------
+# Rolling window validation (#1785)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("window", [0, -5])
+@pytest.mark.parametrize(
+    "feature_type",
+    [
+        "ofi_rolling",
+        "cancel_to_trade_ratio",
+        "trade_arrival_rate",
+        "signed_trade_flow",
+        "odd_lot_trade_ratio",
+        "odd_lot_imbalance",
+        "vpin",
+        "large_trade_ratio",
+        "spread_ratio",
+    ],
+)
+def test_window_below_one_rejected(lob_df, feature_type, window):
+    feat = FeatureRegistry.create(_make_config(feature_type, window=window))
+    match = rf"{feature_type}: params\.window must be >= 1, got {window}"
+    with pytest.raises(ValueError, match=match):
+        feat.required_columns()
+    with pytest.raises(ValueError, match=match):
+        feat.compute(lob_df)

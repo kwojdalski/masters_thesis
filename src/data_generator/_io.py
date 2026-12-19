@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 
@@ -25,6 +26,38 @@ def log_dataset_summary(
                 df["close"].min(),
                 df["close"].max(),
             )
+
+
+def require_positive_prices(df: pd.DataFrame, *, context: str) -> pd.DataFrame:
+    """Reject a generated OHLC frame with a price at or below zero.
+
+    The generators used to fold such prices back with ``.abs()``, which
+    silently rectified the series (a trough became a peak) and produced bars
+    whose high/low no longer bracketed open/close (#1700). A non-positive
+    price means the parameters are impossible for a price series.
+
+    NaN and inf fail the ``<= 0`` test, so an overflowing ``exp`` used to
+    write a file of NaN/inf prices without error (#1920); they are rejected
+    here as well.
+
+    Raises
+    ------
+    ValueError
+        If any open/high/low/close value is non-finite or not strictly positive.
+    """
+    prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all():
+        raise ValueError(
+            f"{context}: parameters make the price overflow to inf/NaN;"
+            " lower n_samples, the drift, trend or volatility"
+        )
+    if (prices <= 0).any():
+        raise ValueError(
+            f"{context}: parameters drive the price to or below zero"
+            f" (min low {df['low'].min():.6g}); lower the amplitude,"
+            " trend or volatility, or raise base_price"
+        )
+    return df
 
 
 def load_data(source_dir: Path, filename: str, logger: Any) -> pd.DataFrame:
@@ -49,7 +82,14 @@ def copy_data(
     source_path = source_dir / source_file
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
-    dest = output_dir / (output_file or source_file)
+    # Name the default copy after the file only, so a source_file given as a
+    # path still lands in output_dir instead of onto the input itself (#1979).
+    dest = output_dir / (output_file or Path(source_file).name)
+    if dest.resolve() == source_path.resolve():
+        raise ValueError(
+            f"Refusing to copy {source_path} onto itself; "
+            "choose a different output name or directory"
+        )
     logger.trace("copy file src={} dst={}", source_path, dest)
     shutil.copy2(source_path, dest)
     logger.info("copied src={} dst={}", source_path, dest)

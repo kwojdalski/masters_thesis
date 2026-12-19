@@ -25,9 +25,20 @@ BASELINE = np.array([0.005, -0.002, 0.0, 0.004, -0.003])
 
 
 def test_bootstrap_p_value_counts_both_tails() -> None:
-    bootstrap_differences = np.array([-2.0, -1.0, 1.0, 2.0, 3.0])
+    bootstrap_differences = np.array([-1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
 
-    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(0.8)
+    # One draw at or below zero out of nine: 2 * (1 + 1) / (9 + 1).
+    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(0.4)
+
+
+def test_bootstrap_p_value_is_never_zero() -> None:
+    # No draw crosses zero: the smallest supportable p-value is 2 / (B + 1),
+    # not 0 (#1831).
+    bootstrap_differences = np.arange(1.0, 2000.0 + 1.0)
+
+    assert _two_sided_bootstrap_p_value(bootstrap_differences) == pytest.approx(
+        2 / 2001
+    )
 
 
 def test_get_test_returns_registered_test_instance() -> None:
@@ -77,6 +88,53 @@ def test_permutation_test_observed_statistic_is_difference_in_means() -> None:
     assert result["observed_statistic"] == pytest.approx(
         float(np.mean(STRATEGY) - np.mean(BASELINE))
     )
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_permutation_test_counts_round_off_ties_with_observed_statistic(
+    paired: bool,
+) -> None:
+    # Equal means: every arrangement is at least as extreme as the observed
+    # one, so p must be 1. The float mean difference is ~-3e-17, not 0, and a
+    # strict comparison dropped the permutations tied with it (#1830).
+    strategy = np.array([0.1, 0.2, 0.1, 0.3])
+    baseline = np.array([0.2, 0.1, 0.3, 0.1])
+
+    result = PermutationMeanTest().run(
+        strategy, baseline, n_permutations=500, seed=0, paired=paired
+    )
+
+    assert result["p_value"] == pytest.approx(1.0)
+
+
+def test_paired_signed_rank_drops_zero_differences() -> None:
+    # Six positive differences among 20 steps: the exact zero-dropped
+    # signed-rank p-value is 2 / 2**6. scipy uses the normal approximation
+    # once zeros are present (~0.028); zsplit reported 0.041 (#1832).
+    baseline = np.zeros(20)
+    strategy = baseline.copy()
+    strategy[:6] = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06]
+
+    result = MannWhitneyTest().run(strategy, baseline, paired=True)
+
+    assert result["p_value"] == pytest.approx(2 / 2**6, abs=0.005)
+
+
+def test_paired_signed_rank_has_nominal_size_with_mostly_zero_differences() -> None:
+    # Tick data: ~88% of steps have no price move, so the agent and the
+    # benchmark differ only on ~12% of steps. Under H0 the rejection rate at
+    # 5% must be near 5%; zsplit gave ~0.3% (#1832).
+    rng = np.random.default_rng(0)
+    n_steps, n_reps = 500, 300
+    rejections = 0
+    for _ in range(n_reps):
+        moving = rng.random(n_steps) < 0.12
+        baseline = np.where(moving, rng.normal(0.0, 1e-4, n_steps), 0.0)
+        strategy = baseline + np.where(moving, rng.normal(0.0, 1e-4, n_steps), 0.0)
+        result = MannWhitneyTest().run(strategy, baseline, paired=True)
+        rejections += result["p_value"] < 0.05
+
+    assert 0.02 <= rejections / n_reps <= 0.09
 
 
 def test_sharpe_bootstrap_result_contains_confidence_interval_fields() -> None:

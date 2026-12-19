@@ -87,6 +87,11 @@ def _skip_validation(monkeypatch):
         "trading_rl.data.preparation.validate_prepared_data",
         lambda *a, **kw: None,
     )
+    # The minimal frames reuse the same timestamps for train and val days.
+    monkeypatch.setattr(
+        "trading_rl.data.preparation._check_memmaps_precede_val",
+        lambda *a, **kw: None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +207,16 @@ class TestBuildPooledSplits:
             memmap_dir=None,
         )
         assert sum(reset_calls) == 3
+
+    def test_default_pipeline_state_is_returned_without_feature_file(self, tmp_path):
+        """#1959: the default pipeline was built inside prepare_data and its
+        train statistics were discarded."""
+        path = _write_ohlcv(tmp_path, "AAPL", n_rows=150)
+        cfg = _make_config(train_size=60, validation_size=30, test_size=30)
+        _, _, _, _, state = _build_pooled_splits(
+            cfg, _TEST_LOGGER, [path], memmap_dir=None
+        )
+        assert state
 
     def test_delegates_to_per_day_splits_when_val_data_paths_set(
         self, tmp_path, monkeypatch
@@ -580,11 +595,15 @@ def test_per_day_train_sample_follows_the_eval_symbol(tmp_path, monkeypatch):
     assert train_df["close"].iloc[0] == pytest.approx(200.0)
 
 
+@pytest.mark.parametrize("folder", ["{s}", "flat"])
 def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, folder
 ) -> None:
     """On a prepared-cache hit the train-eval sample must come from the same
-    symbol as the rotated val/test, not from the symbol that built the cache."""
+    symbol as the rotated val/test, not from the symbol that built the cache.
+
+    Also with day files outside per-symbol folders: the symbol is the filename
+    prefix, not the parent folder (#1603)."""
     from types import SimpleNamespace
 
     import numpy as np
@@ -629,7 +648,8 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
         lazy_load=True,
         prepared_data_dir=str(prepared),
         memmap_dir=str(memmap),
-        val_data_paths=[f"/x/{s}/val.parquet" for s in syms],
+        data_paths=[f"/x/{folder.format(s=s)}/{s}_train.parquet" for s in syms],
+        val_data_paths=[f"/x/{folder.format(s=s)}/{s}_val.parquet" for s in syms],
         eval_symbol_selection="rotated",
         train_size=None,
         validation_size=None,
@@ -641,6 +661,78 @@ def test_per_day_cache_hit_train_sample_follows_rotated_symbol(
     )
     assert float(val.iloc[0]["x"]) == 1.0
     assert float(train.iloc[0]["x"]) == 1.0
+
+
+def test_per_day_cache_hit_pipeline_state_follows_rotated_symbol(
+    tmp_path, monkeypatch
+) -> None:
+    """#1890: on a rotated cache hit the top-level scaler state must be the
+    eval symbol's, as a fresh build returns, not the building run's."""
+    from types import SimpleNamespace
+
+    from trading_rl.data import preparation as prep
+    from trading_rl.data.loading import with_symbol_states
+    from trading_rl.data_loading import MemmapPaths
+
+    prepared = tmp_path / "prepared"
+    memmap = tmp_path / "memmap"
+    prepared.mkdir()
+    memmap.mkdir()
+    syms = ["AAA", "BBB"]
+    idx = pd.date_range("2024-01-01", periods=10, freq="s")
+    mps = []
+    for k, s in enumerate(syms):
+        for split in ("val", "test"):
+            pd.DataFrame({"x": [float(k)] * 10}, index=idx).to_parquet(
+                prepared / f"{split}_{s}_prepared.parquet"
+            )
+        np.save(memmap / f"{s}.npy", np.full((10, 1), float(k), dtype="float32"))
+        np.save(memmap / f"{s}_idx.npy", idx.as_unit("ns").asi8)
+        mps.append(
+            MemmapPaths(memmap / f"{s}.npy", memmap / f"{s}_idx.npy", 10, ["x"], s)
+        )
+    by_symbol = {
+        "AAA": {"feature_x": {"mean": 1.0, "var": 1.0}},
+        "BBB": {"feature_x": {"mean": 2.0, "var": 4.0}},
+    }
+    # Cache built by a run whose eval symbol was AAA.
+    cached_state = with_symbol_states(by_symbol["AAA"], by_symbol)
+    cached = pd.DataFrame({"x": [0.0] * 10}, index=idx)
+    captured = {}
+
+    monkeypatch.setattr(prep, "_prepared_cache_compatible", lambda *a, **k: True)
+    monkeypatch.setattr(
+        prep, "_load_prepared_pipeline_state", lambda *a, **k: cached_state
+    )
+    monkeypatch.setattr(
+        prep,
+        "load_prepared_splits",
+        lambda d: {"train": cached, "val": cached, "test": cached},
+    )
+    monkeypatch.setattr(prep, "load_memmap_paths", lambda *a, **k: mps)
+    monkeypatch.setattr(prep, "memmap_limits", lambda d: (None, None))
+    monkeypatch.setattr(prep, "_record_eval_symbol", lambda *a, **k: None)
+    monkeypatch.setattr(
+        prep,
+        "_make_dataset",
+        lambda tr, va, te, cfg, mp, state: captured.setdefault("state", state),
+    )
+    data = SimpleNamespace(
+        lazy_load=True,
+        prepared_data_dir=str(prepared),
+        memmap_dir=str(memmap),
+        data_paths=[f"/x/{s}_train.parquet" for s in syms],
+        val_data_paths=[f"/x/{s}_val.parquet" for s in syms],
+        eval_symbol_selection="rotated",
+        train_size=None,
+        validation_size=None,
+        test_size=None,
+    )
+    prep.build_prepared_dataset(
+        SimpleNamespace(data=data, seed=1),
+        SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
+    )
+    assert captured["state"] == with_symbol_states(by_symbol["BBB"], by_symbol)
 
 
 def test_per_day_without_memmap_trains_on_the_training_days(tmp_path, monkeypatch):
@@ -776,3 +868,144 @@ def test_per_day_val_half_drops_the_cold_start_warmup(tmp_path, monkeypatch):
     # 400 rows -> 200 val / 200 test; the val half loses its 20 warm-up rows.
     assert len(ds.val_df) == 180
     assert len(ds.test_df) == 200
+
+
+def test_per_day_per_symbol_files_carry_the_dataset_annualization(
+    tmp_path, monkeypatch
+):
+    """#1874: the per-symbol val/test files were written before the dataset
+    factor was stamped, so evaluate --per-symbol inferred 3024 from the half
+    day of 24/7 hourly data instead of the training-time 8760."""
+    from trading_rl.data_loading import save_symbol_memmap
+    from trading_rl.evaluation.report import _periods_per_year_from_index
+
+    paths = {
+        name: str(tmp_path / f"{name}.parquet") for name in ("BTC_train", "BTC_val")
+    }
+    for p in paths.values():
+        pd.DataFrame({"close": [1.0]}).to_parquet(p)
+
+    def _worker(args):
+        train_index = pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC")
+        df = pd.DataFrame({"close": np.linspace(100, 101, 24)}, index=train_index)
+        mp = save_symbol_memmap(df, Path(args.memmap_dir_str), "0", symbol="BTC")
+        entry = {
+            "data_path": str(mp.data_path),
+            "index_path": str(mp.index_path),
+            "n_rows": mp.n_rows,
+            "columns": mp.columns,
+            "symbol": mp.symbol,
+        }
+        day = pd.DataFrame(
+            {"close": np.linspace(100, 101, 24)},
+            index=pd.date_range("2026-01-02", periods=24, freq="h", tz="UTC"),
+        )
+        vp = Path(args.tmp_dir_str) / f"{args.val_index}_val.parquet"
+        tp = Path(args.tmp_dir_str) / f"{args.val_index}_test.parquet"
+        day.iloc[:12].to_parquet(vp)
+        day.iloc[12:].to_parquet(tp)
+        return (
+            args.symbol,
+            [(0, entry)],
+            {"val": str(vp), "test": str(tp)},
+            args.val_index,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+    monkeypatch.setattr("trading_rl.data.preparation._per_symbol_worker", _worker)
+    prepared_dir = tmp_path / "prepared"
+    _, val_df, test_df, _, _ = _build_per_day_splits(
+        _make_config(train_size=24, validation_size=None, test_size=None),
+        _TEST_LOGGER,
+        train_paths=[paths["BTC_train"]],
+        val_paths=[paths["BTC_val"]],
+        memmap_dir=tmp_path / "mm",
+        prepared_dir=prepared_dir,
+    )
+
+    assert _periods_per_year_from_index(val_df) == 8760
+    assert _periods_per_year_from_index(test_df) == 8760
+    for split in ("val", "test"):
+        on_disk = pd.read_parquet(prepared_dir / f"{split}_BTC_prepared.parquet")
+        assert _periods_per_year_from_index(on_disk) == 8760
+
+
+def test_per_day_per_symbol_files_carry_their_own_annualization(tmp_path, monkeypatch):
+    """#1946: every per-symbol val/test file was stamped with the building
+    run's eval-symbol factor, so a rotated cache hit annualized another
+    symbol with it while a fresh build for that symbol inferred its own."""
+    from trading_rl.data_loading import save_symbol_memmap
+    from trading_rl.evaluation.report import _periods_per_year_from_index
+
+    # Different event rates per symbol give different inferred factors.
+    freqs = {"AAA": "h", "BBB": "30min"}
+    paths = {
+        f"{s}_{kind}": str(tmp_path / f"{s}_{kind}.parquet")
+        for s in freqs
+        for kind in ("train", "val")
+    }
+    for p in paths.values():
+        pd.DataFrame({"close": [1.0]}).to_parquet(p)
+
+    def _worker(args):
+        freq = freqs[args.symbol]
+        train_index = pd.date_range("2026-01-01", "2026-01-01 23:59", freq=freq)
+        train_index = train_index.tz_localize("UTC")
+        df = pd.DataFrame({"close": 100.0}, index=train_index)
+        mp = save_symbol_memmap(
+            df, Path(args.memmap_dir_str), args.symbol, symbol=args.symbol
+        )
+        entry = {
+            "data_path": str(mp.data_path),
+            "index_path": str(mp.index_path),
+            "n_rows": mp.n_rows,
+            "columns": mp.columns,
+            "symbol": mp.symbol,
+        }
+        day_index = pd.date_range("2026-01-02", "2026-01-02 23:59", freq=freq, tz="UTC")
+        day = pd.DataFrame({"close": 100.0}, index=day_index)
+        mid = len(day) // 2
+        vp = Path(args.tmp_dir_str) / f"{args.val_index}_val.parquet"
+        tp = Path(args.tmp_dir_str) / f"{args.val_index}_test.parquet"
+        day.iloc[:mid].to_parquet(vp)
+        day.iloc[mid:].to_parquet(tp)
+        train_idx = 0 if args.symbol == "AAA" else 1
+        return (
+            args.symbol,
+            [(train_idx, entry)],
+            {"val": str(vp), "test": str(tp)},
+            args.val_index,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "trading_rl.data.preparation.ProcessPoolExecutor", _sync_executor_class()
+    )
+    monkeypatch.setattr("trading_rl.data.preparation._per_symbol_worker", _worker)
+
+    def _build(symbol_index: int, name: str):
+        prepared_dir = tmp_path / f"prepared_{name}"
+        _, val_df, _, _, _ = _build_per_day_splits(
+            _make_config(train_size=None, validation_size=None, test_size=None),
+            _TEST_LOGGER,
+            train_paths=[paths["AAA_train"], paths["BBB_train"]],
+            val_paths=[paths["AAA_val"], paths["BBB_val"]],
+            memmap_dir=tmp_path / f"mm_{name}",
+            symbol_index=symbol_index,
+            prepared_dir=prepared_dir,
+        )
+        return prepared_dir, val_df
+
+    built_by_aaa, _ = _build(0, "aaa")
+    _, fresh_bbb_val = _build(1, "bbb")
+
+    fresh = _periods_per_year_from_index(fresh_bbb_val)
+    assert fresh == 2 * 8760
+    for split in ("val", "test"):
+        on_disk = pd.read_parquet(built_by_aaa / f"{split}_BBB_prepared.parquet")
+        assert _periods_per_year_from_index(on_disk) == fresh
+        aaa = pd.read_parquet(built_by_aaa / f"{split}_AAA_prepared.parquet")
+        assert _periods_per_year_from_index(aaa) == 8760

@@ -17,11 +17,14 @@ features:
   - <<: *norm_true
     name: "log_return"
     feature_type: "log_return"  # Current return
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
 
   - <<: *norm_true
     name: "return_lag_24"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 24  # 1 day
 
@@ -29,6 +32,7 @@ features:
     name: "return_lag_168"
     feature_type: "return_lag"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 168  # 1 week
 
@@ -40,6 +44,7 @@ features:
     name: "realized_volatility_24"
     feature_type: "realized_volatility"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 24
 
   # ---------------------------------------------------------------------------
@@ -50,6 +55,8 @@ features:
     name: "volume_ma_ratio_24"
     feature_type: "volume_ma_ratio"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1767)
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 24
 
   # ---------------------------------------------------------------------------
@@ -61,6 +68,7 @@ features:
     name: "rsi_14"
     feature_type: "talib_rsi"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       legacy_formula: true  # keep inputs of existing checkpoints (#1122)
       period: 14
 
@@ -69,6 +77,7 @@ features:
     name: "ema_20"
     feature_type: "ema"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 20
 
   # ATR - Volatility/risk measure
@@ -76,6 +85,7 @@ features:
     name: "atr_14"
     feature_type: "atr"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       period: 14
 
   # MACD - Trend change signal
@@ -83,6 +93,7 @@ features:
     name: "macd_12_26_9"
     feature_type: "macd"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1611)
       fastperiod: 12
       slowperiod: 26
       signalperiod: 9

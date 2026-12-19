@@ -181,3 +181,21 @@ class TestSimpleReturnFeature:
         df = _ohlcv([100.0, 110.0, 99.0])
         result = SimpleReturnFeature(_cfg("simple_return")).compute(df)
         np.testing.assert_allclose(result.values, [0.0, 0.10, -0.10], rtol=1e-9)
+
+
+@pytest.mark.parametrize("lag", [0, -1])
+def test_return_lag_rejects_non_positive_lag(lag):
+    """Issue #1612: lag < 1 would leak the current or next bar's return."""
+    from trading_rl.features.price_features import ReturnLagFeature
+
+    with pytest.raises(ValueError, match="lag >= 1"):
+        ReturnLagFeature(_cfg("return_lag", column="close", lag=lag))
+
+
+def test_return_lag_one_is_the_previous_return():
+    from trading_rl.features.price_features import ReturnLagFeature
+
+    close = [100.0, 101.0, 103.0, 102.0]
+    feature = ReturnLagFeature(_cfg("return_lag", column="close", lag=1))
+    out = feature.compute(_ohlcv(close))
+    np.testing.assert_allclose(out.to_numpy(), [0.0, 0.0, 0.01, 2.0 / 101.0])

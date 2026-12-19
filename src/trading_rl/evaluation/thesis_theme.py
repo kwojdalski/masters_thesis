@@ -111,6 +111,15 @@ def add_debug_watermark(fig, *, base_size: int = 11) -> None:
     )
 
 
+def _is_plot_composition(plot_obj: object) -> bool:
+    """Whether *plot_obj* is a plotnine composition (``p1 | p2``, ``p1 / p2``)."""
+    try:
+        from plotnine.composition import Compose
+    except ImportError:
+        return False
+    return isinstance(plot_obj, Compose)
+
+
 def save_plot(
     plot_obj,
     path: str | Path,
@@ -145,6 +154,13 @@ def save_plot(
         # raw matplotlib figure
         add_debug_watermark(plot_obj, base_size=base_size)
         plot_obj.savefig(path, dpi=dpi, bbox_inches="tight")
+    elif _is_plot_composition(plot_obj):
+        # Compose.save ignores width/height and draws at the first panel's
+        # theme size (6x3.5 in with thesis_theme), so set the size via the
+        # theme before drawing (#1725).
+        fig = (plot_obj + theme(figure_size=(width, height), dpi=dpi)).draw()
+        fig.savefig(path, dpi=dpi)
+        plt.close(fig)
     elif hasattr(plot_obj, "save"):
         plot_obj.save(path, width=width, height=height, dpi=dpi, verbose=False)
     elif hasattr(plot_obj, "savefig"):

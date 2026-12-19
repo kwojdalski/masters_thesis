@@ -35,28 +35,18 @@ def log_config_artifact(config) -> None:
     """Log effective runtime config as an MLflow artifact.
 
     Always serializes the in-memory config (including any CLI overrides) to
-    ``config/effective_config.yaml``.  If the originating scenario YAML can be
-    identified it is also logged to ``config/source_scenario.yaml`` for
-    reference, but it never replaces the effective config.
+    ``config/effective_config.yaml``.  When the config was loaded from a file
+    (``config.source_path``), that file is also logged under
+    ``config/source/`` for reference, but it never replaces the effective
+    config.
     """
     import yaml
 
-    from trading_rl.config import _derive_experiment_name
-
-    # Log source YAML as reference only -- do not return early. Names are
-    # derived exactly as the config loader derives experiment_name, which drops
-    # the train/evaluate/experiment file stem: building the name from the full
-    # path gave "<group>_<scenario>_train", which never matched. A scenario dir
-    # can hold several YAMLs with the same derived name, so train.yaml, the one
-    # that defines the run, is preferred.
-    config_dir = Path("src/configs/scenarios")
-    matches = [
-        candidate
-        for candidate in sorted(config_dir.rglob("*.yaml"))
-        if _derive_experiment_name(candidate) == config.experiment_name
-    ]
-    if matches:
-        source = next((m for m in matches if m.name == "train.yaml"), matches[0])
+    # Log the YAML the config was loaded from, as reference only. Matching by
+    # experiment name in the cwd's src/configs/scenarios logged another
+    # checkout's file, or none, when the run's scenario lived elsewhere (#1953).
+    source = getattr(config, "source_path", None)
+    if source is not None and Path(source).is_file():
         mlflow.log_artifact(str(source), "config/source")
 
     # Always log the effective in-memory config (captures overrides).
@@ -100,6 +90,31 @@ def _log_param_once(key: str, value) -> None:
         )
 
 
+def _code_git_commit() -> str:
+    """Return the git commit of the running package, or ``"unknown"``.
+
+    git is run in the package directory rather than the process cwd, so a run
+    launched from outside the repository (MCP server, ``uv run --project``)
+    still records the commit of the code that ran (#1941).
+    """
+    import shutil
+    import subprocess
+
+    git_bin = shutil.which("git") or "git"
+    try:
+        return (
+            subprocess.check_output(  # noqa: S603 -- resolved git binary, fixed args
+                [git_bin, "rev-parse", "HEAD"],
+                cwd=Path(__file__).resolve().parent,
+                stderr=subprocess.DEVNULL,
+            )
+            .decode()
+            .strip()
+        )
+    except Exception:
+        return "unknown"
+
+
 def log_training_parameters(config) -> None:
     """Log core training parameters to MLflow."""
     from trading_rl.config import DEFAULT_INITIAL_PORTFOLIO_VALUE
@@ -121,12 +136,12 @@ def log_training_parameters(config) -> None:
             )
             _log_param_once("data_symbols", json.dumps(config.data.symbols))
         else:
-            from pathlib import Path
-
+            from trading_rl.data.preparation import symbol_from_path
             from trading_rl.pipeline.evaluation import _single_file_symbols
 
             if config.data.data_paths:
-                symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
+                # Filename prefix, as data preparation groups files (#1895).
+                symbols = sorted({symbol_from_path(p) for p in config.data.data_paths})
             else:
                 symbols = _single_file_symbols(config.data)
             _log_param_once("data_symbols", json.dumps(symbols))
@@ -228,21 +243,10 @@ def log_parameter_faq_artifact() -> None:
         with open(faq_path, encoding="utf-8") as f:
             md_content = f.read()
 
-        try:
-            import shutil
-            import subprocess
-
-            git_bin = shutil.which("git") or "git"
-            commit = (
-                subprocess.check_output(  # noqa: S603 -- resolved git binary, fixed args
-                    [git_bin, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-                )
-                .decode()
-                .strip()
-            )
-            short = commit[:8]
-        except Exception:
-            commit, short = "unknown", "unknown"
+        commit = _code_git_commit()
+        short = commit[:8]
+        if commit != "unknown":
+            mlflow.set_tag("code_git_commit", commit)
 
         run_header = (
             f"<!-- generated -->\n"
@@ -255,13 +259,13 @@ def log_parameter_faq_artifact() -> None:
         md_content = run_header + md_content
 
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".md", delete=False, encoding="utf-8"
-            ) as tmp_md:
-                tmp_md.write(md_content)
-                tmp_md_path = tmp_md.name
-            mlflow.log_artifact(tmp_md_path, "documentation")
-            os.unlink(tmp_md_path)
+            # A fixed name, matching parameter_faq.html, so a resumed run
+            # overwrites the file instead of adding a tmpXXXX.md copy (#1560).
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_md_path = os.path.join(tmp_dir, "parameter_faq.md")
+                with open(tmp_md_path, "w", encoding="utf-8") as tmp_md:
+                    tmp_md.write(md_content)
+                mlflow.log_artifact(tmp_md_path, "documentation")
             logger.info("log faq markdown artifact commit={}", short)
         except Exception as md_error:
             logger.error("log faq markdown failed err={}", md_error)

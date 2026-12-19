@@ -18,6 +18,7 @@ import pandas as pd
 
 from logger import get_logger as get_project_logger
 from trading_rl.callbacks._tmp import private_tmp_dir
+from trading_rl.callbacks.artifacts_config import _log_param_once
 from trading_rl.evaluation.asset_meta import write_asset_meta
 from trading_rl.evaluation.metrics import MetricReport
 
@@ -149,13 +150,11 @@ def log_final_metrics(
         positions = final_metrics["last_position_per_episode"]
         if positions:
             mlflow.log_metric("last_position_sequence_length", len(positions))
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
-                f.write(json.dumps(positions[:100]))
-                f.flush()
-                mlflow.log_artifact(f.name, "position_data")
-                os.unlink(f.name)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                positions_path = os.path.join(tmp_dir, "last_positions.json")
+                with open(positions_path, "w") as f:
+                    f.write(json.dumps(positions[:100]))
+                mlflow.log_artifact(positions_path, "position_data")
     elif "portfolio_weights" in final_metrics:
         weights = final_metrics["portfolio_weights"]
         if weights:
@@ -174,7 +173,15 @@ def log_final_metrics(
             "due to tensor shape issues"
         )
 
-    if training_callback:
+    if training_callback and not getattr(
+        training_callback, "whole_run_summaries_available", True
+    ):
+        # A resume whose earlier episodes could not be recovered would replace
+        # the run's whole-run summaries with segment-only values (#1971).
+        logger.warning(
+            "whole-run episode summaries not logged: earlier episodes unknown"
+        )
+    elif training_callback:
         training_curves = training_callback.get_training_curves()
 
         if training_curves["episode_rewards"]:
@@ -189,19 +196,27 @@ def log_final_metrics(
             )
             mlflow.log_metric("total_position_changes", int(np.sum(position_changes)))
 
-            total_episodes = len(training_curves["episode_rewards"])
-            total_actions = len(
-                training_callback.training_stats["actions_taken"]
-            ) + int(getattr(training_callback, "prior_action_count", 0))
-            avg_transitions = (
-                (total_actions - total_episodes) / total_episodes
-                if total_episodes > 0 and total_actions > total_episodes
-                else 1.0
-            )
-            avg_position_change_ratio = np.mean(position_changes) / avg_transitions
-            mlflow.log_metric(
-                "episode_avg_position_change_ratio", avg_position_change_ratio
-            )
+            prior_actions = getattr(training_callback, "prior_action_count", 0)
+            if prior_actions is None:
+                # The earlier episodes' lengths were not recoverable (#1971).
+                logger.warning(
+                    "episode_avg_position_change_ratio not logged: earlier "
+                    "episode lengths unknown"
+                )
+            else:
+                total_episodes = len(training_curves["episode_rewards"])
+                total_actions = len(
+                    training_callback.training_stats["actions_taken"]
+                ) + int(prior_actions)
+                avg_transitions = (
+                    (total_actions - total_episodes) / total_episodes
+                    if total_episodes > 0 and total_actions > total_episodes
+                    else 1.0
+                )
+                avg_position_change_ratio = np.mean(position_changes) / avg_transitions
+                mlflow.log_metric(
+                    "episode_avg_position_change_ratio", avg_position_change_ratio
+                )
 
 
 def log_evaluation_report(
@@ -236,18 +251,60 @@ def log_evaluation_report(
 
     if not any(v is not None for v in serializable.values()):
         logger.warning("no finite evaluation metrics to log")
-        return
 
+    # Undefined values are logged as NaN rather than skipped: a resumed segment
+    # reopens the same MLflow run, and a skipped key would keep the previous
+    # segment's value as the run's latest metric (#1937).
     metric_prefix = f"{split_prefix}_" if split_prefix else ""
     for key, value in serializable.items():
-        if value is not None:
-            mlflow.log_metric(f"{metric_prefix}{key}", value)
+        mlflow.log_metric(
+            f"{metric_prefix}{key}", float("nan") if value is None else value
+        )
 
     with tempfile.TemporaryDirectory() as tmpdir:
         path = os.path.join(tmpdir, "metrics.json")
         with open(path, "w") as fh:
             json.dump(serializable, fh, indent=2, sort_keys=True)
         mlflow.log_artifact(path, artifact_dir)
+
+
+# Sample counts are logged as ``..._n_strategy`` / ``..._n_baseline`` instead.
+_BASELINE_COUNT_KEYS = frozenset({"n_strategy_samples", "n_baseline_samples"})
+
+
+def _mark_stale_baseline_metrics(
+    test_results: dict[str, Any], split_infix: str, logged_keys: set[str]
+) -> None:
+    """Log NaN for stat metrics of this split that the current call did not write.
+
+    A resume reopens the original MLflow run. Without this, a baseline that now
+    errors, or a test that is no longer configured, would keep the previous
+    segment's p-values as the run's latest metrics (#1937).
+
+    Args:
+        test_results: Statistical test results of the current call.
+        split_infix: ``"<split>_"`` or an empty string.
+        logged_keys: Metric keys the current call logged.
+    """
+    prefixes = tuple(
+        f"stat_{split_infix}{result.get('baseline', 'unknown')}_"
+        for result in test_results.get("baselines", [])
+        if isinstance(result, dict)
+    )
+    if not prefixes:
+        return
+    try:
+        existing = mlflow.get_run(mlflow.active_run().info.run_id).data.metrics
+    except Exception as exc:
+        # Best effort: failing to read the run must not abort the logging of
+        # the artifacts that follow.
+        get_project_logger(__name__).warning(
+            "cannot read run metrics for stale stat keys err={}", exc
+        )
+        return
+    for key in existing:
+        if key.startswith(prefixes) and key not in logged_keys:
+            mlflow.log_metric(key, float("nan"))
 
 
 def log_statistical_tests(
@@ -279,10 +336,22 @@ def log_statistical_tests(
     )
     split_infix = f"{split_prefix}_" if split_prefix else ""
 
-    mlflow.log_param("stat_tests_enabled", True)
-    mlflow.log_param(
-        "stat_tests_configured", ",".join(test_results.get("tests_configured", []))
-    )
+    # A resume reopens the run with the new segment's config, so the test list
+    # can legitimately change. A plain log_param raised on the changed value
+    # and skipped every metric and artifact below (#1939); the tag always
+    # holds the latest segment's list.
+    tests_configured = ",".join(test_results.get("tests_configured", []))
+    _log_param_once("stat_tests_enabled", True)
+    _log_param_once("stat_tests_configured", tests_configured)
+    mlflow.set_tag("stat_tests_configured", tests_configured)
+
+    # Every stat metric written by this call; used below to mark keys left
+    # over from an earlier segment of a reopened run as NaN (#1937).
+    logged_keys: set[str] = set()
+
+    def _log_stat_metric(key: str, value: float) -> None:
+        mlflow.log_metric(key, value)
+        logged_keys.add(key)
 
     for baseline_result in test_results.get("baselines", []):
         # Checked before any .get: a malformed entry raised AttributeError and
@@ -299,55 +368,70 @@ def log_statistical_tests(
             continue
 
         if "n_strategy_samples" in baseline_result:
-            mlflow.log_metric(
+            _log_stat_metric(
                 f"stat_{split_infix}{baseline_name}_n_strategy",
                 baseline_result["n_strategy_samples"],
             )
         if "n_baseline_samples" in baseline_result:
-            mlflow.log_metric(
+            _log_stat_metric(
                 f"stat_{split_infix}{baseline_name}_n_baseline",
                 baseline_result["n_baseline_samples"],
             )
 
         for test_name, test_data in baseline_result.items():
             if not isinstance(test_data, dict):
+                # Top-level scalars such as the random-baseline trial summary
+                # (random_trials_sharpe_mean/std) were otherwise only in the
+                # JSON artifact, never in the run's metrics (#1559).
+                if (
+                    test_name not in _BASELINE_COUNT_KEYS
+                    and isinstance(test_data, int | float)
+                    and not isinstance(test_data, bool)
+                ):
+                    _log_stat_metric(
+                        f"stat_{split_infix}{baseline_name}_{test_name}",
+                        float(test_data),
+                    )
                 continue
             prefix = f"stat_{split_infix}{baseline_name}_{test_name}"
             for key, value in test_data.items():
                 if key in ["test_name", "error"]:
                     continue
                 try:
-                    if isinstance(value, bool):
-                        mlflow.log_metric(f"{prefix}_{key}", float(value))
-                    elif isinstance(value, int | float):
-                        if np.isfinite(value):
-                            mlflow.log_metric(f"{prefix}_{key}", float(value))
+                    if isinstance(value, bool | int | float):
+                        _log_stat_metric(f"{prefix}_{key}", float(value))
                 except (TypeError, ValueError):
                     continue
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as handle:
-        json.dump(test_results, handle, indent=2, sort_keys=True, default=str)
-        handle.flush()
-        mlflow.log_artifact(handle.name, stat_artifact_dir)
-        os.unlink(handle.name)
+    _mark_stale_baseline_metrics(test_results, split_infix, logged_keys)
 
+    # Fixed names so a re-log (resume, repeated final eval) overwrites the
+    # earlier file instead of adding another random tmpXXXX copy (#1560).
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        results_path = os.path.join(tmp_dir, "statistical_tests.json")
+        with open(results_path, "w") as handle:
+            json.dump(test_results, handle, indent=2, sort_keys=True, default=str)
+        mlflow.log_artifact(results_path, stat_artifact_dir)
+
+    # The VWAP volume source is resolved per split frame and can differ between
+    # splits of one run (e.g. a memmap train frame without the action column).
+    # MLflow params are immutable, so an unscoped key made the second split raise
+    # and skip its benchmark table and research summary.
     vwap_volume_source = test_results.get("vwap_volume_source")
     if isinstance(vwap_volume_source, str) and vwap_volume_source:
-        mlflow.log_param("stat_vwap_volume_source", vwap_volume_source)
+        _log_param_once(f"stat_{split_infix}vwap_volume_source", vwap_volume_source)
 
     vwap_schedule = test_results.get("vwap_schedule")
     if isinstance(vwap_schedule, str) and vwap_schedule:
-        mlflow.log_param("stat_vwap_schedule", vwap_schedule)
+        _log_param_once(f"stat_{split_infix}vwap_schedule", vwap_schedule)
 
     benchmark_table = test_results.get("benchmark_comparison_table")
     if isinstance(benchmark_table, list) and benchmark_table:
         benchmark_df = pd.DataFrame(benchmark_table)
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".csv", delete=False
-        ) as handle:
-            benchmark_df.to_csv(handle.name, index=False)
-            mlflow.log_artifact(handle.name, stat_artifact_dir)
-            os.unlink(handle.name)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            table_path = os.path.join(tmp_dir, "benchmark_comparison_table.csv")
+            benchmark_df.to_csv(table_path, index=False)
+            mlflow.log_artifact(table_path, stat_artifact_dir)
 
     if log_to_research_artifacts:
         significant_findings: list[dict[str, Any]] = []
@@ -370,18 +454,25 @@ def log_statistical_tests(
 
         summary_payload = {
             "generated_at_utc": datetime.now(UTC).isoformat(),
+            "split": split_prefix,
             "tests_configured": test_results.get("tests_configured", []),
             "n_baselines": len(test_results.get("baselines", [])),
             "n_findings": len(significant_findings),
             "findings": significant_findings,
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False
-        ) as handle:
-            json.dump(summary_payload, handle, indent=2, sort_keys=True, default=str)
-            handle.flush()
-            mlflow.log_artifact(handle.name, research_artifact_subdir)
-            os.unlink(handle.name)
+        # Every split of a run shares research_artifact_subdir, so the split goes
+        # into both the path and the payload; otherwise val and test summaries
+        # were indistinguishable random temp names.
+        summary_dir = (
+            f"{research_artifact_subdir}/{split_prefix}"
+            if split_prefix
+            else research_artifact_subdir
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "summary.json")
+            with open(path, "w") as fh:
+                json.dump(summary_payload, fh, indent=2, sort_keys=True, default=str)
+            mlflow.log_artifact(path, summary_dir)
 
     logger.info("log statistical test results to mlflow")
 
@@ -595,12 +686,15 @@ def log_evaluation_plots(
                     10,
                 )
 
-        # Attempt patchwork combination, fall back to Pillow
+        # Compose with plotnine (>=0.15 ships it as plotnine.composition; there
+        # is no plotnine.patchwork, so checking for that always fell through to
+        # the Pillow path, which needs action probabilities and so never
+        # produced a combined plot for continuous-action agents, #1558).
         try:
             import importlib.util
 
-            if importlib.util.find_spec("plotnine.patchwork") is None:
-                raise ImportError("plotnine.patchwork is unavailable")
+            if importlib.util.find_spec("plotnine.composition") is None:
+                raise ImportError("plotnine.composition is unavailable")
 
             combined_plot = None
             if reward_plot is not None and action_plot is not None:
@@ -624,7 +718,8 @@ def log_evaluation_plots(
                     12,
                 )
 
-        except ImportError:
+        except (ImportError, TypeError):
+            # TypeError: a non-plotnine figure does not support "|" composition.
             if {"rewards", "positions", "action_probabilities"} <= set(
                 saved_paths.keys()
             ):

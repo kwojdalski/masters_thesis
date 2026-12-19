@@ -120,7 +120,8 @@ def run_guardrail_check(config: ExperimentConfig, progress_bar: Any = None) -> N
             return
 
         try:
-            _console.print("\nProceed anyway? [y/N] ", end="")
+            # Unescaped, Rich parses "[y/N]" as a style tag and drops it (#1905).
+            _console.print(escape("\nProceed anyway? [y/N] "), end="")
             try:
                 answer = input().strip().lower()
             except (EOFError, OSError):

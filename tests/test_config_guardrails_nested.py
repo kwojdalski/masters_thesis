@@ -8,6 +8,8 @@ instead of erroring -- these tests confirm each check still fires.
 
 from __future__ import annotations
 
+import pytest
+
 from trading_rl.config import ExperimentConfig
 from trading_rl.config_guardrails_checks import Severity, check_config_guardrails
 
@@ -177,3 +179,51 @@ def test_unknown_eval_symbol_selection_is_rejected() -> None:
     with pytest.raises(ValueError, match="eval_symbol_selection"):
         _resolve_symbol_index("rotatd", 6, seed=3)
     assert _resolve_symbol_index("rotated", 6, seed=3) == 3
+
+
+def test_out_of_range_statistical_testing_params_are_rejected() -> None:
+    """A percentage typo silently made every verdict not significant (#1488)."""
+    for key, value in (
+        ("confidence_level", 95),
+        ("confidence_level", 0.0),
+        ("n_bootstrap_samples", 0),
+        ("n_permutations", 0),
+    ):
+        with pytest.raises(ValueError, match=key):
+            ExperimentConfig.from_dict({"statistical_testing": {key: value}})
+    ExperimentConfig.from_dict({"statistical_testing": {"confidence_level": 0.99}})
+
+
+def test_negative_benchmark_random_seed_is_rejected() -> None:
+    """np.random.default_rng rejects it later, dropping the random rows (#1676)."""
+    with pytest.raises(ValueError, match=r"benchmarks\.random_seed"):
+        ExperimentConfig.from_dict({"benchmarks": {"random_seed": -1}})
+    ExperimentConfig.from_dict({"benchmarks": {"random_seed": 0}})
+
+
+def test_saturation_guardrail_warns_on_anytrading_backend() -> None:
+    """#1660: gym_anytrading has no flat position to measure saturation against."""
+    config = ExperimentConfig()
+    config.env.backend = "gym_anytrading.stocks"
+    config.training.es_saturation_max_rate = 0.9
+    config.training.es_saturation_window = 10
+
+    findings = _findings_for(config, "training.es_saturation_max_rate")
+    assert len(findings) == 1
+    assert "no flat position" in findings[0].message
+
+
+def test_saturation_guardrail_warns_on_gym_trading_env_without_flat_position() -> None:
+    """#1745: gym_trading_env with positions [-1, 1] never goes flat."""
+    config = ExperimentConfig()
+    config.env.backend = "gym_trading_env.continuous"
+    config.env.positions = [-1, 1]
+    config.training.es_saturation_max_rate = 0.9
+    config.training.es_saturation_window = 10
+
+    findings = _findings_for(config, "training.es_saturation_max_rate")
+    assert len(findings) == 1
+    assert "no flat position" in findings[0].message
+
+    config.env.positions = [-1, 0, 1]
+    assert _findings_for(config, "training.es_saturation_max_rate") == []

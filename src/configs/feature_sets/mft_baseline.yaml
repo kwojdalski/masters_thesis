@@ -10,6 +10,8 @@
 features:
   - name: "mft_log_return"
     feature_type: "log_return"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
     normalize: true
     domain: "mft"
 
@@ -18,6 +20,7 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 1
 
@@ -26,6 +29,7 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       column: "close"
       lag: 24
 
@@ -34,6 +38,7 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
 
   - name: "mft_volatility_ratio_5_60"
@@ -41,6 +46,8 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1769)
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       short_window: 5
       long_window: 60
 
@@ -49,6 +56,8 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_formula: true  # keep inputs of existing checkpoints (#1767)
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 20
 
   - name: "mft_amihud_illiquidity"
@@ -56,6 +65,7 @@ features:
     normalize: true
     domain: "mft"
     params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
       window: 1
       legacy_formula: true  # keep inputs of existing checkpoints (#1121)
 

@@ -202,8 +202,8 @@ class StockDataFetcher(BaseMarketDataFetcher):
             "dataset": dataset,
             "symbols": symbols,
             "schema": schema,
-            "start": start_date,
-            "end": self._inclusive_end(end_date),
+            "start": self._exchange_start(start_date, schema),
+            "end": self._inclusive_end(end_date, schema),
             "stype_in": kwargs.pop("stype_in", "raw_symbol"),
         }
         request.update(self._supported_databento_kwargs(kwargs))
@@ -221,22 +221,62 @@ class StockDataFetcher(BaseMarketDataFetcher):
 
         return self._normalize_databento_frame(df, symbols=symbols)
 
-    @staticmethod
-    def _inclusive_end(end_date: str) -> str:
-        """Shift a bare calendar-date end forward a day.
+    @classmethod
+    def _is_day_bar_schema(cls, schema: str | None) -> bool:
+        """Whether *schema* holds bars a day or more wide (e.g. ``ohlcv-1d``).
+
+        Databento stamps such bars at 00:00 UTC of their own date, so they are
+        selected by UTC date bounds, not by exchange-midnight instants (#1724).
+        """
+        if not schema or not schema.startswith("ohlcv-"):
+            return False
+        width = schema.removeprefix("ohlcv-")
+        return width == "eod" or cls._spans_exchange_days(width)
+
+    @classmethod
+    def _exchange_start(cls, start_date: str, schema: str | None = None) -> str:
+        """Convert a bare calendar-date start to exchange midnight in UTC.
+
+        Databento reads bare dates as UTC midnight, which is 19:00/20:00 ET of
+        the previous day. Bars are binned on the New York day (#1508), so the
+        request window must start at New York midnight or it fetches an extra
+        evening of after-hours trades. Day-wide bar schemas keep the bare date:
+        their bars sit at UTC midnight, so New York midnight would skip the
+        first day (#1724). Timestamps pass through unchanged.
+        """
+        if cls._is_day_bar_schema(schema):
+            return start_date
+        try:
+            parsed = datetime.strptime(start_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
+        except ValueError:
+            return start_date
+        return (
+            pd.Timestamp(parsed, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
+        )
+
+    @classmethod
+    def _inclusive_end(cls, end_date: str, schema: str | None = None) -> str:
+        """Shift a bare calendar-date end to the next exchange midnight.
 
         Databento's ``get_range`` treats ``end`` as exclusive, so a plain
         ``YYYY-MM-DD`` end_date would silently drop that entire day. Callers
         of this fetcher (CLI options, ``THESIS_DOWNLOADS``, filenames) all
         treat start/end as an inclusive calendar-day range, so bare dates are
-        advanced by one day here to match that expectation. Timestamps with
-        more precision are passed through unchanged.
+        advanced by one day and expressed as New York midnight (in UTC) so the
+        last session is complete (#1508). Day-wide bar schemas use the next
+        bare date instead: their bars sit at UTC midnight, so New York midnight
+        would pull in the bar of the day after ``end_date`` (#1724).
+        Timestamps with more precision are passed through unchanged.
         """
         try:
             parsed = datetime.strptime(end_date, "%Y-%m-%d")  # noqa: DTZ007 -- bare calendar date, no tz in input format
         except ValueError:
             return end_date
-        return (parsed + timedelta(days=1)).strftime("%Y-%m-%d")
+        # Add the day to the naive date so DST days are not 23/25 hours off.
+        next_day = parsed + timedelta(days=1)
+        if cls._is_day_bar_schema(schema):
+            return next_day.strftime("%Y-%m-%d")
+        return pd.Timestamp(next_day, tz=cls._EXCHANGE_TZ).tz_convert("UTC").isoformat()
 
     @staticmethod
     def _supported_databento_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -295,7 +335,9 @@ class StockDataFetcher(BaseMarketDataFetcher):
     ) -> pd.DataFrame:
         required_cols = {"open", "high", "low", "close", "volume"}
         if required_cols.issubset(df.columns):
-            return self._resample_bars(self._ensure_datetime_index(df), timeframe)
+            return self._resample_bars(
+                self._ensure_datetime_index(df), timeframe, schema=schema
+            )
 
         working = self._ensure_datetime_index(df)
         if not isinstance(working.index, pd.DatetimeIndex):
@@ -369,9 +411,127 @@ class StockDataFetcher(BaseMarketDataFetcher):
         """pandas reads "5m" as five month-ends; minutes are "min"."""
         return re.sub(r"^(\d+)m$", r"\1min", timeframe)
 
+    # Databento datasets handled here (XNAS.ITCH, XASE.TRADES, ...) are US
+    # equity venues, whose trading day is a New York calendar day.
+    _EXCHANGE_TZ = "America/New_York"
+
     @classmethod
-    def _resample_bars(cls, bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe."""
+    def _spans_exchange_days(cls, timeframe: str) -> bool:
+        """Whether *timeframe* is a day or longer (needs calendar-day bins)."""
+        try:
+            offset = pd.tseries.frequencies.to_offset(cls._pandas_frequency(timeframe))
+        except (ValueError, TypeError):
+            return False
+        # Calendar offsets (month, quarter, ...) have no fixed Timedelta but
+        # are always longer than a day.
+        if not isinstance(offset, pd.offsets.Tick):
+            return True
+        return pd.Timedelta(offset) >= pd.Timedelta(days=1)
+
+    @classmethod
+    def _to_exchange_time(cls, df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+        """Move a UTC index to exchange time for day-or-longer bars.
+
+        UTC midnight falls at 19:00 ET in winter, inside after-hours trading, so
+        UTC day bins would open each day at the previous evening's price (#1508).
+        """
+        index = df.index
+        if (
+            isinstance(index, pd.DatetimeIndex)
+            and index.tz is not None
+            and cls._spans_exchange_days(timeframe)
+        ):
+            return df.tz_convert(cls._EXCHANGE_TZ)
+        return df
+
+    @classmethod
+    def _needs_wall_clock_bins(cls, index: pd.Index, timeframe: str) -> bool:
+        """Whether sub-day bins must follow the exchange wall clock.
+
+        pandas bins a tz-aware index in absolute time, so 2h/3h/4h bins sit
+        on the UTC grid and shift by an hour against the session at each DST
+        change: winter days got a 3-hour first bar and a 1-hour "4h" stub
+        (#1826). Widths that divide one hour land on the same grid in UTC and
+        New York time, so they keep the plain resample.
+        """
+        if not (isinstance(index, pd.DatetimeIndex) and index.tz is not None):
+            return False
+        if cls._spans_exchange_days(timeframe):
+            return False
+        try:
+            offset = pd.tseries.frequencies.to_offset(cls._pandas_frequency(timeframe))
+        except (ValueError, TypeError):
+            return False
+        if not isinstance(offset, pd.offsets.Tick):
+            return False
+        return pd.Timedelta(hours=1) % pd.Timedelta(offset) != pd.Timedelta(0)
+
+    @classmethod
+    def _to_exchange_wall_clock(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Drop the zone after moving to exchange time (naive local clock)."""
+        return df.tz_convert(cls._EXCHANGE_TZ).tz_localize(None)
+
+    @classmethod
+    def _from_exchange_wall_clock(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Re-attach the exchange zone to bins labeled on the local clock.
+
+        The ambiguous and missing DST hours (01:00-03:00 ET) are outside every
+        US equity session, so their resolution only has to be well defined.
+        """
+        return df.tz_localize(
+            cls._EXCHANGE_TZ, ambiguous=False, nonexistent="shift_forward"
+        )
+
+    @staticmethod
+    def _bars_span_days(index: pd.Index) -> bool:
+        """Whether the input bars are at least one day wide (median spacing)."""
+        if not isinstance(index, pd.DatetimeIndex):
+            return False
+        unique = index.unique().sort_values()
+        if len(unique) < 2:
+            return False
+        return bool(unique.to_series().diff().median() >= pd.Timedelta(days=1))
+
+    @classmethod
+    def _resample_bars(
+        cls, bars: pd.DataFrame, timeframe: str, schema: str | None = None
+    ) -> pd.DataFrame:
+        """Combine downloaded bars (e.g. ohlcv-1m) into the requested timeframe.
+
+        Args:
+            bars: OHLCV bars with a datetime index.
+            timeframe: Target bar width (e.g. ``"1d"``).
+            schema: Databento schema of *bars*, if known. When omitted, the bar
+                width is inferred from the index spacing.
+        """
+        original_tz = getattr(bars.index, "tz", None)
+        # Bars already a day wide (ohlcv-1d, stamped at UTC midnight) carry
+        # their own date; shifting them to New York time would relabel each
+        # one as the previous day (#1554). The schema answers this exactly,
+        # also for a single day where spacing is undefined (#1749).
+        day_bars = (
+            cls._is_day_bar_schema(schema)
+            if schema is not None
+            else cls._bars_span_days(bars.index)
+        )
+        wall_clock = False
+        if not day_bars:
+            wall_clock = cls._needs_wall_clock_bins(bars.index, timeframe)
+            if wall_clock:
+                bars = cls._to_exchange_wall_clock(bars)
+            else:
+                bars = cls._to_exchange_time(bars, timeframe)
+        result = cls._resample_bars_in_index_tz(bars, timeframe)
+        if wall_clock:
+            result = cls._from_exchange_wall_clock(result)
+        if original_tz is not None and result.index.tz is not None:
+            result = result.tz_convert(original_tz)
+        return result
+
+    @classmethod
+    def _resample_bars_in_index_tz(
+        cls, bars: pd.DataFrame, timeframe: str
+    ) -> pd.DataFrame:
         how = {
             "open": "first",
             "high": "max",
@@ -393,8 +553,28 @@ class StockDataFetcher(BaseMarketDataFetcher):
     # there would feed hours of synthetic zero returns to the features.
     _MAX_FLAT_FILL = pd.Timedelta(hours=4)
 
-    @staticmethod
+    @classmethod
     def _resample_ohlcv(
+        cls,
+        df: pd.DataFrame,
+        timeframe: str,
+        max_flat_fill: pd.Timedelta | None = None,
+    ) -> pd.DataFrame:
+        original_tz = getattr(df.index, "tz", None)
+        wall_clock = cls._needs_wall_clock_bins(df.index, timeframe)
+        if wall_clock:
+            df = cls._to_exchange_wall_clock(df)
+        else:
+            df = cls._to_exchange_time(df, timeframe)
+        result = cls._resample_ohlcv_in_index_tz(df, timeframe, max_flat_fill)
+        if wall_clock:
+            result = cls._from_exchange_wall_clock(result)
+        if original_tz is not None and result.index.tz is not None:
+            result = result.tz_convert(original_tz)
+        return result
+
+    @staticmethod
+    def _resample_ohlcv_in_index_tz(
         df: pd.DataFrame, timeframe: str, max_flat_fill: pd.Timedelta | None = None
     ) -> pd.DataFrame:
         max_flat_fill = max_flat_fill or StockDataFetcher._MAX_FLAT_FILL
@@ -415,7 +595,7 @@ class StockDataFetcher(BaseMarketDataFetcher):
             return price_bars.assign(volume=volume).dropna()
         run_id = (traded != traded.shift()).cumsum()
         run_length = (~traded).astype(int).groupby(run_id).transform("sum")
-        closed = ~traded & (run_length * width > max_flat_fill)
+        closed = ~traded & (run_length * width >= max_flat_fill)
         return price_bars.assign(volume=volume)[~closed].dropna()
 
     def _save_stock_data(

@@ -159,8 +159,8 @@ class DifferentialSharpeRatio(AbstractReward):
                 to disable clipping (default: 10.0)
             scale: Multiplicative constant applied after clipping (default: 1.0)
         """
-        if not 0 < eta <= 1:
-            raise ValueError(f"eta must be in (0, 1], got {eta}")
+        if not 0 < eta < 1:
+            raise ValueError(f"eta must be in (0, 1), got {eta}")
         if epsilon <= 0:
             raise ValueError(f"epsilon must be positive, got {epsilon}")
 

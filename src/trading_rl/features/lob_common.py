@@ -76,6 +76,39 @@ class LOBFeature(Feature):
         """Shorthand for self.config.params.get(key, default)."""
         return self.config.params.get(key, default)
 
+    def _levels(self, key: str, default: int, minimum: int = 1) -> int:
+        """Read an integer level count from params and enforce a minimum.
+
+        Too few levels used to pass column validation and then yield a
+        constant 0 or an unrelated AttributeError (#1722).
+
+        Raises
+        ------
+        ValueError
+            If ``params.<key>`` is below *minimum*.
+        """
+        n = int(self._p(key, default))
+        if n < minimum:
+            raise ValueError(
+                f"{self.config.feature_type}: params.{key} must be >= {minimum}, "
+                f"got {n}"
+            )
+        return n
+
+    def _window_param(self, default: int, minimum: int = 1) -> int:
+        """Read ``params.window`` and enforce a minimum.
+
+        A window below 1 passed pipeline construction and then crashed the
+        first fit with a pandas error naming neither feature nor parameter
+        (#1785).
+
+        Raises
+        ------
+        ValueError
+            If ``params.window`` is below *minimum*.
+        """
+        return self._levels("window", default, minimum)
+
     def _session_threshold_hours(self) -> float:
         """Session gap: a feature-level param wins, else the FeatureConfig field.
 
@@ -85,7 +118,13 @@ class LOBFeature(Feature):
         override = self._p("session_break_threshold_hours", None)
         if override is None:
             override = self.config.session_break_threshold_hours
-        return float(override)
+        hours = float(override)
+        if not hours > 0:
+            raise ValueError(
+                f"{self.config.feature_type}: session_break_threshold_hours "
+                f"must be > 0, got {hours}"
+            )
+        return hours
 
     def _best_cols(self) -> dict[str, str]:
         """Resolve the canonical 4-column best-level names from params."""

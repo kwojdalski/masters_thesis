@@ -42,6 +42,10 @@ import math
 import numpy as np
 import pandas as pd
 
+from logger import get_logger
+
+logger = get_logger(__name__)
+
 
 class LatencyModel:
     """Abstract base for all latency models.
@@ -219,11 +223,11 @@ def _us_to_ticks(
     # returned k=4 at 200 us and k=3 at 300 us on an AAPL window. The set is
     # therefore fixed at the first half of the window, which on an
     # episode-length window leaves every probe far more runway than any
-    # plausible delay needs.
-    if n < 64:
-        return min(_offset_from(0), n - 1)
+    # plausible delay needs. Short windows use the same rule with fewer
+    # probes: falling back to row 0 alone let one long opening gap resolve
+    # every delay to zero, and made the offset jump at the cutoff (#1677).
     starts = np.unique(
-        np.linspace(0, (n - 1) // 2, num=min(n_probes, n // 2)).astype(int)
+        np.linspace(0, (n - 1) // 2, num=min(n_probes, max(1, n // 2))).astype(int)
     )
     # An even probe count makes np.median average the two middle offsets, so a
     # disagreement there yields a half-integer. int() would floor it, shortening
@@ -281,13 +285,24 @@ class LogNormalTimedLatency(LatencyModel):
 def make_latency_model(ticks: int = 0, us: float = 0.0) -> LatencyModel | None:
     """Convenience constructor for config-driven latency.
 
-    Priority: ``ticks`` > ``us`` > disabled (None).
-    Returns ``None`` when both are zero/negative (latency disabled).
+    Returns ``None`` when both are zero (latency disabled).
 
     Args:
         ticks: Fixed row-offset latency.  0 = ignore.
         us:    Fixed time-based latency in microseconds.  0.0 = ignore.
+
+    Raises:
+        ValueError: If either value is negative, or both are set. Treating a
+            negative as "disabled" or letting one silently win would run a
+            different latency than the one configured (#1503).
     """
+    if ticks < 0 or us < 0.0:
+        raise ValueError(f"latency must be >= 0, got ticks={ticks}, us={us}")
+    if ticks > 0 and us > 0.0:
+        raise ValueError(
+            f"set either latency ticks or latency us, not both "
+            f"(got ticks={ticks}, us={us})"
+        )
     if ticks > 0:
         return FixedLatency(ticks)
     if us > 0.0:
@@ -311,10 +326,75 @@ def make_combined_latency_models(
     return make_latency_model(obs_ticks, obs_us), make_latency_model(exe_ticks, exe_us)
 
 
+def timed_latency_us(model: LatencyModel | None) -> float:
+    """Return the configured microsecond delay of a fixed time-based model.
+
+    Returns 0.0 for ``None``, tick-based models and stochastic timed models,
+    whose per-episode duration is drawn rather than configured.
+    """
+    if isinstance(model, FixedTimedLatency):
+        return float(model.latency_us)
+    return 0.0
+
+
+def warn_if_timed_latency_vanished(
+    latency_us: float, k: int, *, context: str, total_k: int | None = None
+) -> bool:
+    """Warn when a non-zero microsecond latency resolved to zero rows.
+
+    ``_us_to_ticks`` fills against the last event at or before arrival, so a
+    delay shorter than the window's typical inter-event gap resolves to k=0 and
+    the run is a zero-latency run under a non-zero name (#1390). The scenario
+    is still valid, but its results must not be read as a delayed arm.
+
+    Args:
+        latency_us: Configured delay in microseconds.
+        k: Row offset it resolved to on the window.
+        context: Where the resolution happened, for the log line.
+        total_k: Applied offset of all latency components together. A tick
+            delay on the other component can keep it above zero, and then the
+            run is not a zero-latency arm (#1757). ``None`` means ``k``.
+
+    Returns:
+        True if the warning was emitted.
+    """
+    if latency_us <= 0.0 or k > 0:
+        return False
+    total_k = k if total_k is None else int(total_k)
+    # Adding ticks next to the same component's microseconds is rejected
+    # (make_latency_model), so the advice is to replace, not add.
+    advice = (
+        "Replace the microsecond latency with its *_latency_ticks counterpart "
+        "for a guaranteed non-zero delay."
+    )
+    if total_k > 0:
+        logger.warning(
+            "latency_us={} resolved to k=0 rows on the {} window: the delay is "
+            "shorter than the typical inter-event gap, so it adds nothing; the "
+            "applied offset is k={} from the other latency component only. {}",
+            latency_us,
+            context,
+            total_k,
+            advice,
+        )
+        return True
+    logger.warning(
+        "latency_us={} resolved to k=0 rows on the {} window: the delay is "
+        "shorter than the typical inter-event gap, so this runs as a "
+        "zero-latency arm. {}",
+        latency_us,
+        context,
+        advice,
+    )
+    return True
+
+
 def resolve_total_latency_ticks(
     env_config: object,
     index: pd.Index,
     rng: np.random.Generator | None = None,
+    *,
+    warn_context: str | None = None,
 ) -> int:
     """Resolve the combined observation + execution latency to a row offset.
 
@@ -324,6 +404,11 @@ def resolve_total_latency_ticks(
     at, which is the only quantity that affects P&L.
 
     Returns 0 when no latency is configured, so callers can skip the shift.
+
+    When ``warn_context`` is given, a configured microsecond delay that
+    resolves to zero rows is logged as a warning (see
+    ``warn_if_timed_latency_vanished``). Callers that resolve the same window
+    repeatedly (benchmark frames) leave it ``None`` to avoid duplicate lines.
     """
     obs, exe = make_combined_latency_models(
         int(getattr(env_config, "obs_latency_ticks", 0) or 0),
@@ -334,12 +419,17 @@ def resolve_total_latency_ticks(
     if obs is None and exe is None:
         return 0
     rng = rng if rng is not None else np.random.default_rng(0)
-    k = 0
-    if obs is not None:
-        k += obs.resolve(rng, index)
-    if exe is not None:
-        k += exe.resolve(rng, index)
-    return int(k)
+    # Resolve every component first: the warning must know the total offset.
+    parts = [
+        (model, model.resolve(rng, index)) for model in (obs, exe) if model is not None
+    ]
+    k = int(sum(k_part for _, k_part in parts))
+    if warn_context is not None:
+        for model, k_part in parts:
+            warn_if_timed_latency_vanished(
+                timed_latency_us(model), k_part, context=warn_context, total_k=k
+            )
+    return k
 
 
 def split_for_latency(df: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -368,10 +458,13 @@ def split_for_latency(df: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFr
     if k <= 0:
         return df, df
     n = len(df)
-    if k >= n:
+    # k == n - 1 leaves one observation row: the env consumes it in reset(), so
+    # the first step() would fail with an unrelated "episode ended" error.
+    if k >= n - 1:
         raise ValueError(
-            f"latency of {k} rows >= window size {n}. Reduce obs_latency + "
-            "exec_latency, or lengthen the evaluation window / episode."
+            f"latency of {k} rows >= window size {n} - 1: at least two rows "
+            "must remain after the shift. Reduce obs_latency + exec_latency, "
+            "or lengthen the evaluation window / episode."
         )
     feature_df = df.iloc[: n - k]
     price_df = df.iloc[k:].copy()

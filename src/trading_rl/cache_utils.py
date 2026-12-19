@@ -33,7 +33,18 @@ def clear_all_caches(path: str | None = None) -> None:
     paths = [path] if path is not None else list(DEFAULT_CACHE_DIRS)
     for p in paths:
         cache_dir = Path(p)
-        if cache_dir.exists():
+        if cache_dir.is_symlink():
+            # shutil.rmtree refuses symlinks, and removing the link target
+            # would leave a dangling link that a later mkdir rejects. Empty the
+            # linked directory instead (#1728).
+            if not cache_dir.is_dir():
+                continue
+            for child in cache_dir.iterdir():
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+        elif cache_dir.exists():
             shutil.rmtree(cache_dir)
 
 
@@ -51,14 +62,37 @@ def clear_configured_caches(config: Any) -> list[str]:
         clear_all_caches(str(cache_dir))
         cleared.append(str(cache_dir))
 
-    # build_prepared_dataset checks the prepared-splits cache before the feature
-    # cache, so with lazy_load a hit there serves the old features unchanged.
-    # Invalidate its files (not the whole directory, which may hold other
-    # experiment output); the memmaps are then rebuilt by the next run (#1334).
-    prepared_dir = getattr(data_cfg, "prepared_data_dir", None)
-    if getattr(data_cfg, "lazy_load", False) and prepared_dir:
-        from trading_rl.data.cache import _invalidate_prepared_cache, logger
-
-        if _invalidate_prepared_cache(Path(prepared_dir), logger):
-            cleared.append(str(prepared_dir))
+    prepared_dir = invalidate_prepared_splits_cache(config)
+    if prepared_dir:
+        cleared.append(prepared_dir)
     return cleared
+
+
+def invalidate_prepared_splits_cache(config: Any) -> str | None:
+    """Invalidate the prepared-splits cache the config would load from.
+
+    ``build_prepared_dataset`` checks the prepared-splits cache before the
+    feature cache, so with ``lazy_load`` a hit there serves the old features
+    unchanged. Only its files are removed (not the whole directory, which may
+    hold other experiment output); the next run rebuilds them and the memmaps
+    (#1334).
+
+    Parameters
+    ----------
+    config : Any
+        Experiment config with a ``data`` section.
+
+    Returns
+    -------
+    str or None
+        The prepared-data directory if any cache file was removed, else None.
+    """
+    data_cfg = getattr(config, "data", None)
+    prepared_dir = getattr(data_cfg, "prepared_data_dir", None)
+    if not (getattr(data_cfg, "lazy_load", False) and prepared_dir):
+        return None
+    from trading_rl.data.cache import _invalidate_prepared_cache, logger
+
+    if _invalidate_prepared_cache(Path(prepared_dir), logger):
+        return str(prepared_dir)
+    return None

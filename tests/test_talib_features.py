@@ -93,3 +93,80 @@ class TestADFeature:
         result = feat.compute(df)
 
         assert np.all(np.isfinite(result.values))
+
+
+_TALIB_TYPES = [
+    "sma",
+    "ema",
+    "wma",
+    "dema",
+    "tema",
+    "talib_rsi",
+    "macd",
+    "mom",
+    "roc",
+    "cmo",
+    "willr",
+    "cci",
+    "atr",
+    "natr",
+    "bbands",
+    "obv",
+    "ad",
+    "adosc",
+    "adx",
+    "aroon",
+]
+
+
+def _two_sessions(n: int = 60) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    index = pd.date_range("2024-01-02 09:30", periods=n, freq="1min").append(
+        pd.date_range("2024-01-03 09:30", periods=n, freq="1min")
+    )
+    close = np.concatenate(
+        [
+            100 + np.cumsum(rng.normal(0, 0.1, n)),
+            110 + np.cumsum(rng.normal(0, 0.1, n)),
+        ]
+    )
+    return pd.DataFrame(
+        {
+            "open": close,
+            "high": close + 0.2,
+            "low": close - 0.2,
+            "close": close,
+            "volume": rng.integers(100, 1000, 2 * n).astype(float),
+        },
+        index=index,
+    )
+
+
+def _talib_feature(feature_type: str, **params):
+    from trading_rl.features.registry import FeatureRegistry
+
+    params.setdefault("period", 10)
+    return FeatureRegistry.create(
+        FeatureConfig(name="f", feature_type=feature_type, params=params)
+    )
+
+
+@pytest.mark.parametrize("feature_type", _TALIB_TYPES)
+def test_talib_features_reset_at_session_breaks(feature_type):
+    """Issue #1611: day 2 must not see day 1's bars or the overnight gap."""
+    df = _two_sessions()
+    n = len(df) // 2
+    both = _talib_feature(feature_type).compute(df)
+    day2 = _talib_feature(feature_type).compute(df.iloc[n:])
+    np.testing.assert_array_equal(both.iloc[n:].to_numpy(), day2.to_numpy())
+
+
+@pytest.mark.parametrize("feature_type", _TALIB_TYPES)
+def test_talib_legacy_session_pin_computes_over_whole_frame(feature_type):
+    df = _two_sessions()
+    pinned = _talib_feature(feature_type, legacy_session_formula=True)
+    # Without session breaks the wrapper is a no-op, so the frame with its
+    # index replaced by a gapless one gives the old whole-frame values.
+    gapless = df.set_index(pd.date_range("2024-01-02", periods=len(df), freq="1min"))
+    expected = _talib_feature(feature_type).compute(gapless).to_numpy()
+    np.testing.assert_array_equal(pinned.compute(df).to_numpy(), expected)

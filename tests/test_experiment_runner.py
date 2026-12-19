@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -231,3 +232,13 @@ def test_h5_latency_scenarios_sweep_exec_latency_only() -> None:
             assert (arm_dir / side).read_text() == (baseline_dir / side).read_text(), (
                 f"{scenario}/{side} differs from the H1 baseline"
             )
+
+
+def test_h1_report_config_lists_every_h1_scenario() -> None:
+    """#1442: the H1 report must show every agent `thesis-experiments h1` trains."""
+    import yaml
+
+    config = yaml.safe_load(Path("src/configs/h1_performance.yaml").read_text())
+    reported = {Path(agent["log_dir"]).name for agent in config["agents"]}
+    trained = {Path(scenario).name for scenario in experiments._H1_SCENARIOS}
+    assert trained == reported

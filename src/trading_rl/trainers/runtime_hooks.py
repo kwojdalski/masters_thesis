@@ -2,14 +2,45 @@
 
 from __future__ import annotations
 
+import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+import numpy as np
+import torch
 
 from logger import get_logger
 from trading_rl.callbacks.artifacts import ArtifactPaths
 from trading_rl.ipc import IpcServer
 
 logger = get_logger(__name__)
+
+
+@contextmanager
+def preserved_global_rng() -> Iterator[None]:
+    """Restore the global torch, NumPy and ``random`` RNG states on exit.
+
+    Read-only diagnostics run mid-training (permutation importance shuffles
+    with ``torch.randperm``) draw from the same global generators as
+    exploration noise and replay sampling. Without this, enabling a
+    diagnostic changes the training trajectory for a fixed seed (#1727).
+    """
+    torch_state = torch.random.get_rng_state()
+    cuda_states = (
+        torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
+    )
+    np_state = np.random.get_state()
+    py_state = random.getstate()
+    try:
+        yield
+    finally:
+        torch.random.set_rng_state(torch_state)
+        if cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
+        np.random.set_state(np_state)
+        random.setstate(py_state)
 
 
 class RuntimeTracker(Protocol):
@@ -24,6 +55,34 @@ class RuntimeTracker(Protocol):
     def log_artifact(self, path: str, artifact_dir: str | None = None) -> None: ...
 
     def log_evaluation_plots(self, **kwargs: Any) -> None: ...
+
+
+def log_periodic_eval_metrics(
+    tracker: RuntimeTracker,
+    metric_report: Any,
+    *,
+    split: str,
+    step: int,
+    enabled: frozenset[str] | None,
+) -> None:
+    """Log a periodic evaluation's finite metrics as ``eval_<split>_<key>``.
+
+    Only ``enabled`` metrics are logged, the filter the final evaluation and
+    the evaluate CLI apply; logging every report field put metrics the config
+    turned off into the periodic MLflow series (#1931).
+
+    Args:
+        tracker: Tracking port receiving the metrics.
+        metric_report: ``MetricReport`` of the evaluation rollout.
+        split: Split name used in the metric key.
+        step: Training step the metrics are logged at.
+        enabled: Metric names to keep; None keeps every metric.
+    """
+    import math
+
+    for key, value in metric_report.to_filtered_dict(enabled).items():
+        if isinstance(value, float) and math.isfinite(value):
+            tracker.log_metric(f"eval_{split}_{key}", value, step=step)
 
 
 @dataclass
@@ -83,12 +142,19 @@ class TrainerRuntimeHooks:
         self._explainability_consecutive_failures = 0
         self._progression_history: dict[str, list[tuple[int, Any]]] = {}
         self._price_plots_logged: set[str] = set()
-        self._resume_schedule: dict[str, int] = {}
+        self._resume_schedule: dict[str, Any] = {}
         self._resume_step: int | None = None
         self._ipc: IpcServer | None = None
         if getattr(getattr(trainer, "config", None), "ipc_enabled", False):
             self._ipc = IpcServer(trainer)
-            self._ipc.start()
+            try:
+                self._ipc.start()
+            except OSError as exc:
+                # IPC is a read-only convenience; a socket that cannot be
+                # bound (permissions, full /tmp) must not abort training.
+                logger.warning("ipc server disabled err={}", exc)
+                self._ipc.stop()
+                self._ipc = None
 
     def _current_step(self) -> int:
         return int(getattr(self.trainer, "total_count", 0) or 0)
@@ -106,11 +172,19 @@ class TrainerRuntimeHooks:
         self._resume_schedule = dict(schedule or {})
         if self._evaluation is not None:
             self._evaluation.last_step = self._initial_last_step("evaluation")
-            interval = int(self._resume_schedule.get("effective_interval") or 0)
+            interval = self._restored_effective_interval(
+                getattr(
+                    getattr(self._evaluation.config, "training", None),
+                    "temp_eval",
+                    None,
+                )
+            )
             if interval > 0:
                 self._evaluation.effective_interval = interval
+            self._restore_dense_history(self._evaluation)
         if self._explainability is not None:
             self._explainability.last_step = self._initial_last_step("explainability")
+        self._restore_progression_history()
 
     def _initial_last_step(self, name: str) -> int:
         """Last fire step of a hook: the checkpointed one, else the resume step."""
@@ -121,14 +195,115 @@ class TrainerRuntimeHooks:
             return self._resume_step
         return self._current_step()
 
-    def schedule_state(self) -> dict[str, int]:
-        """Last fire steps of the hooks, persisted so a resume keeps the cadence."""
-        state: dict[str, int] = {}
+    def _restored_effective_interval(self, temp_eval_cfg: Any) -> int:
+        """Saved dense-eval cadence, or 0 when it must not carry over.
+
+        The saved interval is only a dense-eval decision made under the same
+        configuration. With dense eval off, or a changed ``temp_eval.interval``,
+        the configured interval has to win; otherwise the old cadence sticks.
+        """
+        interval = int(self._resume_schedule.get("effective_interval") or 0)
+        if interval <= 0 or not getattr(temp_eval_cfg, "dense_enabled", False):
+            return 0
+        saved_base = self._resume_schedule.get("base_interval")
+        if saved_base is not None and int(saved_base) != int(temp_eval_cfg.interval):
+            return 0
+        return interval
+
+    def _restore_dense_history(self, hook: PeriodicEvaluationHook) -> None:
+        """Continue the dense-eval trend from the checkpoint, not from empty.
+
+        Otherwise no density vote happens after a resume until ``dense_min_evals``
+        new evaluations have accumulated.
+        """
+        saved = self._resume_schedule.get("dense_history")
+        if not saved:
+            return
+        hook.dense_reward_history = {
+            # Checkpoints written before #1816 hold SplitName keys.
+            str(split): [(int(step), float(signal)) for step, signal in entries]
+            for split, entries in saved.items()
+        }
+
+    def _restore_progression_history(self) -> None:
+        """Rebuild the equity-progression history saved in the checkpoint.
+
+        Without it a resumed run re-uploads the progression plots from the
+        post-resume evaluations only, overwriting the earlier ones (#1451).
+        Checkpoints without the field start from an empty history.
+        """
+        saved = self._resume_schedule.get("progression_history")
+        if not saved:
+            return
+        from trading_rl.evaluation.returns import ReturnSeries
+
+        self._progression_history = {
+            # Checkpoints written before #1816 hold SplitName keys.
+            str(split): [
+                (
+                    int(entry["step"]),
+                    ReturnSeries(
+                        np.asarray(entry["values"], dtype=float),
+                        entry["kind"],
+                        name=str(entry.get("name", "strategy")),
+                        includes_initial=bool(entry.get("includes_initial", False)),
+                    ),
+                )
+                for entry in entries[-_MAX_PROGRESSION_CHECKPOINTS:]
+            ]
+            for split, entries in saved.items()
+        }
+
+    def _progression_history_state(self) -> dict[str, list[dict[str, Any]]]:
+        """Progression history as plain types, readable with weights_only=True."""
+        return {
+            # str keys: in memory they are SplitName members, which
+            # weights_only=True refuses to unpickle (#1816).
+            str(split): [
+                {
+                    "step": int(step),
+                    # A float64 tensor keeps the values exact and loads under
+                    # weights_only=True, unlike a pickled ReturnSeries.
+                    "values": torch.as_tensor(np.asarray(rs.values, dtype=np.float64)),
+                    "kind": str(rs.kind.value),
+                    "name": str(rs.name),
+                    "includes_initial": bool(rs.includes_initial),
+                }
+                for step, rs in entries[-_MAX_PROGRESSION_CHECKPOINTS:]
+            ]
+            for split, entries in self._progression_history.items()
+            if entries
+        }
+
+    def schedule_state(self) -> dict[str, Any]:
+        """Hook state persisted so a resume keeps the cadence and plot history."""
+        state: dict[str, Any] = {}
         if self._evaluation is not None:
             state["evaluation"] = int(self._evaluation.last_step)
             state["effective_interval"] = int(self._evaluation.effective_interval)
+            base = getattr(
+                getattr(
+                    getattr(self._evaluation.config, "training", None),
+                    "temp_eval",
+                    None,
+                ),
+                "interval",
+                None,
+            )
+            if base:
+                state["base_interval"] = int(base)
+            if self._evaluation.dense_reward_history:
+                # Lists, not tuples, and str keys, not SplitName members:
+                # checkpoints are read with weights_only=True (#1816).
+                state["dense_history"] = {
+                    str(split): [[int(step), float(signal)] for step, signal in entries]
+                    for split, entries in self._evaluation.dense_reward_history.items()
+                }
         if self._explainability is not None:
             state["explainability"] = int(self._explainability.last_step)
+        progression = self._progression_history_state()
+        if progression:
+            state["progression_history"] = progression
         return state
 
     def _tracker(self) -> RuntimeTracker | None:
@@ -169,10 +344,10 @@ class TrainerRuntimeHooks:
             effective_interval=eval_interval,
             last_step=self._initial_last_step("evaluation"),
         )
-        if self._resume_schedule.get("effective_interval"):
-            self._evaluation.effective_interval = int(
-                self._resume_schedule["effective_interval"]
-            )
+        restored = self._restored_effective_interval(temp_eval_cfg)
+        if restored > 0:
+            self._evaluation.effective_interval = restored
+        self._restore_dense_history(self._evaluation)
         split_names = [s.split for s in splits]
         logger.info(
             "periodic evaluation enabled interval={} splits={} dense_eval={}",
@@ -262,7 +437,11 @@ class TrainerRuntimeHooks:
         if step_number - hook.last_step < hook.effective_interval:
             return
 
-        self._run_temporary_evaluation(step_number, hook)
+        # Evaluation diagnostics (e.g. PPO's action-probability rollout) sample
+        # from the global generators the collector also uses; without this,
+        # enabling temp_eval changes training for a fixed seed (#1817, #1727).
+        with preserved_global_rng():
+            self._run_temporary_evaluation(step_number, hook)
         hook.last_step = step_number
 
     def _maybe_run_explainability(self, step_number: int) -> None:
@@ -512,7 +691,12 @@ class TrainerRuntimeHooks:
                                 save_plot as _save_plot,
                             )
 
-                            _prog_plot = create_equity_progression_plot(_prog_history)
+                            # Rescale to the run's own capital, as the equity
+                            # curve and train/val progression plots do (#1619).
+                            _prog_plot = create_equity_progression_plot(
+                                _prog_history,
+                                initial_portfolio_value=hook.config.env.initial_portfolio_value,
+                            )
                             if _prog_plot is not None:
                                 with tempfile.TemporaryDirectory() as _tmpdir:
                                     _tmp_path = os.path.join(_tmpdir, "progression.png")
@@ -543,14 +727,17 @@ class TrainerRuntimeHooks:
                         final_reward,
                         step=step_number,
                     )
+                    from trading_rl.pipeline.evaluation import enabled_metric_names
+
+                    enabled_metrics = enabled_metric_names(hook.config)
                     if metric_report is not None:
-                        for key, value in metric_report.to_dict().items():
-                            if isinstance(value, float) and math.isfinite(value):
-                                tracker.log_metric(
-                                    f"eval_{split_ctx.split}_{key}",
-                                    value,
-                                    step=step_number,
-                                )
+                        log_periodic_eval_metrics(
+                            tracker,
+                            metric_report,
+                            split=split_ctx.split,
+                            step=step_number,
+                            enabled=enabled_metrics,
+                        )
                     if metric_report is not None:
                         try:
                             import os
@@ -566,6 +753,7 @@ class TrainerRuntimeHooks:
                                 split=split_ctx.split,
                                 df=split_ctx.df,
                                 max_steps=split_ctx.max_steps,
+                                enabled=enabled_metrics,
                             )
                             with tempfile.TemporaryDirectory() as _tmpdir:
                                 _tbl_path = os.path.join(_tmpdir, "metrics_table.png")
@@ -685,7 +873,7 @@ class TrainerRuntimeHooks:
         if tracker is not None:
             train_history = self._progression_history.get("train", [])
             val_history = self._progression_history.get("val", [])
-            if len(train_history) + len(val_history) >= 2:
+            if max(len(train_history), len(val_history)) >= 2:
                 try:
                     import os
                     import tempfile
@@ -850,14 +1038,15 @@ class TrainerRuntimeHooks:
                 max_steps=hook.max_steps,
             )
             artifact_prefix = f"explainability_temp/step_{step_number:08d}"
-            run_explainability_analysis(
-                config=hook.config,
-                trainer=self.trainer,
-                eval_ctx=eval_ctx,
-                train_df=hook.df,
-                logger=logger,
-                artifact_path_prefix=artifact_prefix,
-            )
+            with preserved_global_rng():
+                run_explainability_analysis(
+                    config=hook.config,
+                    trainer=self.trainer,
+                    eval_ctx=eval_ctx,
+                    train_df=hook.df,
+                    logger=logger,
+                    artifact_path_prefix=artifact_prefix,
+                )
             logger.info(
                 "Temporary explainability complete: plots saved to {}",
                 artifact_prefix,

@@ -3,6 +3,28 @@
 import gymnasium as gym
 import numpy as np
 
+from trading_rl.rewards import _RUIN_GROWTH_FLOOR, ruin_reward
+
+
+def _float64_prices(base: gym.Env) -> np.ndarray:
+    """The library's price array, rebuilt in float64.
+
+    gym_anytrading's ``_process_data`` casts Close to float32, whose spacing
+    at a price of 60,000 is about a cent, so returns computed from it are off
+    by up to 22% per step against the float64 benchmarks (#1854). Sliced the
+    same way the library slices it; falls back to its array if that fails.
+    """
+    library_prices = np.asarray(base.prices, dtype=np.float64)
+    try:
+        start = base.frame_bound[0] - base.window_size
+        prices = base.df.loc[:, "Close"].to_numpy(dtype=np.float64)
+        prices = prices[start : base.frame_bound[1]]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return library_prices
+    if len(prices) != len(library_prices):
+        return library_prices
+    return prices
+
 
 class AnyTradingLogReturnWrapper(gym.Wrapper):
     """Mark a gym_anytrading position to market at every step.
@@ -16,33 +38,73 @@ class AnyTradingLogReturnWrapper(gym.Wrapper):
 
     An action is filled at the price it is followed by, as in the library, so
     the position held before the action earns the step's price move.
+
+    The library resets to a short position, but the agent has not chosen it.
+    The wrapper therefore starts each episode flat: the first step earns
+    nothing and the first entry pays ``fee`` once, whichever side is picked, so
+    a long agent no longer pays a flip fee an always-short agent never pays
+    (#1468). A later flip pays ``2 * fee``.
+
+    A step that wipes out the account (growth <= 0) ends the episode with
+    value 0 and ``info["bankrupt"] = True``, as tradingenv and gym_trading_env
+    do; the library itself would keep trading on nothing (#1852).
+
+    Each finished episode's final value, ``initial_value`` times its growth,
+    is queued in ``_episode_final_nlv_queue`` as ``(value, n_steps)`` on the
+    next reset, as the tradingenv wrappers do. The collector's auto-reset
+    clears ``portfolio_values`` before the trainer logs the episode, so without
+    the queue the DSR reward had no value to log (#1873).
     """
 
-    def __init__(self, env: gym.Env, trading_fees: float = 0.0):
+    def __init__(
+        self, env: gym.Env, trading_fees: float = 0.0, initial_value: float = 1.0
+    ):
         super().__init__(env)
         self.trading_fees = float(trading_fees)
+        self.initial_value = float(initial_value)
+        # Built on reset: the library's prices exist once the env is set up.
+        self._prices: np.ndarray | None = None
         self._value = 1.0
+        self._held = 0.0  # signed exposure carried into the next step
         # Value path of the current episode, read by the evaluation.
         self.portfolio_values = [self._value]
+        self._episode_final_nlv_queue: list[tuple[float, int]] = []
 
     def reset(self, **kwargs):
+        # Only for an episode that took a step: a reset with no steps in between
+        # (seeding, spec checks) would otherwise shift every later entry.
+        if len(self.portfolio_values) > 1:
+            self._episode_final_nlv_queue.append(
+                (self.initial_value * self._value, len(self.portfolio_values) - 1)
+            )
         obs, info = self.env.reset(**kwargs)
+        if self._prices is None:
+            self._prices = _float64_prices(self.env.unwrapped)
         self._value = 1.0
+        self._held = 0.0
         self.portfolio_values = [self._value]
         return obs, {**info, "portfolio_valuation": self._value}
 
     def step(self, action):
         base = self.env.unwrapped
-        held = 1.0 if base._position.value == 1 else -1.0
-        previous_price = float(base.prices[base._current_tick])
+        held = self._held
+        previous_price = float(self._prices[base._current_tick])
 
         obs, _reward, terminated, truncated, info = self.env.step(action)
 
-        price = float(base.prices[base._current_tick])
+        price = float(self._prices[base._current_tick])
         growth = 1.0 + held * (price / previous_price - 1.0)
-        if (1.0 if base._position.value == 1 else -1.0) != held:
-            growth -= 2.0 * self.trading_fees  # a flip trades twice the portfolio
-        growth = max(growth, 1e-12)
+        new_held = 1.0 if base._position.value == 1 else -1.0
+        # Fee on the traded fraction: 1 for the first entry, 2 for a flip.
+        growth -= abs(new_held - held) * self.trading_fees
+        self._held = new_held
+        if growth <= 0.0:
+            self._value = 0.0
+            self.portfolio_values.append(self._value)
+            info = {**info, "portfolio_valuation": self._value, "bankrupt": True}
+            return obs, ruin_reward("log_return"), True, False, info
+        # Guard the log against a growth that rounds to a tiny positive value.
+        growth = max(growth, _RUIN_GROWTH_FLOOR)
         self._value *= growth
         self.portfolio_values.append(self._value)
         info = {**info, "portfolio_valuation": self._value}
@@ -56,14 +118,22 @@ def apply_anytrading_reward(
     eta: float,
     scale: float,
     trading_fees: float = 0.0,
+    initial_value: float = 1.0,
 ) -> gym.Env:
-    """Give a gym_anytrading env the configured reward instead of its own."""
+    """Give a gym_anytrading env the configured reward instead of its own.
+
+    ``initial_value`` is the capital the queued final episode values are
+    expressed in; pass ``env.initial_portfolio_value`` so training logs them
+    in the same units as the other backends.
+    """
     from trading_rl.constants import RewardType
     from trading_rl.rewards.registry import RewardRegistry
 
     # Validate early: without this a typo like "log-return" would train on DSR.
     RewardRegistry.create(reward_type)
-    env = AnyTradingLogReturnWrapper(base_env, trading_fees=trading_fees)
+    env = AnyTradingLogReturnWrapper(
+        base_env, trading_fees=trading_fees, initial_value=initial_value
+    )
     if reward_type == RewardType.LOG_RETURN:
         if scale != 1.0:
             raise ValueError(
@@ -129,7 +199,15 @@ class StatefulRewardWrapper(gym.Wrapper):
 
         # Replace reward with custom reward function
         # gym_anytrading exposes _get_info() method
-        if isinstance(self.env, AnyTradingLogReturnWrapper):
+        if info.get("bankrupt") and isinstance(self.env, AnyTradingLogReturnWrapper):
+            # DSR scores a zero valuation as 0.0, so ruin would cost nothing;
+            # pay the DSR floor as the other backends do (#1852).
+            custom_reward = ruin_reward(
+                "differential_sharpe",
+                getattr(self.reward_fn, "scale", 1.0),
+                clip_reward=getattr(self.reward_fn, "clip_reward", 10.0),
+            )
+        elif isinstance(self.env, AnyTradingLogReturnWrapper):
             # Two values, so DSR's first call can seed _prev_nlv with the
             # reset value instead of dropping the first step's return.
             custom_reward = float(
@@ -198,6 +276,11 @@ class DifferentialSharpeRatioAnyTrading:
                 Use e.g. 1000.0 to amplify the reward signal for optimisers that
                 expect larger gradient magnitudes.
         """
+        if not 0 < eta < 1:
+            raise ValueError(f"eta must be in (0, 1), got {eta}")
+        if epsilon <= 0:
+            raise ValueError(f"epsilon must be positive, got {epsilon}")
+
         self.eta = eta
         self.epsilon = epsilon
         self.clip_reward = clip_reward

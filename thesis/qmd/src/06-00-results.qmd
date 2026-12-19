@@ -102,9 +102,20 @@ _audit = audit_plots_enabled()
 #| warning: false
 #| tbl-cap: "Hypothesis 1 algorithm comparison: test-split metrics across TD3, DDPG, PPO, Random and the Linear baseline, with the buy-and-hold, TWAP and VWAP benchmarks, under frictionless (mid-price, zero-fee) execution."
 
+import math
+
 import pandas as pd
 from thesis_mlflow_results import load_scenario_metrics
-from thesis_tables import RESULTS_TABLE_COLS, fmt_val, display_df, table_note
+from thesis_tables import (
+    RESULTS_TABLE_COLS,
+    display_df,
+    fmt_metric,
+    fmt_val,
+    missing_data_notice,
+    seed_count_label,
+    seed_distribution,
+    table_note,
+)
 
 _H1_AGENTS = [
     ("pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr",    "TD3"),
@@ -122,9 +133,11 @@ _H1_COLS = RESULTS_TABLE_COLS
 rows = []
 for exp_name, label in _H1_AGENTS:
     m = load_scenario_metrics(exp_name)
-    row = {"Algorithm": label}
+    # A multi-seed snapshot renders as "mean (std)" with the seed count in the
+    # label; a single-run snapshot renders as before.
+    row = {"Algorithm": seed_count_label(label, m)}
     for key, col, fmt in _H1_COLS:
-        row[col] = fmt_val(m.get(key), fmt)
+        row[col] = fmt_metric(m, key, fmt)
     rows.append(row)
 
 # The benchmarks are not agents, so they are not their own
@@ -141,6 +154,14 @@ _BENCHMARKS = [("buy_and_hold", "Buy-and-Hold"), ("twap", "TWAP"), ("vwap", "VWA
 
 _bench_metrics = load_scenario_metrics(_BENCH_SOURCE)
 _per_symbol = _bench_metrics.get("__per_symbol__") or {}
+# A snapshot exported from a pooled evaluation has no __per_symbol__ stash, so
+# every benchmark used to be skipped and the table rendered without them under
+# a caption that promises them (#1568). Name the gap instead.
+_missing_benchmarks = []
+# A benchmark absent for only some instruments is not a mean of all six, so
+# name it and the instruments that lack it rather than show the row unexplained
+# (#1807).
+_incomplete_benchmarks = []
 for _key, _label in _BENCHMARKS:
     _scored = [
         s["benchmarks"][_key]["benchmark_metrics"]
@@ -148,12 +169,45 @@ for _key, _label in _BENCHMARKS:
         if s.get("benchmarks", {}).get(_key, {}).get("benchmark_metrics")
     ]
     if not _scored:
+        _missing_benchmarks.append(_label)
         continue
+    _lacking = [
+        sym
+        for sym, s in _per_symbol.items()
+        if not s.get("benchmarks", {}).get(_key, {}).get("benchmark_metrics")
+    ]
+    if _lacking:
+        _incomplete_benchmarks.append(f"{_label}: missing for {', '.join(_lacking)}")
     row = {"Algorithm": _label}
     for key, col, fmt in _H1_COLS:
-        vals = [b[key] for b in _scored if isinstance(b.get(key), int | float)]
-        row[col] = fmt_val(sum(vals) / len(vals) if vals else None, fmt)
+        vals = [
+            b[key]
+            for b in _scored
+            if isinstance(b.get(key), int | float) and math.isfinite(b[key])
+        ]
+        # A cell averages every symbol or shows a gap, the rule the agent rows
+        # follow; a finite subset would pass one symbol off as the mean (#1756).
+        complete = vals and len(vals) == len(_per_symbol)
+        row[col] = fmt_val(sum(vals) / len(vals) if complete else None, fmt)
     rows.append(row)
+
+# @tbl-h1-per-symbol shows a single seed's per-instrument values, so the TD3
+# row equals their mean only for a single-run snapshot (#1805).
+_h1_seeds = seed_distribution(_bench_metrics)
+if _h1_seeds is None:
+    _per_symbol_relation = (
+        "Each figure is the unweighted arithmetic mean of the six per-instrument "
+        "values, not a statistic of a pooled portfolio; the per-instrument "
+        "values are in @tbl-h1-per-symbol."
+    )
+else:
+    _per_symbol_relation = (
+        "Each seed's figure is the unweighted arithmetic mean of the six "
+        "per-instrument values, not a statistic of a pooled portfolio; "
+        "@tbl-h1-per-symbol shows the per-instrument values of the reference "
+        f"seed {_h1_seeds.get('reference_seed')} only, so its mean need not "
+        f"match the {_h1_seeds['n_seeds']}-seed TD3 row."
+    )
 
 h1_df = pd.DataFrame(rows)
 if h1_df.iloc[:, 1:].isin(["—"]).all().all():
@@ -165,17 +219,28 @@ else:
         note=(
             "All figures use mid-price execution with zero transaction cost and "
             "represent frictionless gross performance, not net-of-cost "
-            "performance; transaction-cost sensitivity is in Section 6.2 "
-            "(@tbl-h2-transaction-costs). Every agent is evaluated over the same "
+            "performance; transaction-cost sensitivity is in "
+            "@sec-h2-transaction-cost-sensitivity (@tbl-h2-transaction-costs). "
+            "Every agent is evaluated over the same "
             "full per-symbol test window. Cumulative return over a fixed session "
             "reflects event frequency as much as skill; the per-step figures in "
-            "@tbl-h1-per-symbol are the unit comparable across instruments. Each "
-            "figure is the unweighted arithmetic mean of the six per-instrument "
-            "values, not a statistic of a pooled portfolio; the per-instrument "
-            "values are in @tbl-h1-per-symbol."
+            "@tbl-h1-per-symbol are the unit comparable across instruments. "
+            + _per_symbol_relation
         ),
     )
     show_table_meta(finished, audit=_audit)
+if _missing_benchmarks:
+    missing_data_notice(
+        f"Benchmark rows missing from this table ({', '.join(_missing_benchmarks)}): "
+        f"the {_BENCH_SOURCE} snapshot has no per-instrument benchmark metrics. "
+        "Re-export it from the per-symbol evaluation.",
+    )
+if _incomplete_benchmarks:
+    missing_data_notice(
+        f"Benchmark rows incomplete in this table ({'; '.join(_incomplete_benchmarks)}): "
+        f"the {_BENCH_SOURCE} snapshot lacks these per-instrument benchmark "
+        "metrics. Re-export it from the per-symbol evaluation.",
+    )
 ```
 
 ::: {.table-note}
@@ -203,10 +268,13 @@ misattribute the reason they do.
 
 import numpy as np
 import pandas as pd
-from thesis_mlflow_results import load_scenario_per_symbol_metrics
-from thesis_tables import display_df, fmt_val, table_note
+from thesis_mlflow_results import load_scenario_metrics, load_scenario_per_symbol_metrics
+from thesis_tables import display_df, fmt_val, seed_distribution, table_note
 
 _per_symbol = load_scenario_per_symbol_metrics(_H1_EXPERIMENT, split="test")
+# The per-symbol stash holds the reference seed only; a seed sweep must say so
+# beside a seed-mean @tbl-h1-algo-comparison (#1805).
+_per_symbol_seeds = seed_distribution(load_scenario_metrics(_H1_EXPERIMENT))
 
 if not _per_symbol:
     print("No per-instrument Hypothesis 1 results available. Run: uv run thesis-experiments h1")
@@ -234,6 +302,13 @@ else:
             "bp/step is the mean log return per environment step in basis points, "
             "log(1 + Return) / Steps. All figures use mid-price execution with zero "
             "transaction cost."
+            + (
+                ""
+                if _per_symbol_seeds is None
+                else f" Reference seed {_per_symbol_seeds.get('reference_seed')} of "
+                f"{_per_symbol_seeds['n_seeds']}; @tbl-h1-algo-comparison reports "
+                "the seed mean."
+            )
         ),
     )
     show_table_meta(finished, audit=_audit)

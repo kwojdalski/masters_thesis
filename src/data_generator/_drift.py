@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._io import log_dataset_summary
+from ._io import log_dataset_summary, require_positive_prices
 from ._types import DEFAULT_SYNTHETIC_START_DATE
 
 
@@ -21,6 +21,7 @@ def generate_upward_drift_pattern(
     volatility: float = 0.0005,
     pullback_floor: float = 0.995,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
     legacy_ohlc: bool = False,
     legacy_smoothing: bool = False,
@@ -42,8 +43,15 @@ def generate_upward_drift_pattern(
         volatility,
     )
 
+    if n_samples < 1:
+        raise ValueError(f"n_samples must be at least 1, got {n_samples}")
+    # The floor is a fraction of the running peak: above 1 every close is
+    # lifted over the peak and the series turns into a monotone ramp (#1934).
+    if not 0 < pullback_floor <= 1:
+        raise ValueError(f"pullback_floor must be in (0, 1], got {pullback_floor}")
+
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     steps = np.arange(n_samples)
     drift_curve = base_price * np.exp(drift_rate * steps)
 
@@ -106,7 +114,8 @@ def generate_upward_drift_pattern(
             "volume": volumes,
         },
         index=dates,
-    ).abs()
+    )
+    df = require_positive_prices(df, context="Upward drift pattern")
 
     output_path = output_dir / output_file
     df.to_parquet(output_path)
@@ -129,6 +138,7 @@ def generate_random_walk_pattern(
     base_price: float = 50000.0,
     volatility: float = 0.001,
     start_date: str = DEFAULT_SYNTHETIC_START_DATE,
+    freq: str = "h",
     seed: int | None = None,
 ) -> pd.DataFrame:
     """Generate a genuine driftless random walk: cumulative i.i.d. log-returns.
@@ -146,7 +156,7 @@ def generate_random_walk_pattern(
     )
 
     rng = np.random.default_rng(seed)
-    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq="h")
+    dates = pd.date_range(start=pd.Timestamp(start_date), periods=n_samples, freq=freq)
     log_returns = rng.normal(0, volatility, n_samples)
     log_returns[0] = 0.0
     close_prices = base_price * np.exp(np.cumsum(log_returns))
@@ -175,7 +185,8 @@ def generate_random_walk_pattern(
             "volume": volumes,
         },
         index=dates,
-    ).abs()
+    )
+    df = require_positive_prices(df, context="Random walk pattern")
 
     output_path = output_dir / output_file
     df.to_parquet(output_path)

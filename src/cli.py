@@ -28,13 +28,14 @@ from cli.legacy import (
 )
 from logger import setup_logging as _setup_root_logging
 
-# Ensure matplotlib can cache fonts to a writable directory
+# One font cache per user, not per cwd: ./.cache/matplotlib was created
+# wherever the CLI started, even for --help (#1954). Matplotlib creates the
+# directory itself on first use and falls back to a temp dir if it cannot.
 if "MPLCONFIGDIR" in os.environ:
     Path(os.environ["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
 else:
-    mpl_cache_dir = Path(".cache/matplotlib")
-    mpl_cache_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["MPLCONFIGDIR"] = str(mpl_cache_dir.resolve())
+    _xdg_cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    os.environ["MPLCONFIGDIR"] = str(Path(_xdg_cache) / "masters_thesis" / "matplotlib")
 
 # Configure project logging for the CLI component before creating loggers
 app = typer.Typer(
@@ -244,7 +245,10 @@ def run_status(
         False, "--watch", help="Live-refresh instead of printing once"
     ),
     interval: float = typer.Option(
-        1.0, "--interval", help="Seconds between refreshes with --watch"
+        1.0,
+        "--interval",
+        min=0.1,
+        help="Seconds between refreshes with --watch",
     ),
     path: str | None = typer.Option(
         None, "--path", help="Dotted attribute path to fetch instead of the status view"
@@ -373,6 +377,17 @@ def data_copy(
     _generate(DataGenerationParams(copy=True, **locations))
 
 
+def _check_pullback_floor(value: float | None) -> float | None:
+    """Reject a pullback floor outside (0, 1].
+
+    The floor is a fraction of the running peak; above 1 every close is lifted
+    over the peak and the series becomes a monotone ramp (#1934).
+    """
+    if value is not None and not 0 < value <= 1:
+        raise typer.BadParameter(f"pullback floor must be in (0, 1], got {value}")
+    return value
+
+
 class SyntheticKind(StrEnum):
     """Patterns that can be generated without a config file."""
 
@@ -407,14 +422,19 @@ def data_generate(
         None, "--end-date", help="Last day to keep, included (YYYY-MM-DD)"
     ),
     sample_size: int | None = typer.Option(
-        None, "--sample-size", help="Number of rows to sample randomly"
+        None, "--sample-size", min=1, help="Number of rows to sample randomly"
     ),
     n_periods: int | None = typer.Option(
-        None, "--n-periods", help="Number of sine wave periods", show_default=False
+        None,
+        "--n-periods",
+        min=1,
+        help="Number of sine wave periods",
+        show_default=False,
     ),
     samples_per_period: int | None = typer.Option(
         None,
         "--samples-per-period",
+        min=1,
         help="Samples per sine wave period",
         show_default=False,
     ),
@@ -433,6 +453,7 @@ def data_generate(
     drift_samples: int | None = typer.Option(
         None,
         "--drift-samples",
+        min=1,
         help="Number of samples for drift pattern",
         show_default=False,
     ),
@@ -448,7 +469,8 @@ def data_generate(
     drift_floor: float | None = typer.Option(
         None,
         "--drift-floor",
-        help="Pullback floor multiplier for drift pattern",
+        callback=_check_pullback_floor,
+        help="Pullback floor multiplier for drift pattern, in (0, 1]",
         show_default=False,
     ),
 ):
@@ -518,6 +540,7 @@ def train(
     additional_steps: int | None = typer.Option(
         None,
         "--additional-steps",
+        min=1,
         help=(
             "Additional steps to train when resuming "
             "(requires --from-checkpoint or --from-last-checkpoint)"
@@ -579,13 +602,13 @@ def train(
             log_regex or _requested_logging["log_regex"],
         )
 
-    if additional_steps and not (from_checkpoint or from_last_checkpoint):
+    if additional_steps is not None and not (from_checkpoint or from_last_checkpoint):
         raise typer.BadParameter(
             "--additional-steps needs --from-checkpoint or --from-last-checkpoint."
         )
 
     if trials > 1:
-        if from_checkpoint or from_last_checkpoint or additional_steps:
+        if from_checkpoint or from_last_checkpoint or additional_steps is not None:
             raise typer.BadParameter(
                 "Checkpoint resume options are only supported for single-run training."
             )
@@ -701,6 +724,14 @@ def evaluate(
             "Without this flag, val/test evaluation of multi-symbol configs is refused; use --split train for the training split."
         ),
     ),
+    experiment_name: str | None = typer.Option(
+        None,
+        "--name",
+        help=(
+            "Experiment name given to train --name; selects that run's latest "
+            "checkpoint (defaults to the config's experiment_name)"
+        ),
+    ),
 ):
     """Evaluate a trained policy from a checkpoint without re-running training.
 
@@ -758,6 +789,7 @@ def evaluate(
         save_rollout=save_rollout,
         save_trades=save_trades,
         per_symbol=per_symbol,
+        experiment_name=experiment_name,
     )
     EvaluateCommand(console).execute(params)
 
@@ -872,11 +904,12 @@ def data_preview(
     scenario: ScenarioArgument = None,
     config_override: OverrideOption = None,
     n_features: int = typer.Option(
-        20, "--limit", "-n", help="Max feature rows to show in stats table"
+        20, "--limit", "-n", min=0, help="Max feature rows to show in stats table"
     ),
     skip_rows: int | None = typer.Option(
         None,
         "--skip",
+        min=0,
         help=(
             "Skip first N rows before computing feature stats. Omit to skip the "
             "auto-detected indicator warm-up; --skip 0 keeps every row."
@@ -912,7 +945,7 @@ def data_preview(
 
 @config_app.command("list", cls=renamed({"--top": "--limit", "-f": "--filter"}))
 def config_list(
-    n: int = typer.Option(20, "--limit", "-n", help="Number of configs to show"),
+    n: int = typer.Option(20, "--limit", "-n", min=0, help="Number of configs to show"),
     search_dir: Path | None = typer.Option(  # noqa: B008
         None, "--dir", "-d", help="Directory to search (default: src/configs)"
     ),
@@ -927,7 +960,10 @@ def config_list(
     """
     import yaml
 
-    base = search_dir or Path("src/configs")
+    # Anchored at the package, not the cwd, as for the guardrail (#1655, #1950).
+    base = search_dir or Path(__file__).resolve().parent / "configs"
+    if not base.is_dir():
+        raise typer.BadParameter(f"not a directory: {base}", param_hint="--dir")
     yamls = sorted(base.rglob("*.yaml"), key=lambda p: p.stat().st_mtime, reverse=True)
 
     if pattern:
@@ -1025,7 +1061,10 @@ def data_check(
         False, "--no-size-check", help="Skip split-size vs config check"
     ),
     lob_levels: int = typer.Option(
-        5, "--lob-levels", help="Number of LOB levels to check for deltas"
+        5,
+        "--lob-levels",
+        min=1,
+        help="Number of LOB levels to check for deltas",
     ),
     details: bool = typer.Option(
         False, "--details", help="Show description for each check"
@@ -1133,14 +1172,17 @@ def guardrail_check(
                 )
 
     if all_scenarios:
-        scenarios_root = Path("src/configs/scenarios")
+        # Resolved next to this file, not the cwd: from another directory the
+        # relative path matched nothing and the gate passed unchecked (#1655).
+        scenarios_root = Path(__file__).resolve().parent / "configs" / "scenarios"
         # Every directory that contains a train.yaml is a scenario
         scenario_dirs = sorted(p.parent for p in scenarios_root.rglob("train.yaml"))
         if not scenario_dirs:
+            # Nothing checked is not a pass: a pre-flight gate must not succeed.
             console.print(
-                "[yellow]No scenarios found under src/configs/scenarios[/yellow]"
+                f"[red]No scenarios found under {_escape(str(scenarios_root))}[/red]"
             )
-            raise typer.Exit(0)
+            raise typer.Exit(1)
 
         console.print(f"Checking [bold]{len(scenario_dirs)}[/bold] scenario(s)...\n")
         passed = failed = warned = 0
@@ -1316,7 +1358,7 @@ PrefixOption = Annotated[
     str | None, typer.Option("--prefix", help="Only artifacts under this path prefix")
 ]
 RunLimit = Annotated[
-    int, typer.Option("--limit", "-n", help="Maximum runs per experiment")
+    int, typer.Option("--limit", "-n", min=1, help="Maximum runs per experiment")
 ]
 
 
@@ -1366,6 +1408,7 @@ def artifact_remove(
         typer.Option(
             "--limit",
             "-n",
+            min=1,
             help="Only the newest N runs per experiment (default: all runs)",
             show_default=False,
         ),

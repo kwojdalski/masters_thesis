@@ -356,3 +356,312 @@ def test_fetch_crypto_rejects_exchanges_the_library_lacks():
     assert set(fetch_crypto.supported_exchanges()) == {"bitfinex2", "binance", "huobi"}
     result = CliRunner().invoke(fetch_crypto.app, ["--exchange", "kraken"])
     assert result.exit_code == 2
+
+
+def test_downsample_empty_file_creates_output_directory(tmp_path: Path):
+    """Issue #1435: an empty first file for a symbol crashed the run."""
+    import pandas as pd
+
+    from scripts import downsample_to_1s
+
+    src = tmp_path / "in" / "AAPL" / "AAPL_2026-01-01_us_hours.parquet"
+    src.parent.mkdir(parents=True)
+    pd.DataFrame().to_parquet(src)
+    dst = tmp_path / "out" / "AAPL" / "AAPL_2026-01-01_1s.parquet"
+
+    stats = downsample_to_1s._resample_file(src, dst, "1s")
+
+    assert dst.exists()
+    assert stats["output_rows"] == 0
+
+
+def test_peek_export_source_matches_data_preview_for_train_yaml():
+    """Issue #1437: a train.yaml path must resolve to the scenario directory."""
+    import runpy
+
+    root = Path(__file__).resolve().parents[1]
+    module = runpy.run_path(str(root / "scripts" / "export_peek_to_thesis.py"))
+    name = "td3_hft_lob_state_space_pooled_streaming_selected"
+    yaml_path = f"src/configs/scenarios/pooled/{name}/train.yaml"
+    resolve = module["_peek_export_name"]
+
+    assert resolve(str(root / yaml_path), root) == name
+    assert resolve(f"pooled/{name}", root) == name
+
+
+def test_compare_equity_curves_keeps_every_benchmark_series(tmp_path: Path):
+    """Issue #1438: Short-and-Hold and Max Profit were silently dropped."""
+    import pandas as pd
+
+    runs = ["Deterministic", "Buy-and-Hold", "Short-and-Hold"]
+    runs += ["Max Profit (Unleveraged)", "TWAP"]
+    scenarios = []
+    for label in ("TD3", "DDPG"):
+        log_dir = tmp_path / label
+        log_dir.mkdir()
+        pd.DataFrame(
+            [
+                {"Steps": s, "Portfolio_Value": 1.0, "Run": r}
+                for r in runs
+                for s in (0, 1)
+            ]
+        ).to_csv(log_dir / "test_AAPL_portfolio_value_plot.csv", index=False)
+        scenarios.append((str(log_dir), label))
+
+    merged = compare_equity_curves.build_merged_df(scenarios, "AAPL", "test", 1)
+
+    assert set(merged["Run"].astype(str)) == {
+        "TD3",
+        "DDPG",
+        "Buy-and-Hold",
+        "Short-and-Hold",
+        "Max Profit (Unleveraged)",
+        "TWAP",
+    }
+
+
+def test_fetch_stocks_null_timeframe_tracks_the_written_1h_file(tmp_path):
+    """Issue #1556: aggregate with timeframe=None writes _1h, not _raw_."""
+    import types
+
+    import pandas as pd
+
+    from scripts import fetch_stocks
+
+    seen = {}
+    fetcher = types.SimpleNamespace(
+        output_dir=str(tmp_path),
+        fetch_stock_data=lambda **kw: seen.update(kw) or pd.DataFrame({"close": [1.0]}),
+    )
+    expected = []
+    tracker = types.SimpleNamespace(
+        should_download=lambda **kw: (
+            expected.extend(kw["expected_output_files"]) or True,
+            "new",
+        ),
+        record_download=lambda **kw: None,
+    )
+
+    result = fetch_stocks.download_single_symbol(
+        fetcher,
+        tracker,
+        "AAPL",
+        "2024-01-02",
+        "2024-01-02",
+        "d",
+        "trades",
+        None,
+        True,
+        "x",
+    )
+
+    assert result["file"] == "AAPL_2024-01-02_2024-01-02_1h.parquet"
+    assert expected[0].endswith("_1h.parquet")
+    assert seen["timeframe"] == "1h"
+
+
+def test_drive_listing_descends_into_subfolders(tmp_path: Path):
+    """Issue #1553: authenticated listing must mirror daily/AAPL/ like gdown."""
+    import types
+
+    from scripts import download_stocks_from_gdrive as gd
+
+    folder = "application/vnd.google-apps.folder"
+    tree = {
+        "root": [
+            {"id": "f1", "name": "top.parquet", "mimeType": "x"},
+            {"id": "d1", "name": "daily", "mimeType": folder},
+        ],
+        "d1": [{"id": "d2", "name": "AAPL", "mimeType": folder}],
+        "d2": [{"id": "f2", "name": "AAPL_day.parquet", "mimeType": "x"}],
+    }
+
+    class _List:
+        def __init__(self, q):
+            self.parent = q.split("'")[1]
+
+        def execute(self):
+            return {"files": tree[self.parent]}
+
+    service = types.SimpleNamespace(
+        files=lambda: types.SimpleNamespace(list=lambda q, **kw: _List(q))
+    )
+
+    listed = gd.list_folder_files(service, "root")
+
+    assert {f["name"] for f in listed} == {
+        "top.parquet",
+        "daily/AAPL/AAPL_day.parquet",
+    }
+    out = gd._destination_path(tmp_path, "daily/AAPL/AAPL_day.parquet")
+    assert out.parent.is_dir() and out.parent == tmp_path / "daily" / "AAPL"
+
+
+def test_fetch_crypto_download_pages_in_milliseconds(tmp_path: Path, monkeypatch):
+    """Issue #1717: the library's pandas-2 timedelta math raised under pandas 3."""
+    import datetime
+    import types
+
+    import pandas as pd
+    from gym_trading_env import downloader
+
+    from scripts import fetch_crypto
+
+    calls: list[int] = []
+
+    class FakeExchange:
+        def __init__(self, _opts):
+            pass
+
+        async def fetch_ohlcv(self, symbol, timeframe, limit, since):
+            calls.append(since)
+            hour = 3_600_000
+            return [[since + i * hour, 1.0, 2.0, 0.5, 1.5, 10.0] for i in range(limit)]
+
+        async def close(self):
+            pass
+
+    # check_dependencies rebinds this module global; restore it afterwards.
+    monkeypatch.setattr(downloader, "_download_symbol", downloader._download_symbol)
+    monkeypatch.setattr(downloader, "ccxt", types.SimpleNamespace(binance=FakeExchange))
+    monkeypatch.setattr(
+        downloader,
+        "EXCHANGE_LIMIT_RATES",
+        {"binance": {"limit": 24, "pause_every": 100, "pause": 0}},
+    )
+    since = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    until = since + datetime.timedelta(days=2)
+
+    assert fetch_crypto.timeframe_ms("1h") == 3_600_000
+    download = fetch_crypto.check_dependencies()
+    download(
+        exchange_names=["binance"],
+        symbols=["BTC/USDT"],
+        timeframe="1h",
+        dir=str(tmp_path),
+        since=since,
+        until=until,
+    )
+
+    start_ms = int(since.timestamp() * 1000)
+    assert calls == [start_ms, start_ms + 24 * 3_600_000]
+    df = pd.read_pickle(tmp_path / "binance-BTCUSDT-1h.pkl")  # noqa: S301
+    # Both days in full: the candle opening at `since` is kept (#1795), and the
+    # last one closes exactly at `until`.
+    assert len(df) == 48
+    assert (df["date_close"] - df.index == pd.Timedelta("1h")).all()
+
+
+def test_validate_all_raw_lob_reports_empty_file(tmp_path: Path, monkeypatch, capsys):
+    """Issue #1713: a zero-row file crashed the run instead of being reported."""
+    import sys
+
+    import pandas as pd
+    import pytest
+
+    from scripts import validate_all_raw_lob
+
+    cols = ["bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
+    empty = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([]), dtype=float)
+    empty.to_parquet(tmp_path / "AAPL_raw_mbp-10_us_hours.parquet")
+    full = pd.DataFrame(
+        [[1.0, 1.1, 1, 1]] * 3,
+        columns=cols,
+        index=pd.date_range("2026-03-02 14:30", periods=3, freq="s"),
+    )
+    full.to_parquet(tmp_path / "META_raw_mbp-10_us_hours.parquet")
+    monkeypatch.setattr(sys, "argv", ["validate_all_raw_lob.py", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exc:
+        validate_all_raw_lob.main()
+
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "empty file (0 rows)" in out
+    assert "META_raw_mbp-10_us_hours.parquet" in out
+
+
+def test_compare_equity_curves_plots_the_random_baseline(tmp_path: Path):
+    """Issue #1715: the RANDOM policy is written as Run "Random"."""
+    import pandas as pd
+
+    def write(name: str, policy: str) -> str:
+        log_dir = tmp_path / name
+        log_dir.mkdir()
+        pd.DataFrame(
+            [
+                {"Steps": s, "Portfolio_Value": 1.0, "Run": r}
+                for r in (policy, "Buy-and-Hold")
+                for s in (0, 1)
+            ]
+        ).to_csv(log_dir / "val_META_portfolio_value_plot.csv", index=False)
+        return str(log_dir)
+
+    td3, rnd = write("td3", "Deterministic"), write("random", "Random")
+    expected = {"TD3", "Random baseline", "Buy-and-Hold"}
+    for scenarios in (
+        [(td3, "TD3"), (rnd, "Random baseline")],
+        [(rnd, "Random baseline"), (td3, "TD3")],
+    ):
+        merged = compare_equity_curves.build_merged_df(scenarios, "META", "val", 1)
+        assert set(merged["Run"].astype(str)) == expected
+
+
+def test_compare_equity_curves_default_dirs_match_scenario_log_dirs():
+    """Issue #1718: the defaults lacked the pooled_ prefix of the log dirs."""
+    from trading_rl.config import ExperimentConfig
+
+    root = Path("src/configs/scenarios/pooled")
+    expected = [
+        Path(ExperimentConfig.from_scenario(root / name, "evaluate").logging.log_dir)
+        for name in (
+            "td3_hft_lob_state_space_pooled_streaming_selected_dsr",
+            "ddpg_hft_lob_state_space_pooled_streaming_selected_dsr",
+        )
+    ]
+    # conftest redirects the output root per test, so compare the dir names.
+    assert [Path(d).name for d, _ in compare_equity_curves.SCENARIOS] == [
+        p.name for p in expected
+    ]
+
+
+def test_compare_equity_curves_rejects_non_positive_stride(monkeypatch, capsys):
+    """Issue #1719: --stride 0 crashed in build_merged_df."""
+    import sys
+
+    import pytest
+
+    called = []
+    monkeypatch.setattr(
+        compare_equity_curves, "build_merged_df", lambda *a, **k: called.append(a)
+    )
+    for bad in ("0", "-5"):
+        monkeypatch.setattr(sys, "argv", ["compare", "--stride", bad])
+        with pytest.raises(SystemExit) as exc:
+            compare_equity_curves.main()
+        assert exc.value.code == 2
+        assert "must be >= 1" in capsys.readouterr().err
+    assert not called
+
+
+def test_validate_per_symbol_analyses_top_of_book_prices(capsys):
+    """Issue #1716: bid_px_00/ask_px_00 were filtered out of the analysis."""
+    import pandas as pd
+
+    from scripts import validate_per_symbol as vps
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["AAPL", "AAPL", "META", "META"],
+            "bid_px_00": [260.0, 2600.0, 600.0, 601.0],
+            "ask_px_00": [260.1, 260.2, 600.1, 601.1],
+        }
+    )
+    vps.validate_split_per_symbol(
+        df, "val", ["price", "size", "volume", "bid_px_00", "ask_px_00"]
+    )
+    out = capsys.readouterr().out
+    assert "No key numeric columns" not in out
+    assert "COLUMN: bid_px_00" in out
+    assert "COLUMN: ask_px_00" in out
+    assert "$2600.00" in out

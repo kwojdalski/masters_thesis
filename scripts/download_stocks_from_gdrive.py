@@ -146,28 +146,54 @@ def download_file_via_api(service, file_id: str, dest_path: Path) -> None:
         raise
 
 
-def list_folder_files(service, folder_id: str) -> list[dict]:
-    files = []
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+
+
+def list_folder_files(service, folder_id: str, prefix: str = "") -> list[dict]:
+    """List files under a Drive folder, descending into subfolders.
+
+    Mirrors ``gdown.download_folder`` (which is recursive) so the authenticated
+    and public paths produce the same tree, e.g. ``daily/AAPL/<file>`` (#1553).
+
+    Returns
+    -------
+    list[dict]
+        ``{"id", "name"}`` entries where ``name`` is the path relative to the
+        listed folder, with ``/`` separators.
+    """
+    files: list[dict] = []
     page_token = None
     while True:
         resp = (
             service.files()
             .list(
-                q=(
-                    f"'{folder_id}' in parents and trashed = false "
-                    "and mimeType != 'application/vnd.google-apps.folder'"
-                ),
-                fields="nextPageToken, files(id, name)",
+                q=f"'{folder_id}' in parents and trashed = false",
+                fields="nextPageToken, files(id, name, mimeType)",
                 pageSize=1000,
                 pageToken=page_token,
             )
             .execute()
         )
-        files.extend(resp.get("files", []))
+        for entry in resp.get("files", []):
+            rel_name = f"{prefix}{entry['name']}"
+            if entry.get("mimeType") == _FOLDER_MIME:
+                files.extend(list_folder_files(service, entry["id"], f"{rel_name}/"))
+            else:
+                files.append({"id": entry["id"], "name": rel_name})
         page_token = resp.get("nextPageToken")
         if not page_token:
             break
     return files
+
+
+def _destination_path(destination: Path, relative_name: str) -> Path:
+    """Resolve a listed name under *destination*, creating parent folders."""
+    out_path = (destination / relative_name).resolve()
+    # Drive names may contain ".." or "/"; never write outside the destination.
+    if not out_path.is_relative_to(destination.resolve()):
+        raise ValueError(f"Refusing to write outside {destination}: {relative_name}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    return out_path
 
 
 def pick_files_with_fzf(files: list[dict]) -> list[dict]:
@@ -237,9 +263,9 @@ def main() -> int:
         logger.info("Downloading {} file(s) into: {}", len(selected), destination)
         downloaded = 0
         for f in selected:
-            out_path = destination / f["name"]
             logger.info("Downloading {}...", f["name"])
             try:
+                out_path = _destination_path(destination, f["name"])
                 download_file_via_api(service, f["id"], out_path)
                 downloaded += 1
                 logger.info("OK: {}", f["name"])
@@ -272,9 +298,9 @@ def main() -> int:
         logger.info("Downloading {} file(s) into: {}", len(remote_files), destination)
         downloaded = 0
         for f in remote_files:
-            out_path = destination / f["name"]
             logger.info("Downloading {}...", f["name"])
             try:
+                out_path = _destination_path(destination, f["name"])
                 download_file_via_api(service, f["id"], out_path)
                 downloaded += 1
                 logger.info("OK: {}", f["name"])

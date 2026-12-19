@@ -18,6 +18,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from cli.legacy import renamed
 from logger import get_logger
+from trading_rl.data_fetchers.crypto import (  # noqa: F401 -- re-exported
+    _download_symbol,
+    patched_download,
+    timeframe_ms,
+)
 
 logger = get_logger(__name__)
 
@@ -46,9 +51,9 @@ def supported_exchanges() -> dict[str, str]:
 def check_dependencies():
     """Check if required packages are installed."""
     try:
-        from gym_trading_env.downloader import download
-
-        return download
+        # The corrected downloader is shared with the training-time
+        # auto-download so both write the same complete candle file (#1883).
+        return patched_download()
     except ImportError:
         logger.error("gym_trading_env package not found")
         logger.info("To fix this, run: pip install gym-trading-env")

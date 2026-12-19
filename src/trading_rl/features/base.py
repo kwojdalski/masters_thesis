@@ -62,16 +62,36 @@ def _forward_gap_weights(
     return gaps.to_numpy(dtype=float)
 
 
-_FLAT_VARIANCE_RTOL = 1e-12
+# Welford/parallel updates leave a constant series with variance of order
+# (eps * mean)**2 ~ 5e-32 * mean**2 (the mean can be off by an ulp). The old
+# 1e-12 * (1 + mean**2) bound was ~1e-6 * |mean| in std terms, which discarded
+# real variance of high-priced levels (a 3-cent std on a 100,000 price, #1911).
+_FLAT_VARIANCE_RTOL = 1e-20
+# E[y^2] - E[y]^2 from cumulative sums cancels with relative error of order
+# n * eps; y is shifted by the session's first value so the scale is the
+# session's own displacement, not the price level.
+_FLAT_CANCELLATION_RTOL = 1e-10
+# A non-constant window of n values has variance >= range**2 / (2 * n), so a
+# variance below 1e-12 * range**2 can only be round-off for any usable window.
+_FLAT_RANGE_RTOL = 1e-12
 
 
-def _is_flat(var, mean):
+def _is_flat(var, scale, rtol: float = _FLAT_VARIANCE_RTOL):
     """True where prior statistics carry no variance (history is constant).
 
-    The tolerance is relative to the mean's scale so float round-off in
-    ``E[x^2] - E[x]^2`` on a constant series does not read as variance.
+    Args:
+        var: Variance estimate(s).
+        scale: Magnitude the round-off in ``var`` is proportional to (the mean
+            for Welford statistics, the shifted mean for cumulative sums, the
+            window range for rolling statistics).
+        rtol: Tolerance relative to ``scale**2``.
+
+    Returns:
+        Boolean (array) that is True where ``var`` is indistinguishable from 0.
+        The test is scale-free: the same relative moves read the same at a
+        price of 100 and of 100,000.
     """
-    return np.asarray(var) <= _FLAT_VARIANCE_RTOL * (1.0 + np.asarray(mean) ** 2)
+    return np.asarray(var) <= rtol * np.asarray(scale) ** 2
 
 
 class RollingWindowScaler:
@@ -125,9 +145,13 @@ class RollingWindowScaler:
         rolling_mean = (
             s.rolling(window=self.window, min_periods=self.min_periods).mean().shift(1)
         )
-        rolling_std = (
-            s.rolling(window=self.window, min_periods=self.min_periods).std().shift(1)
-        )
+        rolling = s.rolling(window=self.window, min_periods=self.min_periods)
+        rolling_std = rolling.std().shift(1)
+        # pandas updates the rolling variance online (add/remove), so a window
+        # that has become constant after large values left it reads ~1e-10
+        # instead of 0, scaled by the departed values rather than the current
+        # mean; _is_flat then misses it. max == min detects it exactly (#1833).
+        constant_window = (rolling.max() == rolling.min()).shift(1, fill_value=False)
 
         # Normalize: (x - rolling_mean) / sqrt(rolling_std^2 + epsilon)
         # epsilon prevents inf/NaN on flat windows (rolling_std == 0), which
@@ -137,7 +161,14 @@ class RollingWindowScaler:
         normalized = (s - rolling_mean) / denom
         # No prior variance (flat history): the first move would be scaled by
         # 1/sqrt(epsilon); treat it like the warm-up instead (#1394).
-        normalized = normalized.where(~_is_flat(rolling_std**2, rolling_mean))
+        # Tolerance relative to the window range, not the mean: a quiet window
+        # of a 100,000 price still carries real variance (#1911).
+        window_range = (rolling.max() - rolling.min()).shift(1)
+        flat = (
+            _is_flat(rolling_std**2, window_range, rtol=_FLAT_RANGE_RTOL)
+            | constant_window.to_numpy()
+        )
+        normalized = normalized.where(~flat)
 
         n_zero_std = int((rolling_std == 0.0).sum())
         if n_zero_std:
@@ -273,6 +304,13 @@ class RunningMeanStd:
             s = data
         else:
             s = pd.Series(data)
+
+        if _is_flat(self.var, self.mean):
+            # Constant on the fit data: no scale to normalize by. Dividing by
+            # sqrt(epsilon) would turn every later deviation into 100x its
+            # raw size (#1590); map to 0 like the session-aware paths.
+            zeros = pd.Series(0.0, index=s.index)
+            return zeros.values if not isinstance(data, pd.Series) else zeros
 
         # Normalize: (x - running_mean) / sqrt(running_var + epsilon)
         normalized = (s - self.mean) / np.sqrt(self.var + self.epsilon)
@@ -482,6 +520,13 @@ class TimeWeightedRunningMeanStd:
         else:
             s = pd.Series(data)
 
+        if _is_flat(self.var, self.mean):
+            # Constant on the fit data: no scale to normalize by. Dividing by
+            # sqrt(epsilon) would turn every later deviation into 100x its
+            # raw size (#1590); map to 0 like the session-aware paths.
+            zeros = pd.Series(0.0, index=s.index)
+            return zeros.values if not isinstance(data, pd.Series) else zeros
+
         # Normalize: (x - running_mean) / sqrt(running_var + epsilon)
         normalized = (s - self.mean) / np.sqrt(self.var + self.epsilon)
 
@@ -530,6 +575,21 @@ class TimeWeightedRunningMeanStd:
         self.total_weight = state_dict["total_weight"]
         self._fitted = self.total_weight > 0
         return self
+
+
+# Normalisation settings a feature-set YAML may pin once at the top level as the
+# default for every feature entry (an entry's own value wins). Both loaders use
+# this tuple so a key accepted by one is not silently ignored by the other.
+NORMALIZATION_DEFAULT_KEYS: tuple[str, ...] = (
+    "normalization_method",
+    "rolling_window",
+    "reset_on_session_break",
+    "session_break_threshold_hours",
+    "use_time_weights",
+    "normalization_epsilon",
+    "normalization_min_periods",
+    "legacy_time_weights",
+)
 
 
 @dataclass
@@ -608,6 +668,14 @@ class FeatureConfig:
         self.normalization_min_periods = int(self.normalization_min_periods)
         if self.normalization_min_periods < 1:
             raise ValueError("normalization_min_periods must be >= 1")
+        # A threshold <= 0 makes every distinct timestamp a session (0) or
+        # switches session resets off entirely (negative), silently (#1783).
+        self.session_break_threshold_hours = float(self.session_break_threshold_hours)
+        if not self.session_break_threshold_hours > 0:
+            raise ValueError(
+                "session_break_threshold_hours must be > 0, "
+                f"got {self.session_break_threshold_hours}"
+            )
         self.domain = str(self.domain).lower().strip()
         self.normalization_method = str(self.normalization_method).lower().strip()
         if self.domain not in set(EnvMode):
@@ -619,6 +687,19 @@ class FeatureConfig:
             raise ValueError(
                 f"Invalid normalization_method '{self.normalization_method}'. "
                 f"Supported values: {sorted(NormalizationMethod)}"
+            )
+        self.rolling_window = int(self.rolling_window)
+        # A rolling z-score needs two prior rows for a sample std; a smaller
+        # window gives NaN on every row, which is filled to a dead 0 column
+        # (#1766). Other methods ignore the field.
+        if (
+            self.normalize
+            and self.normalization_method == NormalizationMethod.ROLLING
+            and self.rolling_window < 2
+        ):
+            raise ValueError(
+                f"rolling_window must be >= 2 for rolling normalization, "
+                f"got {self.rolling_window}"
             )
 
 
@@ -784,16 +865,16 @@ class Feature(ABC):
         morning normalization statistics.
 
         Args:
-            raw_values: Raw feature values with DatetimeIndex
+            raw_values: Raw feature values. A non-datetime index is treated
+                as a single session.
 
         Returns:
             Normalized series with same index as input
         """
-        if not isinstance(raw_values.index, pd.DatetimeIndex):
-            # Fallback: no session detection for non-datetime index
-            normalized = self.scaler.transform(raw_values)
-            return pd.Series(normalized, index=raw_values.index, dtype=float)
-
+        # A non-datetime index has no session gaps to detect, so
+        # detect_session_breaks returns [0] and the whole frame is normalized
+        # online as one session. Falling back to the frozen scaler instead
+        # would z-score every row with statistics of later training rows.
         from trading_rl.features.utils import detect_session_breaks
 
         # Detect session breaks
@@ -874,16 +955,16 @@ class Feature(ABC):
         Similar to _transform_session_aware but uses time-weighted statistics.
 
         Args:
-            raw_values: Raw feature values with DatetimeIndex
+            raw_values: Raw feature values. A non-datetime index is treated
+                as a single session.
 
         Returns:
             Normalized series with same index as input
         """
-        if not isinstance(raw_values.index, pd.DatetimeIndex):
-            # Fallback: no session detection for non-datetime index
-            normalized = self.scaler.transform(raw_values)
-            return pd.Series(normalized, index=raw_values.index, dtype=float)
-
+        # A non-datetime index has no session gaps to detect, so
+        # detect_session_breaks returns [0] and the whole frame is normalized
+        # online as one session. Falling back to the frozen scaler instead
+        # would z-score every row with statistics of later training rows.
         from trading_rl.features.utils import detect_session_breaks
 
         # Detect session breaks
@@ -940,6 +1021,12 @@ class Feature(ABC):
 
         nan_mask = ~np.isfinite(vals)
         valid = ~nan_mask
+        # The z-score is shift-invariant; shifting by the first finite value
+        # removes the price level from E[x^2] - E[x]^2, whose cancellation
+        # error otherwise scales with mean**2 and swamps the variance of a
+        # quiet high-priced series (#1911).
+        if valid.any():
+            vals = vals - vals[np.argmax(valid)]
         clean = np.where(valid, vals, 0.0)
 
         # Causal cumulative sums: stats at index t use only vals[0..t-1].
@@ -957,7 +1044,8 @@ class Feature(ABC):
             epsilon = self.scaler.epsilon
             min_periods = max(self.config.normalization_min_periods, 1)
             normalized = np.where(
-                (counts >= min_periods) & ~nan_mask & ~_is_flat(var, mean),
+                (counts >= min_periods) & ~nan_mask
+                & ~_is_flat(var, mean, rtol=_FLAT_CANCELLATION_RTOL),
                 (vals - mean) / np.sqrt(var + epsilon),
                 0.0,
             )

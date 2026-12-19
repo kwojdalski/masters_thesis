@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated
 
@@ -43,7 +43,7 @@ from rich.markup import escape
 
 from cli.legacy import OVERRIDE, renamed
 from logger.config import get_global_config as _get_global_logging_config
-from trading_rl.config import EXPERIMENT_OUTPUT_DIR
+from trading_rl.config import EXPERIMENT_OUTPUT_DIR, scenario_experiment_name
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CLI = ["uv", "run", "python", str(_REPO_ROOT / "src" / "cli.py")]
@@ -119,20 +119,26 @@ _H4_SCENARIOS = [
 # different physical delay per symbol. FixedTimedLatency resolves the value
 # against each episode's own timestamps at reset.
 #
-# Measured row offsets over episode-sized windows of the real memmap data
-# (median across five windows per symbol): 10 us resolves to k=1 on every
-# symbol -- the smallest possible non-zero delay -- while 100 us gives k=1-5,
-# 1 ms k=2-11 and 5 ms k=2-13. Inter-event gaps are heavy-tailed, so the tick
-# offset grows far more slowly than median-gap arithmetic suggests; the ladder
-# spans 500x in microseconds but only about k=1 to k=13 in ticks. The 10 us arm
-# is the control for "does any non-zero latency prevent convergence".
+# FixedTimedLatency fills an order against the last event at or before its
+# arrival time (`_us_to_ticks`, side="right" stepped back one row, median over
+# probe start points). A delay shorter than the typical inter-event gap
+# therefore resolves to k=0: nothing happened while the order was in flight.
+# Measured on random 10,000-row windows of the real memmap data (#1390): 10 us
+# is sub-gap and resolves to k=0 on 53 of 54 windows across the six symbols,
+# so the 0 us and 10 us arms are near-duplicates, not a "smallest non-zero
+# delay" control. 100 us also resolves to k=0 on many AMZN/AVGO/META/MSFT
+# windows; 1 ms and 5 ms give single-digit k. Inter-event gaps are
+# heavy-tailed, so the tick offset grows far more slowly than median-gap
+# arithmetic suggests. The streaming env logs the resolved k per episode and
+# warns when a non-zero exec_latency_us resolves to k=0. A guaranteed one-event
+# delay is the H5e tick ladder's job (`env.exec_latency_ticks`).
 #
 # Latency requires the `tradingenv` streaming backend -- the gym_trading
 # backends raise on non-zero latency params rather than silently ignoring them
 # (envs/builder.py). Every H5 arm inherits `backend: tradingenv` from H1.
 _H5_SCENARIOS = [
     "pooled/td3_h5_latency_0_dsr",  # 0 us; byte-identical to the H1 scenario
-    "pooled/td3_h5_latency_10us_dsr",  # k=1 tick on every symbol
+    "pooled/td3_h5_latency_10us_dsr",  # sub-gap: usually resolves to k=0
     "pooled/td3_h5_latency_100us_dsr",
     "pooled/td3_h5_latency_1ms_dsr",
     "pooled/td3_h5_latency_5ms_dsr",
@@ -286,9 +292,35 @@ class RunArgs:
 
 def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
     experiment_set = _load_experiment_set(set_name)
+    if args.dev:
+        # Dev runs use a tiny training budget; writing them under the canonical
+        # root would let thesis-export and the reports publish smoke numbers (#1526).
+        experiment_set = replace(
+            experiment_set,
+            output_root=experiment_set.output_root.parent
+            / "dev"
+            / experiment_set.output_root.name,
+        )
     args.experiment_set = experiment_set
     # Set defaults come first so explicit CLI overrides remain authoritative.
     args.overrides = [*experiment_set.overrides, *args.overrides]
+    # Each arm trains and evaluates in output_root/<scenario>; a log_dir
+    # override would send every arm into one directory and only fail after
+    # all of them have trained (#1866).
+    for override in args.overrides:
+        if override.split("=", 1)[0].strip().lstrip("+") == "logging.log_dir":
+            raise typer.BadParameter(
+                f"{override!r}: thesis-experiments sets logging.log_dir per "
+                "scenario; relocate output with the experiment set's output_root "
+                "(--set) instead"
+            )
+    if args.dev:
+        # The output directory alone does not hide a dev run: training and
+        # evaluate still log to the canonical MLflow store under the canonical
+        # experiment name, where the rollout-plots export picks the newest run
+        # (#1867). Appended last so it wins over any set or CLI value.
+        dev_store = (experiment_set.output_root / "mlflow.db").as_posix()
+        args.overrides.append(f"tracking.tracking_uri=sqlite:///{dev_store}")
     _con.print(
         f"[dim]experiment set:[/dim] [cyan]{experiment_set.name}[/cyan]  "
         f"[dim]output:[/dim] {escape(str(experiment_set.output_root))}"
@@ -302,7 +334,16 @@ def _apply_experiment_set(args: RunArgs, set_name: str) -> RunArgs:
 
 
 def _scenario_name(scenario: str) -> str:
-    return scenario.split("/")[-1]
+    """Directory name of a scenario, whatever spelling the set uses.
+
+    ``pooled/foo``, ``pooled/foo/`` and ``pooled/foo/train.yaml`` all name
+    ``foo``. A plain ``split("/")[-1]`` gave ``""`` or ``"train.yaml"`` for the
+    last two, so every arm shared one output directory and log file (#1865).
+    """
+    path = Path(scenario.rstrip("/"))
+    if path.suffix in (".yaml", ".yml"):
+        path = path.parent
+    return path.name
 
 
 def _log_file(scenario: str, suffix: str, args: RunArgs | None = None) -> Path:
@@ -409,16 +450,23 @@ def _run_parallel_jobs(
         _watch_hint(label, [log for _, log in jobs])
         _con.print(f"Waiting for [bold]{len(futures)}[/bold] {label} job(s)...")
         failed: list[Path] = []
-        for future in concurrent.futures.as_completed(futures):
-            log = futures[future]
-            try:
-                future.result()
-                _con.print(f"  [green]done:[/green] {log.name}")
-            except subprocess.CalledProcessError as exc:
-                _con.print(
-                    f"  [red]FAILED[/red] (rc={exc.returncode}): {escape(str(log))}"
-                )
-                failed.append(log)
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                log = futures[future]
+                try:
+                    future.result()
+                    _con.print(f"  [green]done:[/green] {log.name}")
+                except subprocess.CalledProcessError as exc:
+                    _con.print(
+                        f"  [red]FAILED[/red] (rc={exc.returncode}): {escape(str(log))}"
+                    )
+                    failed.append(log)
+        except BaseException:
+            # Ctrl-C: the with-block's shutdown(wait=True) would otherwise start
+            # every queued job, which never saw the SIGINT, and wait hours for
+            # them (#1868). Running children got the SIGINT themselves.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
     if failed:
         _err.print(
@@ -490,6 +538,40 @@ def _check_guardrails(scenarios: list[str], args: RunArgs) -> None:
         raise typer.Exit(code=1)
 
     _con.print("[green]All scenarios passed guardrails.[/green]\n")
+
+
+def _last_int_override(overrides: list[str], key: str) -> int | None:
+    """Value of the last ``key=<int>`` in *overrides*, or None if absent."""
+    for item in reversed(overrides):
+        name, sep, value = item.partition("=")
+        if sep and name.strip().lstrip("+") == key:
+            try:
+                return int(value.strip())
+            except ValueError:
+                return None
+    return None
+
+
+def _dev_overrides(dev_steps: int, overrides: list[str] | None = None) -> list[str]:
+    """Overrides for a ``--dev`` run.
+
+    ``init_rand_steps`` is capped alongside ``max_steps`` because off-policy
+    trainers only optimize after the random warmup; with the shipped 5000 a
+    2000-step dev run would never reach the update path.
+
+    ``--dev`` caps the budget rather than setting it: these are appended after
+    *overrides* (experiment-set defaults plus explicit CLI values), so a smaller
+    ``training.max_steps`` there is kept and an explicit
+    ``training.init_rand_steps`` is not replaced by the derived warmup (#1680).
+    Scenario YAML values are not inspected; they are far above any dev budget.
+    """
+    overrides = overrides or []
+    configured = _last_int_override(overrides, "training.max_steps")
+    max_steps = dev_steps if configured is None else min(configured, dev_steps)
+    result = [f"training.max_steps={max_steps}"]
+    if _last_int_override(overrides, "training.init_rand_steps") is None:
+        result.append(f"training.init_rand_steps={max(1, max_steps // 10)}")
+    return result
 
 
 def _train_all(
@@ -628,7 +710,9 @@ def _export_all(scenarios: list[str], args: RunArgs) -> None:
                 "--input",
                 str(args.experiment_set.output_root / _scenario_name(scenario)),
                 "--experiment-name",
-                scenario.replace("/", "_"),
+                # A trailing slash or train.yaml must not leak into the
+                # snapshot name (#1865).
+                scenario_experiment_name(scenario),
             ]
         )
     _con.print("[green]Thesis snapshots updated.[/green]")
@@ -649,6 +733,17 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
             f"{hypothesis} as a list of scenarios"
         )
     scenarios = configured
+    # Each arm trains and evaluates in output_root/<name>; two scenarios with
+    # the same name would share a directory and evaluate each other's
+    # checkpoint (#1865).
+    names = [_scenario_name(scenario) for scenario in scenarios]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates or "" in names:
+        raise typer.BadParameter(
+            f"Experiment set {args.experiment_set.name!r} lists {hypothesis} "
+            f"scenarios that do not map to unique directory names: "
+            f"{', '.join(repr(name) for name in duplicates or [''])}"
+        )
     eval_only = _EVAL_ONLY[hypothesis]
     skip_guardrails = args.skip_guardrails or args.dev
 
@@ -671,9 +766,14 @@ def run_hypothesis(hypothesis: str, args: RunArgs) -> None:
         if args.max_train_seconds:
             extra.append(f"training.max_train_seconds={args.max_train_seconds}")
         if args.dev:
-            extra.append(f"training.max_steps={args.dev_steps}")
+            extra.extend(_dev_overrides(args.dev_steps, args.overrides))
         if skip_guardrails:
             extra.append("training.skip_guardrails=true")
+        else:
+            # The pre-flight check above already showed any warnings. Without
+            # this, each training subprocess re-prompts on stdin, which hangs
+            # under --parallel (prompt lands in the log file) (#1525).
+            extra.append("training.skip_guardrail_prompts=true")
         args.trained_since = time.time()
         _train_all(scenarios, args, extra_overrides=extra)
         _con.print()

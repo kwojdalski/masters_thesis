@@ -50,6 +50,9 @@ class _FakeParams:
     def __getitem__(self, _idx):
         return self
 
+    def items(self, *_args):
+        return iter(())
+
 
 class _FakeTd3Loss:
     def __init__(self) -> None:

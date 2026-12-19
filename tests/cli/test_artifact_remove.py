@@ -51,3 +51,59 @@ def test_file_store_delete_reports_the_removed_file(tmp_path: Path) -> None:
 
     assert command._delete_artifact_path(object(), "run1", "a/b.txt", str(tmp_path))
     assert not (tmp_path / "a" / "b.txt").exists()
+
+
+@pytest.mark.parametrize("command", ["list", "remove"])
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_non_positive_limit_is_rejected(command: str, limit: str) -> None:
+    """#1650: --limit 0 used to select every run on the server path."""
+    app = runpy.run_path(str(_CLI_SCRIPT))["app"]
+    argv = ["artifact", command, "--limit", limit]
+    if command == "remove":
+        argv.insert(2, "--all")
+
+    result = CliRunner().invoke(app, argv)
+
+    assert result.exit_code == 2, result.output
+
+
+def test_params_reject_non_positive_max_runs() -> None:
+    from cli.commands.artifacts_command import ArtifactsParams
+
+    with pytest.raises(ValueError, match="max_runs"):
+        ArtifactsParams(max_runs=0)
+
+
+def test_file_store_list_reaches_fallback_newest_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1736: MlflowClient() raised for a file store before the fallback ran."""
+    import time
+
+    import mlflow
+
+    from cli.commands.artifacts_command import ArtifactsParams
+
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    client = mlflow.MlflowClient((tmp_path / "mlruns").as_uri())
+    exp = client.create_experiment("e")
+    for i in range(3):
+        run = client.create_run(exp, run_name=f"run{i}")
+        note = tmp_path / "note.txt"
+        note.write_text(str(i))
+        client.log_artifact(run.info.run_id, str(note))
+        client.set_terminated(run.info.run_id)
+        time.sleep(0.01)
+    client.delete_run(client.search_runs([exp], filter_string="")[-1].info.run_id)
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "false")
+
+    command = ArtifactsCommand(Console(record=True, width=200))
+    # A plain path, not the file:// URI above: MLflow caches the opened store.
+    command.execute(ArtifactsParams(tracking_uri=str(tmp_path / "mlruns"), max_runs=1))
+    out = command.console.export_text()
+    assert "Falling back" in out
+    assert "(run2)" in out
+    assert "run0" not in out and "run1" not in out
+
+    runs = command._safe_list_runs_file_store(tmp_path / "mlruns", exp)
+    assert [r["run_name"] for r in runs] == ["run2", "run1"]

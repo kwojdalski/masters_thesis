@@ -48,12 +48,25 @@ def test_velocity_does_not_count_the_overnight_gap():
     assert list(legacy) == pytest.approx([0, 0, 3, 0])
 
 
+def _output_unchanged_by_correction(node: dict) -> bool:
+    """True where the formula fix cannot change a shipped feature's values.
+
+    return_lag v2 (#1912) only differs from v1 on a zero previous value, which a
+    close price never has, so its checkpoints need no pin.
+    """
+    params = node.get("params") or {}
+    return node.get("feature_type") == "return_lag" and params.get(
+        "column", "close"
+    ) in ("close", "open", "high", "low")
+
+
 def _walk(node, found):
     if isinstance(node, dict):
         feature_class = FeatureRegistry._registry.get(node.get("feature_type"))
         if (
             feature_class is not None
             and getattr(feature_class, "FORMULA_VERSION", 1) > 1
+            and not _output_unchanged_by_correction(node)
         ):
             found.append(node)
         for value in node.values():
@@ -127,7 +140,7 @@ def test_shipped_feature_sets_pin_the_old_session_zscore_warmup():
     assert {fc.normalization_min_periods for fc in pipeline.feature_configs} == {1}
 
 
-def _prepare_trend(tmp_path, **params):
+def _prepare_trend(tmp_path, warmup_rows: int = 0, **params):
     import numpy as np
 
     from trading_rl.data_utils import PrepareDataConfig, prepare_data
@@ -153,6 +166,7 @@ def _prepare_trend(tmp_path, **params):
             validation_size=100,
             test_size=100,
             feature_cache_dir=None,
+            warmup_rows=warmup_rows,
         ),
         feature_pipeline=pipeline,
     )
@@ -166,6 +180,13 @@ def test_trend_restarts_at_each_split_on_contiguous_data(tmp_path):
     )
     legacy_val = _prepare_trend(tmp_path, legacy_formula=True)[1]
     assert legacy_val["feature_trend"].iloc[0] > 2.0
+
+
+def test_trend_restarts_after_the_train_warmup(tmp_path):
+    """Issue #1863: the dropped warm-up rows anchored the train episode."""
+    train = _prepare_trend(tmp_path, warmup_rows=30)[0]
+    # _finalize_splits drops the warm-up rows after prepare_data.
+    assert train["feature_trend"].iloc[30] == pytest.approx(1.0)
 
 
 def test_ofi_autocorrelation_waits_for_enough_pairs():

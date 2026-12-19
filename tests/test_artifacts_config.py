@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from trading_rl import ExperimentConfig
 from trading_rl.callbacks.artifacts_config import log_training_parameters
 
@@ -67,8 +69,41 @@ def test_source_scenario_yaml_is_logged(monkeypatch):
 
     sources = [path for path, dest in logged if dest == "config/source"]
     assert sources == [
-        "src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/train.yaml"
+        str(
+            Path(
+                "src/configs/scenarios/pooled/td3_hft_lob_state_space_pooled_streaming_selected/train.yaml"
+            ).resolve()
+        )
     ]
+
+
+def test_source_yaml_is_the_file_loaded_not_a_cwd_name_match(tmp_path, monkeypatch):
+    """#1953: an out-of-tree scenario logged the cwd checkout's same-named file."""
+    from trading_rl.callbacks import artifacts_config
+
+    logged: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        artifacts_config.mlflow,
+        "log_artifact",
+        lambda path, artifact_path=None: logged.append((str(path), artifact_path)),
+    )
+    scenario = tmp_path / "scenarios" / "aapl_minimal"
+    scenario.mkdir(parents=True)
+    (scenario / "train.yaml").write_text("seed: 7\n")
+
+    config = ExperimentConfig.load(scenario)
+    config.logging.log_dir = None
+    artifacts_config.log_config_artifact(config)
+
+    sources = [path for path, dest in logged if dest == "config/source"]
+    assert sources == [str((scenario / "train.yaml").resolve())]
+
+    # A config built in memory has no source file and logs none.
+    logged.clear()
+    bare = ExperimentConfig()
+    bare.logging.log_dir = None
+    artifacts_config.log_config_artifact(bare)
+    assert not [path for path, dest in logged if dest == "config/source"]
 
 
 def test_log_training_parameters_survives_changed_resumed_param(tmp_path):
@@ -102,7 +137,10 @@ def test_log_training_parameters_logs_trained_symbols_not_crypto_defaults(
     config = ExperimentConfig()
     config.seed = 1
     config.data.download_data = False
-    config.data.data_paths = ["stocks/AAPL/a.parquet", "stocks/MSFT/b.parquet"]
+    config.data.data_paths = [
+        "stocks/AAPL/AAPL_2026-02-25.parquet",
+        "stocks/MSFT/MSFT_2026-02-25.parquet",
+    ]
 
     log_training_parameters(config)
 

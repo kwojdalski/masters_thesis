@@ -8,6 +8,8 @@ features:
   # Price momentum/returns (z-scored, loses trend signal)
   - name: "log_return"
     feature_type: "log_return"
+    params:
+      legacy_session_formula: true  # keep values of existing checkpoints (#1493, #1494)
     normalize: true
 
   # Cumulative trend (min-max normalized, preserves trend!)

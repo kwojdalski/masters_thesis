@@ -16,6 +16,28 @@ from trading_rl.evaluation.metric_meta import METRIC_LEGEND, METRIC_META_BY_KEY
 
 from .base_command import BaseCommand
 
+_POST_TRAINING_INTERRUPTED_MSG = (
+    "Training complete, but checkpoint save or final evaluation was "
+    "interrupted; partial results saved."
+)
+
+
+def _post_training_interrupted(result: dict[str, Any]) -> bool:
+    """Return True when Ctrl-C hit the phase after training.
+
+    The runner records an interrupt during the checkpoint save or the final
+    evaluation only in ``final_metrics``; the top-level flag covers training
+    alone. Without this the CLI reported a normal finish while results.json
+    held only the splits that finished (#1698).
+
+    Args:
+        result: Payload returned by ``run_single_experiment``.
+
+    Returns:
+        Whether the post-training phase was cut short.
+    """
+    return bool((result.get("final_metrics") or {}).get("interrupted"))
+
 
 @dataclass
 class TrainingParams:
@@ -36,10 +58,16 @@ class TrainingParams:
     clear_cache: bool = False
 
     def __post_init__(self) -> None:
+        # 0 was read as "not given" and a negative budget set a target below
+        # the checkpoint step, then reported a successful resume (#1647).
+        if self.additional_steps is not None and self.additional_steps < 1:
+            raise ValueError(
+                f"additional_steps must be >= 1, got {self.additional_steps}."
+            )
         # additional_steps is only read on the resume path, so without a
         # checkpoint it was silently ignored and a fresh full-length run
         # started. Checked here so the CLI and the MCP tool both reject it.
-        if self.additional_steps and not (
+        if self.additional_steps is not None and not (
             self.checkpoint_path or self.from_checkpoint or self.from_last_checkpoint
         ):
             raise ValueError(
@@ -134,8 +162,16 @@ class TrainingCommand(BaseCommand):
             f"Max training steps is {current_steps:,}. Change it?", default=False
         )
         if override_steps:
-            new_steps = typer.prompt("New max steps", default=current_steps)
-            config.training.max_steps = int(new_steps)
+            new_steps = int(typer.prompt("New max steps", default=current_steps))
+            # Config validation already ran, so enforce its max_steps > 0 rule
+            # here; otherwise a 0 or negative answer "completes" without
+            # training (#1694).
+            while new_steps <= 0:
+                self.console.print(
+                    f"[red]Max steps must be greater than 0, got {new_steps}.[/red]"
+                )
+                new_steps = int(typer.prompt("New max steps", default=current_steps))
+            config.training.max_steps = new_steps
 
         cache_enabled = (
             getattr(config.data, "feature_cache_dir", ".cache/feature_transformation")
@@ -146,8 +182,18 @@ class TrainingCommand(BaseCommand):
                 "Process features from scratch (skip cache)?", default=False
             ):
                 config.data.feature_cache_dir = None
+                # With lazy_load the prepared-splits cache is read before the
+                # feature cache, so disabling only the latter recomputed
+                # nothing (#1648). This run rewrites the prepared splits.
+                from trading_rl.cache_utils import invalidate_prepared_splits_cache
+
+                prepared = invalidate_prepared_splits_cache(config)
+                note = (
+                    f" Prepared splits cache cleared: {prepared}." if prepared else ""
+                )
                 self.console.print(
-                    "[yellow]Feature cache disabled — features will be recomputed.[/yellow]"
+                    "[yellow]Feature cache disabled — features will be "
+                    f"recomputed.{note}[/yellow]"
                 )
         else:
             self.console.print(
@@ -216,6 +262,8 @@ class TrainingCommand(BaseCommand):
                         task,
                         description="Training interrupted; final evaluation complete!",
                     )
+                elif _post_training_interrupted(result):
+                    progress.update(task, description=_POST_TRAINING_INTERRUPTED_MSG)
                 else:
                     progress.update(task, description="Training complete!")
 
@@ -253,6 +301,8 @@ class TrainingCommand(BaseCommand):
             self.console.print(
                 "[yellow]Training resumed, interrupted, and final evaluation completed.[/yellow]"
             )
+        elif _post_training_interrupted(result):
+            self.console.print(f"[yellow]{_POST_TRAINING_INTERRUPTED_MSG}[/yellow]")
         else:
             self.console.print(
                 "[green]Training resumed and completed successfully![/green]"

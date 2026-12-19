@@ -9,6 +9,11 @@ Categories:
 - Volatility: ATR, NATR, BBANDS
 - Volume: OBV, AD, ADOSC
 - Trend Strength: ADX, AROON
+
+Every indicator is computed on each trading session separately, so the first
+bars of a session never see the previous session's bars or the overnight gap
+(#1611); ``params.legacy_session_formula: true`` restores the whole-frame
+computation.
 """
 
 import numpy as np
@@ -17,6 +22,7 @@ import talib
 
 from trading_rl.features.base import Feature
 from trading_rl.features.registry import register_feature
+from trading_rl.features.utils import session_local
 
 
 def _col(df: pd.DataFrame, name: str) -> np.ndarray:
@@ -37,9 +43,12 @@ class SMAFeature(Feature):
         period: Lookback period (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         sma = talib.SMA(_col(df, "close"), timeperiod=period)
@@ -55,9 +64,12 @@ class EMAFeature(Feature):
         period: Lookback period (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         ema = talib.EMA(_col(df, "close"), timeperiod=period)
@@ -73,9 +85,12 @@ class WMAFeature(Feature):
         period: Lookback period (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         wma = talib.WMA(_col(df, "close"), timeperiod=period)
@@ -90,9 +105,12 @@ class DEMAFeature(Feature):
         period: Lookback period (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         dema = talib.DEMA(_col(df, "close"), timeperiod=period)
@@ -107,9 +125,12 @@ class TEMAFeature(Feature):
         period: Lookback period (default: 20)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         tema = talib.TEMA(_col(df, "close"), timeperiod=period)
@@ -132,10 +153,12 @@ class TALibRSIFeature(Feature):
     """
 
     FORMULA_VERSION = 2
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
 
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         close = _col(df, "close")
@@ -163,9 +186,12 @@ class MACDFeature(Feature):
         signalperiod: Signal line period (default: 9)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         fastperiod = self.config.params.get("fastperiod", 12)
         slowperiod = self.config.params.get("slowperiod", 26)
@@ -189,9 +215,12 @@ class MOMFeature(Feature):
         period: Lookback period (default: 10)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 10)
         mom = talib.MOM(_col(df, "close"), timeperiod=period)
@@ -207,9 +236,12 @@ class ROCFeature(Feature):
         period: Lookback period (default: 10)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 10)
         roc = talib.ROC(_col(df, "close"), timeperiod=period)
@@ -225,9 +257,12 @@ class CMOFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         cmo = talib.CMO(_col(df, "close"), timeperiod=period)
@@ -247,10 +282,12 @@ class WILLRFeature(Feature):
     """
 
     FORMULA_VERSION = 3
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
 
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         willr = talib.WILLR(
@@ -274,9 +311,12 @@ class CCIFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         cci = talib.CCI(
@@ -299,9 +339,12 @@ class ATRFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         atr = talib.ATR(
@@ -319,9 +362,12 @@ class NATRFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         natr = talib.NATR(
@@ -344,10 +390,12 @@ class BBANDSFeature(Feature):
     """
 
     FORMULA_VERSION = 2
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
 
     def required_columns(self) -> list[str]:
         return ["close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 20)
         nbdevup = self.config.params.get("nbdevup", 2)
@@ -390,9 +438,12 @@ class OBVFeature(Feature):
     change normalized by rolling volume instead of a raw rate of change.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["close", "volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         obv = talib.OBV(_col(df, "close"), _col(df, "volume"))
         obv_series = pd.Series(obv, index=df.index)
@@ -415,9 +466,12 @@ class ADFeature(Feature):
     change normalized by rolling volume instead of a raw rate of change.
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low", "close", "volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         ad = talib.AD(
             _col(df, "high"),
@@ -445,10 +499,12 @@ class ADOSCFeature(Feature):
     """
 
     FORMULA_VERSION = 2
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
 
     def required_columns(self) -> list[str]:
         return ["high", "low", "close", "volume"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         fastperiod = self.config.params.get("fastperiod", 3)
         slowperiod = self.config.params.get("slowperiod", 10)
@@ -484,9 +540,12 @@ class ADXFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low", "close"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         adx = talib.ADX(
@@ -504,9 +563,12 @@ class AROONFeature(Feature):
         period: Lookback period (default: 14)
     """
 
+    SESSION_FORMULA_VERSION = 1  # 1: computed per session (#1611)
+
     def required_columns(self) -> list[str]:
         return ["high", "low"]
 
+    @session_local
     def compute(self, df: pd.DataFrame) -> pd.Series:
         period = self.config.params.get("period", 14)
         aroon_down, aroon_up = talib.AROON(

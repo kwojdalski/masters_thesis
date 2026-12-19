@@ -41,6 +41,19 @@ class TestIpcServerStartsOnInit:
         finally:
             hooks.teardown()
 
+    def test_bind_failure_disables_ipc_instead_of_raising(self, monkeypatch):
+        """Issue #1838: a socket that cannot be bound must not abort training."""
+
+        def _refuse(*args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(ipc_module, "Listener", _refuse)
+
+        hooks = TrainerRuntimeHooks(_trainer(ipc_enabled=True))
+
+        assert hooks._ipc is None
+        hooks.teardown()
+
     def test_ipc_enabled_false_starts_no_server(self):
         hooks = TrainerRuntimeHooks(_trainer(ipc_enabled=False))
 

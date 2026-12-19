@@ -87,7 +87,12 @@ def _parse_args() -> argparse.Namespace:
         metavar="DIR",
         help="Override the thesis/qmd/results root directory.",
     )
-    return p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    args = p.parse_args(rename_options(sys.argv[1:], _RENAMED))
+    # pandas reads head(0) as no rows and head(-n) as all but the last n, and
+    # either would replace the committed snapshot (#1580).
+    if args.limit < 1:
+        p.error("--limit must be >= 1")
+    return args
 
 
 def main() -> int:
@@ -110,6 +115,11 @@ def main() -> int:
 
     df = pd.read_parquet(args.input)
     trimmed = df.head(args.limit)
+    if trimmed.empty:
+        # The stale-file sweep below would delete the committed snapshot and
+        # leave an empty table as the only match.
+        logger.error("source file has no rows: {}", args.input)
+        return 1
 
     name_parts = [args.split]
     if args.symbol:

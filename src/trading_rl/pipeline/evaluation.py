@@ -21,10 +21,15 @@ from trading_rl.constants import (
     SplitName,
 )
 from trading_rl.data.hft import _deduplicate_hft_index_single, _derive_close_hft_single
-from trading_rl.data.loading import build_feature_pipeline_with_state
+from trading_rl.data.loading import (
+    build_feature_pipeline_with_state,
+    load_trading_data,
+)
 from trading_rl.data.preparation import (
     _drop_incomplete_rows,
+    _stamp_dataset_periods_per_year,
     resolve_feature_pipeline,
+    symbol_from_path,
 )
 from trading_rl.envs import AlgorithmicEnvironmentBuilder, EnvBuildParams
 from trading_rl.envs.latency import latency_price_frame
@@ -51,8 +56,10 @@ from trading_rl.evaluation.returns import (
     is_broker_backend,
 )
 from trading_rl.evaluation.statistical_benchmarks import (
+    random_policy_positions,
     resolve_random_benchmark_seed,
 )
+from trading_rl.features import create_default_pipeline
 from trading_rl.pipeline.explainability import run_explainability_analysis
 from trading_rl.profiler import get_profiler
 
@@ -232,12 +239,38 @@ def _evaluation_rollout(result: Any | None) -> Any | None:
     return getattr(result, "rollout", None)
 
 
-def _eval_window(split_ctx: EvaluationContext) -> tuple[Any, Any] | None:
+def _scored_steps(
+    split_ctx: EvaluationContext,
+    strategy_simple_returns: np.ndarray | None,
+    rollout: Any | None = None,
+) -> int:
+    """Number of steps the rollout actually scored, capped at the planned horizon.
+
+    A rollout that ends early (e.g. bankruptcy) scores fewer than
+    ``split_ctx.max_steps`` steps; reporting the planned horizon labeled a
+    1-2 step result with the full eval_steps window (#1859). Same count as
+    ``evaluate``'s ``len(result.simple_returns)``.
+    """
+    planned = int(split_ctx.max_steps)
+    n: int | None = None
+    if strategy_simple_returns is not None:
+        n = len(strategy_simple_returns)
+    elif rollout is not None:
+        batch_size = getattr(rollout, "batch_size", None)
+        if batch_size is not None and len(batch_size) > 0:
+            n = int(batch_size[-1])
+    return planned if n is None else max(0, min(n, planned))
+
+
+def _eval_window(
+    split_ctx: EvaluationContext, scored_steps: int | None = None
+) -> tuple[Any, Any] | None:
     """Timestamps of the first and last bar the rollout scored."""
     df = split_ctx.df
     if df is None or len(df) == 0:
         return None
-    last = min(int(split_ctx.max_steps), len(df) - 1)
+    steps = split_ctx.max_steps if scored_steps is None else scored_steps
+    last = min(int(steps), len(df) - 1)
     return df.index[0], df.index[last]
 
 
@@ -249,12 +282,18 @@ def _random_baseline_trials(
     Same function the evaluate CLI uses, so the benchmark table's random row, the
     training-time tests and `evaluate` agree for the same split.
     """
+    positions, position_probs = random_policy_positions(config.env)
     return compute_random_returns_from_prices(
         latency_price_frame(split_ctx.df, config.env)[price_column],
         split_ctx.max_steps,
         n_trials=config.benchmarks.n_random_trials,
         seed=resolve_random_benchmark_seed(config),
         trading_fees=config.env.trading_fees,
+        positions=positions,
+        position_probs=position_probs,
+        every_n=getattr(config.env, "action_every_n_steps", 1),
+        broker_returns=is_broker_backend(getattr(config.env, "backend", None)),
+        flat_start=is_anytrading_backend(getattr(config.env, "backend", None)),
     )
 
 
@@ -283,6 +322,7 @@ def run_statistical_tests_for_split(
             latency_price_frame(split_ctx.df, config.env),
             config.benchmarks,
             price_column,
+            backend=config.env.backend,
         )
 
         random_trials = None
@@ -290,7 +330,16 @@ def run_statistical_tests_for_split(
             logger.info(
                 "compute random baseline n_trials={}", config.benchmarks.n_random_trials
             )
-            random_trials = _random_baseline_trials(split_ctx, config, price_column)
+            # Isolated so a random-baseline failure drops only that comparison,
+            # not the buy-and-hold/TWAP/VWAP tests of the split (#1676).
+            try:
+                random_trials = _random_baseline_trials(split_ctx, config, price_column)
+            except Exception as rand_err:
+                logger.warning(
+                    "statistical tests: random baseline failed split={} err={}",
+                    split_ctx.split,
+                    rand_err,
+                )
 
         periods_per_year = _periods_per_year_from_index(
             split_ctx.df
@@ -303,6 +352,7 @@ def run_statistical_tests_for_split(
             random_baseline_trials=random_trials,
             periods_per_year=periods_per_year,
             broker_returns=is_broker_backend(config.env.backend),
+            flat_start=is_anytrading_backend(config.env.backend),
         )
         MLflowTrainingCallback.log_statistical_tests(
             statistical_test_results,
@@ -311,6 +361,12 @@ def run_statistical_tests_for_split(
             research_artifact_subdir=config.statistical_testing.research_artifact_subdir,
         )
         logger.info("statistical significance tests complete split={}", split_ctx.split)
+        import mlflow
+
+        # A resume reopens the run; without an explicit 0 an earlier segment's
+        # failure flag would stay the run's latest value (#1942).
+        if mlflow.active_run():
+            mlflow.log_metric(f"{split_ctx.split}_statistical_tests_failed", 0)
     except Exception:
         logger.opt(exception=True).error(
             "statistical tests failed split={}", split_ctx.split
@@ -341,7 +397,10 @@ def _save_benchmark_table_for_split(
         split_ctx.df
     ) or periods_per_year_from_timeframe(getattr(config.data, "timeframe", "1d"))
     benchmarks, _ = BenchmarkEngine.build(
-        latency_price_frame(split_ctx.df, config.env), config.benchmarks, price_column
+        latency_price_frame(split_ctx.df, config.env),
+        config.benchmarks,
+        price_column,
+        backend=config.env.backend,
     )
 
     random_trials: list[np.ndarray] | None = None
@@ -387,6 +446,7 @@ def _save_benchmark_table_for_split(
         periods_per_year=periods_per_year,
         random_trials=random_trials,
         broker_returns=is_broker_backend(config.env.backend),
+        flat_start=is_anytrading_backend(config.env.backend),
     )
     enabled_metrics = enabled_metric_names(config)
     if enabled_metrics is not None:
@@ -400,7 +460,9 @@ def _save_benchmark_table_for_split(
     output_dir = Path(config.logging.log_dir) / "benchmark_tables"
     save_benchmark_table_artifact(
         split=split,
-        split_df=split_ctx.df.iloc[: split_ctx.max_steps + 1],
+        split_df=split_ctx.df.iloc[
+            : _scored_steps(split_ctx, strategy_simple_returns) + 1
+        ],
         bench_out=bench_out,
         strategy_metrics=filter_metric_report(evaluation_report, enabled_metrics),
         output_dir=output_dir,
@@ -483,6 +545,12 @@ def evaluate_split(
         logger.warning(
             "observation sample artifact failed split={} err={}", split, sample_error
         )
+
+    # RANDOM samples from the global torch RNG, so its rollout would depend on
+    # whatever ran before; `evaluate` reseeds per split, and so must this path
+    # for both to produce the same rollout (#1532).
+    if str(algorithm).upper() == "RANDOM" and config.seed is not None:
+        torch.manual_seed(config.seed)
 
     with profiler.stage(f"eval_rollout_{split}"):
         eval_output = trainer.evaluate(
@@ -576,7 +644,7 @@ def evaluate_split(
                 split_evaluation_report,
                 split=split,
                 df=split_ctx.df,
-                max_steps=split_ctx.max_steps,
+                max_steps=_scored_steps(split_ctx, strategy_simple_returns, rollout),
                 enabled=enabled_metric_names(config),
             )
             with tempfile.TemporaryDirectory() as _td:
@@ -634,7 +702,10 @@ def evaluate_split(
             evaluation_report=split_evaluation_report,
             interrupted=interrupted,
             eval_steps=split_ctx.max_steps,
-            eval_window=_eval_window(split_ctx),
+            eval_window=_eval_window(
+                split_ctx,
+                _scored_steps(split_ctx, strategy_simple_returns, rollout),
+            ),
         )
     finally:
         try:
@@ -682,11 +753,13 @@ def evaluate_per_symbol(
     results: dict[str, dict[str, Any]] = {}
     for raw_path in val_data_paths:
         data_path = Path(raw_path)
-        symbol = data_path.parent.name
+        # The per-symbol scaler states are keyed by filename prefix (#1603).
+        symbol = symbol_from_path(data_path)
         split_key = f"val__{symbol}"
         logger.info("per-symbol eval symbol={} path={}", symbol, data_path)
         try:
-            df = pd.read_parquet(data_path)
+            # Same loader as data preparation, which also accepts pickles (#1893).
+            df = load_trading_data(str(data_path))
             if max_rows_per_file is not None:
                 df = df.iloc[:max_rows_per_file]
             df = _drop_incomplete_rows(df, str(data_path), logger)
@@ -698,20 +771,23 @@ def evaluate_per_symbol(
                     df, levels=filter_lob_levels, keep_trades=filter_lob_keep_trades
                 )
 
-            pipeline = resolve_feature_pipeline(config, logger)
-            if pipeline is not None:
-                restored = build_feature_pipeline_with_state(
-                    pipeline,
-                    feature_pipeline_state=feature_pipeline_state,
-                    symbol=symbol,
+            # Without a feature file, per-day preparation trains on the default
+            # pipeline, so the policy expects its columns (#1891, as #1626).
+            pipeline = (
+                resolve_feature_pipeline(config, logger) or create_default_pipeline()
+            )
+            restored = build_feature_pipeline_with_state(
+                pipeline,
+                feature_pipeline_state=feature_pipeline_state,
+                symbol=symbol,
+            )
+            if not restored.restored:
+                raise RuntimeError(
+                    "pooled feature pipeline state unavailable — refusing to "
+                    "fit a fresh pipeline on validation data (would leak "
+                    "eval-set statistics into GLOBAL-normalized features)"
                 )
-                if not restored.restored:
-                    raise RuntimeError(
-                        "pooled feature pipeline state unavailable — refusing to "
-                        "fit a fresh pipeline on validation data (would leak "
-                        "eval-set statistics into GLOBAL-normalized features)"
-                    )
-                df = pd.concat([df, pipeline.transform(df)], axis=1)
+            df = pd.concat([df, pipeline.transform(df)], axis=1)
 
             if mode == EnvMode.HFT:
                 df = _derive_close_hft_single(df, data_path.stem, logger)
@@ -722,6 +798,10 @@ def evaluate_per_symbol(
             # and test (second half); scoring the whole file would leak the
             # held-out test rows into the "val" metrics.
             # The cold-start warm-up rows are dropped as in data preparation.
+            # Annualized with the factor of the whole file, as the prepared
+            # per-symbol files are; the half alone infers too small a factor
+            # for 24/7 data (#1874).
+            _stamp_dataset_periods_per_year(df)
             df = df.iloc[: len(df) // 2]
             warmup_rows = getattr(config.data, "warmup_rows", 0) or 0
             if warmup_rows:
@@ -747,6 +827,18 @@ def evaluate_per_symbol(
                     "eval_steps": result.eval_steps,
                     "eval_window": result.eval_window,
                 }
+                if result.interrupted:
+                    # Ctrl-C in the statistical tests: keep this symbol's
+                    # result but do not carry on with the remaining symbols.
+                    raise EvaluationInterrupted(results)
+        except EvaluationInterrupted:
+            raise
+        except KeyboardInterrupt:
+            # Carry the finished symbols so the runner can still save them
+            # (same contract as evaluate_all_splits, #1145). Caught for the
+            # whole iteration: loading and transforming a day file takes most
+            # of each symbol's wall time, so a Ctrl-C usually lands there (#1628).
+            raise EvaluationInterrupted(results) from None
         except Exception:
             logger.opt(exception=True).error("per-symbol eval failed symbol={}", symbol)
 
@@ -882,6 +974,31 @@ def run_primary_split_explainability(
             )
 
 
+def _pooled_split_rows(data_cfg: Any, split: str) -> int | None:
+    """Rows of ``split`` summed over every symbol's prepared file.
+
+    In memmap/pooled mode the train count spans all symbols while the val/test
+    frames hold one eval symbol, so adding them mixed bases (#1531). This sums
+    the per-symbol prepared files capped at ``<split>_size``, as ``data
+    preview`` does. Returns None when the files are unavailable.
+    """
+    prepared = getattr(data_cfg, "prepared_data_dir", None)
+    paths = getattr(data_cfg, "val_data_paths", None) or []
+    if not prepared or not paths:
+        return None
+    import pandas as pd
+
+    cap = getattr(data_cfg, f"{'validation' if split == 'val' else split}_size", None)
+    total = 0
+    for sym in dict.fromkeys(Path(str(p)).stem.split("_")[0] for p in paths):
+        f = Path(prepared) / f"{split}_{sym}_prepared.parquet"
+        if not f.exists():
+            return None
+        n = len(pd.read_parquet(f, columns=[]))
+        total += min(n, int(cap)) if cap else n
+    return total
+
+
 def _single_file_symbols(data_cfg: Any) -> list[str]:
     """Symbol label for a run that trains on one ``data_path``.
 
@@ -926,13 +1043,19 @@ def build_final_metrics(
     training_duration_s = duration_entries[-1] if duration_entries else None
 
     if config.data.data_paths:
-        unique_symbols = sorted({Path(p).parent.name for p in config.data.data_paths})
+        # Filename prefix, as data preparation groups files (#1895).
+        unique_symbols = sorted({symbol_from_path(p) for p in config.data.data_paths})
     else:
         unique_symbols = _single_file_symbols(config.data)
 
     val_data_paths = getattr(config.data, "val_data_paths", None) or []
     memmap_dir_cfg = getattr(config.data, "memmap_dir", None)
-    if val_data_paths and memmap_dir_cfg:
+    # Without val_data_paths the streaming build takes every split from one
+    # representative training file, picked over data_paths with the same
+    # resolver; labelling it with all pooled symbols published a one-symbol
+    # score as a pooled one (#1627).
+    eval_paths = val_data_paths or list(config.data.data_paths or [])
+    if eval_paths and memmap_dir_cfg:
         # Recompute the index rather than reading it back from disk. The
         # resolver is pure in (strategy, n_symbols, seed), so this is the same
         # symbol the dataset was built with -- and it cannot be clobbered by a
@@ -943,13 +1066,11 @@ def build_final_metrics(
             config.data, "eval_symbol_selection", EvalSymbolSelection.FIRST
         )
         idx = _resolve_symbol_index(
-            strategy, len(val_data_paths), seed=getattr(config, "seed", None)
+            strategy, len(eval_paths), seed=getattr(config, "seed", None)
         )
-        val_test_symbols = [
-            Path(val_data_paths[min(idx, len(val_data_paths) - 1)]).parent.name
-        ]
+        val_test_symbols = [symbol_from_path(eval_paths[min(idx, len(eval_paths) - 1)])]
     elif val_data_paths:
-        val_test_symbols = sorted({Path(p).parent.name for p in val_data_paths})
+        val_test_symbols = sorted({symbol_from_path(p) for p in val_data_paths})
     else:
         val_test_symbols = unique_symbols
 
@@ -963,6 +1084,13 @@ def build_final_metrics(
         """
         n = getattr(frame, "n_rows", None)
         return int(n) if n is not None else len(frame)
+
+    # Put val/test on the same all-symbol basis as the memmap train count.
+    val_rows = _row_count(val_df)
+    test_rows = _row_count(test_df)
+    if train_rows is not None:
+        val_rows = _pooled_split_rows(config.data, "val") or val_rows
+        test_rows = _pooled_split_rows(config.data, "test") or test_rows
 
     def _fmt_ts(ts: Any) -> str:
         if hasattr(ts, "strftime"):
@@ -1046,12 +1174,12 @@ def build_final_metrics(
         ),
         "data_size_total": (
             (_row_count(train_df) if train_rows is None else train_rows)
-            + _row_count(val_df)
-            + _row_count(test_df)
+            + val_rows
+            + test_rows
         ),
         "train_size": _row_count(train_df) if train_rows is None else train_rows,
-        "validation_size": _row_count(val_df),
-        "test_size": _row_count(test_df),
+        "validation_size": val_rows,
+        "test_size": test_rows,
         "trading_fees": config.env.trading_fees,
         "borrow_interest_rate": config.env.borrow_interest_rate,
         "positions": str(config.env.positions),

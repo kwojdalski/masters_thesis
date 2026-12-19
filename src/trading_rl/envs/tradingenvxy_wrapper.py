@@ -31,9 +31,11 @@ from trading_rl.envs.latency import (
     LatencyModel,
     resolve_total_latency_ticks,
     split_for_latency,
+    timed_latency_us,
+    warn_if_timed_latency_vanished,
 )
 from trading_rl.envs.trading_envs import BaseTradingEnvironmentFactory
-from trading_rl.rewards import DifferentialSharpeRatio
+from trading_rl.rewards import DifferentialSharpeRatio, ruin_reward
 
 logger = get_logger(__name__)
 
@@ -210,15 +212,36 @@ def _no_trade_action(trading_env: Any, like: Any) -> np.ndarray:
     )
 
 
-def reject_borrow_interest(rate: float | None) -> None:
-    """Refuse a non-zero borrow rate: tradingenv has no short-borrow cost model.
+def _naive_utc_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Return ``df`` with a tz-aware DatetimeIndex converted to naive UTC.
+
+    tradingenv mixes the price timestamps with its own naive datetimes, so a
+    tz-aware index fails inside ``TradingEnv.__init__`` with "Cannot subtract
+    tz-naive and tz-aware" (#1622). Naive UTC matches what the HFT dedup and
+    the memmap timestamps already use.
+
+    Args:
+        df: Frame whose index is handed to tradingenv.
+
+    Returns:
+        The same frame if its index is not tz-aware, else a copy with a naive
+        UTC index.
+    """
+    if isinstance(df.index, pd.DatetimeIndex) and df.index.tz is not None:
+        return df.tz_convert("UTC").tz_localize(None)
+    return df
+
+
+def reject_borrow_interest(rate: float | None, backend: str = "tradingenv") -> None:
+    """Refuse a non-zero borrow rate: the backend has no short-borrow cost model.
 
     BrokerFees only models proportional and fixed fees, so a borrow-cost
-    sensitivity run would silently match the zero-rate one (#1068).
+    sensitivity run would silently match the zero-rate one (#1068). The
+    gym_anytrading backends have no borrow model either (#1472).
     """
     if rate:
         raise ValueError(
-            f"env.borrow_interest_rate={rate} is not supported by the tradingenv "
+            f"env.borrow_interest_rate={rate} is not supported by the {backend} "
             "backend (shorts carry no borrow cost there). Use 0.0 or a "
             "gym_trading_env backend."
         )
@@ -240,10 +263,13 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         action_every_n_steps: int = 1,
         reward_scale: float = 1.0,
         legacy_bankruptcy_reward: bool = False,
+        reward_type: str = RewardType.LOG_RETURN,
     ):
         self._env = trading_env
         self._reward_scale = float(reward_scale)
-        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -self._reward_scale
+        self._ruin_reward = ruin_reward(
+            reward_type, self._reward_scale, legacy_bankruptcy_reward
+        )
         self._throttle = ActionThrottle(action_every_n_steps)
         self.observation_space = trading_env.observation_space
         self.action_space = trading_env.action_space
@@ -251,6 +277,9 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action = 0.0
+        # tradingenv raises on the ruinous step before recording it in the
+        # broker track record, so the evaluation reads ruin from this flag.
+        self.bankrupt = False
         # FIFO of (final_nlv, n_steps) per completed episode, snapshotted in
         # reset() before the broker is replaced. The collector auto-resets on
         # done, so by the time episode stats are logged the live broker already
@@ -284,14 +313,17 @@ class GymnasiumTradingEnvWrapper(gym.Env):
         # (seeding, spec checks) would otherwise shift every later entry.
         broker = getattr(self._env, "broker", None)
         if broker is not None and getattr(broker, "track_record", None):
-            self._episode_final_nlv_queue.append(
-                (
-                    float(broker.net_liquidation_value(raise_if_broke=False)),
-                    len(broker.track_record),
-                )
+            # After a ruin step the broker NLV is negative; book it as 0
+            # (-100%), as evaluation does, not as a loss beyond the capital (#1872).
+            final_nlv = (
+                0.0
+                if self.bankrupt
+                else float(broker.net_liquidation_value(raise_if_broke=False))
             )
+            self._episode_final_nlv_queue.append((final_nlv, len(broker.track_record)))
         obs = self._env.reset()
         self._prev_action = 0.0
+        self.bankrupt = False
         self._throttle.reset()
         return self._clip_obs(obs), {}
 
@@ -321,6 +353,7 @@ class GymnasiumTradingEnvWrapper(gym.Env):
                     for k, v in self.observation_space.spaces.items()
                 }
             self._prev_action = 0.0
+            self.bankrupt = True
             return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         reward = float(reward) - penalty
         self._prev_action = action_value
@@ -364,6 +397,7 @@ class CustomFeature(Feature):
         runtime_features: list[str] | None = None,
         traded_contracts: list[Stock] | None = None,
         observed_prices: pd.Series | None = None,
+        observed_quotes: pd.DataFrame | None = None,
     ):
         import gymnasium as gym
         import numpy as np
@@ -376,6 +410,11 @@ class CustomFeature(Feature):
         # t+k price on the same timestamp, so the runtime position must be
         # revalued at this price or it leaks the move into the fill row (#1406).
         self._observed_prices = observed_prices
+        # Observed-row bid/ask (columns "bid", "ask") under execution_price=
+        # bid_ask: the broker values a long at the bid and a short at the ask,
+        # so revaluing at the mid would change the feature's definition between
+        # latency arms (#1505). Takes precedence over observed_prices.
+        self._observed_quotes = observed_quotes
 
         # Create space for the feature
         n_features = len(columns) + len(self.runtime_features)
@@ -419,18 +458,29 @@ class CustomFeature(Feature):
         holdings = self.broker.holdings_weights()
         contract = self.traded_contracts[0]
         weight = float(holdings.get(contract, 0.0))
-        if self._observed_prices is None or weight == 0.0:
+        if weight == 0.0 or (
+            self._observed_prices is None and self._observed_quotes is None
+        ):
             return weight
 
         now = self._now()
-        if now is None or now not in self._observed_prices.index:
+        if now is None:
             return weight
+        quantity = self.broker.holdings_quantity.get(contract, 0.0)
+        if self._observed_quotes is not None:
+            if now not in self._observed_quotes.index:
+                return weight
+            side = "bid" if quantity >= 0 else "ask"
+            observed_price = float(self._observed_quotes.loc[now, side])
+        else:
+            if now not in self._observed_prices.index:
+                return weight
+            observed_price = float(self._observed_prices.loc[now])
         # Revalue the position at the observed price: the broker's notional is
         # quantity * fill-row price, so swap only that term in value and NLV.
         notional = self.broker.holdings_values()[contract]
         nlv = self.broker.net_liquidation_value()
-        quantity = self.broker.holdings_quantity.get(contract, 0.0)
-        observed_notional = quantity * float(self._observed_prices.loc[now])
+        observed_notional = quantity * observed_price
         observed_nlv = nlv - notional + observed_notional
         if observed_nlv <= 0:
             return weight
@@ -539,13 +589,6 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             )
         price_columns = [price_column]
 
-        if not feature_columns:
-            raise ValueError(
-                "No observation feature columns provided/found. "
-                "Configure env.feature_columns with feature_* columns or include "
-                "feature pipeline outputs in the dataframe."
-            )
-
         include_position_feature = False
         if config is not None:
             env_config = getattr(config, "env", None)
@@ -558,6 +601,15 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
 
         if include_position_feature and RUNTIME_POSITION_FEATURE not in feature_columns:
             feature_columns = [*feature_columns, RUNTIME_POSITION_FEATURE]
+
+        # Checked after the runtime position feature is appended: an empty static
+        # list is valid when the position is the only observation.
+        if not feature_columns:
+            raise ValueError(
+                "No observation feature columns provided/found. "
+                "Configure env.feature_columns with feature_* columns or include "
+                "feature pipeline outputs in the dataframe."
+            )
 
         non_feature_columns = [
             col for col in feature_columns if not str(col).startswith("feature_")
@@ -625,9 +677,12 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
         if latency_ticks_override is not None:
             latency_k = int(latency_ticks_override)
         elif config is not None and getattr(config, "env", None) is not None:
-            latency_k = resolve_total_latency_ticks(config.env, df.index)
+            latency_k = resolve_total_latency_ticks(
+                config.env, df.index, warn_context="in-memory"
+            )
         else:
             latency_k = 0
+        df = _naive_utc_index(df)
         feature_source, price_source = split_for_latency(df, latency_k)
         if latency_k > 0:
             logger.info(
@@ -662,6 +717,15 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
                 traded_contracts=stocks,
                 observed_prices=(
                     feature_source[price_column] if latency_k > 0 else None
+                ),
+                observed_quotes=(
+                    feature_source[[bid_column, ask_column]].set_axis(
+                        ["bid", "ask"], axis=1
+                    )
+                    if latency_k > 0
+                    and execution_price == "bid_ask"
+                    and {bid_column, ask_column} <= set(feature_source.columns)
+                    else None
                 ),
             )
         ]
@@ -746,6 +810,7 @@ class TradingEnvXYFactory(BaseTradingEnvironmentFactory):
             action_every_n_steps=action_every_n_steps,
             reward_scale=reward_scale,
             legacy_bankruptcy_reward=legacy_bankruptcy_reward,
+            reward_type=reward_type,
         )
 
         logger.trace("wrapping with GymWrapper and transforms")
@@ -828,7 +893,9 @@ class StreamingTradingEnvXY(gym.Env):
         self._reward_type = reward_type
         self._reward_eta = reward_eta
         self._reward_scale = reward_scale
-        self._ruin_reward = -1.0 if legacy_bankruptcy_reward else -float(reward_scale)
+        self._ruin_reward = ruin_reward(
+            reward_type, float(reward_scale), legacy_bankruptcy_reward
+        )
         self._runtime_feature_columns = runtime_feature_columns or []
         self._obs_clip = obs_clip
         self._dsr_persist_across_symbols = dsr_persist_across_symbols
@@ -836,6 +903,8 @@ class StreamingTradingEnvXY(gym.Env):
         self._action_penalty_lambda = float(action_penalty_lambda)
         self._action_penalty_type = ActionPenaltyType(action_penalty_type)
         self._prev_action: float = 0.0
+        # See GymnasiumTradingEnvWrapper.bankrupt.
+        self.bankrupt = False
         if str(execution_price) not in ("mid", "bid_ask"):
             raise ValueError(
                 "execution_price must be either 'mid' or 'bid_ask', "
@@ -877,6 +946,17 @@ class StreamingTradingEnvXY(gym.Env):
         self._current_episode_symbol: str | None = None
         self._current_episode_start_ts: str | None = None
         self._current_episode_end_ts: str | None = None
+        # Resolved latency row offset (obs + exec, the shift actually applied)
+        # of the current episode and a FIFO of the offsets of completed
+        # episodes, kept in lockstep with _episode_context_queue. A microsecond
+        # latency is resolved against each window's own timestamps, so the
+        # applied k varies by episode and can be 0 for a sub-gap delay (#1390);
+        # recording it makes that visible in the training log.
+        self._current_episode_latency_ticks: int = 0
+        self._episode_latency_queue: list[int] = []
+        # Warn once per env, not per episode: a sub-gap delay resolves to 0 on
+        # nearly every window and would otherwise flood the log.
+        self._warned_latency_vanished = False
 
         # DSR state management.
         # dsr_persist_across_symbols=False (default): one DifferentialSharpeRatio
@@ -895,6 +975,46 @@ class StreamingTradingEnvXY(gym.Env):
         else:
             self._persistent_dsr = None
             self._dsr_per_symbol = {}
+
+    # ------------------------------------------------------------------
+    # Checkpointing of cross-episode reward state
+    # ------------------------------------------------------------------
+
+    def dsr_state_dict(self) -> dict:
+        """Return the DSR moments ``(A_t, B_t)`` that persist across episodes.
+
+        The moments are carried between episodes on purpose, so a resumed run
+        that starts them at zero re-enters the cold-start regime and emits a
+        burst of clipped rewards (#1465). Values are plain floats so the dict
+        survives ``torch.load(weights_only=True)``.
+        """
+        shared = self._persistent_dsr
+        return {
+            "per_symbol": {
+                sym: [float(d.A_t), float(d.B_t)]
+                for sym, d in self._dsr_per_symbol.items()
+            },
+            "shared": (
+                [float(shared.A_t), float(shared.B_t)] if shared is not None else None
+            ),
+        }
+
+    def load_dsr_state_dict(self, state: dict | None) -> None:
+        """Restore moments saved by :meth:`dsr_state_dict`."""
+        if not state or self._reward_type != RewardType.DIFFERENTIAL_SHARPE:
+            return
+        for sym, (a_t, b_t) in (state.get("per_symbol") or {}).items():
+            dsr = self._dsr_per_symbol.setdefault(
+                sym,
+                DifferentialSharpeRatio(eta=self._reward_eta, scale=self._reward_scale),
+            )
+            dsr.A_t, dsr.B_t = float(a_t), float(b_t)
+        shared = state.get("shared")
+        if shared is not None and self._persistent_dsr is not None:
+            self._persistent_dsr.A_t, self._persistent_dsr.B_t = (
+                float(shared[0]),
+                float(shared[1]),
+            )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -948,7 +1068,9 @@ class StreamingTradingEnvXY(gym.Env):
     ) -> FastTradingEnv:
         # Shared with TradingEnvXYFactory.make so the training and evaluation
         # paths apply an identical shift; see split_for_latency.
-        feature_df, price_df = split_for_latency(window_df, total_latency_ticks)
+        feature_df, price_df = split_for_latency(
+            _naive_utc_index(window_df), total_latency_ticks
+        )
 
         stock = Stock(self._price_column)
         stocks = [stock]
@@ -961,6 +1083,15 @@ class StreamingTradingEnvXY(gym.Env):
                 observed_prices=(
                     window_df[self._price_column].iloc[: len(feature_df)]
                     if total_latency_ticks > 0
+                    else None
+                ),
+                observed_quotes=(
+                    window_df[[self._bid_column, self._ask_column]]
+                    .iloc[: len(feature_df)]
+                    .set_axis(["bid", "ask"], axis=1)
+                    if total_latency_ticks > 0
+                    and self._execution_price == "bid_ask"
+                    and {self._bid_column, self._ask_column} <= set(window_df.columns)
                     else None
                 ),
             )
@@ -1072,9 +1203,16 @@ class StreamingTradingEnvXY(gym.Env):
                         self._current_episode_end_ts,
                     )
                 )
+                self._episode_latency_queue.append(self._current_episode_latency_ticks)
                 # The broker's NLV now, after the last step's price move;
-                # the last record's context_post stops one move short.
-                final_nlv = float(broker.net_liquidation_value(raise_if_broke=False))
+                # the last record's context_post stops one move short. A
+                # ruined account is booked at 0 (-100%), as evaluation does,
+                # not at the broker's negative NLV (#1872).
+                final_nlv = (
+                    0.0
+                    if self.bankrupt
+                    else float(broker.net_liquidation_value(raise_if_broke=False))
+                )
                 self._episode_final_nlv_queue.append(
                     (final_nlv, len(broker.track_record))
                 )
@@ -1130,6 +1268,19 @@ class StreamingTradingEnvXY(gym.Env):
             else 0
         )
         total_k = k_obs + k_exec
+        self._current_episode_latency_ticks = int(total_k)
+        if not self._warned_latency_vanished:
+            context = f"{self._current_episode_symbol} training episode"
+            # Checked per model: two timed delays are merged into the obs model
+            # by make_combined_latency_models, leaving exec None.
+            for model, k_part in (
+                (self._obs_latency, k_obs),
+                (self._exec_latency, k_exec),
+            ):
+                if warn_if_timed_latency_vanished(
+                    timed_latency_us(model), k_part, context=context, total_k=total_k
+                ):
+                    self._warned_latency_vanished = True
         self._inner_env = self._build_inner_env(
             window_df,
             symbol=self._current_episode_symbol,
@@ -1137,6 +1288,7 @@ class StreamingTradingEnvXY(gym.Env):
             total_latency_ticks=total_k,
         )
         obs = self._inner_env.reset()
+        self.bankrupt = False
         # TradingEnv.reset() calls self._reward.reset() with no arguments, which
         # resets A_t/B_t to 0 regardless of persist_moments. Restore the saved
         # moments explicitly so cross-episode EMA continuity is preserved.
@@ -1172,6 +1324,7 @@ class StreamingTradingEnvXY(gym.Env):
             obs = np.zeros(self.observation_space.shape, dtype=np.float32)
             penalty = self._compute_action_penalty(action_val)
             self._prev_action = 0.0
+            self.bankrupt = True
             return obs, self._ruin_reward - penalty, True, False, {"bankrupt": True}
         penalty = self._compute_action_penalty(action_val)
         reward = float(reward) - penalty

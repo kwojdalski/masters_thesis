@@ -62,3 +62,35 @@ def test_other_output_directory_is_not_skipped(tmp_path):
     )
     other = tmp_path / "dirB" / "AAPL.parquet"
     assert tracker.should_download(**request, expected_output_files=[str(other)])[0]
+
+
+def test_get_stats_empty_cache_has_download_bounds(tmp_path) -> None:
+    """An empty cache reports the same keys as a populated one (#1549)."""
+    stats = DownloadTracker(cache_dir=str(tmp_path)).get_stats()
+
+    assert stats["total_downloads"] == 0
+    assert stats["oldest_download"] is None
+    assert stats["newest_download"] is None
+
+
+def test_overwritten_output_file_is_not_served_as_skipped(tmp_path) -> None:
+    """A file rewritten by another request must trigger a re-download (#1550)."""
+    out = tmp_path / "AAPL_2024-01-02_2024-01-02_1h.parquet"
+    out.write_bytes(b"nasdaq")
+    tracker = DownloadTracker(cache_dir=str(tmp_path / "cache"))
+    kwargs = {
+        "symbols": ["AAPL"],
+        "start_date": "2024-01-02",
+        "end_date": "2024-01-02",
+        "source": "databento",
+        "dataset": "XNAS.ITCH",
+    }
+    tracker.record_download(output_files=[str(out)], **kwargs)
+
+    assert tracker.should_download(**kwargs)[0] is False
+
+    out.write_bytes(b"nyse data, a different request")
+
+    should, reason = tracker.should_download(**kwargs)
+    assert should is True
+    assert "changed" in reason

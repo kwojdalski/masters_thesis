@@ -39,7 +39,8 @@ from logger import trace_calls  # noqa: E402
 from trading_rl.callbacks import (  # noqa: E402
     MLflowTrainingCallback,  # noqa: F401 — tests monkeypatch this via module attribute
 )
-from trading_rl.config import ExperimentConfig  # noqa: E402
+from trading_rl.config import MAX_SEED, ExperimentConfig  # noqa: E402
+from trading_rl.config_guardrails_runner import run_guardrail_check  # noqa: E402
 from trading_rl.data_utils import (  # noqa: E402
     ensure_close_column_for_hft,
     ensure_unique_index_for_hft_tradingenv,
@@ -152,6 +153,7 @@ def run_multiple_experiments(
     show_progress: bool = True,
     max_total_seconds: int | None = None,
     on_trial_start: Any = None,
+    on_trial_interrupted: Any = None,
 ) -> str:
     """Run multiple experiments and track with MLflow.
 
@@ -172,6 +174,10 @@ def run_multiple_experiments(
             caller-owned progress display show which trial is running,
             e.g. "Running 2/5 trials...", without this function needing to
             own that UI itself.
+        on_trial_interrupted: Optional callable(trial_number: int) invoked
+            when a trial reports it was interrupted (e.g. Ctrl-C) and the
+            sweep stops. Lets the caller tell an interrupted final trial from
+            a normal finish, which the returned name alone cannot.
 
     Returns:
         MLflow experiment name with all results.
@@ -182,6 +188,15 @@ def run_multiple_experiments(
 
     from rich.progress import Progress
 
+    # Trial seeds are base_seed + trial_number; check the whole range up front
+    # so an out-of-range seed cannot abort the sweep after earlier trials
+    # have trained (#1699).
+    if base_seed is not None and not 0 <= base_seed <= MAX_SEED - (n_trials - 1):
+        raise ValueError(
+            f"Trial seeds base_seed + [0, {n_trials - 1}] must lie in "
+            f"[0, 2**32 - 1], got base_seed={base_seed}"
+        )
+
     config = custom_config or ExperimentConfig()
     effective_experiment_name = experiment_name or config.experiment_name
     setup_mlflow_experiment(effective_experiment_name, config.tracking.tracking_uri)
@@ -191,6 +206,11 @@ def run_multiple_experiments(
     experiment_start = time.time()
     sweep_dir = Path(config.logging.log_dir)
     sweep_seeds: list[int] = []
+
+    # Guardrails depend only on the config, and trials differ only in seed and
+    # log_dir, so ask once here. Otherwise every trial re-prompts, and an
+    # unattended sweep blocks after trial 1 or dies on "n"/EOF (#1696).
+    run_guardrail_check(config)
 
     with progress_context if progress_context else contextlib.nullcontext() as progress:
         for trial_number in range(n_trials):
@@ -232,6 +252,8 @@ def run_multiple_experiments(
             )
 
             trial_config.experiment_name = effective_experiment_name
+            # Already answered above; the per-trial check should only log.
+            trial_config.training.skip_guardrail_prompts = True
             # One directory per trial. In a shared one each trial overwrote the
             # previous trial's periodic checkpoints, results.json and rollouts.
             # seed_<N> is the layout the sensitivity reports aggregate over.
@@ -267,10 +289,20 @@ def run_multiple_experiments(
                             "save plot failed name={} err={}", plot_name, exc
                         )
 
+            # "interrupted" is about training; final_metrics also covers Ctrl-C
+            # during the checkpoint save or the final evaluation.
+            interrupted = isinstance(result, dict) and bool(
+                result.get("interrupted")
+                or (result.get("final_metrics") or {}).get("interrupted")
+            )
+            # result carries the trainer (replay buffer, envs, collector). Drop
+            # it before collecting, or it stays resident through the next
+            # trial and the sweep peaks at two trials' memory (#1697).
+            del result
+
             # Trial teardown (#363): each trial allocates a fresh trainer,
             # environments, and (off-policy) a buffer_size-capacity replay
-            # buffer. Those objects die with run_single_experiment's frame,
-            # but CPython does not guarantee prompt collection of cyclic
+            # buffer. CPython does not guarantee prompt collection of cyclic
             # references in a long-lived process -- force a collection at
             # the trial boundary so later trials don't run under rising
             # memory/GC pressure.
@@ -282,17 +314,22 @@ def run_multiple_experiments(
                 trial_number,
             )
 
-            # "interrupted" is about training; final_metrics also covers Ctrl-C
-            # during the checkpoint save or the final evaluation.
-            if isinstance(result, dict) and (
-                result.get("interrupted")
-                or (result.get("final_metrics") or {}).get("interrupted")
-            ):
+            if interrupted:
                 logger.warning(
                     "experiment sweep interrupted completed_trials={} skipped_trials={}",
                     trial_number,
                     n_trials - trial_number - 1,
                 )
+                # The trial's results.json describes a partially trained
+                # policy; keep it on disk for inspection but drop the seed
+                # from the manifest so the reports do not average it in as a
+                # completed seed (#1678).
+                sweep_seeds.remove(trial_config.seed)
+                (sweep_dir / SEED_SWEEP_MANIFEST).write_text(
+                    json.dumps({"seeds": sweep_seeds})
+                )
+                if on_trial_interrupted is not None:
+                    on_trial_interrupted(trial_number)
                 break
 
     return effective_experiment_name

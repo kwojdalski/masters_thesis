@@ -8,13 +8,15 @@ composition.
 
 from __future__ import annotations
 
+import difflib
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from logger import get_logger
-from trading_rl.features.base import FeatureConfig
+from trading_rl.features.base import NORMALIZATION_DEFAULT_KEYS, FeatureConfig
 
 logger = get_logger(__name__)
 
@@ -115,11 +117,7 @@ class FeatureGroupResolver:
             yaml_path,
         )
         # Top-level normalisation settings are defaults for every feature entry.
-        defaults = {
-            key: data[key]
-            for key in ("normalization_min_periods", "legacy_time_weights")
-            if key in data
-        }
+        defaults = {key: data[key] for key in NORMALIZATION_DEFAULT_KEYS if key in data}
         groups = data["groups"]
         for group in groups.values():
             # Groups without a 'features' key are left alone so _validate_groups
@@ -190,16 +188,32 @@ class FeatureGroupResolver:
 
         Raises:
             KeyError: If any group name is not found.
+            ValueError: If two groups define different features under the same
+                output name.
         """
         exclude_set = set(exclude) if exclude else set()
-        seen_names: set[str] = set()
+        # Output name -> (group that first defined it, its config).
+        seen: dict[str, tuple[str, FeatureConfig]] = {}
         configs: list[FeatureConfig] = []
 
         for group_name in group_names:
             group_configs = self.get_group_features(group_name)
             for cfg in group_configs:
                 output_name = cfg.get_output_name()
-                if output_name in seen_names:
+                if output_name in seen:
+                    first_group, first_cfg = seen[output_name]
+                    # Merging is only safe for identical definitions; otherwise
+                    # one would be dropped silently, depending on group order,
+                    # which the flat pipeline rejects (#1768).
+                    # ``name`` only seeds the output name, which already matches.
+                    if replace(cfg, name=first_cfg.name, output_name=None) != replace(
+                        first_cfg, output_name=None
+                    ):
+                        raise ValueError(
+                            f"Feature groups '{first_group}' and '{group_name}' "
+                            f"define different features with the output name "
+                            f"'{output_name}': {first_cfg} vs {cfg}"
+                        )
                     logger.debug(
                         "Skipping duplicate feature '{}' (already added from another group)",
                         output_name,
@@ -208,7 +222,7 @@ class FeatureGroupResolver:
                 if output_name in exclude_set:
                     logger.debug("Skipping excluded feature '{}'", output_name)
                     continue
-                seen_names.add(output_name)
+                seen[output_name] = (group_name, cfg)
                 configs.append(cfg)
 
         logger.info(
@@ -224,7 +238,25 @@ class FeatureGroupResolver:
         """Convert a feature config dict to a FeatureConfig instance.
 
         Handles type coercion for params and defaults for optional fields.
+
+        Raises:
+            ValueError: If the dict holds a key that is not a FeatureConfig
+                field, as the flat feature_config loader does (#1609).
         """
+        # A misspelled key (normalisation_method) would otherwise be dropped and
+        # the field would silently keep its default.
+        known = {f.name for f in fields(FeatureConfig)}
+        unknown = sorted(set(d) - known)
+        if unknown:
+            hints = []
+            for key in unknown:
+                close = difflib.get_close_matches(key, known, n=1)
+                hints.append(
+                    f"{key!r} (did you mean {close[0]!r}?)" if close else repr(key)
+                )
+            raise ValueError(
+                f"Feature '{d.get('name')}' has unknown key(s): {', '.join(hints)}"
+            )
         return FeatureConfig(
             name=d["name"],
             feature_type=d["feature_type"],

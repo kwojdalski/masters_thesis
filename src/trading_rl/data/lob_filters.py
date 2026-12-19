@@ -57,6 +57,11 @@ def filter_unchanged_lob(
         ...     f"Kept {len(df_active)}/{len(df)} rows ({100 * len(df_active) / len(df):.1f}%)"
         ... )
     """
+    # levels=0 leaves nothing to compare, so every row after the first would be
+    # dropped as "unchanged" (#1512). None, not 0, disables the filter upstream.
+    if levels < 1:
+        raise ValueError(f"levels must be >= 1, got {levels}")
+
     if len(df) == 0:
         return df.copy()
 
@@ -85,8 +90,11 @@ def filter_unchanged_lob(
     # Compare each row to the previous row across all LOB columns
     subset = df[columns_to_check]
 
-    # Row is different if ANY column changed from previous row
-    changed = (subset != subset.shift(1)).any(axis=1)
+    # Row is different if ANY column changed from previous row. NaN != NaN is
+    # True, so an empty level (NaN price in raw Databento data) that stays empty
+    # would mark every row as changed (#1662).
+    prev = subset.shift(1)
+    changed = ((subset != prev) & ~(subset.isna() & prev.isna())).any(axis=1)
 
     # Row 0 has no previous row: shift(1) makes it NaN, and any real value
     # compared to NaN via != is already True, so `changed.iloc[0]` is True
@@ -333,7 +341,10 @@ def get_lob_change_stats(
             continue
 
         values = df[col]
-        changes = values != values.shift(1)
+        prev = values.shift(1)
+        # NaN != NaN is True: an always-empty level would count as changing on
+        # every row (#1663).
+        changes = (values != prev) & ~(values.isna() & prev.isna())
 
         # Exclude first row (no previous to compare)
         changes.iloc[0] = False
@@ -344,7 +355,8 @@ def get_lob_change_stats(
             {
                 "column": col,
                 "n_changes": changes.sum(),
-                "pct_changes": 100 * changes.sum() / (len(df) - 1),
+                # A single row has no transitions; avoid a 0/0 NaN.
+                "pct_changes": 100 * changes.sum() / max(len(df) - 1, 1),
                 "mean_abs_change": abs_changes[changes].mean() if changes.any() else 0,
                 "std_abs_change": abs_changes[changes].std() if changes.any() else 0,
             }

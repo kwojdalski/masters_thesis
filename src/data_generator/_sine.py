@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._io import log_dataset_summary
+from ._io import log_dataset_summary, require_positive_prices
 from ._types import DEFAULT_SYNTHETIC_START_DATE
 
 
@@ -44,6 +44,12 @@ def generate_sine_wave_pattern(
         trend_slope,
         freq,
     )
+
+    if n_periods < 1 or samples_per_period < 1:
+        raise ValueError(
+            "n_periods and samples_per_period must be at least 1, got "
+            f"{n_periods} and {samples_per_period}"
+        )
 
     rng = np.random.default_rng(seed)
     total_samples = n_periods * samples_per_period
@@ -111,7 +117,8 @@ def generate_sine_wave_pattern(
             "volume": volumes,
         },
         index=dates,
-    ).abs()
+    )
+    df = require_positive_prices(df, context="Sine wave pattern")
 
     output_path = output_dir / output_file
     df.to_parquet(output_path)
@@ -155,6 +162,12 @@ def generate_hft_sine_wave_lob(
         spread,
     )
 
+    if spread < tick_size:
+        # A sub-tick spread cannot be quoted without locking the book.
+        raise ValueError(
+            f"HFT sine wave LOB: spread {spread} is below tick_size {tick_size}"
+        )
+
     rng = np.random.default_rng(seed)
     lob_levels = 10
     half_spread = spread / 2.0
@@ -180,13 +193,27 @@ def generate_hft_sine_wave_lob(
     bid_ct = np.empty((n_events, lob_levels), dtype=np.uint32)
     ask_ct = np.empty((n_events, lob_levels), dtype=np.uint32)
 
+    # Independent bid and ask noise crossed or locked the L0 book on a third
+    # of events for a one-tick spread (#1914). One noise draw moves the whole
+    # book; the per-level noise only widens it, and bids round down and asks
+    # up, so bid_px_00 <= noisy mid - spread/2 and ask_px_00 >= noisy mid +
+    # spread/2 are at least one tick apart.
+    noisy_mid = mid_prices + rng.normal(0.0, price_noise_std, n_events)
+    bid_ticks = np.empty((n_events, lob_levels), dtype=np.int64)
+    ask_ticks = np.empty((n_events, lob_levels), dtype=np.int64)
     for lvl in range(lob_levels):
-        bid_noise = rng.normal(0.0, price_noise_std, n_events)
-        ask_noise = rng.normal(0.0, price_noise_std, n_events)
-        raw_bid = mid_prices - half_spread - lvl * level_spacing + bid_noise
-        raw_ask = mid_prices + half_spread + lvl * level_spacing + ask_noise
-        bid_px[:, lvl] = np.round(raw_bid / tick_size) * tick_size
-        ask_px[:, lvl] = np.round(raw_ask / tick_size) * tick_size
+        offset = half_spread + lvl * level_spacing
+        bid_widen = np.abs(rng.normal(0.0, price_noise_std, n_events))
+        ask_widen = np.abs(rng.normal(0.0, price_noise_std, n_events))
+        bid_ticks[:, lvl] = np.floor((noisy_mid - offset - bid_widen) / tick_size)
+        ask_ticks[:, lvl] = np.ceil((noisy_mid + offset + ask_widen) / tick_size)
+        if lvl:
+            # Deeper levels must sit strictly outside the level above, even
+            # when level_spacing is below a tick or the noise reorders them.
+            bid_ticks[:, lvl] = np.minimum(bid_ticks[:, lvl], bid_ticks[:, lvl - 1] - 1)
+            ask_ticks[:, lvl] = np.maximum(ask_ticks[:, lvl], ask_ticks[:, lvl - 1] + 1)
+        bid_px[:, lvl] = bid_ticks[:, lvl] * tick_size
+        ask_px[:, lvl] = ask_ticks[:, lvl] * tick_size
 
         base_sz = max(50, 300 - lvl * 25)
         bid_sz[:, lvl] = rng.integers(
@@ -197,6 +224,20 @@ def generate_hft_sine_wave_lob(
         )
         bid_ct[:, lvl] = rng.integers(1, 5, n_events, dtype=np.uint32)
         ask_ct[:, lvl] = rng.integers(1, 5, n_events, dtype=np.uint32)
+
+    # The OHLC generators reject impossible parameters via
+    # require_positive_prices (#1700); the book needs the same guard, or a
+    # negative bid reaches the log-return features as NaN (#1913). Every event
+    # price is a book price, so checking the book covers them too.
+    lowest_bid = float(bid_px.min())
+    if not (np.isfinite(bid_px).all() and np.isfinite(ask_px).all()):
+        raise ValueError("HFT sine wave LOB: parameters make the price inf/NaN")
+    if lowest_bid <= 0:
+        raise ValueError(
+            "HFT sine wave LOB: parameters drive the price to or below zero"
+            f" (min bid {lowest_bid:.6g}); lower the amplitude, spread,"
+            " level_spacing or price_noise_std, or raise base_price"
+        )
 
     # Action distribution matches real AAPL: A ~41%, C ~37%, T ~22%
     actions = rng.choice(

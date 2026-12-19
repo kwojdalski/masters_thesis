@@ -38,3 +38,13 @@ def test_warmup_episodes_do_not_feed_the_stale_window() -> None:
     assert monitor.check() is None
     monitor.record_episode([1.0, -1.0] * 5, policy_actions=[0.0] * 10)
     assert monitor.check() is not None
+
+
+def test_warmup_episodes_do_not_feed_the_saturation_window() -> None:
+    """#1659: random warm-up actions must not trip the saturation guardrail."""
+    monitor = TrainingHealthMonitor(saturation_max_rate=0.5, saturation_window=1)
+    monitor.record_episode([1.0, -1.0] * 5, record_saturation=False)
+    assert monitor.check() is None
+    assert monitor.state_dict()["saturation_rates"] == []
+    monitor.record_episode([1.0, -1.0] * 5)
+    assert monitor.check() is not None

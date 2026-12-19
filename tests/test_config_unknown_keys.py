@@ -39,6 +39,22 @@ def test_temp_eval_splits_typo_is_rejected() -> None:
         )
 
 
+def test_merged_explainability_method_is_rejected() -> None:
+    """Issue #1729: merged is a plot label, not a computable method."""
+    with pytest.raises(ValueError, match=r"explainability\.methods"):
+        ExperimentConfig.from_dict({"explainability": {"methods": ["merged"]}})
+
+
+def test_explainability_methods_accept_both_real_methods() -> None:
+    config = ExperimentConfig.from_dict(
+        {"explainability": {"methods": ["permutation", "integrated_gradients"]}}
+    )
+    assert [str(m) for m in config.explainability.methods] == [
+        "permutation",
+        "integrated_gradients",
+    ]
+
+
 def test_legacy_environment_section_is_rejected() -> None:
     """Issue #1327."""
     with pytest.raises(ValueError, match="renamed to 'env:'"):
