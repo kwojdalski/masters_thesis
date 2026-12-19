@@ -704,3 +704,27 @@ def test_validate_per_symbol_analyses_top_of_book_prices(capsys):
     assert "COLUMN: bid_px_00" in out
     assert "COLUMN: ask_px_00" in out
     assert "$2600.00" in out
+
+
+def test_filter_us_hours_keeps_exchange_trading_days_only():
+    """Issue #2106: noon ET on a closed day passed as regular session."""
+    import pandas as pd
+
+    from scripts.filter_us_hours import filter_us_trading_hours
+
+    closed = [
+        "2026-03-07",  # Saturday
+        "2026-03-08",  # Sunday
+        "2026-04-03",  # Good Friday
+        "2026-07-03",  # Independence Day observed
+        "2023-01-02",  # New Year's Day observed
+        "2025-01-09",  # day of mourning
+    ]
+    # Columbus Day, Veterans Day, and the Friday before a Saturday New Year's Day.
+    trading = ["2026-10-12", "2026-11-11", "2021-12-31", "2026-03-02"]
+    days = pd.DatetimeIndex([f"{d} 12:00" for d in closed + trading])
+    index = days.tz_localize("America/New_York").tz_convert("UTC")
+
+    out = filter_us_trading_hours(pd.DataFrame({"x": 1}, index=index))
+
+    assert list(out.index) == list(index[len(closed) :])
