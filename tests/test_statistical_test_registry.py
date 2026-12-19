@@ -313,3 +313,13 @@ def test_p_value_equal_to_alpha_is_not_significant_2048(
         result = test.run(STRATEGY, BASELINE, confidence_level=confidence)
         assert result["p_value"] == alpha
         assert result["significant"] is False
+
+
+def test_rank_test_is_named_after_the_test_that_ran_2155() -> None:
+    paired = MannWhitneyTest().run(STRATEGY, STRATEGY[::-1], paired=True)
+    unpaired = MannWhitneyTest().run(STRATEGY, BASELINE)
+
+    assert paired["test_name"] == "wilcoxon_signed_rank"
+    assert "w_statistic" in paired and "u_statistic" not in paired
+    assert unpaired["test_name"] == "mann_whitney"
+    assert "u_statistic" in unpaired and "w_statistic" not in unpaired

@@ -428,7 +428,7 @@ class MannWhitneyTest(StatisticalTest):
                 baseline_returns, float
             )
             if np.all(diff == 0):
-                u_stat, p_value = 0.0, 1.0
+                statistic, p_value = 0.0, 1.0
             else:
                 # Tick data has exact-zero differences on most steps (no price
                 # move). zsplit keeps the full n(n+1)(2n+1)/24 null variance
@@ -436,18 +436,19 @@ class MannWhitneyTest(StatisticalTest):
                 # large: 0.3% size and 30% power in a 2000-step simulation.
                 # Dropping zeros ("wilcox") gave 5.5% size and 88% power, and
                 # beat "pratt" (6.5% size, 74% power), see #1832.
-                u_stat, p_value = stats.wilcoxon(
+                statistic, p_value = stats.wilcoxon(
                     diff, zero_method="wilcox", alternative="two-sided"
                 )
         else:
-            u_stat, p_value = stats.mannwhitneyu(
+            statistic, p_value = stats.mannwhitneyu(
                 strategy_returns,
                 baseline_returns,
                 alternative="two-sided",
             )
         return {
-            "test_name": self.name,
-            "u_statistic": float(u_stat),
+            # The registry key stays "mann_whitney"; name the test that ran.
+            "test_name": "wilcoxon_signed_rank" if paired else self.name,
+            "w_statistic" if paired else "u_statistic": float(statistic),
             "p_value": float(p_value),
             "paired": paired,
             "strategy_median": float(np.median(strategy_returns)),

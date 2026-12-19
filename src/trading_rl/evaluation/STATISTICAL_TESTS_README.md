@@ -12,7 +12,7 @@ StatisticalTest (ABC)
 ├── PermutationTest (ABC) - Template for permutation tests
 │   └── PermutationMeanTest
 ├── TTest
-└── MannWhitneyTest
+└── MannWhitneyTest (Wilcoxon signed-rank when paired)
 
 Registry: TEST_REGISTRY maps test names → classes
 Factory: get_test(name) creates instances
