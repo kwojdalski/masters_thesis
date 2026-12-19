@@ -46,3 +46,20 @@ def test_dotted_stage_name_is_not_merged_with_a_nested_stage(monkeypatch) -> Non
     with p.stage("a.b"):
         pass
     assert p.top_level_seconds() == 9.0
+
+
+def test_concurrent_stages_are_not_nested() -> None:
+    """#2099: a stage in another thread became a child of the open one."""
+    import threading
+
+    p = PipelineProfiler()
+
+    def _other() -> None:
+        with p.stage("other"):
+            pass
+
+    with p.stage("main"):
+        thread = threading.Thread(target=_other)
+        thread.start()
+        thread.join()
+    assert set(p._records) == {("main",), ("other",)}

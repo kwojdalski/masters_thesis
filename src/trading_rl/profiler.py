@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Generator
@@ -35,7 +36,9 @@ class PipelineProfiler:
         # Keyed by path, not joined name: a stage may have a dot in its name.
         self._records: dict[tuple[str, ...], _Record] = defaultdict(_Record)
         self._wall_start: float = time.monotonic()
-        self._stack: tuple[str, ...] = ()
+        # Per thread: concurrent stages are not each other's parents.
+        self._local = threading.local()
+        self._lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -47,18 +50,19 @@ class PipelineProfiler:
             yield
             return
 
-        parent = self._stack
-        path = self._stack = (*parent, name)
+        parent = getattr(self._local, "stack", ())
+        path = self._local.stack = (*parent, name)
         t0 = time.monotonic()
         try:
             yield
         finally:
             elapsed = time.monotonic() - t0
-            self._stack = parent
-            rec = self._records[path]
-            rec.calls += 1
-            rec.total_s += elapsed
-            rec.level = level
+            self._local.stack = parent
+            with self._lock:
+                rec = self._records[path]
+                rec.calls += 1
+                rec.total_s += elapsed
+                rec.level = level
 
     def top_level_seconds(self) -> float:
         return sum(r.total_s for path, r in self._records.items() if len(path) == 1)
