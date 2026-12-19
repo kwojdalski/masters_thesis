@@ -251,3 +251,13 @@ def _old_options(command: click.Command) -> list[str]:
     closure = type(command).parse_args.__closure__ or ()
     tables = [c.cell_contents for c in closure if isinstance(c.cell_contents, dict)]
     return [old for table in tables for old in table]
+
+
+def test_option_terminator_ends_verb_detection() -> None:
+    """#2000: ``experiments -- --delete`` was routed to remove."""
+    assert rename_command(["experiments", "--", "--delete"]) == [
+        "experiment",
+        "list",
+        "--",
+        "--delete",
+    ]

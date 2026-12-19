@@ -7,6 +7,7 @@ stderr. Every rename is data, so dropping support means deleting table entries.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import takewhile
 from typing import Final
 
 import click
@@ -100,7 +101,9 @@ _COLLECTIONS: Final = {
 
 
 def _has(args: Sequence[str], *options: str) -> bool:
-    return any(token.partition("=")[0] in options for token in args)
+    # A standalone "--" ends the options; what follows is positional.
+    before_end = takewhile(lambda t: t != "--", args)
+    return any(token.partition("=")[0] in options for token in before_end)
 
 
 def rename_command(args: Sequence[str], *, warn: bool = True) -> list[str]:
