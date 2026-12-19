@@ -52,8 +52,12 @@ def _output_unchanged_by_correction(node: dict) -> bool:
     """True where the formula fix cannot change a shipped feature's values.
 
     return_lag v2 (#1912) only differs from v1 on a zero previous value, which a
-    close price never has, so its checkpoints need no pin.
+    close price never has, so its checkpoints need no pin. hour_sin/hour_cos v2
+    (#2069) only differs on an index aware in a zone other than UTC; the loaders
+    of the shipped data store naive or UTC timestamps.
     """
+    if node.get("feature_type") in ("hour_sin", "hour_cos"):
+        return True
     params = node.get("params") or {}
     return node.get("feature_type") == "return_lag" and params.get(
         "column", "close"
