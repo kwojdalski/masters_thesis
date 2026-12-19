@@ -342,3 +342,18 @@ class TestIpcServerStartStopViaConfig:
         # slate regardless.
         time.sleep(0.05)
         assert list_registered() == []
+
+
+def test_second_server_with_a_live_run_id_is_refused():
+    """#2013: it unlinked the first server's socket and took its clients."""
+    first = IpcServer(SimpleNamespace(total_count=1), run_id="samerun001")
+    second = IpcServer(SimpleNamespace(total_count=2), run_id="samerun001")
+    first.start()
+    try:
+        with pytest.raises(OSError, match="already being served"):
+            second.start()
+        second.stop()  # as TrainerRuntimeHooks does after a failed start
+        assert IpcClient(first.sock_path).status()["step"] == 1
+        assert [e["run_id"] for e in list_registered()] == ["samerun001"]
+    finally:
+        first.stop()
