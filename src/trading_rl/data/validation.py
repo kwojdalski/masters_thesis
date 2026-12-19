@@ -352,7 +352,8 @@ class DataValidator:
         Checks that each split's DatetimeIndex is non-decreasing (duplicates
         are left to ``check_duplicate_index``) and then train < val < test using
         the min/max of each split's index. Comparing only min/max let rows out
-        of order inside a split pass (#1858).
+        of order inside a split pass (#1858). Splits without a DatetimeIndex
+        are skipped; the others are still compared with each other (#2121).
 
         Args:
             train_df: Training split.
@@ -376,22 +377,20 @@ class DataValidator:
                     f"row {pos} ({index[pos]}) comes before row {pos - 1} "
                     f"({index[pos - 1]}). Sort the data by timestamp."
                 )
-        if not all(isinstance(df.index, pd.DatetimeIndex) for df in frames.values()):
-            return
-        train_max = train_df.index.max()
-        val_min = val_df.index.min()
-        val_max = val_df.index.max()
-        test_min = test_df.index.min()
-        if train_max >= val_min:
-            raise ValueError(
-                f"Temporal ordering violated: train ends at {train_max} but val "
-                f"starts at {val_min}. Val data must come after train data."
-            )
-        if val_max >= test_min:
-            raise ValueError(
-                f"Temporal ordering violated: val ends at {val_max} but test "
-                f"starts at {test_min}. Test data must come after val data."
-            )
+        for earlier, later in (("train", "val"), ("val", "test"), ("train", "test")):
+            earlier_index, later_index = frames[earlier].index, frames[later].index
+            if not (
+                isinstance(earlier_index, pd.DatetimeIndex)
+                and isinstance(later_index, pd.DatetimeIndex)
+            ):
+                continue
+            end, start = earlier_index.max(), later_index.min()
+            if end >= start:
+                raise ValueError(
+                    f"Temporal ordering violated: {earlier} ends at {end} but "
+                    f"{later} starts at {start}. {later.capitalize()} data must "
+                    f"come after {earlier} data."
+                )
 
     def check_no_index_overlap(
         self,

@@ -182,3 +182,18 @@ def test_selected_features_are_required_in_every_split_2031(split: str) -> None:
     splits[split] = splits[split].drop(columns="feature_y")
     with pytest.raises(ValueError, match=rf"{split} data lacks .*\['feature_y'\]"):
         DataValidator().check_feature_columns(*splits.values(), selected)
+
+
+@pytest.mark.parametrize(
+    ("plain", "earlier", "later"),
+    [("test", "train", "val"), ("train", "val", "test"), ("val", "train", "test")],
+)
+def test_a_split_without_dates_does_not_hide_reversed_ones_2121(
+    plain: str, earlier: str, later: str
+) -> None:
+    splits = _splits()
+    splits[plain] = splits[plain].reset_index(drop=True)
+    DataValidator().check_temporal_ordering(*splits.values())
+    splits[earlier], splits[later] = splits[later], splits[earlier]
+    with pytest.raises(ValueError, match=f"{earlier} ends at .* {later} starts"):
+        DataValidator().check_temporal_ordering(*splits.values())
