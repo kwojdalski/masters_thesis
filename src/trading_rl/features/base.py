@@ -372,6 +372,10 @@ class TimeWeightedRunningMeanStd:
     clustered events from dominating the statistics.
     """
 
+    # (timestamp, value, (mean, var, total_weight) before it) of the last fitted
+    # row, whose duration is an estimate until the next fit() shows its successor.
+    _tail: tuple | None = None
+
     def __init__(
         self,
         epsilon: float = 1e-4,
@@ -402,6 +406,7 @@ class TimeWeightedRunningMeanStd:
         self.var = 1.0
         self.total_weight = 0.0
         self._fitted = False
+        self._tail = None
         return self
 
     def update(
@@ -419,6 +424,7 @@ class TimeWeightedRunningMeanStd:
         """
         if len(x) == 0:
             return self
+        self._tail = None
 
         if time_weights is None:
             # Degrade to event-based if no weights provided
@@ -476,6 +482,9 @@ class TimeWeightedRunningMeanStd:
     ) -> "TimeWeightedRunningMeanStd":
         """Fit on data by updating running statistics incrementally.
 
+        A later call that continues the series replaces the estimated duration
+        of the previous call's last row with the observed one (#2019).
+
         Args:
             data: Input data to fit on.
             time_weights: Time weights for each observation. If None, computes from
@@ -487,14 +496,29 @@ class TimeWeightedRunningMeanStd:
         if isinstance(data, pd.Series):
             # Compute time weights from DatetimeIndex if not provided
             if time_weights is None and isinstance(data.index, pd.DatetimeIndex):
-                time_weights = (
-                    _time_gap_weights(data.index)
-                    if self.legacy_weights
-                    else _forward_gap_weights(data.index, self.max_gap_seconds)
-                )
+                if not self.legacy_weights:
+                    return self._fit_forward_weighted(data)
+                time_weights = _time_gap_weights(data.index)
             data = data.values
 
         self.update(data, time_weights)
+        return self
+
+    def _fit_forward_weighted(self, data: pd.Series) -> "TimeWeightedRunningMeanStd":
+        """Fit values weighted by the time each stood, continuing the last fit."""
+        if len(data) == 0:
+            return self
+        index, values = data.index, data.to_numpy(dtype=float)
+        if self._tail is not None and index[0] >= self._tail[0]:
+            last_time, last_value, stats = self._tail
+            self.mean, self.var, self.total_weight = stats
+            index = index.insert(0, last_time)
+            values = np.insert(values, 0, last_value)
+        weights = _forward_gap_weights(index, self.max_gap_seconds)
+        self.update(values[:-1], weights[:-1])
+        stats = (self.mean, self.var, self.total_weight)
+        self.update(values[-1:], weights[-1:])
+        self._tail = (index[-1], values[-1], stats)
         return self
 
     def transform(
@@ -577,6 +601,7 @@ class TimeWeightedRunningMeanStd:
         self.var = state_dict["var"]
         self.total_weight = state_dict["total_weight"]
         self._fitted = self.total_weight > 0
+        self._tail = None
         return self
 
 
@@ -1047,7 +1072,8 @@ class Feature(ABC):
             epsilon = self.scaler.epsilon
             min_periods = max(self.config.normalization_min_periods, 1)
             normalized = np.where(
-                (counts >= min_periods) & ~nan_mask
+                (counts >= min_periods)
+                & ~nan_mask
                 & ~_is_flat(var, mean, rtol=_FLAT_CANCELLATION_RTOL),
                 (vals - mean) / np.sqrt(var + epsilon),
                 0.0,

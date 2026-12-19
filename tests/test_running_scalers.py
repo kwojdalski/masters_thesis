@@ -6,7 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from trading_rl.features.base import Feature, RunningMeanStd, TimeWeightedRunningMeanStd
+from trading_rl.features.base import (
+    Feature,
+    RunningMeanStd,
+    TimeWeightedRunningMeanStd,
+)
 
 
 @pytest.mark.parametrize("missing", [np.nan, np.inf, -np.inf])
@@ -242,3 +246,23 @@ def test_frozen_running_scaler_maps_train_constant_feature_to_zero(scaler_cls):
     out = scaler.transform(pd.Series([0.02, 0.01, 0.5]))
     assert np.asarray(out) == pytest.approx([0.0, 0.0, 0.0])
     assert scaler.transform(np.array([0.02])) == pytest.approx([0.0])
+
+
+def test_incremental_time_weighted_fit_matches_one_full_fit():
+    """#2019: the batch boundary is weighted by the gap that really followed it."""
+    index = pd.to_datetime([0, 1, 11, 21], unit="s")
+    series = pd.Series([1.0, 5.0, 2.0, 7.0], index=index)
+    full = TimeWeightedRunningMeanStd().fit(series)
+    for cut in (1, 2, 3):
+        parts = TimeWeightedRunningMeanStd()
+        parts.fit(series.iloc[:cut]).fit(series.iloc[cut:])
+        # gaps 1, 10, 10: the last row gets the median gap, 10, in both cases
+        assert parts.state_dict() == pytest.approx(full.state_dict())
+
+
+def test_time_weighted_fit_does_not_continue_an_earlier_series():
+    later = pd.Series([1.0, 2.0], index=pd.to_datetime([10, 11], unit="s"))
+    earlier = pd.Series([3.0, 4.0], index=pd.to_datetime([0, 1], unit="s"))
+    scaler = TimeWeightedRunningMeanStd().fit(later).fit(earlier)
+    assert scaler.mean == pytest.approx(2.5)
+    assert scaler.total_weight == pytest.approx(4.0)
