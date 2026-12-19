@@ -42,3 +42,28 @@ def test_duplicate_headers_are_rejected(module, tmp_path: Path, monkeypatch, cap
         _run(module, monkeypatch, capsys, csv_file)
     assert exc.value.code == 1
     assert "duplicate column names: a" in capsys.readouterr().err
+
+
+def test_large_integers_keep_their_spread():
+    """Issue #2052: float() merged adjacent integers above 2**53."""
+    profile = profiler.profile_column("a", [str(2**53), str(2**53 + 1)])
+    assert (profile["min"], profile["max"]) == (2**53, 2**53 + 1)
+    assert profile["std"] == pytest.approx(0.5**0.5)
+
+
+def test_dirty_cells_are_counted_not_fatal(tmp_path: Path, monkeypatch, capsys):
+    """Issue #2128: one dirty token dropped every statistic without a warning."""
+    profile = profiler.profile_column("a", ["1", "2", "3", "oops", "inf"])
+    assert profile["invalid_count"] == 2
+    assert (profile["min"], profile["max"], profile["mean"]) == (1, 3, 2)
+
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a\n1\n2\n3\noops\n")
+    out = _run(profiler, monkeypatch, capsys, csv_file)
+    assert "1 non-numeric or non-finite value(s)" in out
+
+
+def test_single_number_has_no_deviation(tmp_path: Path, monkeypatch, capsys):
+    csv_file = tmp_path / "d.csv"
+    csv_file.write_text("a\n5\n")
+    assert "Std: n/a" in _run(profiler, monkeypatch, capsys, csv_file)

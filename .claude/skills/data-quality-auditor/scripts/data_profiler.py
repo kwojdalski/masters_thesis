@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import math
+import statistics
 import sys
 from collections import Counter
 
@@ -52,15 +53,18 @@ def infer_type(values: list[str]) -> str:
     return dominant if counts[dominant] > 0 else "string"
 
 
-def safe_mean(nums: list[float]) -> float | None:
-    return sum(nums) / len(nums) if nums else None
-
-
-def safe_std(nums: list[float], mean: float) -> float | None:
-    if len(nums) < 2:
+def to_number(value: str) -> int | float | None:
+    """Parse one cell; None if it is not a finite number."""
+    try:
+        # float() would merge distinct integers above 2**53.
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        number = float(value)
+    except ValueError:
         return None
-    variance = sum((x - mean) ** 2 for x in nums) / (len(nums) - 1)
-    return math.sqrt(variance)
+    return number if math.isfinite(number) else None
 
 
 def profile_column(name: str, raw_values: list[str]) -> dict:
@@ -92,17 +96,14 @@ def profile_column(name: str, raw_values: list[str]) -> dict:
     }
 
     if col_type in ("int", "float"):
-        try:
-            nums = [float(v) for v in non_null]
-            mean = safe_mean(nums)
+        nums = [n for v in non_null if (n := to_number(v)) is not None]
+        profile["invalid_count"] = len(non_null) - len(nums)
+        if nums:
             profile["min"] = min(nums)
             profile["max"] = max(nums)
-            profile["mean"] = round(mean, 4) if mean is not None else None
-            profile["std"] = (
-                round(safe_std(nums, mean), 4) if mean is not None else None
-            )
-        except ValueError:
-            pass
+            # statistics works in exact fractions, so large integers keep their spread.
+            profile["mean"] = statistics.mean(nums)
+            profile["std"] = statistics.stdev(nums) if len(nums) > 1 else None
 
     return profile
 
@@ -197,6 +198,13 @@ def print_report(
             col_issues.append(f"{p['null_pct']}% nulls — impute cautiously")
         elif p["null_pct"] > 1:
             col_issues.append(f"{p['null_pct']}% nulls — impute with indicator")
+        if p.get("invalid_count"):
+            if status == "🟢":
+                status = "🟡"
+            col_issues.append(
+                f"{p['invalid_count']} non-numeric or non-finite value(s) "
+                "excluded from the statistics"
+            )
         if p["is_constant"]:
             status = "🟡"
             col_issues.append("Constant column — zero variance, likely useless")
@@ -210,8 +218,9 @@ def print_report(
             f"     Type: {p['inferred_type']}  |  Nulls: {p['null_count']} ({p['null_pct']}%)  |  Unique: {p['unique_count']}"
         )
         if "min" in p:
+            std = "n/a" if p["std"] is None else f"{p['std']:.10g}"
             print(
-                f"     Min: {p['min']}  Max: {p['max']}  Mean: {p['mean']}  Std: {p['std']}"
+                f"     Min: {p['min']}  Max: {p['max']}  Mean: {p['mean']:.10g}  Std: {std}"
             )
         if p["top_values"]:
             top = ", ".join(f"{v}({c})" for v, c in p["top_values"][:3])
