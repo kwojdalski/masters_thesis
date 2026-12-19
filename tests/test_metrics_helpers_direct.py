@@ -267,3 +267,12 @@ class TestBuildMetricReportWithActions:
         report = build_metric_report([0.0, 0.01, -1.0], None, [1.0, 1.0], 252)
         assert report["total_return"] == -1.0
         assert report["pct_long"] == 1.0
+
+    def test_vector_positions_have_no_direction_shares_2044(self):
+        one_hot_short = np.tile([1.0, 0.0, 0.0], (5, 1))
+        report = build_metric_report(np.full(5, 0.01), None, one_hot_short, 252)
+        assert np.isnan(
+            [report[f"pct_{s}"] for s in ("long", "short", "neutral")]
+        ).all()
+        column = build_metric_report(np.full(5, 0.01), None, -np.ones((5, 1)), 252)
+        assert column["pct_short"] == 1.0

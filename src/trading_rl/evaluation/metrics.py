@@ -672,7 +672,9 @@ def build_metric_report(
     # Exposure within _TRADE_EPS of flat is neutral: a continuous policy never
     # emits exactly 0, so a sign test called float noise long or short and made
     # pct_neutral structurally 0 (#1645). Discrete positions are 0 or |p| >= 0.5.
-    if actions_arr.size > 0:
+    # A one-hot or multi-asset row has no single direction: averaging its cells
+    # reported an always-short one-hot vector as one-third long (#2044).
+    if actions_arr.size > 0 and actions_arr.size == len(actions_arr):
         pct_long = float(np.mean(actions_arr > _TRADE_EPS))
         pct_short = float(np.mean(actions_arr < -_TRADE_EPS))
         pct_neutral = float(np.mean(np.abs(actions_arr) <= _TRADE_EPS))
