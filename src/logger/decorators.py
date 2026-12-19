@@ -4,6 +4,7 @@ Provides decorators for tracing function execution during debugging.
 """
 
 import functools
+import inspect
 import threading
 import time
 from collections.abc import Callable
@@ -73,20 +74,21 @@ def trace_calls(show_return: bool = False) -> Callable:
             func_name = func.__name__
             module_name = func.__module__.split(".")[-1]
 
-            args_repr = []
-            for i, arg in enumerate(args):
-                arg_str = _format_arg_value(arg)
-                try:
-                    import inspect
-
-                    sig = inspect.signature(func)
-                    param_names = list(sig.parameters.keys())
-                    if i < len(param_names):
-                        args_repr.append(f"{param_names[i]}={arg_str}")
-                    else:
-                        args_repr.append(arg_str)
-                except Exception:
-                    args_repr.append(arg_str)
+            try:
+                # Values caught by *args have no name of their own.
+                names = [
+                    p.name
+                    for p in inspect.signature(func).parameters.values()
+                    if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+                ]
+            except (TypeError, ValueError):  # no signature, e.g. some builtins
+                names = []
+            args_repr = [
+                f"{names[i]}={_format_arg_value(arg)}"
+                if i < len(names)
+                else _format_arg_value(arg)
+                for i, arg in enumerate(args)
+            ]
 
             for key, value in kwargs.items():
                 args_repr.append(f"{key}={_format_arg_value(value)}")

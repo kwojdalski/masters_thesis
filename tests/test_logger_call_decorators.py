@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from loguru import logger as loguru_logger
 
-from logger import logged_function
+from logger import logged_function, trace_calls
 
 
 @pytest.fixture
@@ -48,3 +48,15 @@ def test_logged_async_function_completes_after_it_ran(lines) -> None:
     with pytest.raises(ValueError, match="boom"):
         asyncio.run(work(fail=True))
     assert any(x.startswith("ERROR") and "boom" in x for x in lines)
+
+
+def test_trace_does_not_name_variadic_values(lines) -> None:
+    """#2171: f(1, 2) was traced as flag=2."""
+
+    @trace_calls()
+    def f(first, *args, flag=False):
+        return None
+
+    f(1, 2, 3, flag=True)
+
+    assert any("(first=1, 2, 3, flag=True)" in x for x in lines)
