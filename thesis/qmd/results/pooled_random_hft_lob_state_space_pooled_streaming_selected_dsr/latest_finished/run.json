@@ -3,16 +3,17 @@
   "run_name": "pooled_random_hft_lob_state_space_pooled_streaming_selected_dsr",
   "status": "EXPORTED",
   "start_time": null,
-  "end_time": "2026-09-01T12:26:28.575023+00:00",
+  "end_time": "2026-12-20T07:41:42.836523+00:00",
   "artifact_uri": null,
   "experiment_name": "pooled_random_hft_lob_state_space_pooled_streaming_selected_dsr",
   "experiment_id": null,
   "source": {
     "type": "evaluate_cli",
-    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/random_hft_lob_state_space_pooled_streaming_selected_dsr",
-    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/random_hft_lob_state_space_pooled_streaming_selected_dsr/results.json",
-    "results_file_mtime_utc": "2026-09-01T12:26:28.575023+00:00",
-    "exported_at_utc": "2026-09-02T15:42:10.258052+00:00"
+    "results_generator": "cli/commands/evaluate_command.py",
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_42",
+    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_42/results.json",
+    "results_file_mtime_utc": "2026-12-20T07:41:42.836523+00:00",
+    "exported_at_utc": "2026-12-20T13:53:29.865591+00:00"
   },
   "files": {
     "params": "params.json",
@@ -23,76 +24,63 @@
   },
   "evaluation_plots": {},
   "per_symbol_results": {
-    "val_AAPL": {
-      "split": "val_AAPL",
-      "final_reward": 66.14965057373047,
-      "n_steps": 969218
-    },
     "test_AAPL": {
       "split": "test_AAPL",
-      "final_reward": -141.9564971923828,
+      "final_reward": -9.459030151367188,
       "n_steps": 969218
-    },
-    "val_AMZN": {
-      "split": "val_AMZN",
-      "final_reward": -112.33749389648438,
-      "n_steps": 1128425
     },
     "test_AMZN": {
       "split": "test_AMZN",
-      "final_reward": -11.722610473632812,
+      "final_reward": -41.082275390625,
       "n_steps": 1128425
-    },
-    "val_AVGO": {
-      "split": "val_AVGO",
-      "final_reward": 66.04100036621094,
-      "n_steps": 219690
     },
     "test_AVGO": {
       "split": "test_AVGO",
-      "final_reward": -82.2665023803711,
+      "final_reward": 37.38317108154297,
       "n_steps": 219691
-    },
-    "val_META": {
-      "split": "val_META",
-      "final_reward": -9.595508575439453,
-      "n_steps": 136675
     },
     "test_META": {
       "split": "test_META",
-      "final_reward": -69.22041320800781,
+      "final_reward": 39.485626220703125,
       "n_steps": 136676
-    },
-    "val_MSFT": {
-      "split": "val_MSFT",
-      "final_reward": -42.758514404296875,
-      "n_steps": 380316
     },
     "test_MSFT": {
       "split": "test_MSFT",
-      "final_reward": 52.12651062011719,
+      "final_reward": 24.421039581298828,
       "n_steps": 380317
-    },
-    "val_TSLA": {
-      "split": "val_TSLA",
-      "final_reward": 59.65278625488281,
-      "n_steps": 839106
     },
     "test_TSLA": {
       "split": "test_TSLA",
-      "final_reward": 38.35145568847656,
+      "final_reward": -27.222366333007812,
       "n_steps": 839106
     }
   },
-  "recomputed_fields": {
-    "fields": [
-      "average_drawdown",
-      "lose_rate",
-      "payoff_ratio",
-      "win_rate"
+  "seed_sweep": {
+    "n_seeds": 10,
+    "seeds": [
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51
     ],
-    "return_tolerance": 1e-12,
-    "generator": "scripts/recompute_win_loss_snapshots.py",
-    "issue": 1259
+    "reference_seed": 42,
+    "results_files": [
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_42/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_43/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_44/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_45/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_46/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_47/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_48/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_49/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_50/results.json",
+      "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_51/results.json"
+    ]
   }
 }

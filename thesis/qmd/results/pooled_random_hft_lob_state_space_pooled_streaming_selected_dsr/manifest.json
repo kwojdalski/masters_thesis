@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "experiment_name": "pooled_random_hft_lob_state_space_pooled_streaming_selected_dsr",
-  "exported_at_utc": "2026-09-02T15:42:10.258052+00:00",
+  "exported_at_utc": "2026-12-20T13:53:29.865591+00:00",
   "source": {
     "type": "evaluate_cli",
-    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/random_hft_lob_state_space_pooled_streaming_selected_dsr"
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/random_hft_lob_state_space_pooled_streaming_selected_dsr/seed_42"
   },
   "files": {},
   "runs": {
