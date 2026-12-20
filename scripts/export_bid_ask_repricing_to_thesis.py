@@ -35,6 +35,10 @@ not touch these two raw sums.
 Usage:
     uv run python scripts/export_bid_ask_repricing_to_thesis.py
 
+    # One seed of a sweep (the thesis uses the reference seed, 42):
+    uv run python scripts/export_bid_ask_repricing_to_thesis.py \\
+        --rollout-dir output/experiments/<scenario>/seed_42/per_symbol
+
 Requires the per-symbol rollout parquets under the experiment output
 directory, which are produced by evaluating the Hypothesis 1 TD3 checkpoint
 per instrument (already run; not reproduced by this script).
@@ -42,6 +46,7 @@ per instrument (already run; not reproduced by this script).
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -166,8 +171,12 @@ def compute_rows(rollout_dir: Path, prepared_dir: Path) -> list[dict]:
     return rows
 
 
-def main() -> None:
-    rows = compute_rows(_rollout_dir(), _PREPARED_DIR)
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--rollout-dir", type=Path, help="per_symbol directory to price")
+    ap.add_argument("--prepared-dir", type=Path, default=_PREPARED_DIR)
+    args = ap.parse_args(argv)
+    rows = compute_rows(args.rollout_dir or _rollout_dir(), args.prepared_dir)
     _EXPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     _EXPORT_PATH.write_text(json.dumps(rows, indent=2) + "\n")
     print(f"exported {len(rows)} rows to {_EXPORT_PATH}")
