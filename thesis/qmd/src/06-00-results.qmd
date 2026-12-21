@@ -4,8 +4,8 @@
 The thesis-facing experiment evaluates a TD3 agent trained on high-frequency
 order-book features from six Nasdaq equities (AAPL, MSFT, TSLA, META, AMZN, and
 AVGO) using the state-space design defined in Chapters [-@sec-ch-design] and [-@sec-ch-implementation]. The evidence
-covers single-run comparisons, robustness to nearby design changes, and final
-held-out performance.
+covers an algorithm comparison repeated over ten random seeds, single-run
+robustness checks on nearby design changes, and final held-out performance.
 
 ## Hypothesis 1: Algorithm Comparison {#sec-h1-algorithm-comparison}
 <!-- [PLACEHOLDER] -->
@@ -61,10 +61,14 @@ linear forecast of the next move already delivers.
 
 ### Comparison Methodology
 
-The exported thesis snapshots report one completed evaluation run per
-algorithm for this comparison: it should be read as matched experimental
-evidence on the available exports, not as a multi-seed estimate of the
-population distribution of outcomes.
+Each of the four agents was trained and evaluated with ten random seeds (42
+to 51), and the comparison table reports the mean across seeds with the
+standard deviation in parentheses. The linear baseline is a single fit. The
+per-instrument decomposition, the figures, and the per-instrument values
+quoted in the text describe the reference seed, 42. The seeds vary network
+initialization, exploration, and replay sampling only. All share one evaluation
+session, so the spread across seeds measures training variability, not
+variation across market conditions.
 
 All three learning algorithms are trained for three million environment steps
 on identical data, features, reward, and evaluation protocol, so the comparison
@@ -144,7 +148,7 @@ for exp_name, label in _H1_AGENTS:
 # scenarios: each is scored inside every agent run over the identical window.
 # Read them from the TD3 run's per-symbol blocks and average across symbols,
 # which is exactly how the agent rows above are pooled -- verified by
-# reproducing TD3's own 304.94% from the same per-symbol mean. Taking them from
+# reproducing TD3's own reference-seed return from the same per-symbol mean. Taking them from
 # statistical_tests.json instead would mix two different aggregations in one
 # table.
 _BENCH_SOURCE = "pooled_td3_hft_lob_state_space_pooled_streaming_selected_dsr"
@@ -314,15 +318,15 @@ else:
     show_table_meta(finished, audit=_audit)
 ```
 
-The cumulative-return column spans roughly a factor of twenty, from $+33\%$ on
-META to $+675\%$ on AMZN, which invites the reading that the strategy works on
+The cumulative-return column spans roughly a factor of eighteen, from $+36\%$ on
+META to $+646\%$ on AMZN, which invites the reading that the strategy works on
 some instruments and not others. The per-step column shows that reading is
 wrong. Expressed per decision the six instruments occupy a narrow band
-(roughly $0.016$ to $0.036$ basis points per step). The ordering does not
+(roughly $0.015$ to $0.036$ basis points per step). The ordering does not
 match the cumulative one: META, the weakest instrument on cumulative return,
-carries a *higher* per-step edge ($0.021$ bp) than AMZN, the strongest
+carries a *higher* per-step edge ($0.023$ bp) than AMZN, the strongest
 ($0.018$ bp), and AVGO has the largest per-step edge of all ($0.036$ bp) on
-only a mid-ranking $+120\%$ cumulative return.
+only a mid-ranking $+122\%$ cumulative return.
 
 What separates them is the number of decisions the evaluation window afforded.
 AMZN records 1,128,425 environment steps against META's 136,676, an
@@ -330,8 +334,8 @@ eight-fold difference in opportunity over comparable windows (the second half of
 message-level event counts differ across instruments. Compounding a similar
 per-step edge over eight times as many steps produces most of the gap in the
 cumulative column. Holding META's per-step edge fixed and applying AMZN's step
-count would imply a cumulative return near $+980\%$, well above AMZN's own
-$+675\%$. Cumulative return over a fixed session therefore measures event
+count would imply a cumulative return near $+1{,}200\%$, well above AMZN's own
+$+646\%$. Cumulative return over a fixed session therefore measures event
 frequency at least as much as it measures skill, and the per-step figure is the
 quantity that should be compared across instruments and carried into the
 transaction-cost analysis.
@@ -359,32 +363,37 @@ rates, between $\valPpoTurnover$ and $\valTdThreeTurnover$ per step, well below 
 $\valRandomTurnover$, which is what a policy that changes exposure deliberately rather than
 indiscriminately looks like.
 
-**DDPG** records the highest cumulative return, $\valDdpgReturn$, with a profit factor
+**DDPG** records the highest mean cumulative return, $\valDdpgReturn$, with a profit factor
 of $\valDdpgProfitFactor$ and a Sharpe ratio of $\valDdpgSharpe$. **TD3** is close behind at $\valTdThreeReturn$,
-with a profit factor of $\valTdThreeProfitFactor$ and a per-bar Sharpe of $\valTdThreeSharpe$, marginally ahead
-of DDPG's $\valDdpgSharpe$ though below PPO's $\valPpoSharpe$. **PPO** returns $\valPpoReturn$ on the highest profit factor, $\valPpoProfitFactor$, at the
-lowest turnover, $\valPpoTurnover$. On drawdown the order reverses: DDPG and PPO hold their
-worst loss to $\valDdpgMaxDrawdown$ and $\valPpoMaxDrawdown$, while TD3's $\valTdThreeMaxDrawdown$ is the deepest of
-the learners, driven almost entirely by META (a $-3.3\%$ excursion on the
-instrument with the fewest events). The ordering on cumulative return is
+with a profit factor of $\valTdThreeProfitFactor$ and a per-bar Sharpe of $\valTdThreeSharpe$, slightly below
+DDPG's $\valDdpgSharpe$ and PPO's $\valPpoSharpe$. The gap between TD3 and DDPG is
+smaller than the spread across seeds: TD3's ten seeds return between $299\%$ and
+$323\%$, DDPG's between $304\%$ and $318\%$. **PPO** returns $\valPpoReturn$ on the highest profit factor, $\valPpoProfitFactor$, at the
+lowest turnover, $\valPpoTurnover$, and it is much less consistent across seeds,
+which return between $161\%$ and $263\%$. On drawdown the order changes: DDPG and PPO hold their
+mean worst loss to $\valDdpgMaxDrawdown$ and $\valPpoMaxDrawdown$, while TD3's $\valTdThreeMaxDrawdown$ is the deepest of
+the learners. Drawdown is driven mainly by META, the instrument with the fewest
+events (a $-1.7\%$ excursion for TD3's reference seed). The ordering on cumulative return is
 therefore not the ordering on risk-adjusted return or on drawdown, and no single
 scenario dominates across the three.
 
-The **random baseline** returns $0.25\%$ with a profit factor of $1.006$, which
+The **random baseline** returns essentially zero, between $-0.14\%$ and $+0.21\%$
+across its ten seeds, with a profit factor of $\valRandomProfitFactor$, which
 is what noise looks like: gross gains and gross losses almost exactly offset. It
-does so at the highest turnover, $0.67$, and a drawdown of $-0.59\%$. The
+does so at the highest turnover, $\valRandomTurnover$, and a drawdown of $\valRandomMaxDrawdown$. The
 separation from the learned policies is therefore large and consistent. Each learner
-clears the random policy by about three orders of magnitude on cumulative
-return and by a factor of three to five on profit factor, while trading less.
+clears the random policy by at least three orders of magnitude on cumulative
+return and by a factor of about three and a half to four and a half on profit
+factor, while trading less.
 That gap, rather than any difference among TD3, DDPG, and PPO, is what the
 algorithm comparison establishes.
 
 The **linear baseline** shows how little of that gap requires reinforcement
 learning. Trading the sign of a ridge forecast of the next mid-price move, it
-returns $296.65\%$ against TD3's $304.94\%$, with a per-bar Sharpe ratio of
-$4.90$ against $5.04$, a profit factor of $3.31$ against $3.41$, and a nearly
-identical turnover ($0.43$ against $0.45$) and long share ($50.7\%$ against
-$49.8\%$). TD3 is ahead on cumulative return on four of the six instruments
+returns $296.65\%$ against TD3's ten-seed mean of $\valTdThreeReturn$, with a per-bar Sharpe ratio of
+$4.90$ against $\valTdThreeSharpe$, a profit factor of $3.31$ against $\valTdThreeProfitFactor$, and a nearly
+identical turnover ($0.43$ against $\valTdThreeTurnover$) and long share ($50.7\%$ against
+$\valTdThreePctLong$). On the reference seed, TD3 is ahead on cumulative return on three of the six instruments
 and on Sharpe ratio on five, so the learned policy adds something, but the
 margin is a few percent of the total. Most of the frictionless edge is
 therefore a linear, one-step-ahead predictability of the mid-price in the
@@ -393,20 +402,22 @@ supports the reading in @sec-h1-per-instrument that the measured edge is a
 per-step microstructure effect, and it means that the H1 result should not be
 read as evidence that sequential decision-making is required to find it.
 
-The comparison does not rank the three learning algorithms cleanly. DDPG's
-cumulative return exceeds TD3's on every one of the six instruments, but by
-small margins (on AAPL $3.599$ against $3.548$). PPO's is the lowest of the
-three on every instrument, yet PPO posts the highest per-bar Sharpe ratio on
-five of the six (on AAPL $7.53$ on a return of $2.522$). The sample-efficiency
+The comparison does not rank the three learning algorithms cleanly. On the
+reference seed, DDPG's cumulative return exceeds TD3's on every one of the six
+instruments, but by small margins (on AAPL $3.636$ against $3.412$). PPO's is
+the lowest of the three on every instrument, yet PPO posts the highest per-bar
+Sharpe ratio on five of the six (on AAPL $7.29$ on a return of $2.337$). The sample-efficiency
 argument of @sec-td3-lineage, which expects on-policy PPO to be disadvantaged
 at a fixed budget, is therefore borne out on cumulative return but not on
-risk-adjusted return. With one run per algorithm, one evaluation window, and
-no formal test of the differences, these orderings are descriptive rather than
-a ranking. What separates cleanly is the
-learned-versus-unlearned boundary: all three learners return above $250\%$
-on AAPL while the random policy returns $-0.9\%$. The algorithms differ mainly in
-how they reach that outcome. PPO changes position roughly three times as often
-as TD3 ($731{,}830$ versus $233{,}082$ steps with a position change) for a
+risk-adjusted return. Across seeds, TD3 and DDPG overlap, while PPO's lower return and higher
+Sharpe ratio hold for every seed: its best seed returns less than the worst
+TD3 or DDPG seed, and its lowest Sharpe ratio exceeds their highest. With one
+evaluation window and no formal test of the differences, these orderings
+remain descriptive rather than a ranking. What separates cleanly is the
+learned-versus-unlearned boundary: on the reference seed all three learners return above $230\%$
+on AAPL while the random policy returns $+0.5\%$. The algorithms differ mainly in
+how they reach that outcome. PPO changes position roughly twice as often
+as TD3 ($804{,}076$ versus $371{,}350$ of $969{,}218$ steps on AAPL) for a
 smaller gross result.
 
 That convergence is more informative than a ranking would have been. TD3 and
@@ -425,8 +436,8 @@ learned agent extracts a directionally coherent, risk-controlled edge that the
 random policy does not, so a learnable microstructure signal is present in this
 window. What the comparison does not establish is that the edge is economically
 large. Expressed per decision rather than per window, the TD3 agent's edge is a
-mean log return of roughly $1.6$ to $3.6 \times 10^{-6}$ per step across the six
-instruments (approximately $0.016$ to $0.036$ basis points, itemized in
+mean log return of roughly $1.5$ to $3.6 \times 10^{-6}$ per step across the six
+instruments on the reference seed (approximately $0.015$ to $0.036$ basis points, itemized in
 @tbl-h1-per-symbol). This edge holds over sessions in which buy-and-hold on the
 same instruments ranged from $-0.68\%$ (MSFT) to $+1.07\%$ (AVGO), that is,
 sessions with no material directional move to capture. The headline cumulative figures are the

@@ -30,9 +30,9 @@ cost exceeds the profit by more than an order of magnitude, so the same signal
 reverses sign. These figures are indicative rather than final. They come from
 re-pricing a fixed policy on one instrument, not from retraining, and a policy
 trained against spread-crossing costs would not follow this action path. A control in which random
-actions run through the same frictionless environment returns $-0.89\%$ on the
-same AAPL test window (@tbl-h1-algo-comparison averages $+0.25\%$ across the
-six instruments),
+actions run through the same frictionless environment returns $+0.5\%$ on the
+same AAPL test window for its reference seed (@tbl-h1-algo-comparison averages
+essentially zero across the six instruments and ten seeds),
 which shows that random action alone does not reproduce the learned result. It
 does not identify the source of the edge or establish deployability. The direct
 next step, and the most important single extension, is to **retrain** and
@@ -46,7 +46,7 @@ The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
 the half-spread quoted at each of its position changes.
 The spread cost exceeds the gross profit on every instrument, from roughly 11
-times on AAPL to roughly 28 times on META, and the net result after charging
+times on AAPL to roughly 24 times on META, and the net result after charging
 the spread is negative on all six. The reversal is therefore not specific to
 AAPL: it is the same fixed-spread subsidy removed on every instrument the
 policy was evaluated on. As above, this re-prices a fixed action path rather
@@ -135,12 +135,12 @@ count, starting between about 16:52 and 17:19 UTC depending on the instrument an
 ending at 21:00 UTC (@tbl-dataset-splits).
 This is a necessary but not sufficient condition for practical utility: the
 results establish that the learning problem is tractable in this window, not
-that the policy generalizes beyond it. The comparisons are also based on a
-single completed run per configuration on a single machine with a modest
-compute budget, so multi-seed variance and the ceiling reachable under
-larger-scale infrastructure both remain open. Extending the window across
+that the policy generalizes beyond it. The algorithm comparison was repeated over ten seeds, but every other
+comparison rests on a single completed run on a single machine with a modest
+compute budget, so seed variance outside the algorithm comparison and the
+ceiling reachable under larger-scale infrastructure both remain open. Extending the window across
 volatility and liquidity regimes, walk-forward validation, multi-seed
-reporting, and cross-asset testing (including foreign exchange, futures,
+sensitivity sweeps, and cross-asset testing (including foreign exchange, futures,
 and cryptocurrency) would be the most direct ways to strengthen the
 generalization claim and determine whether asset-class-specific tuning is
 necessary.
@@ -239,8 +239,8 @@ split; because cumulative return compounds with window length, that table
 carried a per-step-edge rescaling of the TD3 figure. TD3 has since been
 re-evaluated from its three-million-step checkpoint over the identical full
 per-symbol test window, so the comparison in Section 6.1 is now a matched
-direct measurement with no projection. It places TD3 at $+305\%$ aggregate
-return against DDPG's $+313\%$ and PPO's $+206\%$, so the three learners are
+direct measurement with no projection. It places TD3 at a ten-seed mean of $+307\%$ aggregate
+return against DDPG's $+310\%$ and PPO's $+213\%$, so the three learners are
 of the same order of magnitude, and the separation that matters is the one
 from the random policy.
 The sensitivity sweeps of @sec-h2-transaction-cost-sensitivity to

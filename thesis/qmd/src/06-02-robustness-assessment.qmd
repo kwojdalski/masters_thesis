@@ -393,8 +393,10 @@ neither isolates the effect of the factor it varies. The results are
 not yet strong evidence of robustness across market regimes, longer samples,
 alternative chronological splits, or repeated random seeds.
 
-Seed-level robustness was not tested. Every scenario uses the same seed, so
-seed dependence cannot be separated from the effect of the factor varied. A full multi-seed study at the training budget used in the main
-experiments was
-not carried out, so single-run variance remains a limitation (Section 6.1;
-@sec-limitations-and-future-research).
+Seed-level robustness was tested only for the algorithm comparison of
+Section 6.1, where ten seeds gave TD3 a standard deviation of about seven
+percentage points around a mean return of $307\%$. Every sensitivity scenario
+uses the same seed, so seed dependence cannot be separated from the effect of
+the factor varied, and a run that failed to train may have failed under this
+seed only. Single-run variance therefore remains a limitation of these
+comparisons (@sec-limitations-and-future-research).
