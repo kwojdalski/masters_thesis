@@ -1,0 +1,58 @@
+{
+  "run_id": null,
+  "run_name": "pooled_td3_h5_latency_100us_dsr",
+  "status": "EXPORTED",
+  "start_time": null,
+  "end_time": "2026-12-19T19:12:31.747179+00:00",
+  "artifact_uri": null,
+  "experiment_name": "pooled_td3_h5_latency_100us_dsr",
+  "experiment_id": null,
+  "source": {
+    "type": "evaluate_cli",
+    "results_generator": "cli/commands/evaluate_command.py",
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_100us_dsr",
+    "results_file": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_100us_dsr/results.json",
+    "results_file_mtime_utc": "2026-12-19T19:12:31.747179+00:00",
+    "exported_at_utc": "2026-12-19T20:26:40.147537+00:00"
+  },
+  "files": {
+    "params": "params.json",
+    "latest_metrics": "latest_metrics.json",
+    "evaluation_report": "evaluation_report.json",
+    "statistical_tests": null,
+    "hyperparams": "hyperparams.json"
+  },
+  "evaluation_plots": {},
+  "per_symbol_results": {
+    "test_AAPL": {
+      "split": "test_AAPL",
+      "final_reward": -55.03709411621094,
+      "n_steps": 969217
+    },
+    "test_AMZN": {
+      "split": "test_AMZN",
+      "final_reward": 374.3996887207031,
+      "n_steps": 1128424
+    },
+    "test_AVGO": {
+      "split": "test_AVGO",
+      "final_reward": -282.0545654296875,
+      "n_steps": 219691
+    },
+    "test_META": {
+      "split": "test_META",
+      "final_reward": -85.55354309082031,
+      "n_steps": 136675
+    },
+    "test_MSFT": {
+      "split": "test_MSFT",
+      "final_reward": -910.6348876953125,
+      "n_steps": 380316
+    },
+    "test_TSLA": {
+      "split": "test_TSLA",
+      "final_reward": -2904.7109375,
+      "n_steps": 839105
+    }
+  }
+}

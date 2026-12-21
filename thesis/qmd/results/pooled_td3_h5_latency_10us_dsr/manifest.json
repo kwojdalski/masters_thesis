@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "experiment_name": "pooled_td3_h5_latency_10us_dsr",
-  "exported_at_utc": "2026-09-02T15:38:04.955237+00:00",
+  "exported_at_utc": "2026-12-19T20:26:33.607132+00:00",
   "source": {
     "type": "evaluate_cli",
-    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/logs/td3_h5_latency_10us_dsr"
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_10us_dsr"
   },
   "files": {},
   "runs": {

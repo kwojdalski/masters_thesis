@@ -47,7 +47,7 @@ turnover are computed on the raw per-step series.
 
 The Sortino ratio is not reported. Aggregation leaves roughly 237 bars per
 instrument, and the learned policies record no losing bar at all on most
-instruments (TD3 has none on five of the six, and 10 of 222 on META). The
+instruments (TD3's reference seed has none on five of the six, and 10 of 221 on META). The
 downside deviation $\sigma_{\text{down}}$ is therefore undefined on most
 instruments and estimated from a handful of bars on the rest, so an aggregate
 Sortino would average over one or two instruments while the aggregate Sharpe
@@ -125,7 +125,9 @@ def _prov_note() -> str:
             f"{', '.join(runs)} on {syms}, each from its own "
             f"{step:,}-step checkpoint, evaluated over the same "
             f"{_plot_prov['n_obs']:,} {_split}-split steps. Random has no trained "
-            "weights. @tbl-h1-algo-comparison aggregates six instruments; this is one."
+            "weights. @tbl-h1-algo-comparison aggregates six instruments and, "
+            "for a seed sweep, every seed; this is one instrument and the "
+            "reference seed."
         )
     else:
         # Claim "same checkpoint" and "test split" only when provenance
@@ -175,7 +177,7 @@ _RERUN_CMD = (
 if _plot_data.get("equity") is not None:
     # TWAP and VWAP are dropped from this figure only. Both track Buy-and-Hold
     # to within 0.35% and 0.41% of initial capital across the whole window, on
-    # axes the agent's line carries to +305%, so all three passive series draw
+    # axes the agent's line carries to about +300%, so all three passive series draw
     # as one flat line and the legend implies three distinguishable curves that
     # are not distinguishable. Their metrics stay in @tbl-h1-algo-comparison,
     # where the difference is legible as digits.
@@ -271,11 +273,10 @@ weighted Sharpe estimate with a memory of about $1/\eta = 100$ events
 relative to the recent past, not returns. A policy that compounds a small,
 steady gain earns little further reward once the estimator has adapted to it,
 and loses reward on any step that falls below the recent mean or raises the
-recent variance. The figure shows the consequence directly. TD3 and DDPG have
-almost identical equity curves on AAPL in @fig-eval-equity, yet TD3 ends with a
-negative cumulative reward and DDPG with a positive one, while PPO ends with by
-far the highest cumulative reward despite the lowest terminal portfolio value
-of the three learners. The reward curves describe training dynamics and do not
+recent variance. The figure shows the consequence directly. PPO ends with by far
+the highest cumulative reward on AAPL, about five times that of TD3 or DDPG,
+despite the lowest terminal portfolio value of the three learners in
+@fig-eval-equity. The reward curves describe training dynamics and do not
 rank performance; the ranking is in @tbl-h1-algo-comparison.
 
 ```{python}
@@ -317,7 +318,7 @@ _ma_note = (
     f"Each line is a policy's held position, in the interval $[-1, 1]$ where "
     f"$-1$ is fully short, $0$ flat and $+1$ fully long, smoothed by a "
     f"trailing {_ma_w}-step rolling mean. The unsmoothed series is not drawn: "
-    f"the TD3 policy sits at one bound or the other on about 97% of steps and "
+    f"the TD3 policy is within 1% of one bound or the other on about 80% of steps and "
     f"changes sign on about a fifth of them, and the other trained policies "
     f"also change position often, so at this horizontal scale each would "
     f"render as a dense block spanning the full range and hide the others. "
@@ -341,33 +342,33 @@ are worth stating explicitly.
 
 The test window shows very little net directional movement. Averaged across the
 six instruments, buy-and-hold returned $-0.18\%$, TWAP and VWAP roughly
-$+0.06\%$ and $0.00\%$, and the random-action benchmark scored inside the TD3
-run $+0.07\%$ (the separately run random agent in @tbl-h1-algo-comparison
-returns $+0.25\%$). Against these, the
-TD3 agent averaged $+305\%$, at least three orders of magnitude above every
+$+0.03\%$ and $0.00\%$, and the random-action benchmark scored inside the
+reference TD3 run $-0.11\%$ (the separately run random agent in
+@tbl-h1-algo-comparison returns essentially zero across its ten seeds). Against these, the
+TD3 agent averaged $\valTdThreeReturn$ over ten seeds, at least three orders of magnitude above every
 passive benchmark in absolute terms. Because the underlying instruments barely
 moved over the window, that difference cannot be attributed to directional
 exposure: a policy holding any fixed position, long or short, would have earned
 approximately what buy-and-hold earned.
 
 The agent's behavioral profile is consistent with this. Exposure is close to
-balanced at $49.8\%$ long against $50.2\%$ short, and turnover is $0.45$ per
+balanced at $\valTdThreePctLong$ long, and turnover is $\valTdThreeTurnover$ per
 step, so the return is accumulated across many small two-sided position changes
 rather than held through a single directional bet. This is the opposite of the
 structural explanation available to a near-static policy: the outperformance is
 generated by trading, not by declining to trade.
 
 The trade-level statistics support the same reading. The agent's profit factor
-is $3.41$ against buy-and-hold's, TWAP's, and VWAP's, all within a fraction of a
+is $\valTdThreeProfitFactor$ against buy-and-hold's, TWAP's, and VWAP's, all within a fraction of a
 percent of unity, and its win rate is $\valTdThreeWinRate$ against approximately $10\%$ for
 each passive benchmark. The passive profit factors sit right at unity, which is
 what a flat market produces mechanically. The agent's does not.
 
-On drawdown, the agent's maximum drawdown of $-0.65\%$ is shallower than
+On drawdown, the agent's mean maximum drawdown of $\valTdThreeMaxDrawdown$ is shallower than
 buy-and-hold's $-1.11\%$, though not by the wide margin seen on the individual
-instruments: the aggregate is dominated by a single $-3.3\%$ excursion on META,
-the instrument with the fewest events, whereas on the other five the agent's
-worst loss stays inside $-0.25\%$. Balanced two-sided exposure limits the loss
+instruments: the aggregate is dominated by META, the instrument with the fewest
+events, where the reference seed's worst loss is $-1.7\%$, whereas on the other
+five it stays inside $-0.25\%$. Balanced two-sided exposure limits the loss
 any single directional move can inflict.
 
 These figures are measured under frictionless mid-price execution and inherit
@@ -411,7 +412,7 @@ quality of the signal.
 
 Taken together, the benchmark comparison establishes that the agent's
 outperformance is not a positioning artifact. Win rate ($\valTdThreeWinRate$ against
-approximately $10\%$) and profit factor ($3.41$ against $1.00$) both exceed
+approximately $10\%$) and profit factor ($\valTdThreeProfitFactor$ against $1.00$) both exceed
 every passive benchmark, so the return gap reflects the
 quality of individual position changes rather than a fortunate net exposure.
 The Hypothesis 1 verdict from the benchmark comparison is therefore two-sided.

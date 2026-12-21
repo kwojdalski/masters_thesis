@@ -30,6 +30,7 @@
   "trading_fees": 0.0,
   "streaming_episode_length": 10000,
   "train_size": null,
-  "max_steps_configured": 3000000,
+  "hyperparams_source": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_100us_dsr/effective_config.yaml",
+  "max_steps_configured": 500000,
   "trained_steps": 500000
 }

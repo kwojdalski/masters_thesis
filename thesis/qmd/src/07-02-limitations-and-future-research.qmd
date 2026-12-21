@@ -30,9 +30,9 @@ cost exceeds the profit by more than an order of magnitude, so the same signal
 reverses sign. These figures are indicative rather than final. They come from
 re-pricing a fixed policy on one instrument, not from retraining, and a policy
 trained against spread-crossing costs would not follow this action path. A control in which random
-actions run through the same frictionless environment returns $-0.89\%$ on the
-same AAPL test window (@tbl-h1-algo-comparison averages $+0.25\%$ across the
-six instruments),
+actions run through the same frictionless environment returns $+0.5\%$ on the
+same AAPL test window for its reference seed (@tbl-h1-algo-comparison averages
+essentially zero across the six instruments and ten seeds),
 which shows that random action alone does not reproduce the learned result. It
 does not identify the source of the edge or establish deployability. The direct
 next step, and the most important single extension, is to **retrain** and
@@ -46,7 +46,7 @@ The AAPL-only calculation above generalizes. @tbl-bid-ask-repricing
 using the same Hypothesis 1 TD3 checkpoint's per-instrument test rollout and
 the half-spread quoted at each of its position changes.
 The spread cost exceeds the gross profit on every instrument, from roughly 11
-times on AAPL to roughly 28 times on META, and the net result after charging
+times on AAPL to roughly 24 times on META, and the net result after charging
 the spread is negative on all six. The reversal is therefore not specific to
 AAPL: it is the same fixed-spread subsidy removed on every instrument the
 policy was evaluated on. As above, this re-prices a fixed action path rather
@@ -54,7 +54,7 @@ than a retrained policy, and does not by itself establish what a
 spread-aware policy would learn.
 
 Two further assumptions in @sec-simulation-assumptions bear on the same
-question and have not been quantified here. The first is zero latency: the
+question. The first is zero latency: the
 agent acts on an observation with no transport, decision, or matching-engine
 delay. The median inter-event gap is roughly 50 microseconds on the processed
 pooled test split (@tbl-dataset-splits, six instruments pooled)
@@ -70,22 +70,28 @@ Together with mid-price valuation, this leaves two readings of the separation
 from the random policy in @sec-h1-algorithm-comparison that the present
 evidence cannot distinguish: a genuine short-horizon forecast, or a
 frictionless, instantaneous response to a contemporaneous imbalance that a
-real venue would not deliver in time to trade on. A latency sweep is required
-to separate them, and the one attempted here does not. Five arms were trained
-for five hundred thousand steps with an execution delay of 0, 10 and 100
-microseconds and 1 and 5 milliseconds, otherwise matching the Hypothesis 1
-agent. The zero-latency arm trades (turnover $0.55$, aggregate return
-$+292\%$ over the full six-instrument test window). Every arm with a non-zero
-delay instead saturated at a fully long position with zero position changes
-and a return between $-0.2\%$ and $-0.4\%$ (the 10-microsecond arm was scored
-on AAPL only). That is the training failure described under Training Workflow
-below, not a measured response to latency, so the sensitivity of the result to
-latency remains unmeasured. The microsecond arms also ran under an earlier
-rule that filled each order at the first event after its arrival. The current
-rule fills against the last event at or before arrival. A 10-microsecond delay
-is then shorter than the typical gap between events and almost always resolves
-to no delay at all, so that arm cannot serve as a smallest non-zero delay. A
-repeated sweep should use a delay of one event for that purpose.
+real venue would not deliver in time to trade on.
+
+A latency sweep gives a first indication. Five arms were trained for five
+hundred thousand steps, each with a different execution delay and otherwise
+matching the Hypothesis 1 agent. Averaged over the six instruments on the full
+test window, the return is $\valLatencyZeroReturn$ with no delay,
+$\valLatencyTenUsReturn$ at 10 microseconds, $\valLatencyHundredUsReturn$ at 100
+microseconds, $\valLatencyOneMsReturn$ at 1 millisecond and
+$\valLatencyFiveMsReturn$ at 5 milliseconds. Turnover falls from
+$\valLatencyZeroTurnover$ to $\valLatencyFiveMsTurnover$. Each order fills against
+the last event at or before its arrival, so a delay shorter than the gap
+between events has no effect. The 10-microsecond arm therefore repeats the
+zero-latency case on the test data and is not a smallest non-zero delay. The
+5-millisecond delay spans 3 to 13 events, depending on the instrument.
+
+Much of the measured edge thus depends on acting almost immediately, although
+part of it remains at 5 milliseconds. The evidence is limited: each arm is a
+single training run on one test session, valued at the mid-price without fees,
+so neither the size of the decline nor what would remain after costs is
+established. An earlier set of these arms, trained before several corrections
+to the code, had saturated at a fully long position whenever the delay was
+non-zero. That did not recur.
 
 The second is the absence of any effect of the agent's own trading on the
 book. @sec-simulation-assumptions defends this on position-size grounds: at
@@ -129,12 +135,12 @@ count, starting between about 16:52 and 17:19 UTC depending on the instrument an
 ending at 21:00 UTC (@tbl-dataset-splits).
 This is a necessary but not sufficient condition for practical utility: the
 results establish that the learning problem is tractable in this window, not
-that the policy generalizes beyond it. The comparisons are also based on a
-single completed run per configuration on a single machine with a modest
-compute budget, so multi-seed variance and the ceiling reachable under
-larger-scale infrastructure both remain open. Extending the window across
+that the policy generalizes beyond it. The algorithm comparison was repeated over ten seeds, but every other
+comparison rests on a single completed run on a single machine with a modest
+compute budget, so seed variance outside the algorithm comparison and the
+ceiling reachable under larger-scale infrastructure both remain open. Extending the window across
 volatility and liquidity regimes, walk-forward validation, multi-seed
-reporting, and cross-asset testing (including foreign exchange, futures,
+sensitivity sweeps, and cross-asset testing (including foreign exchange, futures,
 and cryptocurrency) would be the most direct ways to strengthen the
 generalization claim and determine whether asset-class-specific tuning is
 necessary.
@@ -180,8 +186,10 @@ one at the lower. The bound a run settles at does not track the factor it
 varies: the 3-feature and 33-feature runs of Hypothesis 3 differ only in
 feature count yet pin at opposite bounds. That is characteristic of an
 optimization that lands arbitrarily rather than of a systematic response to the
-factor under test. The four non-zero-latency arms of the latency sweep, described
-with the zero-latency assumption above, saturate the same way, all fully long.
+factor under test. The earlier latency arms mentioned above had saturated the
+same way, all fully long, and no longer did when retrained with the current
+code. The runs of Hypotheses 3 and 4 have not been retrained, so whether their
+saturation would recur is open.
 
 The two higher-fee runs of Hypothesis 2 also hold a constant position at a
 bound (one fully short, one fully long) and are left out of this count only
@@ -231,8 +239,8 @@ split; because cumulative return compounds with window length, that table
 carried a per-step-edge rescaling of the TD3 figure. TD3 has since been
 re-evaluated from its three-million-step checkpoint over the identical full
 per-symbol test window, so the comparison in Section 6.1 is now a matched
-direct measurement with no projection. It places TD3 at $+305\%$ aggregate
-return against DDPG's $+313\%$ and PPO's $+206\%$, so the three learners are
+direct measurement with no projection. It places TD3 at a ten-seed mean of $+307\%$ aggregate
+return against DDPG's $+310\%$ and PPO's $+213\%$, so the three learners are
 of the same order of magnitude, and the separation that matters is the one
 from the random policy.
 The sensitivity sweeps of @sec-h2-transaction-cost-sensitivity to

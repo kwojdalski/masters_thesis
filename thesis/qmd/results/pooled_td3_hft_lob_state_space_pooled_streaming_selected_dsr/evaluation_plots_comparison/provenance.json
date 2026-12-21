@@ -1,9 +1,9 @@
 {
   "runs": {
-    "TD3": "d7c200923b694f1c81e0ef7186ab0c00",
-    "DDPG": "79495cce7e1b4f3aa1dc08610414664d",
-    "PPO": "4ba06d69e2cc4ceebc128bb8fe44446f",
-    "Random": "936aca366f084bdfaaf26ba480ad154c"
+    "TD3": "a555ca4d449246a4b047bc173a4f4557",
+    "DDPG": "ae93e204cc874545b375b29bf4914724",
+    "PPO": "46e77027533545a7be966fcef61ee39a",
+    "Random": "20dfe92e0f204f4a978e955c2f5d0cde"
   },
   "checkpoint_step": 3000000,
   "split": "test",

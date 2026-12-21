@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "experiment_name": "pooled_td3_h5_latency_1ms_dsr",
+  "exported_at_utc": "2026-12-19T20:26:46.063179+00:00",
+  "source": {
+    "type": "evaluate_cli",
+    "eval_output_dir": "/Users/krzysztofwojdalski/github_projects/masters_thesis/.claude/worktrees/audit-rest/output/experiments/td3_h5_latency_1ms_dsr"
+  },
+  "files": {},
+  "runs": {
+    "latest_running": null,
+    "latest_finished": "latest_finished/run.json"
+  }
+}
