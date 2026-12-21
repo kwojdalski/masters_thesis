@@ -125,7 +125,9 @@ def _prov_note() -> str:
             f"{', '.join(runs)} on {syms}, each from its own "
             f"{step:,}-step checkpoint, evaluated over the same "
             f"{_plot_prov['n_obs']:,} {_split}-split steps. Random has no trained "
-            "weights. @tbl-h1-algo-comparison aggregates six instruments; this is one."
+            "weights. @tbl-h1-algo-comparison aggregates six instruments and, "
+            "for a seed sweep, every seed; this is one instrument and the "
+            "reference seed."
         )
     else:
         # Claim "same checkpoint" and "test split" only when provenance
@@ -271,11 +273,10 @@ weighted Sharpe estimate with a memory of about $1/\eta = 100$ events
 relative to the recent past, not returns. A policy that compounds a small,
 steady gain earns little further reward once the estimator has adapted to it,
 and loses reward on any step that falls below the recent mean or raises the
-recent variance. The figure shows the consequence directly. TD3 and DDPG have
-almost identical equity curves on AAPL in @fig-eval-equity, yet TD3 ends with a
-negative cumulative reward and DDPG with a positive one, while PPO ends with by
-far the highest cumulative reward despite the lowest terminal portfolio value
-of the three learners. The reward curves describe training dynamics and do not
+recent variance. The figure shows the consequence directly. PPO ends with by far
+the highest cumulative reward on AAPL, about five times that of TD3 or DDPG,
+despite the lowest terminal portfolio value of the three learners in
+@fig-eval-equity. The reward curves describe training dynamics and do not
 rank performance; the ranking is in @tbl-h1-algo-comparison.
 
 ```{python}
