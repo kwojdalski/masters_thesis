@@ -65,6 +65,12 @@ Every fact below cites the code that establishes it.
 
 ## #859: headline configurations with at least 10 seeds
 
+**Done on 2026-12-21.** TD3, DDPG, PPO and Random were each trained and evaluated with seeds 42-51
+at the full budget, exported, and the thesis prose updated. Ten-seed mean return (std): TD3 307.2%
+(7.3), DDPG 310.2% (4.6), PPO 213.1% (35.0), Random -0.01% (0.13). Measured costs on this machine:
+one 3M-step seed trains in 67-90 min (TD3 and DDPG about 75, PPO about 87), and one per-symbol test
+evaluation without significance tests takes 27-55 min. The steps below are kept for reference.
+
 **Headline configs** (`experiments.py:65-71`, snapshot dirs `thesis/qmd/results/pooled_<name>`):
 `pooled/{td3,ddpg,ppo,random}_hft_lob_state_space_pooled_streaming_selected_dsr`. Linear
 (`pooled/linear_...`) is a fitted forecast, not an RL learner (`06-00-results.qmd:53-60`), and is
